@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.0" />
+  </ItemGroup>
+
+  <!-- Core만 참조한다: tools/는 git에 없어서 의존하면 새로 받은 저장소에서 빌드가 깨진다. -->
+  <ItemGroup>
+    <ProjectReference Include="..\src\DanbooruTagGen.Core\DanbooruTagGen.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DanbooruTagGen.Mcp.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="run.cmd" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
