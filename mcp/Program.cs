@@ -15,13 +15,25 @@ if (args is ["--finish-install", var repoRoot, var version])
     catch (ToolError ex) { Console.Error.WriteLine(ex.Message); return 1; }
 }
 
+var paths = McpPaths.FromEnvironment();
+var gate = new WriteGate(paths);
+var callLog = new CallLog(gate, paths);
+callLog.Prune(DateTime.Now);
+
 var builder = Host.CreateApplicationBuilder();
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
-builder.Services.AddSingleton(McpPaths.FromEnvironment());
+builder.Services
+    .AddSingleton(paths)
+    .AddSingleton(gate)
+    .AddSingleton(callLog)
+    .AddSingleton<Library>()
+    .AddSingleton<IFooter, NoFooter>()
+    .AddSingleton<Reply>();
 builder.Services.AddMcpServer(o => o.ServerInfo = new() { Name = "danbooru", Version = "1.0" })
     .WithStdioServerTransport()
+    .WithRequestFilters(f => f.AddCallToolFilter(CallFilter.Wrap))
     .WithToolsFromAssembly();
 await builder.Build().RunAsync();
 return 0;

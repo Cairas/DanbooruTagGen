@@ -38,6 +38,17 @@ public class StdioTests
         Assert.Equal(1, p.ExitCode);
     }
 
+    [Fact]
+    public void Rejection_ReachesClientAsIs()
+    {
+        using var t = new TestRepo();
+        Directory.Delete(Path.Combine(t.Data, "presets"), true);
+        using var c = new StdioClient(t);
+        var (isError, text) = c.Call("status", new { });
+        Assert.True(isError);
+        Assert.StartsWith("저장소에 data", text);
+    }
+
     /// <summary>설치된 모양(run.cmd + current.txt + bin\버전)을 흉내 낸다.</summary>
     internal static void InstallFake(TestRepo t)
     {
