@@ -1,0 +1,191 @@
+using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Tokenization;
+using DanbooruTagGen.Mcp.Services;
+
+namespace DanbooruTagGen.Mcp.Tests;
+
+public class LibraryTests
+{
+    [Theory]
+    [InlineData("preset-r-n1")]
+    [InlineData("n1")]
+    [InlineData("N1")]
+    [InlineData("공원")]
+    [InlineData("preset-r-n1.json")]
+    public void Find_ById_ShortId_Name(string query)
+    {
+        using var t = new TestRepo();
+        Assert.Equal("preset-r-n1", new Library(t.Paths).Find(query).Recipe.Id);
+    }
+
+    [Fact]
+    public void Find_Ambiguous_ListsCandidates()
+    {
+        using var t = new TestRepo();
+        t.AddRecipe("preset-r-n4", "공원 벤치");
+        var ex = Assert.Throws<ToolError>(() => new Library(t.Paths).Find("공원"));
+        Assert.Contains("preset-r-n1", ex.Message);
+        Assert.Contains("preset-r-n4", ex.Message);
+    }
+
+    [Fact]
+    public void Find_ExactName_WinsOverPartial()
+    {
+        using var t = new TestRepo();
+        t.AddRecipe("preset-r-n4", "공원 산책 밤");
+        Assert.Equal("preset-r-n1", new Library(t.Paths).Find("공원 산책").Recipe.Id);
+    }
+
+    [Fact]
+    public void Find_Missing_Throws()
+    {
+        using var t = new TestRepo();
+        Assert.Contains("없는것", Assert.Throws<ToolError>(() => new Library(t.Paths).Find("없는것")).Message);
+    }
+
+    [Fact]
+    public void FindPool_ByIdAndName()
+    {
+        using var t = new TestRepo();
+        var lib = new Library(t.Paths);
+        Assert.Equal(TestRepo.PlacePool, lib.FindPool("pool-place").Id);
+        Assert.Equal(TestRepo.PlacePool, lib.FindPool("장소").Id);
+        Assert.Throws<ToolError>(() => lib.FindPool("[축]"));
+    }
+
+    [Fact]
+    public void BrokenJson_KeepsLastGood()
+    {
+        using var t = new TestRepo();
+        var lib = new Library(t.Paths);
+        Assert.Equal(3, lib.Get().Recipes.Count);
+        Assert.Null(lib.Get().Warning);
+        File.WriteAllText(t.SourcePath("preset-r-n2"), "{ \"id\": \"preset-r-n2\", ");
+        Assert.Equal(3, lib.Get().Recipes.Count);
+        Assert.Contains("preset-r-n2.json", lib.Get().Warning);
+    }
+
+    [Fact]
+    public void BrokenJson_Repaired_ClearsWarning()
+    {
+        using var t = new TestRepo();
+        var lib = new Library(t.Paths);
+        lib.Get();
+        var good = t.ReadSource("preset-r-n2");
+        File.WriteAllText(t.SourcePath("preset-r-n2"), "{");
+        Assert.NotNull(lib.Get().Warning);
+        File.WriteAllText(t.SourcePath("preset-r-n2"), good);
+        Assert.Null(lib.Get().Warning);
+    }
+
+    [Fact]
+    public void BrokenJson_FirstLoad_Throws()
+    {
+        using var t = new TestRepo();
+        File.WriteAllText(t.SourcePath("preset-r-n2"), "{");
+        Assert.Contains("preset-r-n2.json", Assert.Throws<ToolError>(() => new Library(t.Paths).Get()).Message);
+    }
+
+    [Fact]
+    public void CorruptAppFile_NoBakWritten()
+    {
+        using var t = new TestRepo();
+        foreach (var f in new[] { "hooks.json", "recipes.json", "pools.json" }) TestRepo.Write(Path.Combine(t.AppData, f), "{ broken");
+        var before = t.Snapshot();
+        var snap = new Library(t.Paths).Get();
+        Assert.Equal(3, snap.Recipes.Count);
+        Assert.Contains("hooks.json", snap.Warning);
+        Assert.Equal(before, t.Snapshot());
+    }
+
+    [Fact]
+    public void ReloadsWhenChanged()
+    {
+        using var t = new TestRepo();
+        var lib = new Library(t.Paths);
+        Assert.Equal(3, lib.Get().Conflicts.Count);
+        t.AddRecipe("preset-r-n4", "새 레시피");
+        File.AppendAllText(Path.Combine(t.Data, "conflicts.csv"), "표정|smile,smirk\n");
+        Assert.Equal(4, lib.Get().Recipes.Count);
+        Assert.Equal(4, lib.Get().Conflicts.Count);
+    }
+
+    [Fact]
+    public void UnchangedFiles_ReuseSnapshot()
+    {
+        using var t = new TestRepo();
+        var lib = new Library(t.Paths);
+        Assert.Same(lib.Get(), lib.Get());
+    }
+
+    [Fact]
+    public void AppOnlyRecipe_HasNoPath()
+    {
+        using var t = new TestRepo();
+        TestRepo.Write(Path.Combine(t.AppData, "recipes.json"),
+            "[" + TestRepo.RecipeJson("abc123", "내가 만든 것") + "," + TestRepo.RecipeJson("preset-r-n1", "앱 사본") + "]");
+        var lib = new Library(t.Paths);
+        var mine = lib.Find("abc123");
+        Assert.Equal(RecipeOrigin.AppOnly, mine.Origin);
+        Assert.Null(mine.Path);
+        Assert.Equal(4, lib.Get().Recipes.Count);
+        Assert.Equal("공원 산책", lib.Find("n1").Recipe.Name);
+        Assert.Equal(t.SourcePath("preset-r-n1"), lib.Find("n1").Path);
+    }
+
+    [Fact]
+    public void AppPools_FillGaps()
+    {
+        using var t = new TestRepo();
+        TestRepo.Write(Path.Combine(t.AppData, "pools.json"),
+            """[{"id":"mine","name":"내 풀","candidates":["hat"]},{"id":"pool-place","name":"옛 사본","candidates":["x"]}]""");
+        var pools = new Library(t.Paths).Get().Pools;
+        Assert.Equal("내 풀", pools["mine"].Name);
+        Assert.Equal("[축] 장소", pools["pool-place"].Name);
+        Assert.Equal(new[] { "pool-light", "pool-place" }, new Library(t.Paths).Get().BundledPoolIds.Order());
+    }
+
+    [Fact]
+    public void Settings_FollowApp()
+    {
+        using var t = new TestRepo();
+        var s = new Library(t.Paths).Get().Settings;
+        Assert.Equal(60, s.LineCount);
+        Assert.True(s.Options.LocalConflictFiltering);
+        Assert.True(s.Options.StopWhenExhausted);
+        Assert.Equal(SamplingMode.Uniform, s.Options.Sampling);
+        Assert.Null(s.LastOutputDir);
+        Assert.Contains("preset-r-n3", s.SeededIds);
+        Assert.Equal("masterpiece", s.QualityTagsText);
+    }
+
+    [Fact]
+    public void Settings_Missing_UsesDefaults()
+    {
+        using var t = new TestRepo();
+        File.Delete(t.SettingsPath);
+        var s = new Library(t.Paths).Get().Settings;
+        Assert.Equal(100, s.LineCount);
+        Assert.True(s.Options.AvoidConflicts);
+        Assert.Empty(s.SeededIds);
+    }
+
+    [Fact]
+    public void Hash_IgnoresLineEndings()
+    {
+        Assert.Equal(RecipeDoc.HashOf("a\r\nb"), RecipeDoc.HashOf("a\nb"));
+        Assert.NotEqual(RecipeDoc.HashOf("a\nb"), RecipeDoc.HashOf("a\nc"));
+        Assert.Equal(12, RecipeDoc.HashOf("a").Length);
+    }
+
+    [Fact]
+    public void Tags_And_Counter()
+    {
+        using var t = new TestRepo();
+        var lib = new Library(t.Paths);
+        Assert.Equal(3000000, lib.Tags.Lookup("smile")!.PostCount);
+        Assert.Contains("웃음", lib.Tags.Lookup("smile")!.Aliases);
+        Assert.Same(lib.Tags, lib.Tags);
+        Assert.True(lib.Counter(ModelKind.IL).Count("a smile") > 0);
+    }
+}
