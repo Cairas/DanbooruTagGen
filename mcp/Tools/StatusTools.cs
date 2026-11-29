@@ -7,7 +7,7 @@ using ModelContextProtocol.Server;
 namespace DanbooruTagGen.Mcp.Tools;
 
 [McpServerToolType]
-public sealed class StatusTools(McpPaths paths, Library library, WorkLog work, Reply reply)
+public sealed class StatusTools(McpPaths paths, Library library, WorkLog work, HistoryLog history, Reply reply)
 {
     [McpServerTool(Name = "status", ReadOnly = true), Description("지금 상태: 진행 중인 컨셉 작업(합의·기각·다음 할 일), 레시피·풀·규칙 수, 문제. 세션을 시작하거나 대화가 압축된 뒤 가장 먼저 부른다.")]
     public string Status()
@@ -31,6 +31,8 @@ public sealed class StatusTools(McpPaths paths, Library library, WorkLog work, R
             sb.AppendLine($"레시피 {lib.Recipes.Count - app}개{(app > 0 ? $"(앱 전용 {app}개 별도)" : "")} · 풀 {lib.BundledPoolIds.Count}개 · 모순 규칙 {lib.Conflicts.Count}개 · 켜진 훅 {lib.Hooks.Count}개");
             sb.AppendLine($"저장소 {paths.RepoRoot} · 앱 출력 {paths.OutputDataDirs.Count}곳{(lib.Settings.DevMode ? " · 앱 개발 모드" : "")}");
             if (lib.Warning != null) sb.AppendLine(lib.Warning);
+            foreach (var b in history.Pending().Take(3))
+                sb.AppendLine($"⚠ 쓰는 도중 끊긴 반영이 있습니다: {SafetyTools.Line(b)} — undo(batch: '{b.Id}')로 원래대로 돌린 뒤 다시 하세요.");
             if (IsStale()) sb.AppendLine("⚠ 서버 소스가 설치본보다 새롭습니다. mcp/install.cmd를 실행하고 세션을 다시 열어 주세요.");
         }
         catch (ToolError ex) { sb.AppendLine("⚠ " + ex.Message); }

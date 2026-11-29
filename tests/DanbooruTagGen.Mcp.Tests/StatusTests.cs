@@ -9,7 +9,7 @@ public class StatusTests
     {
         var gate = new WriteGate(t.Paths);
         var work = new WorkLog(t.Paths, gate);
-        return (new StatusTools(t.Paths, new Library(t.Paths), work, new Reply(t.Paths, gate, work)), work);
+        return (new StatusTools(t.Paths, new Library(t.Paths), work, new HistoryLog(t.Paths, gate), new Reply(t.Paths, gate, work)), work);
     }
 
     private static void Config(TestRepo t, DateTime stamp) =>
@@ -55,6 +55,16 @@ public class StatusTests
         using var t = new TestRepo();
         TestRepo.Write(Path.Combine(t.AppData, "hooks.json"), "{");
         Assert.Contains("hooks.json", Make(t).Status.Status());
+    }
+
+    [Fact]
+    public void Status_WarnsInterruptedPublish()
+    {
+        using var t = new TestRepo();
+        new HistoryLog(t.Paths, new WriteGate(t.Paths)).Begin("draft_commit", null, [new FileChange("recipe", "preset-r-n1", "presets/recipes/preset-r-n1.json", "a", "b")]);
+        var text = Make(t).Status.Status();
+        Assert.Contains("끊긴", text);
+        Assert.Contains("undo", text);
     }
 
     [Fact]

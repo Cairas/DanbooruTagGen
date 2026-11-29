@@ -8,7 +8,7 @@ using ModelContextProtocol.Server;
 namespace DanbooruTagGen.Mcp.Tools;
 
 [McpServerToolType]
-public sealed class DraftTools(Library library, DraftStore drafts, DraftEditor editor, DraftGate gate, CheckRunner checks, SampleRunner samples, WorkLog work, Reply reply)
+public sealed class DraftTools(Library library, DraftStore drafts, DraftEditor editor, DraftGate gate, CheckRunner checks, SampleRunner samples, DraftCommitter committer, WorkLog work, Reply reply)
 {
     [McpServerTool(Name = "draft_new"), Description("새 컨셉(레시피)의 초안을 만든다. 사용자가 승인한 뒤에만. slots에 슬롯 전체를 JSON 목록으로 줄 수 있다. 앱에는 아직 안 보인다.")]
     public string New(string name, string category, [Description("레시피 형식의 슬롯 목록(rules_get stage: format)")] JsonElement? slots = null)
@@ -98,6 +98,14 @@ public sealed class DraftTools(Library library, DraftStore drafts, DraftEditor e
             x.SampleSeed = used;
         });
         return reply.Build("draft_sample", OutputTools.Render($"초안 {d.Id} · {recipe.Name}", result, used, lines), detail: true);
+    }
+
+    [McpServerTool(Name = "draft_commit"), Description("초안을 프리셋에 반영한다(앱에 보이기 시작). 점검과 샘플을 마친 뒤, 사용자가 좋다고 했을 때. 새 레시피는 approval에 사용자가 한 말을 그대로 적는다.")]
+    public string Commit(string draft, [Description("사용자가 승인한 말 그대로(새 레시피는 필수)")] string? approval = null)
+    {
+        var target = drafts.Get(draft).TargetId;
+        var batch = committer.Commit(draft, approval);
+        return reply.Build("draft_commit", $"반영했습니다: {target} (기록 {batch}, undo로 되돌릴 수 있음)\n앱이 켜져 있으면 자동으로, 꺼져 있으면 다음 실행 때 반영됩니다.");
     }
 
     [McpServerTool(Name = "draft_discard"), Description("초안을 버린다(AppData에 남겨 두므로 되찾을 수 있다). 프리셋은 그대로다.")]

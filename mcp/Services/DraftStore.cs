@@ -28,6 +28,8 @@ public sealed class Draft
     public bool IsNew { get; set; }
     /// <summary>초안을 뜰 때 원본 파일의 해시(새 레시피면 null). 반영할 때 원본이 그대로인지 대조한다.</summary>
     public string? BaseHash { get; set; }
+    /// <summary>초안을 뜰 때의 원본 글(새 레시피면 null). 반영이 거절될 때 무엇이 바뀌었는지 보여 주는 데 쓴다.</summary>
+    public string? BaseText { get; set; }
     public string DocText { get; set; } = "";
     public List<PoolChange> PoolChanges { get; set; } = [];
     /// <summary>의도한 자연어라고 선언한 구절(정규화한 키).</summary>
@@ -55,7 +57,7 @@ public sealed class Draft
 
 public sealed partial class DraftStore(McpPaths paths, WriteGate gate, Library library)
 {
-    private const string DiscardedFolder = "discarded";
+    private const string DiscardedFolder = "discarded", CommittedFolder = "committed";
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
@@ -110,10 +112,15 @@ public sealed partial class DraftStore(McpPaths paths, WriteGate gate, Library l
     }
 
     /// <summary>버린 초안도 남겨 둔다 — 실수로 버린 것을 되찾고, 번호를 다시 쓰지 않기 위해.</summary>
-    public void Discard(string id)
+    public void Discard(string id) => MoveTo(id, DiscardedFolder);
+
+    /// <summary>반영한 초안을 열린 목록에서 뺀다.</summary>
+    public void Archive(string id) => MoveTo(id, CommittedFolder);
+
+    private void MoveTo(string id, string folder)
     {
         Get(id);
-        gate.Move(FileOf(id), Path.Combine(paths.Sub("drafts"), DiscardedFolder, id + ".json"));
+        gate.Move(FileOf(id), Path.Combine(paths.Sub("drafts"), folder, id + ".json"));
     }
 
     /// <summary>지금까지 쓰인 모든 번호(저장소·빌드 출력·시딩 장부·앱·휴지통·초안) 다음 번호. 지운 번호는 다시 쓰지 않는다 —
@@ -125,7 +132,7 @@ public sealed partial class DraftStore(McpPaths paths, WriteGate gate, Library l
             .Concat(lib.Settings.SeededIds)
             .Concat(paths.OutputDataDirs.Prepend(paths.DataDir).Select(d => Path.Combine(d, "presets", "recipes")).SelectMany(FileNames))
             .Concat(FileNames(paths.Sub("trash")))
-            .Concat(List().Concat(ReadAll(Path.Combine(paths.Sub("drafts"), DiscardedFolder))).Select(d => d.TargetId));
+            .Concat(new[] { "", DiscardedFolder, CommittedFolder }.SelectMany(f => ReadAll(Path.Combine(paths.Sub("drafts"), f))).Select(d => d.TargetId));
         int max = ids.Select(i => RecipeNumber().Match(i)).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
         return $"preset-r-n{max + 1}";
     }
@@ -138,7 +145,7 @@ public sealed partial class DraftStore(McpPaths paths, WriteGate gate, Library l
         var draft = new Draft
         {
             Id = now.ToString("MMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..4],
-            TargetId = targetId, IsNew = isNew, BaseHash = baseHash, DocText = originalText ?? doc.ToText(), CreatedAt = now,
+            TargetId = targetId, IsNew = isNew, BaseHash = baseHash, BaseText = originalText, DocText = originalText ?? doc.ToText(), CreatedAt = now,
         };
         Save(draft);
         return draft;
