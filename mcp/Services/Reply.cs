@@ -8,12 +8,6 @@ public interface IFooter
     string Line(string tool);
 }
 
-/// <summary>작업 기록이 붙기 전의 빈 꼬리말.</summary>
-public sealed class NoFooter : IFooter
-{
-    public string Line(string tool) => "";
-}
-
 /// <summary>도구 결과의 길이를 묶는다. 결과가 길면 대화 압축이 빨라져 룰과 합의가 먼저 사라지므로,
 /// 넘치는 것은 reports/에 전부 쓰고 앞부분과 경로만 준다.</summary>
 public sealed class Reply(McpPaths paths, WriteGate gate, IFooter footer)
@@ -36,15 +30,7 @@ public sealed class Reply(McpPaths paths, WriteGate gate, IFooter footer)
             $"{DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture)}-{tool}-{Guid.NewGuid().ToString("N")[..4]}.txt");
         gate.WriteText(file, body);
         var note = $"\n… 전체 {lines.Length}줄: {file}";
-        var head = Cut(string.Join("\n", lines.Take(maxLines - SpillLines)), maxChars - note.Length);
+        var head = TextCut.Cut(string.Join("\n", lines.Take(maxLines - SpillLines)), maxChars - note.Length);
         return head + note + tail;
-    }
-
-    /// <summary>글자 수로 자르되 이모지(서로게이트 쌍) 가운데는 자르지 않는다.</summary>
-    private static string Cut(string text, int max)
-    {
-        if (text.Length <= max) return text;
-        if (max > 0 && char.IsHighSurrogate(text[max - 1])) max--;
-        return text[..Math.Max(0, max)];
     }
 }

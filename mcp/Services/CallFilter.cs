@@ -34,9 +34,6 @@ public static class CallFilter
 
     private static readonly JsonSerializerOptions LogJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    private static CallToolResult Error(string message)
-    {
-        if (message.Length > Reply.Chars) message = message[..Reply.Chars] + "…";
-        return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = message }] };
-    }
+    private static CallToolResult Error(string message) =>
+        new() { IsError = true, Content = [new TextContentBlock { Text = TextCut.Cut(message, Reply.Chars) }] };
 }

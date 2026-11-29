@@ -17,6 +17,14 @@ if (args is ["--finish-install", var repoRoot, var version])
 
 var paths = McpPaths.FromEnvironment();
 var gate = new WriteGate(paths);
+
+// 세션 시작·압축 훅이 부른다. 저장소나 태그 사전 없이도 빠르게 끝나야 하고, 실패해도 세션을 막지 않는다.
+if (args is ["--brief"])
+{
+    Console.Out.Write(new WorkLog(paths, gate).Brief());
+    return 0;
+}
+
 var callLog = new CallLog(gate, paths);
 callLog.Prune(DateTime.Now);
 
@@ -29,7 +37,8 @@ builder.Services
     .AddSingleton(gate)
     .AddSingleton(callLog)
     .AddSingleton<Library>()
-    .AddSingleton<IFooter, NoFooter>()
+    .AddSingleton<WorkLog>()
+    .AddSingleton<IFooter>(s => s.GetRequiredService<WorkLog>())
     .AddSingleton<Reply>();
 builder.Services.AddMcpServer(o => o.ServerInfo = new() { Name = "danbooru", Version = "1.0" })
     .WithStdioServerTransport()
