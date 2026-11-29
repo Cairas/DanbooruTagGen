@@ -51,6 +51,8 @@ builder.Services
     .AddSingleton<RuleBook>()
     .AddSingleton<CheckRunner>()
     .AddSingleton<SampleRunner>()
+    .AddSingleton<DraftStore>()
+    .AddSingleton<DraftEditor>()
     .AddSingleton<WorkLog>()
     .AddSingleton<IFooter>(s => s.GetRequiredService<WorkLog>())
     .AddSingleton<Reply>();

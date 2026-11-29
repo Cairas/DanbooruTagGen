@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Persistence;
@@ -23,7 +24,12 @@ public sealed record LibrarySnapshot(
     RequiresRules Requires,
     IReadOnlyList<GenerationHook> Hooks,
     AppSettings Settings,
-    string? Warning);
+    string? Warning,
+    string PoolsText)
+{
+    /// <summary>pools.json에 적힌 풀 하나(모르는 필드까지 그대로). 없으면 null.</summary>
+    public JsonObject? PoolNode(string id) => PoolsText.Length == 0 ? null : PoolsDoc.Load(PoolsText).Pool(id);
+}
 
 /// <summary>레시피·풀·규칙·설정을 읽어 메모리에 둔다. 파일이 바뀌면 다음 호출에서 다시 읽는다.
 /// <para>프리셋이 깨져 있으면(쓰는 중 등) "없어짐"으로 보지 않고 마지막 정상본을 경고와 함께 준다.
@@ -138,10 +144,12 @@ public sealed class Library(McpPaths paths)
         var warnings = new List<string>();
         IReadOnlyList<RecipeEntry> bundled;
         List<Pool> bundledPools;
+        var poolsText = "";
         try
         {
             bundled = LoadBundled();
-            bundledPools = File.Exists(paths.PoolsFile) ? Parse<List<Pool>>(paths.PoolsFile, ReadText(paths.PoolsFile)) : [];
+            if (File.Exists(paths.PoolsFile)) poolsText = ReadText(paths.PoolsFile);
+            bundledPools = poolsText.Length > 0 ? Parse<List<Pool>>(paths.PoolsFile, poolsText) : [];
         }
         catch (InvalidDataException ex)
         {
@@ -149,6 +157,7 @@ public sealed class Library(McpPaths paths)
             warnings.Add($"⚠ 프리셋을 읽지 못해 마지막 정상본을 보여 줍니다 — {ex.Message}");
             bundled = last.Recipes.Where(r => r.Origin == RecipeOrigin.Bundled).ToList();
             bundledPools = last.BundledPoolIds.Select(id => last.Pools[id]).ToList();
+            poolsText = last.PoolsText;
         }
 
         var ids = bundled.Select(r => r.Recipe.Id).ToHashSet(StringComparer.Ordinal);
@@ -171,7 +180,7 @@ public sealed class Library(McpPaths paths)
         return new LibrarySnapshot(recipes, pools, bundledPools.Select(p => p.Id).ToHashSet(StringComparer.Ordinal), _conflicts,
             RequiresRules.LoadFromFileOrDefault(paths.RequiresFile),
             AppList<GenerationHook>("hooks.json", warnings).Where(h => h.IsEnabled).OrderBy(h => h.Order).ToList(),
-            LoadSettings(warnings), warnings.Count == 0 ? null : string.Join("\n", warnings));
+            LoadSettings(warnings), warnings.Count == 0 ? null : string.Join("\n", warnings), poolsText);
     }
 
     private List<RecipeEntry> LoadBundled()
