@@ -68,7 +68,7 @@ public sealed class HistoryLog(McpPaths paths, WriteGate gate)
         var dir = paths.Sub("history");
         if (!Directory.Exists(dir)) return [];
         return Directory.EnumerateDirectories(dir).Select(d => Path.GetFileName(d)!).OrderByDescending(n => n, StringComparer.Ordinal)
-            .Select(TryRead).OfType<Batch>().Where(b => id == null || b.Items.Any(i => i.Id == id)).Take(limit).ToList();
+            .Select(TryRead).OfType<Batch>().Where(b => id == null || b.Items.Any(i => i.Id == id || i.Id == "preset-r-" + id)).Take(limit).ToList();
     }
 
     /// <summary>쓰는 도중 끊긴 배치.</summary>

@@ -322,6 +322,7 @@ public class PublisherTests
         k.Committer.Commit(k.Prepared("n2", TestKit.AddTags("book")).Id, null);
         Assert.Equal(2, k.History.List(null, 10).Count);
         Assert.Equal("preset-r-n2", Assert.Single(Assert.Single(k.History.List("preset-r-n2", 10)).Items).Id);
+        Assert.Single(k.History.List("n2", 10));
     }
 
     [Fact]

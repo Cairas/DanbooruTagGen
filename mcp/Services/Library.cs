@@ -23,6 +23,7 @@ public sealed record LibrarySnapshot(
     ConflictRules Conflicts,
     RequiresRules Requires,
     IReadOnlyList<GenerationHook> Hooks,
+    IReadOnlyList<GenerationHook> AllHooks,
     AppSettings Settings,
     string? Warning,
     string PoolsText)
@@ -177,9 +178,10 @@ public sealed class Library(McpPaths paths)
             _conflictsStamp = conflictsStamp;
         }
 
+        var hooks = AppList<GenerationHook>("hooks.json", warnings);
         return new LibrarySnapshot(recipes, pools, bundledPools.Select(p => p.Id).ToHashSet(StringComparer.Ordinal), _conflicts,
             RequiresRules.LoadFromFileOrDefault(paths.RequiresFile),
-            AppList<GenerationHook>("hooks.json", warnings).Where(h => h.IsEnabled).OrderBy(h => h.Order).ToList(),
+            hooks.Where(h => h.IsEnabled).OrderBy(h => h.Order).ToList(), hooks,
             LoadSettings(warnings), warnings.Count == 0 ? null : string.Join("\n", warnings), poolsText);
     }
 

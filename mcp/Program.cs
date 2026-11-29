@@ -58,6 +58,8 @@ builder.Services
     .AddSingleton<Trash>()
     .AddSingleton<Publisher>()
     .AddSingleton<DraftCommitter>()
+    .AddSingleton<Remover>()
+    .AddSingleton(new ConfirmTokens())
     .AddSingleton<WorkLog>()
     .AddSingleton<IFooter>(s => s.GetRequiredService<WorkLog>())
     .AddSingleton<Reply>();
