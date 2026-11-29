@@ -9,6 +9,12 @@ var utf8 = new UTF8Encoding(false);
 Console.OutputEncoding = utf8;
 Console.InputEncoding = utf8;
 
+if (args is ["--finish-install", var repoRoot, var version])
+{
+    try { Installer.Finish(McpPaths.FromEnvironment().Home, repoRoot, version); return 0; }
+    catch (ToolError ex) { Console.Error.WriteLine(ex.Message); return 1; }
+}
+
 var builder = Host.CreateApplicationBuilder();
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
