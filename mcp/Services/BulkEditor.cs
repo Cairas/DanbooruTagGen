@@ -85,6 +85,8 @@ public sealed partial class BulkEditor(McpPaths paths, Library library, CheckRun
                 DraftGate.NewIssues(checks.Issues(x.Entry.Recipe, lib.Pools, lib), checks.Issues(x.After, pools, lib), none)
                     .Where(i => i.Blocking).Select(i => $"{x.Entry.Recipe.Id} {x.Entry.Recipe.Name}: {i.Message}"))
             .Concat(gate.PoolImpact(changedPools.ToHashSet(), pools, lib, null, none).Select(i => i.Message).AsParallel())
+            .Concat(edited.Where(x => x.Entry.Recipe.Name != x.After.Name).Select(x => DraftGate.NameClash(x.After.Id, x.After.Name, lib))
+                .OfType<CheckIssue>().Where(i => i.Blocking).Select(i => i.Message).ToList().AsParallel())
             .Distinct().Order(StringComparer.Ordinal).ToList();
         if (problems.Count > 0) throw new ToolError($"새 문제가 {problems.Count}건 생겨 막았습니다(아무것도 바꾸지 않음):\n" + string.Join("\n", problems.Take(20).Select(p => "  " + p)));
     }

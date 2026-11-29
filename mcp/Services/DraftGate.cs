@@ -20,6 +20,7 @@ public sealed class DraftGate(Library library, CheckRunner checks)
         var result = NewIssues(original is null ? [] : checks.Issues(original, lib.Pools, lib), checks.Issues(recipe, pools, lib, deep), declared).ToList();
         result.AddRange(Phrases(draft, recipe, original, lib, declared));
         result.AddRange(OtherRecipes(draft, lib, pools, declared));
+        if (original?.Name != recipe.Name && NameClash(recipe.Id, recipe.Name, lib) is { } clash) result.Add(clash);
         return result;
     }
 
@@ -43,6 +44,15 @@ public sealed class DraftGate(Library library, CheckRunner checks)
                 found.Add(i with { Message = $"{entry.Recipe.Id} {entry.Recipe.Name}: {i.Message}" });
         });
         return found.OrderBy(i => i.Message, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>같은 이름의 다른 레시피. 앱은 id로 못 찾으면 이름으로 찾아 갈아 끼우므로, 앱에서 만든 레시피와 이름이 같으면 그것이 덮인다.</summary>
+    public static CheckIssue? NameClash(string id, string name, LibrarySnapshot lib)
+    {
+        var same = lib.Recipes.Where(r => r.Recipe.Id != id && r.Recipe.Name == name).ToList();
+        if (same.FirstOrDefault(r => r.Origin == RecipeOrigin.AppOnly) is { } app)
+            return new CheckIssue("이름 겹침", name, $"앱에서 만든 레시피 {app.Recipe.Id}와 이름이 같습니다: {name} — 반영하면 앱이 그것을 덮어씁니다. 다른 이름으로 하세요.", true);
+        return same.Count > 0 ? new CheckIssue("이름 겹침", name, $"{same[0].Recipe.Id}와 이름이 같습니다: {name}", false) : null;
     }
 
     public static IEnumerable<CheckIssue> NewIssues(IEnumerable<CheckIssue> before, IEnumerable<CheckIssue> after, IReadOnlySet<string> declared)

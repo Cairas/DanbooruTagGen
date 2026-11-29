@@ -207,6 +207,14 @@ public class BulkTests
     }
 
     [Fact]
+    public void Rename_ToAppOnlyName_Blocks()
+    {
+        using var t = new TestRepo();
+        TestRepo.Write(Path.Combine(t.AppData, "recipes.json"), "[" + TestRepo.RecipeJson("mine", "정원 산책") + "]");
+        Assert.Contains("정원 산책", Assert.Throws<ToolError>(() => Make(t).Tools.Preview(new BulkOp { Op = "rename", From = "공원", To = "정원" })).Message);
+    }
+
+    [Fact]
     public void Apply_TokenBoundToOperation()
     {
         using var t = new TestRepo();

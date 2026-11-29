@@ -117,6 +117,19 @@ public class DraftTests
     }
 
     [Fact]
+    public void PoolOnlyEdit_LeavesRecipeTextAlone()
+    {
+        // 손으로 쓴 서식(한 줄 배열)은 다시 쓰면 글자가 바뀐다 — 레시피를 안 고쳤으면 그대로 둬야 한다.
+        using var t = new TestRepo();
+        const string inline = """{"id":"preset-r-n9","name":"한 줄","slots":[{"type":"fixed","label":"기본","tags":["1girl"]}]}""";
+        t.AddRecipe("preset-r-n9", "", inline);
+        var k = Make(t);
+        var d = k.Drafts.From(k.Lib.Find("n9"));
+        var (after, _) = k.Editor.Apply(d.Id, [Op("pool_add") with { PoolId = "pool-light", Tags = ["umbrella"] }], []);
+        Assert.Equal(inline, after.DocText);
+    }
+
+    [Fact]
     public void Edit_AllOrNothing()
     {
         using var t = new TestRepo();

@@ -134,6 +134,21 @@ public class LibraryTests
     }
 
     [Fact]
+    public void DeletedBundle_StillInApp_IsNotAppOnly()
+    {
+        // 번들에서 지웠지만 앱이 아직 동기화하지 않아 앱 목록에 남은 것(시딩 장부에 있음).
+        using var t = new TestRepo();
+        TestRepo.Write(Path.Combine(t.AppData, "recipes.json"), "[" + TestRepo.RecipeJson("preset-r-n2", "바닷가") + "," + TestRepo.RecipeJson("abc123", "내 것") + "]");
+        TestRepo.Write(Path.Combine(t.AppData, "pools.json"), """[{"id":"pool-gone","name":"지운 풀","candidates":["hat"]},{"id":"mine","name":"내 풀","candidates":["hat"]}]""");
+        File.WriteAllText(t.SettingsPath, File.ReadAllText(t.SettingsPath).Replace("\"pool-light\"", "\"pool-light\", \"pool-gone\""));
+        File.Delete(t.SourcePath("preset-r-n2"));
+        var lib = new Library(t.Paths).Get();
+        Assert.Equal(new[] { "abc123", "preset-r-n1", "preset-r-n3" }, lib.Recipes.Select(r => r.Recipe.Id).Order(StringComparer.Ordinal));
+        Assert.False(lib.Pools.ContainsKey("pool-gone"));
+        Assert.True(lib.Pools.ContainsKey("mine"));
+    }
+
+    [Fact]
     public void AppPools_FillGaps()
     {
         using var t = new TestRepo();

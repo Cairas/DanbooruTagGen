@@ -161,15 +161,18 @@ public sealed class Library(McpPaths paths)
             poolsText = last.PoolsText;
         }
 
+        // 시딩 장부에 있는데 번들에 없는 것은 앱이 아직 안 치운, 이미 지운 번들 항목이다 — 사용자가 앱에서 만든 것이 아니다.
+        var settings = LoadSettings(warnings);
         var ids = bundled.Select(r => r.Recipe.Id).ToHashSet(StringComparer.Ordinal);
         var recipes = bundled.ToList();
         foreach (var r in AppList<Recipe>("recipes.json", warnings))
-            if (ids.Add(r.Id))
+            if (!settings.SeededIds.Contains(r.Id) && ids.Add(r.Id))
                 recipes.Add(new RecipeEntry(r, RecipeOrigin.AppOnly, null, RecipeDoc.HashOf(JsonSerializer.Serialize(r, JsonStore.Options))));
 
         var pools = new Dictionary<string, Pool>(StringComparer.Ordinal);
         foreach (var p in bundledPools) pools[p.Id] = p;
-        foreach (var p in AppList<Pool>("pools.json", warnings)) pools.TryAdd(p.Id, p);
+        foreach (var p in AppList<Pool>("pools.json", warnings))
+            if (!settings.SeededIds.Contains(p.Id)) pools.TryAdd(p.Id, p);
 
         var conflictsStamp = Stamp([paths.ConflictsFile]);
         if (_conflicts == null || conflictsStamp != _conflictsStamp)
@@ -182,7 +185,7 @@ public sealed class Library(McpPaths paths)
         return new LibrarySnapshot(recipes, pools, bundledPools.Select(p => p.Id).ToHashSet(StringComparer.Ordinal), _conflicts,
             RequiresRules.LoadFromFileOrDefault(paths.RequiresFile),
             hooks.Where(h => h.IsEnabled).OrderBy(h => h.Order).ToList(), hooks,
-            LoadSettings(warnings), warnings.Count == 0 ? null : string.Join("\n", warnings), poolsText);
+            settings, warnings.Count == 0 ? null : string.Join("\n", warnings), poolsText);
     }
 
     private List<RecipeEntry> LoadBundled()

@@ -50,7 +50,9 @@ public sealed class DraftEditor(Library library, DraftStore drafts, WriteGate ga
                 catch (ToolError ex) { throw new ToolError($"{i + 1}번째 조작({ops[i].Op}): {ex.Message} — 아무것도 바꾸지 않았습니다."); }
             }
             edit.Doc.ToRecipe();
-            if (ops.Count > 0) draft.DocText = edit.Doc.ToText();
+            // 레시피 내용이 그대로면 글자도 그대로 둔다(다시 쓰면 손으로 쓴 서식이 바뀐다).
+            var text = edit.Doc.ToText();
+            if (text != draft.Doc.ToText()) draft.DocText = text;
             draft.PoolChanges = edit.Pools.Select(p => new PoolChange { Id = p.Key, BaseHash = p.Value.BaseHash, Json = p.Value.Node.ToJsonString(PoolJson) }).ToList();
             foreach (var key in naturalPhrases.SelectMany(TagKey.Split).Select(f => f.Key))
                 if (!draft.NaturalPhrases.Contains(key)) draft.NaturalPhrases.Add(key);

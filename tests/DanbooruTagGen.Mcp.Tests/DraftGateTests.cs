@@ -121,6 +121,21 @@ public class DraftGateTests
     }
 
     [Fact]
+    public void SameNameAsAppOnly_Blocks()
+    {
+        // 앱은 id가 없으면 이름으로 찾아 갈아 끼운다 — 같은 이름이면 사용자가 앱에서 만든 레시피가 덮인다.
+        using var t = new TestRepo();
+        TestRepo.Write(Path.Combine(t.AppData, "recipes.json"), "[" + TestRepo.RecipeJson("abc123", "내가 만든 것") + "]");
+        var k = Make(t);
+        var slots = JsonDocument.Parse("""[{"type":"fixed","label":"기본","tags":["1girl"]}]""").RootElement;
+        Assert.Contains(k.Gate.Evaluate(k.Drafts.New("내가 만든 것", "야외", slots)), i => i is { Kind: "이름 겹침", Blocking: true });
+        Assert.Contains(Blocking(t, "n1", new DraftOp { Op = "set_meta", Name = "내가 만든 것" }), i => i.Kind == "이름 겹침");
+        Assert.DoesNotContain(k.Gate.Evaluate(k.Drafts.From(k.Lib.Find("abc123"))), i => i.Kind == "이름 겹침");
+        Assert.Contains(k.Gate.Evaluate(k.Drafts.New("바닷가", "야외", slots)), i => i is { Kind: "이름 겹침", Blocking: false });
+        Assert.DoesNotContain(k.Gate.Evaluate(k.Drafts.From(k.Lib.Find("n1"))), i => i.Kind == "이름 겹침");
+    }
+
+    [Fact]
     public void TightOrSuppressed_WarnsOnly()
     {
         using var t = new TestRepo();
