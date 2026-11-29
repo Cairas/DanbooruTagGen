@@ -49,6 +49,8 @@ builder.Services
     .AddSingleton(callLog)
     .AddSingleton<Library>()
     .AddSingleton<RuleBook>()
+    .AddSingleton<CheckRunner>()
+    .AddSingleton<SampleRunner>()
     .AddSingleton<WorkLog>()
     .AddSingleton<IFooter>(s => s.GetRequiredService<WorkLog>())
     .AddSingleton<Reply>();
