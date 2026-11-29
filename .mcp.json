@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "danbooru": {
+      "command": "cmd",
+      "args": ["/c", "${APPDATA}\\DanbooruTagGen\\mcp\\run.cmd"]
+    }
+  }
+}

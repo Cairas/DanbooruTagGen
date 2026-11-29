@@ -5,5 +5,18 @@
       "Bash(python3 tools/conflict_scan.py:*)",
       "Bash(cp data/*)"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$APPDATA/DanbooruTagGen/mcp/run.cmd\" ] && \"$APPDATA/DanbooruTagGen/mcp/run.cmd\" --brief || true"
+          }
+        ]
+      }
+    ]
   }
 }

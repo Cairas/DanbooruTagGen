@@ -114,10 +114,25 @@ public class RuleTests
         본문 A
         둘째 줄
         ## 8. 검증 체인
-        ### 5) 실제 샘플 생성
-        `_TempSampleDump.cs`를 만든다.
+        ### 1) 태그 검증
+        사전에 있는 태그가 우선이라는 원칙은 그대로 둔다. 짧아도 뜻이 남으면 옮긴다.
+
+        `anima-only:` 접두어를 붙인다.
+
+        아래 스크립트를 돌린다:
+
+        ```python
+        import csv
+        ```
+
+        - 남는 항목: 읽고 나서 판단한다.
+        - 빠지는 항목: `python tools/conflict_scan.py`를
+          매번 돌린다.
+        - 남는 항목 둘: 저빈도는 받친다.
         ### 4) 테스트
         본문 B
+        ### 5) 실제 샘플 생성
+        `_TempSampleDump.cs`를 만든다.
         ## 9. 설계 원칙
         머리 문장
         ### 얼굴을 가리지 않는다 (2026-08-01)
@@ -125,6 +140,8 @@ public class RuleTests
         ```
         ### 코드 안의 제목 아님
         ```
+        ### 없어진 것만 있는 조각
+        Anima 출력 모드에서는 AnimaPhraseBook이 문장을 만든다.
         ## 10. UI
         ### UI 제목
         본문 Y
@@ -138,6 +155,8 @@ public class RuleTests
         겹치는 본문
         ### 새로운 원칙
         본문 D
+        ### 1) 태그 검증
+        이 문서에만 있는 원칙은 남아야 한다고 적어 둔다.
         """;
 
     [Fact]
@@ -151,17 +170,30 @@ public class RuleTests
         Assert.Equal(before, t.Snapshot());
 
         var all = RuleBook.Stages.SelectMany(s => Make(t).For(s)).Where(r => r.Local).ToList();
-        Assert.Equal(new[] { "11. 체크리스트", "4) 테스트", "새로운 원칙", "설계 원칙", "얼굴을 가리지 않는다 (2026-08-01)", "왜 필요한가" }.Order(),
-            all.Select(r => r.Title == "9. 설계 원칙" ? "설계 원칙" : r.Title).Order());
+        Assert.Equal(new[] { "1) 태그 검증", "1) 태그 검증", "11. 체크리스트", "9. 설계 원칙", "새로운 원칙", "얼굴을 가리지 않는다 (2026-08-01)", "왜 필요한가" }.Order(), all.Select(r => r.Title).Order());
         Assert.Equal("본문 A\n둘째 줄", all.Single(r => r.Title == "왜 필요한가").Text);
         Assert.Equal("flow", all.Single(r => r.Title == "왜 필요한가").Stage);
-        Assert.Equal("verify", all.Single(r => r.Title == "4) 테스트").Stage);
         Assert.Equal("design", all.Single(r => r.Title.StartsWith("얼굴")).Stage);
         Assert.Contains("### 코드 안의 제목 아님", all.Single(r => r.Title.StartsWith("얼굴")).Text);
-        Assert.Contains("5) 실제 샘플 생성", report.Excluded.Keys);
-        Assert.Contains("_TempSampleDump", report.Excluded["5) 실제 샘플 생성"]);
+        Assert.Contains(report.Excluded, e => e.StartsWith("5) 실제 샘플 생성"));
+        Assert.Contains(report.Excluded, e => e.StartsWith("4) 테스트"));
+        Assert.Contains(report.Excluded, e => e.StartsWith("없어진 것만 있는 조각"));
         Assert.Contains("얼굴을 가리지 않는다", report.Duplicates);
-        Assert.Contains("_TempSampleDump", File.ReadAllText(Path.Combine(t.Paths.Sub("reports"), "import-excluded.md")));
+    }
+
+    [Fact]
+    public void Import_TrimsOnlyDeadBlocks()
+    {
+        using var t = new TestRepo();
+        TestRepo.Write(Path.Combine(t.Repo, "guide.md"), Guide);
+        var report = new RuleImporter(t.Paths, new WriteGate(t.Paths)).Run(force: false);
+        var rule = Make(t).All().Single(r => r.Title == "1) 태그 검증");
+        Assert.Equal("verify", rule.Stage);
+        Assert.Equal("사전에 있는 태그가 우선이라는 원칙은 그대로 둔다. 짧아도 뜻이 남으면 옮긴다.\n\n- 남는 항목: 읽고 나서 판단한다.\n- 남는 항목 둘: 저빈도는 받친다.", rule.Text);
+        Assert.Contains(report.Trimmed, x => x.Contains("1) 태그 검증") && x.Contains("anima-only:"));
+        var file = File.ReadAllText(Path.Combine(t.Paths.Sub("reports"), "import-excluded.md"));
+        Assert.Contains("anima-only:", file);
+        Assert.Contains("_TempSampleDump", file);
     }
 
     [Fact]

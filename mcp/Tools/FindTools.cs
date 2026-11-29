@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Tags;
 using DanbooruTagGen.Mcp.Services;
 using ModelContextProtocol.Server;
 
@@ -17,7 +18,13 @@ public sealed partial class FindTools(Library library, Reply reply)
         var lib = library.Get();
         var words = Words(query);
         if (words.Count == 0) throw new ToolError("찾을 낱말을 주세요.");
-        var found = lib.Recipes.Where(r => words.All(w => Matches(r.Recipe, lib, w))).ToList();
+        // 태그 사전은 한국어 낱말이 있을 때만, 호출당 한 번만 꺼낸다(꺼낼 때마다 파일 상태를 확인한다).
+        var tags = words.Any(w => w.Any(c => c > 0x7F)) ? library.Tags : null;
+        var found = lib.Recipes.Where(r =>
+        {
+            var keys = new Lazy<HashSet<string>>(() => RecipeText.Keys(r.Recipe, lib.Pools));
+            return words.All(w => Matches(r.Recipe, keys, w, tags));
+        }).ToList();
         var lines = found.Take(limit).Select(r => $"{r.Recipe.Id}  {r.Recipe.Name} · {r.Recipe.Category}{(r.Origin == RecipeOrigin.AppOnly ? " · 앱 전용" : "")}");
         return reply.Build("recipe_search", With(lib.Warning, $"{found.Count}개{(found.Count > limit ? $" (앞 {limit}개)" : "")}\n" + string.Join("\n", lines)));
     }
@@ -129,14 +136,13 @@ public sealed partial class FindTools(Library library, Reply reply)
         return RecipeText.PoolIds(slot).Any(pools.Contains) ? "(풀)" : null;
     }
 
-    private bool Matches(Recipe r, LibrarySnapshot lib, string word)
+    private static bool Matches(Recipe r, Lazy<HashSet<string>> keys, string word, TagDatabase? tags)
     {
         if (Has(r.Id, word) || Has(r.Name, word) || Has(r.Category, word) || r.Labels.Any(l => Has(l, word)) || r.Slots.Any(s => Has(s.Label, word))
             || r.Slots.OfType<AlternativeSlot>().Any(a => a.Groups.Any(g => Has(g.Label, word)))) return true;
-        var keys = RecipeText.Keys(r, lib.Pools);
-        if (keys.Contains(TagKey.Normalize(word))) return true;
-        // 한국어 낱말이면 그 별칭을 가진 태그를 쓰는지 본다(사전은 필요할 때만 읽는다).
-        return word.Any(c => c > 0x7F) && keys.Any(k => library.Tags.Lookup(k)?.Aliases.Contains(word, StringComparer.OrdinalIgnoreCase) == true);
+        if (keys.Value.Contains(TagKey.Normalize(word))) return true;
+        // 한국어 낱말이면 그 별칭을 가진 태그를 쓰는지 본다.
+        return tags != null && word.Any(c => c > 0x7F) && keys.Value.Any(k => tags.Lookup(k)?.Aliases.Contains(word, StringComparer.OrdinalIgnoreCase) == true);
     }
 
     /// <summary>낱말로 나눈다. 따옴표로 묶은 것은 한 낱말.</summary>

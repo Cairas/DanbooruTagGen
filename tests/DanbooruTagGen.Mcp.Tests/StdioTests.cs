@@ -7,10 +7,9 @@ public class StdioTests
     {
         using var t = new TestRepo();
         using var c = new StdioClient(t);
-        var (isError, text) = c.Call("status", new { note = "형틀" });
+        var (isError, text) = c.Call("work_start", new { title = "형틀" });
         Assert.False(isError, text);
         Assert.Contains("형틀", text);
-        Assert.Contains("저장소", text);
         Assert.All(c.Lines, l => Assert.StartsWith("{", l));
     }
 
@@ -20,7 +19,7 @@ public class StdioTests
         using var t = new TestRepo();
         InstallFake(t);
         using var c = new StdioClient(t, "cmd.exe", "/c", Path.Combine(t.Home, "run.cmd"));
-        var (isError, text) = c.Call("status", new { note = "형틀" });
+        var (isError, text) = c.Call("work_start", new { title = "형틀" });
         Assert.False(isError, text);
         Assert.Contains("형틀", text);
     }
@@ -44,7 +43,7 @@ public class StdioTests
         using var t = new TestRepo();
         Directory.Delete(Path.Combine(t.Data, "presets"), true);
         using var c = new StdioClient(t);
-        var (isError, text) = c.Call("status", new { });
+        var (isError, text) = c.Call("recipe_search", new { query = "x" });
         Assert.True(isError);
         Assert.StartsWith("저장소에 data", text);
     }

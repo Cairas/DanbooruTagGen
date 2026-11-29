@@ -145,24 +145,24 @@ public sealed class WorkLog(McpPaths paths, WriteGate gate) : IFooter
         var sb = new StringBuilder();
         sb.Append($"[진행 중인 작업] {TextCut.Cut(w.Title, 60)} · 단계 {(int)w.Stage}/6 {w.Stage} (id {w.Id})\n");
         if (w.Goal.Length > 0) sb.Append($"목표: {TextCut.Cut(w.Goal, 100)}\n");
-        Section(sb, "합의", w.Agreed, 420);
-        Section(sb, "기각", w.Rejected.Select(r => $"{r.What} — {r.Why}").ToList(), 220);
-        Section(sb, "열린 질문", w.Open, 200);
-        Section(sb, "사용자 말", w.UserQuotes.Select(q => q.Text).ToList(), 180);
-        Section(sb, "건드린 것", w.Touched, 80);
+        Section(sb, "합의", w.Agreed, 420, 10);
+        Section(sb, "기각", w.Rejected.Select(r => $"{r.What} — {r.Why}").ToList(), 220, 4);
+        Section(sb, "열린 질문", w.Open, 200, 4);
+        Section(sb, "사용자 말", w.UserQuotes.Select(q => q.Text).ToList(), 180, 3);
+        Section(sb, "건드린 것", w.Touched, 80, 5);
         sb.Append($"다음: {(w.Next.Length == 0 ? "미정" : TextCut.Cut(w.Next, 120))}\n");
         sb.Append("자세한 것은 status와 work_list.");
         return TextCut.Cut(sb.ToString(), BriefLimit);
     }
 
-    private static void Section(StringBuilder sb, string title, IReadOnlyList<string> items, int budget)
+    private static void Section(StringBuilder sb, string title, IReadOnlyList<string> items, int budget, int max)
     {
         if (items.Count == 0) return;
         var picked = new List<string>();
         foreach (var item in items.Reverse())
         {
             var line = TextCut.Cut(item.ReplaceLineEndings(" "), Math.Min(budget, 120));
-            if (picked.Count > 0 && picked.Sum(p => p.Length) + line.Length > budget) break;
+            if (picked.Count >= max || picked.Count > 0 && picked.Sum(p => p.Length) + line.Length > budget) break;
             picked.Insert(0, line);
         }
         int left = items.Count - picked.Count;
