@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <Content Include="run.cmd" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="rules\*.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
