@@ -53,6 +53,7 @@ builder.Services
     .AddSingleton<SampleRunner>()
     .AddSingleton<DraftStore>()
     .AddSingleton<DraftEditor>()
+    .AddSingleton<DraftGate>()
     .AddSingleton<WorkLog>()
     .AddSingleton<IFooter>(s => s.GetRequiredService<WorkLog>())
     .AddSingleton<Reply>();

@@ -8,7 +8,7 @@ using ModelContextProtocol.Server;
 namespace DanbooruTagGen.Mcp.Tools;
 
 [McpServerToolType]
-public sealed class DraftTools(Library library, DraftStore drafts, DraftEditor editor, WorkLog work, Reply reply)
+public sealed class DraftTools(Library library, DraftStore drafts, DraftEditor editor, DraftGate gate, CheckRunner checks, SampleRunner samples, WorkLog work, Reply reply)
 {
     [McpServerTool(Name = "draft_new"), Description("새 컨셉(레시피)의 초안을 만든다. 사용자가 승인한 뒤에만. slots에 슬롯 전체를 JSON 목록으로 줄 수 있다. 앱에는 아직 안 보인다.")]
     public string New(string name, string category, [Description("레시피 형식의 슬롯 목록(rules_get stage: format)")] JsonElement? slots = null)
@@ -66,6 +66,38 @@ public sealed class DraftTools(Library library, DraftStore drafts, DraftEditor e
         }
         foreach (var l in PoolDiff(d.PoolChanges.Select(p => p.Id), lib.Pools, pools)) sb.AppendLine(l);
         return reply.Build("draft_diff", sb.Length == 0 ? "다른 점 없음" : sb.ToString());
+    }
+
+    [McpServerTool(Name = "draft_check"), Description("초안 점검. 이번에 새로 생긴 막는 문제와 경고, 전체 점검 결과. 반영하려면 마지막 수정 뒤에 돌려야 한다.")]
+    public string Check(string draft, [Description("등장률·조합까지(느림)")] bool deep = true)
+    {
+        var d = drafts.Get(draft);
+        var lib = library.Get();
+        var issues = gate.Evaluate(d, deep);
+        List<CheckIssue> blocking = issues.Where(i => i.Blocking).ToList(), warnings = issues.Where(i => !i.Blocking).ToList();
+        var sb = new StringBuilder();
+        sb.AppendLine(blocking.Count == 0 ? "막는 문제 없음" : $"막는 문제 {blocking.Count}건");
+        foreach (var i in blocking) sb.AppendLine("  ✖ " + i.Message);
+        if (warnings.Count > 0) sb.AppendLine($"새 경고 {warnings.Count}건");
+        foreach (var i in warnings) sb.AppendLine("  · " + i.Message);
+        sb.AppendLine().Append(checks.Report(d.Doc.ToRecipe(), d.EffectivePools(lib.Pools), lib, deep).Text);
+        drafts.Update(d.Id, x => x.CheckedHash = d.ContentHash);
+        return reply.Build("draft_check", sb.ToString(), detail: true);
+    }
+
+    [McpServerTool(Name = "draft_sample"), Description("초안에서 실제 줄을 뽑는다. 읽어 보고 장면이 갈라지는지, 앞뒤가 안 맞는지 확인한다. 반영하려면 마지막 수정 뒤에 돌려야 한다.")]
+    public string Sample(string draft, int lines = 15, int? seed = null)
+    {
+        var d = drafts.Get(draft);
+        var lib = library.Get();
+        var recipe = d.Doc.ToRecipe();
+        var (result, used) = samples.Run(recipe, d.EffectivePools(lib.Pools), lib, lines, seed);
+        drafts.Update(d.Id, x =>
+        {
+            x.SampledHash = d.ContentHash;
+            x.SampleSeed = used;
+        });
+        return reply.Build("draft_sample", OutputTools.Render($"초안 {d.Id} · {recipe.Name}", result, used, lines), detail: true);
     }
 
     [McpServerTool(Name = "draft_discard"), Description("초안을 버린다(AppData에 남겨 두므로 되찾을 수 있다). 프리셋은 그대로다.")]

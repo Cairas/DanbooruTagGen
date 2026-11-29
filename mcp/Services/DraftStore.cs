@@ -98,6 +98,17 @@ public sealed partial class DraftStore(McpPaths paths, WriteGate gate, Library l
         gate.WriteText(FileOf(draft.Id), JsonSerializer.Serialize(draft, Json));
     }
 
+    /// <summary>잠근 뒤 다시 읽어 고친다. 점검처럼 오래 걸리는 일이 끝나고 표시를 남길 때, 그 사이의 편집을 덮지 않는다.</summary>
+    public void Update(string id, Action<Draft> change)
+    {
+        using (gate.Lock())
+        {
+            var draft = Get(id);
+            change(draft);
+            Save(draft);
+        }
+    }
+
     /// <summary>버린 초안도 남겨 둔다 — 실수로 버린 것을 되찾고, 번호를 다시 쓰지 않기 위해.</summary>
     public void Discard(string id)
     {
