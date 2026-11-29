@@ -59,6 +59,7 @@ builder.Services
     .AddSingleton<Publisher>()
     .AddSingleton<DraftCommitter>()
     .AddSingleton<Remover>()
+    .AddSingleton<ConflictEditor>()
     .AddSingleton(new ConfirmTokens())
     .AddSingleton<WorkLog>()
     .AddSingleton<IFooter>(s => s.GetRequiredService<WorkLog>())
