@@ -47,8 +47,8 @@ dotnet test
 dotnet run --project src/DanbooruTagGen.App
 ```
 
-평소에는 저장소 폴더의 `DanbooruTagGen.exe`를 더블클릭해 실행한다. Release 빌드(`build.bat`)를 여는 작은 실행기로,
-Release 빌드 때마다 저장소 폴더로 복사된다(git에는 올리지 않는다).
+평소에는 저장소 폴더의 `DanbooruTagGen.exe`를 더블클릭해 실행한다. Release 빌드를 여는 작은 실행기라 `Build.cmd`로
+빌드하기만 하면 새 버전이 열린다(앱은 먼저 닫는다). 실행기도 Release 빌드 때 저장소 폴더로 복사된다(git에는 올리지 않는다).
 
 ## 데이터에 관하여
 
