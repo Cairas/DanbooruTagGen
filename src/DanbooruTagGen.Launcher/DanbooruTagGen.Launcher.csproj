@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 저장소 폴더를 열자마자 실행할 수 있게 하는 작은 실행기. 앱을 폴더로 내보내지 않는 까닭: 앱은 exe 옆 data를 읽고,
+       저장소 경로도 bin\Release\net9.0-windows 위치에서 거슬러 올라가 찾는다(AppPaths).
+       net48인 까닭: 윈도우에 들어 있어 런타임 파일 없이 exe 하나로 끝난다. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>DanbooruTagGen</AssemblyName>
+    <RootNamespace>DanbooruTagGen.Launcher</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DebugType>none</DebugType>
+    <GenerateBindingRedirectsOutputType>false</GenerateBindingRedirectsOutputType>
+    <ApplicationIcon>..\DanbooruTagGen.App\Assets\app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <!-- 실행기는 앱을 띄우고 바로 끝나므로 루트 exe가 잠겨 복사가 막히는 일이 없다. -->
+  <Target Name="CopyLauncherToRepositoryRoot" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildThisFileDirectory)..\.." SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

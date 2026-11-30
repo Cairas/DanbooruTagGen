@@ -47,6 +47,9 @@ dotnet test
 dotnet run --project src/DanbooruTagGen.App
 ```
 
+평소에는 저장소 폴더의 `DanbooruTagGen.exe`를 더블클릭해 실행한다. Release 빌드(`build.bat`)를 여는 작은 실행기로,
+Release 빌드 때마다 저장소 폴더로 복사된다(git에는 올리지 않는다).
+
 ## 데이터에 관하여
 
 이 저장소에는 **태그 사전(`data/*.csv`)만** 들어 있다.

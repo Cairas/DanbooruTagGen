@@ -30,6 +30,9 @@ data/anima-phrases.csv
 # 태그 원본 덤프 (앱은 data/*.csv만 읽는다)
 /tags/
 
+# 빌드할 때 루트로 복사되는 실행기(src/DanbooruTagGen.Launcher)
+/DanbooruTagGen.exe
+
 # 작업 중 생긴 임시 파일·개발 환경 부산물
 _scr_*.txt
 .superpowers/
