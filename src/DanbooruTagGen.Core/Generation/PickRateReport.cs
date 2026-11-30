@@ -118,8 +118,9 @@ public static class PickRateReport
                     var weights = EffectiveWeights(candidates, options, tagInfo);
                     var nominalHits = new Dictionary<string, int>(StringComparer.Ordinal);
                     // 슬롯 단독 추첨: 로컬 필터·줄 맥락 없이(=명목) 같은 PickRandom을 그대로 돌린다.
+                    var plan = new WildcardGenerator.PoolPlan(candidates, options, tagInfo);
                     for (int d = 0; d < nominalDraws; d++)
-                        foreach (var c in WildcardGenerator.PickRandom(candidates, r, nominalRnd, options, tagInfo))
+                        foreach (var c in WildcardGenerator.PickRandom(plan, r, nominalRnd))
                             nominalHits[c] = nominalHits.GetValueOrDefault(c) + 1;
                     for (int ci = 0; ci < candidates.Count; ci++)
                     {

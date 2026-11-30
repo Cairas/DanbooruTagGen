@@ -340,7 +340,7 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
         target.Slots = RecipeMeasure.Clone(version).Slots;
         if (!ReferenceEquals(SelectedRecipe, target) && FilteredRecipes.Contains(target)) SelectedRecipe = target;
         RebuildPreview();
-        RefreshBadges();
+        RefreshBadges(target);
         RefreshFilter();
         _main.SaveRecipeLibrary();
         WarnIfBundled();
@@ -356,7 +356,7 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
         var insertAt = Recipes.IndexOf(source) + 1;
         Recipes.Insert(insertAt > 0 ? insertAt : Recipes.Count, copy);
         SyncToMain();
-        RefreshBadges();
+        RefreshBadges(copy);
         RefreshFilter();
         if (FilteredRecipes.Contains(copy)) SelectedRecipe = copy;
         _main.Status = $"'{copy.Name}'(으)로 복제했습니다.";
@@ -572,7 +572,7 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
     private void ClearChangeMarks()
     {
         _main.ClearRecipeChangeMarks();
-        RefreshBadges();
+        RefreshMarkBadges();
         ShowChangedOnly = false;
         RefreshFilter();
     }
@@ -617,7 +617,7 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
         }
         SelectedRecipe.Slots.Add(slot);
         RebuildPreview();
-        RefreshBadges();
+        RefreshBadges(SelectedRecipe);
         _main.SaveRecipeLibrary();
         WarnIfBundled();
         _main.Status = $"{statusVerb} 슬롯을 추가했습니다 — 맨 아래 펼쳐서 채우세요.";
@@ -709,7 +709,7 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
         if (SelectedRecipe.Slots.Remove(item.UnderlyingSlot))
         {
             RebuildPreview();
-            RefreshBadges();
+            RefreshBadges(SelectedRecipe);
             _main.SaveRecipeLibrary();
             WarnIfBundled();
             _main.Status = "슬롯을 삭제했습니다.";
@@ -898,7 +898,7 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
             {
                 var rows = new AuditRow?[snapshot.Count];
                 int done = 0;
-                Parallel.For(0, snapshot.Count, new ParallelOptions { CancellationToken = token }, i =>
+                Parallel.For(0, snapshot.Count, Core.Generation.WorkBudget.Options(token), i =>
                 {
                     try
                     {
@@ -999,18 +999,53 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
         return JsonSerializer.Deserialize<Recipe>(json, JsonStore.Options)!;
     }
 
-    /// <summary>Recipes 전체의 검증 배지(모순·시각 다양성)를 다시 계산한다. 목록이 통째로
-    /// 바뀔 때(생성자, Refresh, 복제/새로 저장)만 부르면 되고, 검색어 입력 같은 필터링에서는
-    /// 다시 계산할 필요 없다 — RefreshFilter는 이미 계산된 값을 그대로 보여주기만 한다.
-    /// <para>계산은 레시피마다 독립이라 병렬로 돌린다. UI 스레드는 끝날 때까지 기다리므로 그동안 레시피·풀이
-    /// 바뀔 일이 없고(읽기만 함), 결과 대입은 다 끝난 뒤 UI 스레드에서 한다.</para></summary>
+    /// <summary>라이브러리 창이 떠 있는가. 배지는 이 창에서만 보인다.</summary>
+    private bool _isWindowOpen;
+
+    /// <summary>검증 배지를 마지막으로 계산한 뒤 목록·풀·규칙이 바뀌었는가.</summary>
+    private bool _analysisBadgesStale = true;
+
+    /// <summary>창을 띄우기 직전에 부른다 — 미뤄 둔 배지를 계산한다(Recipe는 변경 통지를 안 하므로 항목이 그려지기 전이어야 한다).</summary>
+    public void OnWindowOpening()
+    {
+        _isWindowOpen = true;
+        if (!_analysisBadgesStale) return;
+        System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+        try { RefreshBadges(); }
+        finally { System.Windows.Input.Mouse.OverrideCursor = null; }
+    }
+
+    public void OnWindowClosed() => _isWindowOpen = false;
+
+    /// <summary>Recipes 전체의 배지를 다시 계산한다. 목록이 통째로 바뀔 때(생성자, Refresh)와 규칙이 바뀔 때만 부르면 되고,
+    /// 검색어 입력 같은 필터링에서는 다시 계산할 필요 없다 — RefreshFilter는 이미 계산된 값을 그대로 보여주기만 한다.
+    /// <para>검증 배지(모순·시각 다양성)는 창이 떠 있을 때만 계산하고 아니면 열 때로 미룬다. 예전엔 앱을 켤 때와 프리셋·규칙이
+    /// 바뀔 때마다 보이지도 않는 배지를 모든 코어로 계산했다.</para></summary>
     private void RefreshBadges()
     {
+        RefreshMarkBadges();
+        _analysisBadgesStale = true;
+        if (!_isWindowOpen) return;
+        RefreshAnalysisBadges(Recipes.ToArray());
+        _analysisBadgesStale = false;
+    }
+
+    /// <summary>레시피 하나만 고쳤을 때. 배지는 레시피마다 독립이라 나머지는 그대로다.</summary>
+    private void RefreshBadges(Recipe changed)
+    {
+        RefreshMarkBadges();
+        if (_isWindowOpen) RefreshAnalysisBadges(new[] { changed });
+        else _analysisBadgesStale = true;
+    }
+
+    /// <summary>레시피마다 독립이라 병렬로 돌린다. UI 스레드는 끝날 때까지 기다리므로 그동안 레시피·풀이
+    /// 바뀔 일이 없고(읽기만 함), 결과 대입은 다 끝난 뒤 UI 스레드에서 한다.</summary>
+    private void RefreshAnalysisBadges(Recipe[] recipes)
+    {
         var poolsById = _main.Pools.ToDictionary(p => p.Id);
-        var recipes = Recipes.ToArray();
         var conflict = new string[recipes.Length];
         var variety = new string[recipes.Length];
-        Parallel.For(0, recipes.Length, i =>
+        Parallel.For(0, recipes.Length, Core.Generation.WorkBudget.Options(), i =>
         {
             conflict[i] = ComputeConflictBadge(recipes[i], poolsById);
             variety[i] = ComputeVarietyBadge(recipes[i], poolsById);
@@ -1019,8 +1054,16 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
         {
             recipes[i].ConflictBadge = conflict[i];
             recipes[i].VarietyBadge = variety[i];
-            recipes[i].OriginBadge = _main.IsBundled(recipes[i].Id) ? "📦" : "";
-            recipes[i].ChangeBadge = _main.ChangeBadgeOf(recipes[i].Id);
+        }
+    }
+
+    /// <summary>📦·🆕·✏️ 표시. 조회뿐이라 싸서 미루지 않는다.</summary>
+    private void RefreshMarkBadges()
+    {
+        foreach (var recipe in Recipes)
+        {
+            recipe.OriginBadge = _main.IsBundled(recipe.Id) ? "📦" : "";
+            recipe.ChangeBadge = _main.ChangeBadgeOf(recipe.Id);
         }
         RefreshChangedCount();
     }

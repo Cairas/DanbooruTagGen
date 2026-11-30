@@ -141,6 +141,7 @@ public sealed class WildcardGenerator
         // 메타데이터(빈도·그룹)가 없으면 가중/정렬은 자동으로 비활성(Uniform·미정렬)으로 폴백.
         var orderer = options.AutoOrderTags && tagInfo is not null ? new TagOrdering(tagInfo) : null;
 
+        var plan = new LinePlan(recipe, poolsById, options, tagInfo);
         var rnd = new SystemRandomSource(options.Seed);
         var lines = new List<string>(options.LineCount);
         var warnings = new List<string>();
@@ -162,23 +163,17 @@ public sealed class WildcardGenerator
         // 같은 문장이 연달아 나오는 걸 줄인다. 회피 방식은 PickRoulette의 설명 참고(가중 편중을 보존한다).
         var lastPickedByPool = new Dictionary<RandomPoolSlot, HashSet<string>>();
 
-        // 한 줄을 생성하고(가중 추첨) 표준 순서로 정렬한다. 재추첨 루프와 공유.
-        List<(string Tag, SlotRole Role)> NextParts(object?[]? forced = null)
+        // 한 줄을 뽑는다(가중 추첨). 재추첨 루프와 공유.
+        List<string> NextTags(object?[]? forced = null)
         {
             trace?.Clear();   // 재추첨으로 버린 시도의 기록은 남기지 않는다
             slotOrigins?.Clear();
-            var p = GenerateLineParts(recipe, poolsById, options, rnd, tagInfo, lastPickedByAlt, local, trace, lastPickedByPool, slotOrigins, forced);
-            if (orderer is null) return p;
-            // 정렬은 태그 기준이므로, 정렬 결과 순서에 맞춰 역할을 다시 붙인다.
-            var roleOf = new Dictionary<string, SlotRole>(StringComparer.Ordinal);
-            foreach (var (t, r) in p) roleOf[t] = r;
-            return orderer.Reorder(p.Select(x => x.Tag).ToList())
-                          .Select(t => (t, roleOf.TryGetValue(t, out var r) ? r : SlotRole.Unknown))
-                          .ToList();
+            return GenerateLineTags(recipe, poolsById, options, rnd, tagInfo, lastPickedByAlt, local, trace, lastPickedByPool, slotOrigins, forced, plan);
         }
 
-        string Render(List<(string Tag, SlotRole Role)> parts) =>
-            JoinLine(parts.Select(p => p.Tag).ToList(), options);
+        // 정렬과 출력 문자열은 채택된 줄에만 만든다. 중복·모순 판정은 판정 키 집합으로 하므로 태그 순서와 무관하다 —
+        // 예전엔 버리는 시도마다 만들어, 재추첨이 많은 레시피일수록 헛일이 커졌다.
+        string Render(List<string> tags) => JoinLine(orderer is null ? tags : orderer.Reorder(tags), options);
 
         // 서로 다른 줄이 바닥났을 때(재추첨 한도를 다 써도 중복): 조합이 작은 레시피는 가능한 조합을 전부 펼쳐 아직 안 나온 것으로
         // 정확히 채운다(CombinationEnumerator). 펼칠 수 없을 만큼 크면 StopWhenExhausted는 "연달아 실패하면 멈춤"으로 근사한다.
@@ -186,7 +181,7 @@ public sealed class WildcardGenerator
         List<CombinationEnumerator.Combo>? fill = null;
         bool fillTried = false;
         int fillCursor = 0;
-        bool TryFill(out List<(string Tag, SlotRole Role)> fp, out List<string> ft, out string fl, out string fk)
+        bool TryFill(out List<string> ft, out string fk)
         {
             if (!fillTried)
             {
@@ -196,32 +191,26 @@ public sealed class WildcardGenerator
             }
             while (fill != null && fillCursor < fill.Count)
             {
-                fp = NextParts(fill[fillCursor++].Choices);
-                ft = fp.Select(p => p.Tag).ToList();
+                ft = NextTags(fill[fillCursor++].Choices);
                 fk = LineKey(ft);
                 if (seen.Contains(fk) || (checkConflicts && rules.HasConflict(ft))) continue;
-                fl = Render(fp);
                 return true;
             }
-            fp = null!; ft = null!; fl = null!; fk = null!;
+            ft = null!; fk = null!;
             return false;
         }
 
         // 보통 경로: 한 줄 뽑고, 중복/모순이면 한 번의 재추첨 루프에서 함께 피한다.
-        void Draw(out List<(string Tag, SlotRole Role)> dp, out List<string> dt, out string dl, out string dk, out int dr)
+        void Draw(out List<string> dt, out string dk, out int dr)
         {
-            dp = NextParts();
-            dt = dp.Select(p => p.Tag).ToList();
-            dl = Render(dp);
+            dt = NextTags();
             dk = LineKey(dt);
             dr = 0;
             while (dr < MaxDedupeRetries &&
                    ((options.AvoidDuplicateLines && seen.Contains(dk)) ||
                     (checkConflicts && rules.HasConflict(dt))))
             {
-                dp = NextParts();
-                dt = dp.Select(p => p.Tag).ToList();
-                dl = Render(dp);
+                dt = NextTags();
                 dk = LineKey(dt);
                 dr++;
             }
@@ -235,31 +224,30 @@ public sealed class WildcardGenerator
             cancellationToken.ThrowIfCancellationRequested();
             if (progress != null && i % ProgressChunk == 0) progress.Report(i);
 
-            List<(string Tag, SlotRole Role)> parts;
             List<string> tags;
-            string line, lineKey;
+            string lineKey;
             int retries = 0;
             bool duplicate;
             if (fill != null)
             {
                 // 이미 바닥난 뒤: 남은 조합에서 바로 꺼낸다(무작위 재추첨은 거의 다 실패하므로 건너뛴다).
-                if (TryFill(out parts, out tags, out line, out lineKey)) duplicate = false;
+                if (TryFill(out tags, out lineKey)) duplicate = false;
                 else if (options.StopWhenExhausted) { exhausted = true; break; }
                 else
                 {
-                    Draw(out parts, out tags, out line, out lineKey, out retries);
+                    Draw(out tags, out lineKey, out retries);
                     duplicate = options.AvoidDuplicateLines && seen.Contains(lineKey);
                 }
             }
             else
             {
-                Draw(out parts, out tags, out line, out lineKey, out retries);
+                Draw(out tags, out lineKey, out retries);
                 duplicate = options.AvoidDuplicateLines && seen.Contains(lineKey);
                 if (duplicate && !fillTried)
                 {
-                    if (TryFill(out var fp, out var ft, out var fl, out var fk))
+                    if (TryFill(out var ft, out var fk))
                     {
-                        (parts, tags, line, lineKey) = (fp, ft, fl, fk);
+                        (tags, lineKey) = (ft, fk);
                         duplicate = false;
                     }
                     else if (fill != null && options.StopWhenExhausted) { exhausted = true; break; }
@@ -299,7 +287,7 @@ public sealed class WildcardGenerator
             }
 
             seen.Add(lineKey);
-            lines.Add(line);
+            lines.Add(Render(tags));
             lineKeys.Add(lineKey);
             origins?.Add(new LineOrigin(slotOrigins!.ToArray(), retries));
             observer?.Invoke(new LineTrace(i, trace!.ToArray(), retries, leftover));
@@ -332,21 +320,8 @@ public sealed class WildcardGenerator
     }
 
     /// <summary>한 줄의 태그 목록을 정식 태그명(언더스코어)으로 생성한다(블록리스트/줄내중복 적용).</summary>
+    /// <param name="plan">같은 레시피로 여러 줄을 뽑을 때 줄마다 다시 계산하지 않을 값들. 없으면 이 줄만 쓸 것을 만든다.</param>
     internal List<string> GenerateLineTags(
-        Recipe recipe,
-        IReadOnlyDictionary<string, Pool> poolsById,
-        GenerationOptions options,
-        IRandomSource rnd,
-        ITagLookup? tagInfo = null)
-    {
-        var picked = GenerateLineParts(recipe, poolsById, options, rnd, tagInfo);
-        return picked.Select(p => p.Tag).ToList();
-    }
-
-    /// <summary>한 줄의 태그를 "어느 역할의 슬롯에서 나왔는지"와 함께 생성한다. 태그 순서
-    /// 자동 배치(TagOrdering)가 역할별로 재배치할 때 이 출처 정보가 필요하다.
-    /// 기존 <see cref="GenerateLineTags"/>는 여기서 태그만 뽑아 쓴다(동작 동일).</summary>
-    internal List<(string Tag, SlotRole Role)> GenerateLineParts(
         Recipe recipe,
         IReadOnlyDictionary<string, Pool> poolsById,
         GenerationOptions options,
@@ -357,18 +332,20 @@ public sealed class WildcardGenerator
         List<PickRecord>? trace = null,
         Dictionary<RandomPoolSlot, HashSet<string>>? lastPickedByPool = null,
         List<SlotOrigin>? origins = null,
-        object?[]? forced = null)
+        object?[]? forced = null,
+        LinePlan? plan = null)
     {
+        plan ??= new LinePlan(recipe, poolsById, options, tagInfo);
         // 블록리스트·줄 내 중복은 원문이 아니라 판정 키(TagKey)로 본다 — "(lowres:1.2)"나
         // "(문장:1.1), lowres"도 lowres로 식별돼야 블록리스트가 새지 않는다.
-        var blocklist = TagKey.KeySet(options.Blocklist);
+        var blocklist = plan.Blocklist;
         var seenTags = options.DedupeWithinLine ? new HashSet<string>(StringComparer.Ordinal) : null;
         // implies:만 있는 문자열의 중복 판정용. 출력 조각의 중복(seenTags)과 섞지 않는다 — 섞으면 앞서 나온
         // implies:voyeurism 때문에 뒤의 진짜 voyeurism 태그가 "이미 나옴"으로 빠진다.
         var seenImplied = options.DedupeWithinLine ? new HashSet<string>(StringComparer.Ordinal) : null;
         // 로컬 필터용: 지금까지 이 줄에 실제로 들어간 판정 키(implies: 포함)를 필터가 추적한다.
         local?.BeginLine();
-        var emitted = new List<(string, SlotRole)>();
+        var emitted = new List<string>();
         // 출처 기록용(origins가 있을 때만). Add가 채운다.
         List<string>? slotEmitted = null, slotDropped = null, slotFiltered = null;
 
@@ -379,11 +356,10 @@ public sealed class WildcardGenerator
 
             if (origins != null) { slotEmitted = new(); slotDropped = new(); slotFiltered = new(); }
             string? groupLabel = null;
-            var role = SlotRoleClassifier.Classify(slot);
             switch (slot)
             {
                 case FixedSlot f:
-                    foreach (var t in f.Tags) Add(t, role);
+                    foreach (var t in f.Tags) Add(t);
                     break;
                 case RandomPoolSlot r:
                 {
@@ -392,10 +368,10 @@ public sealed class WildcardGenerator
                     // forced: 바닥난 뒤 남은 조합 채우기(CombinationEnumerator) — 뽑지 않고 정해진 후보를 그대로 쓴다.
                     var picks = forced?[si] is IReadOnlyList<string> fixedPicks
                         ? fixedPicks
-                        : PickRandom(ResolveCandidates(r, poolsById), r, rnd, options, tagInfo, local, avoidPicks, slotFiltered);
+                        : PickRandom(plan.PoolAt(si), r, rnd, local, avoidPicks, slotFiltered);
                     if (lastPickedByPool != null) lastPickedByPool[r] = new HashSet<string>(picks, StringComparer.Ordinal);
                     foreach (var t in picks)
-                        if (Add(t, role)) trace?.Add(new PickRecord(si, null, t));
+                        if (Add(t)) trace?.Add(new PickRecord(si, null, t));
                     break;
                 }
                 case AlternativeSlot alt:
@@ -407,7 +383,7 @@ public sealed class WildcardGenerator
                         if (lastPickedByAlt != null) lastPickedByAlt[alt] = group;
                         trace?.Add(new PickRecord(si, group, null));
                         if (origins != null) groupLabel = GroupDisplayName(alt, group);
-                        foreach (var t in group.Tags) Add(t, role);
+                        foreach (var t in group.Tags) Add(t);
                     }
                     break;
             }
@@ -436,7 +412,7 @@ public sealed class WildcardGenerator
         //   • 줄 내 중복: **출력** 조각 키가 전부 이미 나왔을 때만 뺀다(묶음에 새 조각이 있으면 남긴다).
         //     implies:만 있는 문자열은 그 키가 전부 이미 있을 때만 뺀다.
         // 반환값: 실제로 줄에 들어갔는가(통계 기록용).
-        bool Add(string tag, SlotRole r)
+        bool Add(string tag)
         {
             if (tag.Contains("::", StringComparison.Ordinal)) tag = TagKey.ParsePickWeight(tag).Body;
             tag = WeightRange.Resolve(tag, rnd);
@@ -455,7 +431,7 @@ public sealed class WildcardGenerator
                 if (allSeen) { slotDropped?.Add(tag); return false; }
                 foreach (var f in frags) (f.IsImplied ? seenImplied! : seenTags).Add(f.Key);
             }
-            emitted.Add((tag, r));
+            emitted.Add(tag);
             slotEmitted?.Add(tag);
             if (local != null) foreach (var f in frags) local.Add(f.Key);
             return true;
@@ -528,8 +504,7 @@ public sealed class WildcardGenerator
     /// <para><paramref name="avoid"/>: 바로 전 줄에서 이 슬롯이 뽑은 후보들(반복 회피, <see cref="PickRoulette"/>).
     /// 다 뽑는 경우(개수 ≥ 뽑을 수 있는 후보 수)엔 피할 방법이 없으므로 쓰지 않는다.</para></summary>
     internal static IReadOnlyList<string> PickRandom(
-        IReadOnlyList<string> candidates, RandomPoolSlot slot, IRandomSource rnd,
-        GenerationOptions options, ITagLookup? tagInfo,
+        PoolPlan plan, RandomPoolSlot slot, IRandomSource rnd,
         LocalFilter? local = null,
         HashSet<string>? avoid = null,
         List<string>? filteredOut = null)
@@ -540,28 +515,70 @@ public sealed class WildcardGenerator
         if (slot.ChancePercent < 100 && rnd.Next(100) >= slot.ChancePercent)
             return Array.Empty<string>();
 
-        var pickWeights = PickWeightsOf(candidates);
-        int pickable = pickWeights is null ? candidates.Count : pickWeights.Count(w => w > 0);
-
         int rangeWidth = slot.MaxCount - slot.MinCount + 1;
         int count = slot.MinCount + (rangeWidth > 1 ? rnd.Next(rangeWidth) : 0);
-        count = Math.Min(count, pickable);
+        count = Math.Min(count, plan.Pickable);
 
-        // 빈도 메타데이터가 있을 때만 가중 추첨. 없으면 균등으로 폴백.
-        bool byFrequency = options.Sampling == SamplingMode.Weighted && tagInfo is not null;
-        bool filtering = local != null;
-        if (avoid is { Count: 0 } || count >= pickable) avoid = null;
+        if (avoid is { Count: 0 } || count >= plan.Pickable) avoid = null;
         // 균등 + 회피는 가중치 전부 1인 룰렛으로 탄다 — 그 룰렛의 난수 소비는 PickUniform과 정확히 같아서
         // (rnd.Next(남은 수) → 그 위치), 회피가 실제로 일어나는 회차 말고는 같은 시드에서 같은 결과가 나온다.
-        if (!byFrequency && pickWeights is null && !filtering && avoid is null)
-            return PickUniform(candidates, count, rnd);
+        if (plan.IsPlainUniform && local is null && avoid is null)
+            return PickUniform(plan.Candidates, count, rnd);
 
-        var weights = byFrequency ? SamplingWeights(candidates, tagInfo!) : Enumerable.Repeat(1, candidates.Count).ToArray();
-        if (pickWeights != null)
-            for (int i = 0; i < weights.Length; i++)
-                weights[i] = (int)Math.Min(int.MaxValue, (long)weights[i] * pickWeights[i]);
+        return PickRoulette(plan.Candidates, plan.Weights, count, slot.MinCount, rnd, local, avoid, filteredOut);
+    }
 
-        return PickRoulette(candidates, weights, count, slot.MinCount, rnd, local, avoid, filteredOut);
+    /// <summary>풀 슬롯 하나에서 줄마다 변하지 않는 값: 합친 후보, 추첨 접두, 최종 가중치.
+    /// <para>왜: 예전엔 줄을 뽑을 때마다(재추첨 포함, 한 줄에 최대 51번) 후보 전부를 다시 합치고 조각내 사전을 조회했다.
+    /// 시도 한 번 비용의 대부분이 이 되풀이였고, 할당이 31~109GB에 이르러 팬이 돌 만큼 CPU를 썼다
+    /// (2026-11-30, 가짜 데이터 44레시피 × 200줄). 시간: 만들 때 한 번 O(후보 수 × 조각 수), 줄마다 O(1).</para></summary>
+    internal sealed class PoolPlan
+    {
+        private readonly ITagLookup? _frequency;
+        private readonly int[]? _pickWeights;
+        private int[]? _weights;
+
+        public PoolPlan(IReadOnlyList<string> candidates, GenerationOptions options, ITagLookup? tagInfo)
+        {
+            Candidates = candidates;
+            _pickWeights = PickWeightsOf(candidates);
+            Pickable = _pickWeights is null ? candidates.Count : _pickWeights.Count(w => w > 0);
+            // 빈도 메타데이터가 있을 때만 가중 추첨. 없으면 균등으로 폴백.
+            _frequency = options.Sampling == SamplingMode.Weighted ? tagInfo : null;
+        }
+
+        public IReadOnlyList<string> Candidates { get; }
+
+        /// <summary>추첨 가중치가 0이 아닌 후보 수.</summary>
+        public int Pickable { get; }
+
+        /// <summary>빈도 가중도 접두도 없어 모든 후보의 가중치가 1인가.</summary>
+        public bool IsPlainUniform => _frequency is null && _pickWeights is null;
+
+        /// <summary>후보별 최종 가중치(빈도 × 접두). 처음 쓸 때 만든다 — 순수 균등 추첨은 쓰지 않는다. 돌려준 배열을 고치지 말 것.</summary>
+        public int[] Weights => _weights ??= BuildWeights();
+
+        private int[] BuildWeights()
+        {
+            var weights = _frequency is not null ? SamplingWeights(Candidates, _frequency) : Enumerable.Repeat(1, Candidates.Count).ToArray();
+            if (_pickWeights != null)
+                for (int i = 0; i < weights.Length; i++)
+                    weights[i] = (int)Math.Min(int.MaxValue, (long)weights[i] * _pickWeights[i]);
+            return weights;
+        }
+    }
+
+    /// <summary>레시피 하나로 여러 줄을 뽑는 동안 변하지 않는 값들(<see cref="GenerateCore"/> 호출 하나 = 스레드 하나 전용).</summary>
+    internal sealed class LinePlan(Recipe recipe, IReadOnlyDictionary<string, Pool> poolsById, GenerationOptions options, ITagLookup? tagInfo)
+    {
+        private readonly PoolPlan?[] _pools = new PoolPlan?[recipe.Slots.Count];
+
+        /// <summary>막을 태그의 판정 키.</summary>
+        public HashSet<string> Blocklist { get; } = TagKey.KeySet(options.Blocklist);
+
+        /// <summary><paramref name="slotIndex"/>번째 슬롯(랜덤 풀)의 값. 처음 쓸 때 만든다.</summary>
+        public PoolPlan PoolAt(int slotIndex) =>
+            _pools[slotIndex] ??= new PoolPlan(ResolveCandidates((RandomPoolSlot)recipe.Slots[slotIndex], poolsById), options, tagInfo);
     }
 
     /// <summary>후보별 추첨 가중치 접두(<c>N::</c>). 접두가 하나도 없으면 null(=전부 1, 기존 경로).</summary>

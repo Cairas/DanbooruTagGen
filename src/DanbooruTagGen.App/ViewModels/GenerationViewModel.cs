@@ -1122,7 +1122,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         var conflicts = _main.Conflicts;
         var tagInfo = _main.TagInfo;
 
-        Parallel.For(0, count, new ParallelOptions { CancellationToken = token }, i =>
+        Parallel.For(0, count, Core.Generation.WorkBudget.Options(token), i =>
         {
             var locked = job.Locked[i];
             var opts = CopyWith(job.Options, FreshCount(job, i), unchecked(job.Seed + i)) with

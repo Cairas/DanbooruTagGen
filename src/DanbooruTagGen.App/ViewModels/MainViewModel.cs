@@ -810,6 +810,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        RecipeLibrary.OnWindowOpening();
         var win = new Views.RecipeLibraryWindow { DataContext = RecipeLibrary, Owner = System.Windows.Application.Current.MainWindow };
         _recipeLibraryWindow = win;
         RestoreWindowSize(win, Settings.RecipeLibraryWidth, Settings.RecipeLibraryHeight);
@@ -824,6 +825,7 @@ public sealed partial class MainViewModel : ObservableObject
         win.Closed += (_, _) =>
         {
             _recipeLibraryWindow = null;
+            RecipeLibrary.OnWindowClosed();
             (Settings.RecipeLibraryWidth, Settings.RecipeLibraryHeight) = (win.Width, win.Height);
             if (win.FindName("LeftPanelColumn") is System.Windows.Controls.ColumnDefinition col)
                 Settings.RecipeLibraryLeftPanelWidth = col.Width.Value;

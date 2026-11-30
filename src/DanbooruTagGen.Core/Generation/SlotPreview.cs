@@ -41,9 +41,10 @@ public static class SlotPreview
                 var hits = new Dictionary<string, int>(StringComparer.Ordinal);
                 var counts = new Dictionary<int, int>();
                 var samples = new List<string>();
+                var plan = new WildcardGenerator.PoolPlan(candidates, options, tagInfo);
                 for (int d = 0; d < draws; d++)
                 {
-                    var picks = WildcardGenerator.PickRandom(candidates, r, rnd, options, tagInfo);
+                    var picks = WildcardGenerator.PickRandom(plan, r, rnd);
                     counts[picks.Count] = counts.GetValueOrDefault(picks.Count) + 1;
                     foreach (var c in picks) hits[c] = hits.GetValueOrDefault(c) + 1;
                     if (samples.Count < 12) samples.Add(picks.Count == 0 ? "(안 나옴)" : string.Join(", ", picks));
