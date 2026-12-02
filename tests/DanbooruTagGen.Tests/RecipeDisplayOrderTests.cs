@@ -53,6 +53,18 @@ public class RecipeDisplayOrderTests
         Assert.Equal(new[] { "a", "b", "t1", "t2" }, ordered);
     }
 
+    /// <summary>테스트 팩은 일반·성인·새로·바뀜 어느 보기에서도 찾을 수 있어야 한다.</summary>
+    [Fact]
+    public void PinnedRecipeStaysVisibleInAViewItDoesNotMatch()
+        => Assert.True(RecipeDisplayOrder.IsVisibleInView(R("테스트 팩", "테스트"), matchesView: false));
+
+    [Fact]
+    public void OrdinaryRecipeFollowsTheView()
+    {
+        Assert.False(RecipeDisplayOrder.IsVisibleInView(R("촉수"), matchesView: false));
+        Assert.True(RecipeDisplayOrder.IsVisibleInView(R("촉수"), matchesView: true));
+    }
+
     [Fact]
     public void NothingPinnedLeavesTheListUntouched()
     {

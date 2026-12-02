@@ -21,6 +21,10 @@ public static class RecipeDisplayOrder
     public static bool IsPinnedToBottom(Recipe recipe) =>
         recipe.Labels.Any(l => string.Equals(l.Trim(), PinToBottomLabel, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>전체/일반/성인/새로·바뀜 보기에서 보일지. 테스트 팩은 내용이 계속 바뀌어 성인 여부나 변경 표시가
+    /// 그때그때 달라지므로, 어느 보기를 골라 두었든 같은 자리(맨 아래)에서 찾을 수 있게 항상 보인다.</summary>
+    public static bool IsVisibleInView(Recipe recipe, bool matchesView) => matchesView || IsPinnedToBottom(recipe);
+
     /// <summary>핀 대상만 맨 뒤로 보낸다. OrderBy는 안정 정렬이라 나머지 레시피끼리의 기존
     /// 순서(= recipes.json 배열 순서)는 그대로 유지된다.</summary>
     public static IEnumerable<Recipe> PinnedLast(IEnumerable<Recipe> recipes) =>

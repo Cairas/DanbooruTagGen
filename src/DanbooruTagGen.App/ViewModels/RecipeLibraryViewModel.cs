@@ -803,14 +803,14 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
                 || UsesTag(r, search))
             .Where(r => SelectedCategory == AllCategoriesLabel || r.Category == SelectedCategory)
             .Where(r => !ShowFavoritesOnly || _main.Settings.FavoriteRecipeIds.Contains(r.Id))
-            .Where(r => !ShowChangedOnly || r.ChangeBadge.Length > 0)
+            .Where(r => RecipeDisplayOrder.IsVisibleInView(r, !ShowChangedOnly || r.ChangeBadge.Length > 0))
             .Select(r => (Recipe: r, IsNsfw: IsNsfwRecipe(r)))
-            .Where(x => RecipeFilter switch
+            .Where(x => RecipeDisplayOrder.IsVisibleInView(x.Recipe, RecipeFilter switch
             {
                 NsfwFilterMode.SfwOnly => !x.IsNsfw,
                 NsfwFilterMode.NsfwOnly => x.IsNsfw,
                 _ => true,
-            })
+            }))
             .ToList();
         // "테스트" 라벨은 어떤 정렬에서도 맨 아래. 기본 순서는 예전 그대로(일반 → 성인, 목록 순서 — OrderBy는 안정 정렬).
         var key = SortMode == SortDefault ? null : SortKey(filtered.Select(x => x.Recipe).ToList());

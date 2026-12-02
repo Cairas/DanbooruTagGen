@@ -555,25 +555,27 @@ public sealed partial class GenerationViewModel : ObservableObject
         foreach (var item in _allBatchItems)
         {
             if (!string.IsNullOrWhiteSpace(search) && !item.SearchBlob.Contains(search, StringComparison.OrdinalIgnoreCase)) continue;
-            bool show = BatchFilter switch
-            {
-                1 => !item.IsNsfw,
-                2 => item.IsNsfw,
-                3 => _main.ChangeBadgeOf(item.Recipe.Id).Length > 0,
-                _ => true,
-            };
-            if (show) BatchItems.Add(item);
+            if (RecipeDisplayOrder.IsVisibleInView(item.Recipe, MatchesBatchView(item))) BatchItems.Add(item);
         }
         // 가려진 개수는 검색어·보기에 따라 달라지므로 목록을 다시 채울 때마다 계산한다.
         RefreshCheckedCount();
     }
+
+    private bool MatchesBatchView(SelectableRecipeItem item) => BatchFilter switch
+    {
+        1 => !item.IsNsfw,
+        2 => item.IsNsfw,
+        3 => _main.ChangeBadgeOf(item.Recipe.Id).Length > 0,
+        _ => true,
+    };
 
     /// <summary>지금 보이는 것만 체크한다(검색·보기로 가려진 항목은 안 건드림). 일반/성인 보기에선 "프리뷰" 라벨 팩
     /// (포즈 레퍼런스 샷)은 빼고 체크한다 — 예전 "🔞 전체"/"SFW 전체" 버튼과 같은 규칙.</summary>
     [RelayCommand]
     private void SelectAllBatchItems()
     {
-        foreach (var item in BatchItems) item.IsChecked = BatchFilter is 1 or 2 ? !item.IsPreview : true;
+        // 보기에 안 맞는데도 보이는 테스트 팩은 건드리지 않는다 — "일반 전체 선택"에 성인 시험 팩이 섞이면 안 된다.
+        foreach (var item in BatchItems.Where(MatchesBatchView)) item.IsChecked = BatchFilter is 1 or 2 ? !item.IsPreview : true;
     }
 
     [RelayCommand]
