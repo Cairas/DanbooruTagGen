@@ -6,7 +6,7 @@ namespace DanbooruTagGen.Tests;
 
 /// <summary>1-3: conflicts.csv 확장 문법 — 편 나눔(<c>a,b vs c,d</c>)과 자원 예산(<c>@hands:2|tag=2,…</c>).
 /// 기존 "그룹 전원 상호배타" 줄은 한 글자도 안 바꿔도 예전처럼 동작해야 한다.
-/// 같은 문법을 tools/conflict_scan.py(parse_conflict_line/analyze_budget)가 파이썬으로 읽는다.</summary>
+/// 같은 문법을 tools/conflict_scan.py(parse_conflict_line)가 파이썬으로 읽는다.</summary>
 public class ConflictGrammarTests
 {
     private static ConflictRules Load(params string[] lines)

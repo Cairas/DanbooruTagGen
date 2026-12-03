@@ -86,7 +86,7 @@ public sealed record SlotSpec(IReadOnlyList<string> Tags, int MaxCount, bool IsF
     /// <list type="bullet">
     /// <item>꺼 둔 슬롯은 출력되지 않으므로 뺀다.</item>
     /// <item>랜덤 풀 후보는 <see cref="WildcardGenerator.ResolveCandidates"/>(인라인 + 풀 + 체이닝, 중복 제거) 그대로.</item>
-    /// <item>가중치 0인 ALT 그룹은 절대 안 뽑히므로 뺀다 — <c>tools/conflict_scan.py</c>도 같은 기준이다. 넣으면 "없음"
+    /// <item>가중치 0인 ALT 그룹은 절대 안 뽑히므로 뺀다. 넣으면 "없음"
     /// 분기 같은 비활성 그룹이 일으키지도 않는 모순을 "가끔"/"항상"으로 오탐한다.</item>
     /// </list></summary>
     public static IReadOnlyList<SlotSpec> FromSlots(IEnumerable<Models.Slot> slots, IReadOnlyDictionary<string, Models.Pool> poolsById)
@@ -145,8 +145,9 @@ public static class ConflictRuleSource
 public sealed record RecipeConflict(string Label, IReadOnlyList<string> Tags, ConflictSeverity Severity);
 
 /// <summary>모순 태그 규칙. data/conflicts.csv에서 로드한다.
-/// <para><c>tools/conflict_scan.py</c>의 load_conflict_groups/analyze_budget이 같은 문법·판정의 파이썬
-/// 포팅이다 — 한쪽을 고치면 다른 쪽도 같이 고칠 것.</para></summary>
+/// <para><c>tools/conflict_scan.py</c>의 parse_conflict_line이 같은 문법의 파이썬 포팅이다(억제 위험 검사용) — 문법을
+/// 고치면 같이 고칠 것. 사전 점검(<see cref="AnalyzeRecipe(IReadOnlyList{SlotSpec})"/>)의 판정은 이 구현 하나뿐이다
+/// (파이썬 쪽 사본은 한쪽만 고쳐지는 일이 반복돼 2026-12-03에 뺐다).</para></summary>
 public sealed class ConflictRules
 {
     private readonly IReadOnlyList<ConflictGroup> _groups;
@@ -244,6 +245,8 @@ public sealed class ConflictRules
             foreach (var e in ExceptKeys) if (keys.Contains(e)) return true;
             return false;
         }
+
+        public bool IsSuppressed(HashSet<string> keys) => IsSuppressed(new KeyView(keys));
     }
 
     public ConflictRules(IEnumerable<ConflictGroup> groups)
@@ -729,6 +732,59 @@ public sealed class ConflictRules
         /// <summary>키가 2개 이상인 후보(묶음 문자열)만. 상호배타 판정의 "후보 하나 안에서 공존" 검사는 이것만 보면 된다 —
         /// 단일 태그 후보가 대부분이라 규칙마다 전 후보를 훑던 비용이 크게 준다.</summary>
         public List<HashSet<string>> MultiKeyCandidates { get; } = Candidates.Where(c => c.Count >= 2).ToList();
+
+        /// <summary>규칙 <paramref name="g"/>를 억제하는 선택지를 뺀 이 슬롯. 그 선택지가 뽑히는 줄은 늘 억제되므로
+        /// 그 선택지에서 나온 멤버는 그 규칙을 깰 수 없다. ALT 그룹은 통째로 하나의 선택지라 비우고(같은 슬롯의 다른 그룹과
+        /// 함께 못 나온다는 정보는 남겨야 하므로 지우지는 않는다), 랜덤 풀은 그런 후보만 뺀다.
+        /// (<c>with</c>를 쓰지 않는 이유: <see cref="MultiKeyCandidates"/>가 생성 때 계산돼 복사되면 옛 값이 남는다.)</summary>
+        public RandomSlotInfo WithoutSuppressing(KeyedGroup g)
+        {
+            if (AltGroupOwnerId != null)
+                return g.IsSuppressed(Set)
+                    ? new RandomSlotInfo(new HashSet<string>(StringComparer.Ordinal), Multi, MaxCount, AltGroupOwnerId, Candidates)
+                    : this;
+            var kept = Candidates.Where(c => !g.IsSuppressed(c)).ToList();
+            if (kept.Count == Candidates.Count) return this;
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var c in kept) set.UnionWith(c);
+            return new RandomSlotInfo(set, Multi, MaxCount, null, kept);
+        }
+    }
+
+    /// <summary>규칙 하나 기준으로 본 랜덤 슬롯들. Slots: 그 규칙을 억제하는 선택지를 뺀 슬롯(인덱스는 원래와 같다).
+    /// Brings[i]: 원래 슬롯 i가 억제 태그(면제 키·캐릭터 범위의 다인수 마커)를 가져올 수 있는가(null이면 어느 슬롯도 못 가져온다).
+    /// <para>억제는 생성기처럼 "그 줄 전체" 기준이다. 선택지가 억제 태그를 같이 가져오면 그 선택지가 든 줄은 늘 억제되고,
+    /// 다른 슬롯이 가끔 가져오면 그 줄만 살아남는다 — 그래서 "항상"을 매기기 전에 <see cref="SuppressibleOutside"/>를 본다.</para></summary>
+    private sealed record RuleSlots(List<RandomSlotInfo> Slots, List<RandomSlotInfo> Original, bool[]? Brings)
+    {
+        /// <summary>선택지 <paramref name="index"/>(고정은 -1) 밖에서, 그 선택지와 같은 줄에 나올 수 있는 슬롯이 억제 태그를
+        /// 가져올 수 있는가. 같은 ALT 슬롯의 다른 그룹은 같은 줄에 못 나오므로 뺀다.</summary>
+        public bool SuppressibleOutside(int index)
+        {
+            if (Brings is null) return false;
+            var owner = index >= 0 ? Original[index].AltGroupOwnerId : null;
+            for (int k = 0; k < Brings.Length; k++)
+            {
+                if (!Brings[k] || k == index) continue;
+                if (owner != null && Original[k].AltGroupOwnerId == owner) continue;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>규칙 <paramref name="g"/> 기준의 슬롯 보기. 어느 ALT 슬롯의 모든 그룹이 억제 태그를 가져오면 매 줄 억제되므로 null.</summary>
+    private static RuleSlots? SlotsFor(KeyedGroup g, List<RandomSlotInfo> randomSlots, HashSet<string> reachable)
+    {
+        bool reachableSuppressor = g.ExceptKeys.Any(reachable.Contains)
+            || (g.Group.Scope == ConflictScope.Character && reachable.Overlaps(MultiPersonKeys));
+        if (!reachableSuppressor) return new RuleSlots(randomSlots, randomSlots, null);
+
+        var brings = randomSlots.Select(rs => g.IsSuppressed(rs.Set)).ToArray();
+        foreach (var owner in randomSlots.Select((rs, i) => (rs, i)).Where(x => x.rs.AltGroupOwnerId != null).GroupBy(x => x.rs.AltGroupOwnerId))
+            if (owner.All(x => brings[x.i])) return null;
+        // 억제 태그를 못 가져오는 슬롯은 뺄 선택지가 없다 — 후보를 하나씩 다시 보지 않는다.
+        return new RuleSlots(randomSlots.Select((rs, i) => brings[i] ? rs.WithoutSuppressing(g) : rs).ToList(), randomSlots, brings);
     }
 
     /// <summary>슬롯 단위 사전 점검(권장). 같은 랜덤 슬롯에서 나오는 태그들은 그 슬롯의 MaxCount가
@@ -736,7 +792,10 @@ public sealed class ConflictRules
     /// 태그(예: 한 '시선' 풀 안의 looking_up/looking_down)는 충돌로 보지 않는다. 두 태그가
     ///   • 고정끼리 2개 이상        → Definite(항상 충돌)
     ///   • 서로 다른 출처(고정↔슬롯, 슬롯↔슬롯) 또는 같은 슬롯의 MaxCount≥2 → Possible(가끔)
-    /// 억제(캐릭터 범위 다인수 / except)는 고정 태그를 기준으로 판정한다.
+    /// 억제(캐릭터 범위 다인수 / except)는 생성기와 같은 <see cref="KeyedGroup.IsSuppressed(KeyView)"/>로, 선택지 단위로 본다:
+    /// 고정에 있으면 규칙 전체를 건너뛰고, ALT 그룹·풀 후보가 가져오면 그 선택지의 멤버는 셈에서 빼며(<see cref="SlotsFor"/>),
+    /// 다른 슬롯이 가끔 가져올 수 있으면 "항상"을 "가끔"으로 낮춘다. <c>ConflictSuppressionAnalysisTests</c>가 무작위 레시피의
+    /// 모든 줄을 생성기 판정에 돌려 이 결과와 대조한다 — 판정 경로를 늘리거나 고치면 그 테스트가 기준이다.
     /// <para>편 나눔 규칙은 교차 쌍(편 i의 a, 편 j의 b)마다 2인 상호배타로 펼쳐 같은 판정을 돌린 뒤 규칙 단위로
     /// 합친다 — "서로 다른 편이 같이 나옴" ⇔ "어떤 교차 쌍이 같이 나옴"이라 정확히 같은 결과다. 예산 규칙은
     /// 쌍으로 못 펼치므로(셋이 모여야 넘는 경우) <see cref="AnalyzeBudget"/>이 출처 조합을 직접 따진다.</para>
@@ -766,7 +825,6 @@ public sealed class ConflictRules
         var reachable = new HashSet<string>(fixedTags, StringComparer.Ordinal);
         foreach (var rs in randomSlots) reachable.UnionWith(rs.Set);
 
-        bool fixedMultiPerson = fixedTags.Overlaps(MultiPersonMarkers);
         var result = new List<RecipeConflict>();
         // 멤버가 하나도 reachable에 없는 규칙은 아래 첫 검사에서 어차피 건너뛰므로, 역인덱스로 미리 추려 순회한다.
         foreach (var g in GroupsTouching(reachable))
@@ -776,13 +834,14 @@ public sealed class ConflictRules
             // 예산 규칙은 멤버 하나로도 넘을 수 있어(비용 > 예산) 하나도 없을 때만 건너뛴다.
             if (reachableMembers < (g.Kind == ConflictKind.Budget ? 1 : 2)) continue;
 
-            if (g.Group.Scope == ConflictScope.Character && fixedMultiPerson) continue;
-            if (g.ExceptKeys.Length > 0 && g.ExceptKeys.Any(fixedTags.Contains)) continue;
+            // 억제는 생성기(IsSuppressed)와 같은 기준으로 — 고정에 있으면 매 줄, 선택지가 가져오면 그 선택지가 든 줄.
+            if (g.IsSuppressed(fixedTags)) continue;
+            if (SlotsFor(g, randomSlots, reachable) is not { } view) continue;
 
             switch (g.Kind)
             {
                 case ConflictKind.Exclusive:
-                    if (AnalyzeExclusive(g.Group.Label, g.Members, g.ExceptKeys, fixedTags, randomSlots) is { } hit)
+                    if (AnalyzeExclusive(g.Group.Label, g.Members, fixedTags, view) is { } hit)
                         result.Add(hit);
                     break;
 
@@ -797,7 +856,7 @@ public sealed class ConflictRules
                             if (g.Members[i].Side == g.Members[j].Side) continue;
                             if (!reachable.Contains(g.Members[i].Key) || !reachable.Contains(g.Members[j].Key)) continue;
                             var pair = new[] { g.Members[i] with { Side = 0 }, g.Members[j] with { Side = 1 } };
-                            if (AnalyzeExclusive(g.Group.Label, pair, g.ExceptKeys, fixedTags, randomSlots) is not { } h) continue;
+                            if (AnalyzeExclusive(g.Group.Label, pair, fixedTags, view) is not { } h) continue;
                             any = true;
                             definite |= h.Severity == ConflictSeverity.Definite;
                             foreach (var t in h.Tags) if (!involved.Contains(t, StringComparer.OrdinalIgnoreCase)) involved.Add(t);
@@ -809,7 +868,7 @@ public sealed class ConflictRules
                 }
 
                 case ConflictKind.Budget:
-                    if (AnalyzeBudget(g, fixedTags, randomSlots) is { } b) result.Add(b);
+                    if (AnalyzeBudget(g, fixedTags, view) is { } b) result.Add(b);
                     break;
             }
         }
@@ -817,8 +876,7 @@ public sealed class ConflictRules
     }
 
     /// <summary>상호배타(멤버 2개 이상 공존 = 충돌) 한 그룹의 슬롯 단위 판정. 1-1 때의 판정을 그대로 옮긴 것.</summary>
-    private static RecipeConflict? AnalyzeExclusive(
-        string label, Member[] members, string[] exceptKeys, HashSet<string> fixedTags, List<RandomSlotInfo> randomSlots)
+    private static RecipeConflict? AnalyzeExclusive(string label, Member[] members, HashSet<string> fixedTags, RuleSlots view)
     {
         List<string> PresentIn(HashSet<string> keys)
         {
@@ -827,21 +885,28 @@ public sealed class ConflictRules
             return present;
         }
 
+        // 규칙을 억제하는 선택지는 이미 빠져 있다(SlotsFor). "항상"은 그 선택지 밖에서 억제 태그가 올 수 없을 때만 —
+        // 다른 슬롯이 가끔 가져오면 그 줄은 살아남으므로 "가끔"이다.
+        var randomSlots = view.Slots;
         var inFixed = PresentIn(fixedTags);
+        bool possible = false;
+        bool definite = false;
         if (inFixed.Count >= 2)
-            return new RecipeConflict(label, inFixed, ConflictSeverity.Definite);
+        {
+            if (!view.SuppressibleOutside(-1)) return new RecipeConflict(label, inFixed, ConflictSeverity.Definite);
+            possible = true;
+        }
 
         // 각 랜덤 슬롯에 들어 있는 이 그룹의 멤버
         var perSlot = randomSlots.Select(rs => PresentIn(rs.Set)).ToList();
         var involved = new HashSet<string>(inFixed, StringComparer.OrdinalIgnoreCase);
-        bool possible = false;
-        bool definite = false;
 
         // ALT 그룹 하나 안에서 멤버 2개 이상 → 그 그룹이 뽑히면 항상 같이 나온다 → Definite
         for (int i = 0; i < perSlot.Count; i++)
             if (randomSlots[i].AltGroupOwnerId != null && perSlot[i].Count >= 2)
             {
-                definite = true;
+                if (view.SuppressibleOutside(i)) possible = true;
+                else definite = true;
                 foreach (var t in perSlot[i]) involved.Add(t);
             }
 
@@ -881,7 +946,6 @@ public sealed class ConflictRules
         foreach (var rs in randomSlots)
             foreach (var cand in rs.MultiKeyCandidates)
             {
-                if (exceptKeys.Any(cand.Contains)) continue;
                 var inCand = PresentIn(cand);
                 if (inCand.Count < 2) continue;
                 possible = true;
@@ -911,8 +975,9 @@ public sealed class ConflictRules
     /// </list>
     /// 같은 키는 한 번만 센다(런타임도 줄의 키 집합으로 판정). 랜덤 풀은 MinCount를 모르므로 "안 뽑음"도
     /// 선택지에 넣는다(보수적 — 놓치지 않는 쪽).</summary>
-    private static RecipeConflict? AnalyzeBudget(KeyedGroup g, HashSet<string> fixedTags, List<RandomSlotInfo> randomSlots)
+    private static RecipeConflict? AnalyzeBudget(KeyedGroup g, HashSet<string> fixedTags, RuleSlots view)
     {
+        var randomSlots = view.Slots;
         var memberKeys = g.Members.Select(m => m.Key).ToHashSet(StringComparer.Ordinal);
         var costOf = g.Members.ToDictionary(m => m.Key, m => m.Cost, StringComparer.Ordinal);
         var nameOf = g.Members.ToDictionary(m => m.Key, m => m.Name, StringComparer.Ordinal);
@@ -920,21 +985,24 @@ public sealed class ConflictRules
         List<string> Names(IEnumerable<string> keys) =>
             g.Members.Where(m => keys.Contains(m.Key, StringComparer.Ordinal)).Select(m => m.Name).ToList();
 
+        // 고정만으로 넘어도, 다른 슬롯이 가끔 억제 태그를 가져오면 그 줄은 살아남는다 → 아래 조합 판정(가끔)으로 넘긴다.
         var fixedMembers = memberKeys.Where(fixedTags.Contains).ToHashSet(StringComparer.Ordinal);
-        if (Cost(fixedMembers) > g.Limit)
+        if (Cost(fixedMembers) > g.Limit && !view.SuppressibleOutside(-1))
             return new RecipeConflict(g.Group.Label, Names(fixedMembers), ConflictSeverity.Definite);
 
+        // 억제하는 선택지는 SlotsFor가 이미 뺐다 — Exempt는 그 판정과 같은 함수로 한 번 더 지키는 것뿐이다.
         BudgetOption OptionOf(HashSet<string> keys) =>
-            new(keys.Where(memberKeys.Contains).ToHashSet(StringComparer.Ordinal), g.ExceptKeys.Any(keys.Contains));
+            new(keys.Where(memberKeys.Contains).ToHashSet(StringComparer.Ordinal), g.IsSuppressed(keys));
 
         // 출처별 선택지
         var sources = new List<List<BudgetOption>>();
         var definiteKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var owner in randomSlots.Where(r => r.AltGroupOwnerId != null).GroupBy(r => r.AltGroupOwnerId))
+        foreach (var owner in randomSlots.Select((r, i) => (r, i)).Where(x => x.r.AltGroupOwnerId != null).GroupBy(x => x.r.AltGroupOwnerId))
         {
-            var options = owner.Select(r => OptionOf(r.Set)).ToList();
-            foreach (var o in options)
-                if (!o.Exempt && Cost(o.Members) > g.Limit) definiteKeys.UnionWith(o.Members);
+            var options = owner.Select(x => OptionOf(x.r.Set)).ToList();
+            if (!view.SuppressibleOutside(owner.First().i))
+                foreach (var o in options)
+                    if (!o.Exempt && Cost(o.Members) > g.Limit) definiteKeys.UnionWith(o.Members);
             if (options.Any(o => o.Members.Count > 0)) sources.Add(Distinct(options));
         }
         if (definiteKeys.Count > 0)
