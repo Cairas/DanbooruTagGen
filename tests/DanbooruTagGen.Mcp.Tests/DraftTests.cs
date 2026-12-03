@@ -165,6 +165,32 @@ public class DraftTests
         Assert.Contains("(1)", Assert.Throws<ToolError>(() => k.Editor.Apply(d.Id, [Op("set_group") with { SlotLabel = "자세", GroupLabel = "앉음", Weight = 2 }], [])).Message);
     }
 
+    /// <summary>조작이 쓰지 않는 칸은 조용히 버리지 않고 거절한다. 예전엔 set_group의 tags가 오류 없이 무시돼
+    /// "바꿨다"고 믿은 채 다음 단계로 넘어갔다(2026-12-04).</summary>
+    public static IEnumerable<object[]> UnusedFieldOps =>
+    [
+        [Op("set_group") with { SlotLabel = "자세", Group = 0, Tags = ["smile"] }, "tags"],
+        [Op("set_slot") with { Slot = 0, Tags = ["smile"] }, "tags"],
+        [Op("remove_slot") with { Slot = 0, Label = "x" }, "label"],
+        [Op("replace_tag") with { Slot = 0, From = "a", To = "b", Tags = ["c"] }, "tags"],
+        [Op("add_tags") with { Slot = 0, Tags = ["smile"], Weight = 2 }, "weight"],
+        [Op("pool_add") with { PoolId = "pool-place", Tags = ["bench"], Slot = 0 }, "slot"],
+        [Op("set_meta") with { Name = "x", Tags = ["smile"] }, "tags"],
+        [Op("add_slot") with { Type = "fixed", Label = "x", Tags = ["smile"], Min = 1 }, "min"],
+        [Op("add_slot") with { Type = "alternative", Label = "x", Tags = ["smile"] }, "tags"],
+    ];
+
+    [Theory]
+    [MemberData(nameof(UnusedFieldOps))]
+    public void Edit_RejectsFieldsTheOpDoesNotUse(DraftOp op, string field)
+    {
+        using var t = new TestRepo();
+        var k = Make(t);
+        var d = k.Drafts.From(k.Lib.Find("n1"));
+        var ex = Assert.Throws<ToolError>(() => k.Editor.Apply(d.Id, [op], []));
+        Assert.Contains(field, ex.Message);
+    }
+
     public static IEnumerable<object[]> BadOps =>
     [
         [Op("set_slot") with { Slot = 1, Chance = 101 }],

@@ -80,8 +80,79 @@ public sealed class DraftEditor(Library library, DraftStore drafts, WriteGate ga
         public Dictionary<string, (string? BaseHash, JsonObject Node)> Pools { get; }
         public List<string> Notes { get; } = [];
 
+        // 조작마다 읽는 칸. 여기 없는 칸이 오면 거절한다 — 조용히 버리면 호출한 쪽은 바뀌었다고 믿는다
+        // (set_group에 tags를 줬는데 오류 없이 무시된 일, 2026-12-04).
+        private static readonly string[] Target = ["slot", "slotLabel"];
+        private static readonly string[] GroupTarget = [.. Target, "group", "groupLabel"];
+        private static readonly Dictionary<string, string[]> Fields = new()
+        {
+            ["set_meta"] = ["name", "category", "labels", "lineCount"],
+            ["remove_slot"] = Target,
+            ["move_slot"] = [.. Target, "at"],
+            ["set_slot"] = [.. Target, "label", "enabled", "min", "max", "chance", "poolId", "poolIds"],
+            ["add_tags"] = [.. GroupTarget, "tags"],
+            ["remove_tags"] = [.. GroupTarget, "tags"],
+            ["replace_tag"] = [.. GroupTarget, "from", "to"],
+            ["add_group"] = [.. Target, "label", "tags", "weight", "at"],
+            ["remove_group"] = GroupTarget,
+            ["set_group"] = [.. GroupTarget, "label", "weight"],
+            ["pool_new"] = ["name", "tags"],
+            ["pool_add"] = ["poolId", "tags"],
+            ["pool_remove"] = ["poolId", "tags"],
+        };
+
+        // add_slot은 종류마다 읽는 칸이 다르다.
+        private static readonly string[] SlotCommon = ["type", "label", "enabled", "at"];
+        private static readonly Dictionary<string, string[]> AddSlotFields = new()
+        {
+            ["fixed"] = [.. SlotCommon, "tags"],
+            ["randomPool"] = [.. SlotCommon, "tags", "poolId", "poolIds", "min", "max", "chance"],
+            ["alternative"] = SlotCommon,
+        };
+
+        private static IEnumerable<string> Given(DraftOp o)
+        {
+            if (o.Slot != null) yield return "slot";
+            if (o.SlotLabel != null) yield return "slotLabel";
+            if (o.Group != null) yield return "group";
+            if (o.GroupLabel != null) yield return "groupLabel";
+            if (o.Type != null) yield return "type";
+            if (o.Label != null) yield return "label";
+            if (o.Tags != null) yield return "tags";
+            if (o.From != null) yield return "from";
+            if (o.To != null) yield return "to";
+            if (o.PoolId != null) yield return "poolId";
+            if (o.PoolIds != null) yield return "poolIds";
+            if (o.Min != null) yield return "min";
+            if (o.Max != null) yield return "max";
+            if (o.Chance != null) yield return "chance";
+            if (o.Weight != null) yield return "weight";
+            if (o.Enabled != null) yield return "enabled";
+            if (o.At != null) yield return "at";
+            if (o.Name != null) yield return "name";
+            if (o.Category != null) yield return "category";
+            if (o.Labels != null) yield return "labels";
+            if (o.LineCount != null) yield return "lineCount";
+        }
+
+        private static void CheckFields(DraftOp o)
+        {
+            string[]? allowed = o.Op == "add_slot"
+                ? AddSlotFields.GetValueOrDefault(o.Type ?? "")
+                : Fields.GetValueOrDefault(o.Op);
+            if (allowed is null) return; // 모르는 조작·종류는 아래에서 따로 거절한다
+            var unused = Given(o).Where(f => !allowed.Contains(f)).ToList();
+            if (unused.Count == 0) return;
+            var what = o.Op == "add_slot" ? $"add_slot({o.Type})" : o.Op;
+            var hint = o.Op is "set_group" or "set_slot" && unused.Contains("tags")
+                ? " 태그는 add_tags·remove_tags·replace_tag로 바꿉니다."
+                : "";
+            throw new ToolError($"{what}은(는) {string.Join(", ", unused)}을(를) 쓰지 않습니다. 받는 칸: {string.Join(", ", allowed)}.{hint}");
+        }
+
         public void Run(DraftOp o)
         {
+            CheckFields(o);
             switch (o.Op)
             {
                 case "set_meta": SetMeta(o); break;
