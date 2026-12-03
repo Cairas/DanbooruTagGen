@@ -118,6 +118,31 @@ public class ConflictSuppressionAnalysisTests
         }));
     }
 
+    [Fact]
+    public void FixedMemberAgainstAltGroupMemberIsDefinite()
+    {
+        // 그 그룹이 뽑히면 매번 고정과 부딪힌다 → 그 그룹은 한 번도 못 나온다 → "항상"(2026-12-04 결정).
+        var hit = Assert.Single(Penetration().AnalyzeRecipe(new[]
+        {
+            new SlotSpec(new[] { "anal" }, 1, IsFixed: true),
+            new SlotSpec(new[] { "vaginal", "missionary" }, 2, IsFixed: false, AltGroupOwnerId: 0),
+            new SlotSpec(new[] { "kiss" }, 1, IsFixed: false, AltGroupOwnerId: 0),
+        }));
+        Assert.Equal(ConflictSeverity.Definite, hit.Severity);
+    }
+
+    [Fact]
+    public void FixedMemberAgainstPoolCandidateStaysPossible()
+    {
+        // 풀은 그 후보를 가끔만 뽑고 다른 후보로 살아남는다 → "가끔".
+        var hit = Assert.Single(Penetration().AnalyzeRecipe(new[]
+        {
+            new SlotSpec(new[] { "anal" }, 1, IsFixed: true),
+            new SlotSpec(new[] { "vaginal", "kiss" }, 1, IsFixed: false),
+        }));
+        Assert.Equal(ConflictSeverity.Possible, hit.Severity);
+    }
+
     // ── 생성기 판정과의 대조(무작위) ─────────────────────────────────
 
     private static readonly string[] Members = { "m0", "m1", "m2", "m3" };
@@ -230,6 +255,16 @@ public class ConflictSuppressionAnalysisTests
                 bool someChoiceAlwaysBreaks = choices.Any(ch =>
                     lines.Where(l => l.Choices.Contains(ch)).All(l => rules.Detect(l.Tags).Count > 0));
                 Assert.True(someChoiceAlwaysBreaks, "'항상' 과장 — " + Where());
+            }
+            // 거꾸로, 선택지(고정 또는 ALT 그룹 하나)가 고정과 합친 것만으로 이미 깨지고 그 선택지가 든 줄이 하나도
+            // 살아남지 못하면 "항상"이어야 한다. (다른 ALT 슬롯이 늘 가져오는 멤버와 부딪히는 경우는 아직 "가끔"이라 뺀다.)
+            var fixedTags = slots.Where(s => s.IsFixed).SelectMany(s => s.Tags).ToList();
+            foreach (var ch in lines.SelectMany(l => l.Choices).Distinct())
+            {
+                var own = ch < 0 ? fixedTags : fixedTags.Concat(slots[ch].Tags).ToList();
+                if (rules.Detect(own).Count == 0) continue;
+                if (lines.Where(l => l.Choices.Contains(ch)).Any(l => rules.Detect(l.Tags).Count == 0)) continue;
+                Assert.True(report.Any(r => r.Severity == ConflictSeverity.Definite), $"'항상' 놓침(선택지 {ch}) — " + Where());
             }
         }
     }

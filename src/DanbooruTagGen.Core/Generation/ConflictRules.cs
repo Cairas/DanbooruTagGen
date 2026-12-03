@@ -771,6 +771,19 @@ public sealed class ConflictRules
             }
             return false;
         }
+
+        /// <summary>고정만으로 이미 깨질 때, 억제 태그를 안 가져오는 ALT 그룹 중 그 밖에서도 구조받을 길이 없는 것이 있는가.
+        /// 있으면 그 그룹은 한 번도 못 나온다 → "항상"(억제 태그를 가진 그룹으로만 살아남는 구조).</summary>
+        public bool FixedKillsSomeAltGroup()
+        {
+            if (Brings is null) return false;
+            for (int i = 0; i < Brings.Length; i++)
+                if (Original[i].AltGroupOwnerId != null && !Brings[i] && !SuppressibleOutside(i)) return true;
+            return false;
+        }
+
+        /// <summary>고정만으로 깨지는 규칙이 "항상"인가: 어디서도 구조받지 못하거나, 구조받지 못하는 ALT 그룹이 있을 때.</summary>
+        public bool FixedConflictIsDefinite() => !SuppressibleOutside(-1) || FixedKillsSomeAltGroup();
     }
 
     /// <summary>규칙 <paramref name="g"/> 기준의 슬롯 보기. 어느 ALT 슬롯의 모든 그룹이 억제 태그를 가져오면 매 줄 억제되므로 null.</summary>
@@ -893,7 +906,7 @@ public sealed class ConflictRules
         bool definite = false;
         if (inFixed.Count >= 2)
         {
-            if (!view.SuppressibleOutside(-1)) return new RecipeConflict(label, inFixed, ConflictSeverity.Definite);
+            if (view.FixedConflictIsDefinite()) return new RecipeConflict(label, inFixed, ConflictSeverity.Definite);
             possible = true;
         }
 
@@ -910,12 +923,17 @@ public sealed class ConflictRules
                 foreach (var t in perSlot[i]) involved.Add(t);
             }
 
-        // 고정 멤버(≥1) + 어떤 랜덤 슬롯 멤버(≥1)  → 공존 가능
+        // 고정 멤버(≥1) + 어떤 랜덤 슬롯 멤버(≥1)  → 공존 가능.
+        // ALT 그룹이면 그 그룹이 뽑힐 때마다 고정과 같이 나오므로, 서로 다른 멤버가 생기면 "항상"이다 — 그 그룹은
+        // 사실상 한 번도 못 나온다(같은 ALT 그룹 안의 두 멤버와 같은 기준, 2026-12-04 사용자 결정).
         if (inFixed.Count >= 1)
             for (int i = 0; i < perSlot.Count; i++)
                 if (perSlot[i].Count >= 1)
                 {
-                    possible = true;
+                    bool deadGroup = randomSlots[i].AltGroupOwnerId != null
+                        && perSlot[i].Any(t => !inFixed.Contains(t, StringComparer.OrdinalIgnoreCase));
+                    if (deadGroup && !view.SuppressibleOutside(i)) definite = true;
+                    else possible = true;
                     foreach (var t in perSlot[i]) involved.Add(t);
                 }
 
@@ -970,7 +988,7 @@ public sealed class ConflictRules
     /// 출처(ALT 슬롯 하나 = 그룹 중 하나, 랜덤 풀 = 멤버 든 후보 MaxCount개까지의 조합)마다 선택지를 만들어
     /// 조합을 직접 따진다. 상호배타 판정과 같은 기준으로:
     /// <list type="bullet">
-    /// <item>고정만으로 넘음, 또는 ALT 그룹 하나만으로 넘음 → Definite</item>
+    /// <item>고정만으로 넘음, 또는 ALT 그룹 하나(+고정)로 넘음 → Definite</item>
     /// <item>그 밖에 출처 조합(고정 포함)으로 넘을 수 있음 → Possible</item>
     /// </list>
     /// 같은 키는 한 번만 센다(런타임도 줄의 키 집합으로 판정). 랜덤 풀은 MinCount를 모르므로 "안 뽑음"도
@@ -987,7 +1005,7 @@ public sealed class ConflictRules
 
         // 고정만으로 넘어도, 다른 슬롯이 가끔 억제 태그를 가져오면 그 줄은 살아남는다 → 아래 조합 판정(가끔)으로 넘긴다.
         var fixedMembers = memberKeys.Where(fixedTags.Contains).ToHashSet(StringComparer.Ordinal);
-        if (Cost(fixedMembers) > g.Limit && !view.SuppressibleOutside(-1))
+        if (Cost(fixedMembers) > g.Limit && view.FixedConflictIsDefinite())
             return new RecipeConflict(g.Group.Label, Names(fixedMembers), ConflictSeverity.Definite);
 
         // 억제하는 선택지는 SlotsFor가 이미 뺐다 — Exempt는 그 판정과 같은 함수로 한 번 더 지키는 것뿐이다.
@@ -1002,7 +1020,11 @@ public sealed class ConflictRules
             var options = owner.Select(x => OptionOf(x.r.Set)).ToList();
             if (!view.SuppressibleOutside(owner.First().i))
                 foreach (var o in options)
-                    if (!o.Exempt && Cost(o.Members) > g.Limit) definiteKeys.UnionWith(o.Members);
+                    if (!o.Exempt && Cost(o.Members.Concat(fixedMembers)) > g.Limit)
+                    {
+                        definiteKeys.UnionWith(o.Members);
+                        definiteKeys.UnionWith(fixedMembers);
+                    }
             if (options.Any(o => o.Members.Count > 0)) sources.Add(Distinct(options));
         }
         if (definiteKeys.Count > 0)
