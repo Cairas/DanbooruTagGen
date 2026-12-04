@@ -18,8 +18,9 @@ public sealed class Settings
     public bool DedupeWithinLine { get; set; } = true;
     public bool AvoidDuplicateLines { get; set; } = true;
     public bool AvoidConflicts { get; set; } = true;
-    /// <summary>모순 회피를 슬롯 단위로 먼저 할지(GenerationOptions.LocalConflictFiltering). 기본 꺼짐.</summary>
-    public bool LocalConflictFiltering { get; set; }
+    /// <summary>모순 회피를 슬롯 단위로 먼저 할지(GenerationOptions.LocalConflictFiltering). 기본 켬 — 단계 표식을 쓰는
+    /// 레시피는 이것 없이 줄 전체 재추첨만으로는 모순을 못 피한다(꺼 두면 22개 레시피가 모순 줄을 냄, 2026-12-04).</summary>
+    public bool LocalConflictFiltering { get; set; } = true;
     public bool InsertBlankLine { get; set; } = true;
     public bool UnderscoreToSpace { get; set; } = true;
     public bool WeightedSampling { get; set; }

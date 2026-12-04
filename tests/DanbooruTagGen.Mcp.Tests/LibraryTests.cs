@@ -182,6 +182,8 @@ public class LibraryTests
         var s = new Library(t.Paths).Get().Settings;
         Assert.Equal(100, s.LineCount);
         Assert.True(s.Options.AvoidConflicts);
+        // 단계 표식을 쓰는 레시피는 슬롯 단위 걸러내기 없이는 모순 줄을 낸다 — 앱 기본값과 같이 켬.
+        Assert.True(s.Options.LocalConflictFiltering);
         Assert.Empty(s.SeededIds);
     }
 

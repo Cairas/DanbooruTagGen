@@ -105,8 +105,8 @@ public sealed partial class GenerationViewModel : ObservableObject
     [ObservableProperty] private bool _dedupeWithinLine = true;
     [ObservableProperty] private bool _avoidDuplicateLines = true;
     [ObservableProperty] private bool _avoidConflicts = true;
-    /// <summary>모순 회피를 슬롯 단위로 먼저(GenerationOptions.LocalConflictFiltering). 기본 꺼짐.</summary>
-    [ObservableProperty] private bool _localConflictFiltering;
+    /// <summary>모순 회피를 슬롯 단위로 먼저(GenerationOptions.LocalConflictFiltering). 기본 켬(Settings와 같음).</summary>
+    [ObservableProperty] private bool _localConflictFiltering = true;
     [ObservableProperty] private bool _insertBlankLine = true;
     [ObservableProperty] private bool _underscoreToSpace = true;
     /// <summary>빈도 가중 추첨(인기 태그가 더 자주). 기본 꺼짐 — 균등 추첨.</summary>
@@ -217,7 +217,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         if (!AvoidDuplicateLines) d.Add("줄 중복 회피 끔");
         else if (!StopWhenExhausted) d.Add("바닥나면 멈춤 끔");
         if (!AvoidConflicts) d.Add("모순 회피 끔");
-        else if (LocalConflictFiltering) d.Add("슬롯 단위 걸러내기");
+        else if (!LocalConflictFiltering) d.Add("슬롯 단위 걸러내기 끔");
         if (!UnderscoreToSpace) d.Add("_ 그대로");
         if (WeightedSampling) d.Add("빈도 가중");
         if (AutoOrderTags) d.Add("자동 정렬");

@@ -18,7 +18,7 @@ public sealed record AppSettings(
     public const int DefaultLineCount = 100;
 
     public static AppSettings Default { get; } =
-        new(new GenerationOptions(), DefaultLineCount, null, false, new HashSet<string>(), false, "", false);
+        new(new GenerationOptions { LocalConflictFiltering = true }, DefaultLineCount, null, false, new HashSet<string>(), false, "", false);
 
     public static AppSettings Parse(string json)
     {
@@ -37,7 +37,7 @@ public sealed record AppSettings(
             DedupeWithinLine = Bool("dedupeWithinLine", d.DedupeWithinLine),
             AvoidDuplicateLines = Bool("avoidDuplicateLines", d.AvoidDuplicateLines),
             AvoidConflicts = Bool("avoidConflicts", d.AvoidConflicts),
-            LocalConflictFiltering = Bool("localConflictFiltering", d.LocalConflictFiltering),
+            LocalConflictFiltering = Bool("localConflictFiltering", true), // 앱 기본값(Settings)과 같이 켬
             UnderscoreToSpace = Bool("underscoreToSpace", d.UnderscoreToSpace),
             AutoOrderTags = Bool("autoOrderTags", d.AutoOrderTags),
             StopWhenExhausted = Bool("stopWhenExhausted", d.StopWhenExhausted),
