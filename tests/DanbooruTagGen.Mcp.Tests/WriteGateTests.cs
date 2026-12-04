@@ -132,4 +132,21 @@ public class WriteGateTests
         TestRepo.Junction(sneaky, t.Data);
         Assert.Throws<ToolError>(() => gate.EnsureExportTarget(Path.Combine(sneaky, "presets", "a.txt")));
     }
+
+    /// <summary>다른 프로그램(백신·검색 색인 등)이 방금 쓴 파일을 잠깐 열고 있으면 바꿔 끼우기가 "바꿀 파일을 제거할 수 없습니다"로
+    /// 실패한다. 예전엔 0.24초만 기다려서 반영이 통째로 실패했다(bin\Verify의 레시피 사본, 2026-12-04). 1초 남짓은 기다려야 한다.</summary>
+    [Fact]
+    public void WaitsOutABriefLockByAnotherProgram()
+    {
+        using var t = new TestRepo();
+        var path = Path.Combine(t.Repo, "data", "presets", "recipes", "a.json");
+        var gate = new WriteGate(t.Paths);
+        gate.WriteText(path, "전");
+        var holder = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var release = new Thread(() => { Thread.Sleep(1200); holder.Dispose(); });
+        release.Start();
+        gate.WriteText(path, "후");
+        release.Join();
+        Assert.Equal("후", File.ReadAllText(path));
+    }
 }

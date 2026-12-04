@@ -7,8 +7,9 @@ namespace DanbooruTagGen.Mcp.Services;
 /// 하나만 빠뜨려도 깨진다. 여기서 경로를 허용 목록과 대조하고, 나머지 코드는 File.Write 계열을 부르지 않는다.</para></summary>
 public sealed class WriteGate(McpPaths paths)
 {
-    private const int Retries = 3;
-    private const int RetryDelayMs = 80;
+    // 백신·검색 색인·편집기가 방금 쓴 파일을 1초 남짓 열고 있을 수 있다. 예전 3회 × 80ms(0.24초)로는 모자라
+    // bin\Verify 사본 하나 때문에 반영이 통째로 실패했다(2026-12-04). 늘려 가며 기다려 합계 약 4초.
+    private static readonly int[] RetryDelaysMs = [50, 100, 200, 300, 400, 500, 600, 800, 1000];
     private const string TempFolder = ".mcp-tmp";
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -175,8 +176,9 @@ public sealed class WriteGate(McpPaths paths)
             try { action(); return; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                if (attempt >= Retries) throw new ToolError($"파일을 쓸 수 없습니다: {path} — {ex.Message}");
-                Thread.Sleep(RetryDelayMs);
+                if (attempt > RetryDelaysMs.Length)
+                    throw new ToolError($"파일을 쓸 수 없습니다: {path} — {ex.Message} (다른 프로그램이 이 파일을 열고 있습니다. 잠시 뒤 다시 반영하면 됩니다.)");
+                Thread.Sleep(RetryDelaysMs[attempt - 1]);
             }
         }
     }
