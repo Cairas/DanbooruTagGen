@@ -115,6 +115,16 @@ public static class RecipeValidator
                             $"'implies:{tag.Text}'는 사전에도 없고 어떤 모순 규칙도 참조하지 않습니다 — 지운 단계의 남은 표식이거나 규칙 쪽 이름과 어긋난 오탈자입니다." + HookNote(hook)));
                     continue;
                 }
+                if (tag.IsImplied)
+                {
+                    // 표식 이름 규칙을 안 따르는 implies:는 진짜 태그 오탈자일 수도, 규칙 쪽 이름과 어긋난 표식일 수도 있다 —
+                    // 둘 다 알린다. 출력이 안 되는 조각이라 같은 표식은 한 번만.
+                    if (markerSeen.Add(tag.Key))
+                        issues.Add(new ValidationIssue(ValidationRule.UnknownTag, tag.Text,
+                            UnknownTagMessage("implies:" + tag.Text, suggest, tag.Text)
+                            + " 어떤 모순 규칙도 이 표식을 쓰지 않습니다 — 표식이라면 규칙 쪽 이름과 어긋났거나 남은 표식입니다." + HookNote(hook)));
+                    continue;
+                }
                 issues.Add(new ValidationIssue(ValidationRule.UnknownTag, tag.Text,
                     UnknownTagMessage(tag.Text, suggest) + HookNote(hook)));
             }
@@ -200,9 +210,9 @@ public static class RecipeValidator
         return (copy, hookSlots);
     }
 
-    private static string UnknownTagMessage(string tag, Func<string, IReadOnlyList<string>>? suggest)
+    private static string UnknownTagMessage(string tag, Func<string, IReadOnlyList<string>>? suggest, string? lookup = null)
     {
-        var hits = suggest?.Invoke(tag) ?? Array.Empty<string>();
+        var hits = suggest?.Invoke(lookup ?? tag) ?? Array.Empty<string>();
         return hits.Count > 0
             ? $"'{tag}'는 danbooru 사전에 없습니다. 혹시 이것? {string.Join(", ", hits)}"
             : $"'{tag}'는 danbooru 사전에 없습니다.";

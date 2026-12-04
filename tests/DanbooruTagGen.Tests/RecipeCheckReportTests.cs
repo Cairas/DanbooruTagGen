@@ -68,6 +68,25 @@ public class RecipeCheckReportTests
     }
 
     [Fact]
+    public void UnknownImpliedFragmentSaysRulesDoNotUseItAndIsReportedOnce()
+    {
+        // 표식 이름 규칙(id 머리)을 안 따르는 표식(b_mouth_open)은 진짜 태그 오탈자일 수도 있어 "없는 태그"로 남기되,
+        // "규칙이 안 쓴다"도 같이 알려야 한다 — 예전엔 "사전에 없음, 혹시 open_mouth?"만 나와 규칙 쪽 이름(b_open)과
+        // 어긋난 것을 못 알아봤다. 여러 슬롯에 있어도 한 번만(n438-v2에 같은 줄이 12번 나왔다, 2026-12-04).
+        var dict = new FakeTagLookup().Add("1girl", 1);
+        var recipe = new Recipe { Slots =
+        {
+            new FixedSlot { Tags = { "1girl", "implies:b_mouth_open" } },
+            new FixedSlot { Tags = { "implies:b_mouth_open" } },
+        } };
+        var issues = RecipeValidator.Validate(recipe, new Dictionary<string, Pool>(), dict,
+            conflicts: new ConflictRules(new[] { new ConflictGroup("입", new[] { "b_busy", "b_open" }) }));
+        var issue = Assert.Single(issues, i => i.Subject == "b_mouth_open");
+        Assert.Equal(ValidationRule.UnknownTag, issue.Rule);
+        Assert.Contains("모순 규칙", issue.Message);
+    }
+
+    [Fact]
     public void MarkdownSummaryListsSlotsBranchesAndCandidates()
     {
         var md = Core.Output.RecipeMarkdown.Export(Broken(), new Dictionary<string, Pool>());
