@@ -913,6 +913,9 @@ public sealed class ConflictRules
         // 각 랜덤 슬롯에 들어 있는 이 그룹의 멤버
         var perSlot = randomSlots.Select(rs => PresentIn(rs.Set)).ToList();
         var involved = new HashSet<string>(inFixed, StringComparer.OrdinalIgnoreCase);
+        // 멤버가 든 슬롯만. 아래 두 슬롯 짝 비교는 멤버 없는 슬롯을 어차피 건너뛰는데, 전부 돌면 슬롯 수의 제곱이라
+        // 편 나눔 규칙(교차 쌍마다 이 함수를 부름)에서 ALT 그룹이 수백 개인 레시피 하나에 1.4초가 걸렸다(n601, 2026-12-04).
+        var bearing = Enumerable.Range(0, perSlot.Count).Where(i => perSlot[i].Count > 0).ToList();
 
         // ALT 그룹 하나 안에서 멤버 2개 이상 → 그 그룹이 뽑히면 항상 같이 나온다 → Definite
         for (int i = 0; i < perSlot.Count; i++)
@@ -939,10 +942,10 @@ public sealed class ConflictRules
 
         // 서로 다른 두 랜덤 슬롯 → 공존 가능. 단, 같은 AltGroupOwnerId를 가진 두 슬롯은
         // 같은 ALT 슬롯의 서로 다른 그룹 — 정확히 하나만 뽑히므로 절대 같이 못 나온다.
-        for (int i = 0; i < perSlot.Count; i++)
-            for (int j = i + 1; j < perSlot.Count; j++)
+        for (int bi = 0; bi < bearing.Count; bi++)
+            for (int bj = bi + 1; bj < bearing.Count; bj++)
             {
-                if (perSlot[i].Count == 0 || perSlot[j].Count == 0) continue;
+                int i = bearing[bi], j = bearing[bj];
                 var ownerI = randomSlots[i].AltGroupOwnerId;
                 var ownerJ = randomSlots[j].AltGroupOwnerId;
                 if (ownerI != null && ownerI == ownerJ) continue;
