@@ -4,6 +4,15 @@
       "Bash(dotnet run --project tools/RecipeStats:*)",
       "Bash(python3 tools/conflict_scan.py:*)",
       "Bash(cp data/*)"
+    ],
+    "deny": [
+      "Read(~/AppData/Roaming/DanbooruTagGen/*)",
+      "Read(~/AppData/Roaming/DanbooruTagGen/generations/**)",
+      "Read(~/AppData/Roaming/DanbooruTagGen/history/**)",
+      "Read(~/AppData/Roaming/DanbooruTagGen/backups/**)",
+      "Read(~/AppData/Roaming/DanbooruTagGen/manual-backups/**)",
+      "Read(~/AppData/Roaming/DanbooruTagGen/logs/**)",
+      "Edit(~/AppData/Roaming/DanbooruTagGen/*)"
     ]
   },
   "hooks": {

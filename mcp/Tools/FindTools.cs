@@ -25,7 +25,7 @@ public sealed partial class FindTools(Library library, Reply reply)
             var keys = new Lazy<HashSet<string>>(() => RecipeText.Keys(r.Recipe, lib.Pools));
             return words.All(w => Matches(r.Recipe, keys, w, tags));
         }).ToList();
-        var lines = found.Take(limit).Select(r => $"{r.Recipe.Id}  {r.Recipe.Name} · {r.Recipe.Category}{(r.Origin == RecipeOrigin.AppOnly ? " · 앱 전용" : "")}");
+        var lines = found.Take(limit).Select(r => $"{r.Recipe.Id}  {r.Recipe.Name} · {r.Recipe.Category}");
         return reply.Build("recipe_search", With(lib.Warning, $"{found.Count}개{(found.Count > limit ? $" (앞 {limit}개)" : "")}\n" + string.Join("\n", lines)));
     }
 
@@ -38,7 +38,7 @@ public sealed partial class FindTools(Library library, Reply reply)
         {
             var r = e.Recipe;
             sb.AppendLine($"{r.Id}  {r.Name}");
-            sb.AppendLine($"카테고리 {r.Category} · 라벨 {string.Join(", ", r.Labels)} · 기본 {r.DefaultLineCount}줄 · 해시 {e.Hash}{(e.Origin == RecipeOrigin.AppOnly ? " · 앱 전용(읽기만)" : "")}");
+            sb.AppendLine($"카테고리 {r.Category} · 라벨 {string.Join(", ", r.Labels)} · 기본 {r.DefaultLineCount}줄 · 해시 {e.Hash}");
             for (int i = 0; i < r.Slots.Count; i++) sb.AppendLine(RecipeText.SlotLine(i, r.Slots[i], lib.Pools));
             sb.AppendLine();
         }
@@ -81,7 +81,7 @@ public sealed partial class FindTools(Library library, Reply reply)
         var lib = library.Get();
         var words = Words(query);
         var found = lib.Pools.Values.Where(p => words.All(w => Has(p.Name, w) || Same(p.Id, w) || p.Candidates.Any(c => TagKey.Keys(c).Contains(TagKey.Normalize(w)))));
-        var lines = found.Select(p => $"{p.Id}  {p.Name} · 후보 {p.Candidates.Count}개 · 레시피 {UsersOf(p.Id, lib).Count}개{(lib.BundledPoolIds.Contains(p.Id) ? "" : " · 앱 전용")}").ToList();
+        var lines = found.Select(p => $"{p.Id}  {p.Name} · 후보 {p.Candidates.Count}개 · 레시피 {UsersOf(p.Id, lib).Count}개").ToList();
         return reply.Build("pool_search", With(lib.Warning, $"{lines.Count}개\n" + string.Join("\n", lines)));
     }
 
@@ -90,7 +90,7 @@ public sealed partial class FindTools(Library library, Reply reply)
     {
         var lib = library.Get();
         var body = string.Join("\n\n", ids.Select(library.FindPool).DistinctBy(p => p.Id).Select(p =>
-            $"{p.Id}  {p.Name} · 후보 {p.Candidates.Count}개 · 레시피 {UsersOf(p.Id, lib).Count}개{(lib.BundledPoolIds.Contains(p.Id) ? "" : " · 앱 전용(읽기만)")}\n{string.Join(", ", p.Candidates)}"));
+            $"{p.Id}  {p.Name} · 후보 {p.Candidates.Count}개 · 레시피 {UsersOf(p.Id, lib).Count}개\n{string.Join(", ", p.Candidates)}"));
         return reply.Build("pool_get", With(lib.Warning, body), detail);
     }
 

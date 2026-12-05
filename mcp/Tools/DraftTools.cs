@@ -18,12 +18,12 @@ public sealed class DraftTools(Library library, DraftStore drafts, DraftEditor e
         return reply.Build("draft_new", $"초안 {d.Id} · 새 레시피 {d.TargetId}\n{Show(d)}");
     }
 
-    [McpServerTool(Name = "draft_from"), Description("기존 레시피를 고칠 초안을 뜬다. 앱 전용 레시피는 번들로 옮기는 초안이 된다. 풀을 고칠 때도 그 풀을 쓰는 레시피의 초안에서 고친다.")]
+    [McpServerTool(Name = "draft_from"), Description("기존 레시피를 고칠 초안을 뜬다. 앱 안에서만 만든 레시피는 열지 않는다. 풀을 고칠 때도 그 풀을 쓰는 레시피의 초안에서 고친다.")]
     public string From(string id)
     {
         var d = drafts.From(library.Find(id));
         work.Touch(d.TargetId);
-        return reply.Build("draft_from", $"초안 {d.Id} · {d.TargetId}{(d.IsNew ? " (앱 전용 → 번들로 옮김)" : "")}\n{Show(d)}");
+        return reply.Build("draft_from", $"초안 {d.Id} · {d.TargetId}\n{Show(d)}");
     }
 
     [McpServerTool(Name = "draft_edit"), Description("초안을 고친다. 조작 여러 개를 한 번에, 하나라도 실패하면 전부 취소. nl에는 의도한 자연어 구절을 적는다.")]
@@ -81,6 +81,7 @@ public sealed class DraftTools(Library library, DraftStore drafts, DraftEditor e
         if (warnings.Count > 0) sb.AppendLine($"새 경고 {warnings.Count}건");
         foreach (var i in warnings) sb.AppendLine("  · " + i.Message);
         sb.AppendLine().Append(checks.Report(d.Doc.ToRecipe(), d.EffectivePools(lib.Pools), lib, deep).Text);
+        if (CheckRunner.HookNote(lib) is { } note) sb.AppendLine().AppendLine(note);
         drafts.Update(d.Id, x => x.CheckedHash = d.ContentHash);
         return reply.Build("draft_check", sb.ToString(), detail: true);
     }
@@ -97,7 +98,7 @@ public sealed class DraftTools(Library library, DraftStore drafts, DraftEditor e
             x.SampledHash = d.ContentHash;
             x.SampleSeed = used;
         });
-        return reply.Build("draft_sample", OutputTools.Render($"초안 {d.Id} · {recipe.Name}", result, used, lines), detail: true);
+        return reply.Build("draft_sample", OutputTools.Render($"초안 {d.Id} · {recipe.Name}", result, used, lines, CheckRunner.HookNote(lib)), detail: true);
     }
 
     [McpServerTool(Name = "draft_commit"), Description("초안을 프리셋에 반영한다(앱에 보이기 시작). 점검과 샘플을 마친 뒤, 사용자가 좋다고 했을 때. 새 레시피는 approval에 사용자가 한 말을 그대로 적는다.")]

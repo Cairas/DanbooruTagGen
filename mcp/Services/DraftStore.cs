@@ -82,11 +82,10 @@ public sealed partial class DraftStore(McpPaths paths, WriteGate gate, Library l
         }
     }
 
-    /// <summary>기존 레시피의 초안. 앱 전용 레시피는 번들로 옮기는 새 레시피가 된다(id 유지).</summary>
+    /// <summary>기존 번들 레시피의 초안. 앱 안에서만 만든 레시피는 Library.Find가 열지 않는다.</summary>
     public Draft From(RecipeEntry entry)
     {
-        if (entry.Path is null) return Create(entry.Recipe.Id, isNew: true, baseHash: null, RecipeDoc.FromRecipe(entry.Recipe));
-        var text = File.ReadAllText(entry.Path);
+        var text = File.ReadAllText(entry.Path ?? throw new ToolError(Library.AppOnlyRefusal));
         return Create(entry.Recipe.Id, isNew: false, RecipeDoc.HashOf(text), RecipeDoc.Load(text), text);
     }
 
@@ -129,6 +128,7 @@ public sealed partial class DraftStore(McpPaths paths, WriteGate gate, Library l
     {
         var lib = library.Get();
         var ids = lib.Recipes.Select(r => r.Recipe.Id)
+            .Concat(lib.App.Recipes.Select(r => r.Id))
             .Concat(lib.Settings.SeededIds)
             .Concat(paths.OutputDataDirs.Prepend(paths.DataDir).Select(d => Path.Combine(d, "presets", "recipes")).SelectMany(FileNames))
             .Concat(FileNames(paths.Sub("trash")))

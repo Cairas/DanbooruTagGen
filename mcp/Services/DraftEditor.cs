@@ -371,7 +371,7 @@ public sealed class DraftEditor(Library library, DraftStore drafts, WriteGate ga
             var matches = pools.ContainsKey(query) ? [query]
                 : pools.Values.Where(p => p.Name == query).Select(p => p.Id).ToList() is { Count: > 0 } exact ? exact
                 : pools.Values.Where(p => query.Length > 0 && p.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).Select(p => p.Id).ToList();
-            if (matches.Count == 0) throw new ToolError($"풀 '{query}'가 없습니다.");
+            if (matches.Count == 0) throw new ToolError(Library.IsAppPool(_lib, query) ? Library.AppOnlyRefusal : $"풀 '{query}'가 없습니다.");
             if (matches.Count > 1) throw new ToolError($"풀 '{query}'가 {matches.Count}개입니다: {string.Join(" / ", matches.Select(m => RecipeText.PoolName(m, pools)))}");
             SlotRules.PoolExists(matches[0], "이 조작", pools, _bundled);
             return matches[0];

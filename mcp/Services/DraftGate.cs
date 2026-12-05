@@ -49,9 +49,10 @@ public sealed class DraftGate(Library library, CheckRunner checks)
     /// <summary>같은 이름의 다른 레시피. 앱은 id로 못 찾으면 이름으로 찾아 갈아 끼우므로, 앱에서 만든 레시피와 이름이 같으면 그것이 덮인다.</summary>
     public static CheckIssue? NameClash(string id, string name, LibrarySnapshot lib)
     {
+        // 앱 쪽 레시피는 개인 영역이라 id를 보이지 않는다.
+        if (lib.App.Recipes.Any(r => r.Id != id && r.Name == name))
+            return new CheckIssue("이름 겹침", name, $"앱에서 만든 레시피와 이름이 같습니다: {name} — 반영하면 앱이 그것을 덮어씁니다. 다른 이름으로 하세요.", true);
         var same = lib.Recipes.Where(r => r.Recipe.Id != id && r.Recipe.Name == name).ToList();
-        if (same.FirstOrDefault(r => r.Origin == RecipeOrigin.AppOnly) is { } app)
-            return new CheckIssue("이름 겹침", name, $"앱에서 만든 레시피 {app.Recipe.Id}와 이름이 같습니다: {name} — 반영하면 앱이 그것을 덮어씁니다. 다른 이름으로 하세요.", true);
         return same.Count > 0 ? new CheckIssue("이름 겹침", name, $"{same[0].Recipe.Id}와 이름이 같습니다: {name}", false) : null;
     }
 

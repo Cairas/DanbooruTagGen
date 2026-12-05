@@ -72,13 +72,13 @@ public class FindToolsTests
     }
 
     [Fact]
-    public void Get_MarksDisabledAndAppOnly()
+    public void Get_MarksDisabled_RefusesAppOnly()
     {
         using var t = new TestRepo();
-        TestRepo.Write(Path.Combine(t.AppData, "recipes.json"), "[" + TestRepo.RecipeJson("mine", "내 것").Replace("\"isEnabled\": true", "\"isEnabled\": false") + "]");
-        var text = Make(t).RecipeGet(["mine"]);
-        Assert.Contains("앱 전용", text);
-        Assert.Contains("(꺼짐)", text);
+        t.AddRecipe("preset-r-n9", "꺼진 것", TestRepo.RecipeJson("preset-r-n9", "꺼진 것").Replace("\"isEnabled\": true", "\"isEnabled\": false"));
+        TestRepo.Write(Path.Combine(t.AppData, "recipes.json"), "[" + TestRepo.RecipeJson("mine", "내 것") + "]");
+        Assert.Contains("(꺼짐)", Make(t).RecipeGet(["n9"]));
+        Assert.Equal(Library.AppOnlyRefusal, Assert.Throws<ToolError>(() => Make(t).RecipeGet(["mine"])).Message);
     }
 
     [Fact]

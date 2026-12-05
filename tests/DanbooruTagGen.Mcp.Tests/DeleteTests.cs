@@ -108,7 +108,8 @@ public class DeleteTests
         TestRepo.Write(Path.Combine(t.AppData, "batch-presets.json"),
             """[{"id":"b","name":"자주 쓰는 묶음","entries":[{"recipeId":"preset-r-n3","recipeName":"실내 독서"}]}]""");
         var text = Make(t).Tools.DeletePreview(["n3"]);
-        Assert.Contains("자주 쓰는 묶음", text);
+        Assert.Contains("앱 일괄 생성 묶음 1개에 들어 있음", text);
+        Assert.DoesNotContain("자주 쓰는 묶음", text);
         Assert.Contains("[축] 조명", text);
     }
 
@@ -116,9 +117,11 @@ public class DeleteTests
     public void Preview_CorruptBatchPresets_StillWorks()
     {
         using var t = new TestRepo();
-        TestRepo.Write(Path.Combine(t.AppData, "batch-presets.json"), "{");
+        TestRepo.Write(Path.Combine(t.AppData, "batch-presets.json"), "[{\"name\":\"비밀묶음\", 깨짐");
         var before = t.Snapshot();
-        Assert.Contains("batch-presets.json", Make(t).Tools.DeletePreview(["n3"]));
+        var text = Make(t).Tools.DeletePreview(["n3"]);
+        Assert.Contains("batch-presets.json", text);
+        Assert.DoesNotContain("비밀묶음", text);
         Assert.Equal(before, t.Snapshot());
     }
 
@@ -140,7 +143,9 @@ public class DeleteTests
         using var t = new TestRepo();
         TestRepo.Write(Path.Combine(t.AppData, "hooks.json"), """[{"id":"h","name":"조명 훅","isEnabled":false,"poolId":"pool-light"}]""");
         var m = Make(t);
-        Assert.Contains("조명 훅", Assert.Throws<ToolError>(() => m.Tools.DeletePreview(["n3"], ["조명"])).Message);
+        var message = Assert.Throws<ToolError>(() => m.Tools.DeletePreview(["n3"], ["조명"])).Message;
+        Assert.Contains("앱 쪽 항목 1개", message);
+        Assert.DoesNotContain("조명 훅", message);
     }
 
     [Fact]
@@ -149,7 +154,9 @@ public class DeleteTests
         using var t = new TestRepo();
         TestRepo.Write(Path.Combine(t.AppData, "recipes.json"), "[" + TestRepo.RecipeJson("mine", "내 것") + "]");
         var m = Make(t);
-        Assert.Contains("mine", Assert.Throws<ToolError>(() => m.Tools.DeletePreview(["n1", "n2"], ["장소"])).Message);
+        var message = Assert.Throws<ToolError>(() => m.Tools.DeletePreview(["n1", "n2"], ["장소"])).Message;
+        Assert.Contains("앱 쪽 항목 1개", message);
+        Assert.DoesNotContain("mine", message);
     }
 
     [Fact]

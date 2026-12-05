@@ -270,8 +270,12 @@ public class DraftTests
         TestRepo.Write(Path.Combine(t.AppData, "pools.json"), """[{"id":"mine","name":"내 풀","candidates":["hat"]}]""");
         var k = Make(t);
         var d = k.Drafts.From(k.Lib.Find("n1"));
-        Assert.Contains("앱", Assert.Throws<ToolError>(() => k.Editor.Apply(d.Id, [Op("pool_add") with { PoolId = "mine", Tags = ["smile"] }], [])).Message);
-        Assert.Contains("앱", Assert.Throws<ToolError>(() => k.Editor.Apply(d.Id, [Op("set_slot") with { Slot = 1, PoolId = "mine" }], [])).Message);
+        foreach (var op in new[] { Op("pool_add") with { PoolId = "mine", Tags = ["smile"] }, Op("set_slot") with { Slot = 1, PoolId = "mine" }, Op("set_slot") with { Slot = 1, PoolId = "내 풀" } })
+        {
+            var message = Assert.Throws<ToolError>(() => k.Editor.Apply(d.Id, [op], [])).Message;
+            Assert.Contains(Library.AppOnlyRefusal, message);
+            Assert.DoesNotContain("hat", message);
+        }
     }
 
     [Fact]
@@ -320,15 +324,13 @@ public class DraftTests
     }
 
     [Fact]
-    public void FromAppOnly_BecomesNewBundle()
+    public void FromAppOnly_IsRefused()
     {
         using var t = new TestRepo();
         TestRepo.Write(Path.Combine(t.AppData, "recipes.json"), "[" + TestRepo.RecipeJson("abc123", "내 것") + "]");
         var k = Make(t);
-        var d = k.Drafts.From(k.Lib.Find("abc123"));
-        Assert.True(d.IsNew);
-        Assert.Equal("abc123", d.TargetId);
-        Assert.Equal("내 것", d.Doc.ToRecipe().Name);
+        Assert.Equal(Library.AppOnlyRefusal, Assert.Throws<ToolError>(() => k.Drafts.From(k.Lib.Find("abc123"))).Message);
+        Assert.Empty(k.Drafts.List());
     }
 
     [Fact]

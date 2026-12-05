@@ -54,9 +54,9 @@ public sealed class CheckRunner(Library library)
         try
         {
             var (summary, text) = deep
-                ? RecipeCheckReport.Build(recipe, pools, Options(lib), lib.Conflicts, library.Tags, lib.Requires, lib.Hooks, Suggest, true,
+                ? RecipeCheckReport.Build(recipe, pools, Options(lib), lib.Conflicts, library.Tags, lib.Requires, NoHooks, Suggest, true,
                     il: library.Counter(ModelKind.IL), anima: library.Counter(ModelKind.Anima))
-                : RecipeCheckReport.Build(recipe, pools, Options(lib), lib.Conflicts, library.Tags, lib.Requires, lib.Hooks, Suggest, false, QuickSampleLines,
+                : RecipeCheckReport.Build(recipe, pools, Options(lib), lib.Conflicts, library.Tags, lib.Requires, NoHooks, Suggest, false, QuickSampleLines,
                     library.Counter(ModelKind.IL), library.Counter(ModelKind.Anima));
             return new CheckReport(summary, text, null);
         }
@@ -68,7 +68,7 @@ public sealed class CheckRunner(Library library)
 
     public PickRateSummary PickRates(Recipe recipe, IReadOnlyDictionary<string, Pool> pools, LibrarySnapshot lib, int lines)
     {
-        try { return PickRateReport.Run(WithHooks(recipe, pools, lib), pools, Options(lib) with { LineCount = lines, StopWhenExhausted = false }, lib.Conflicts, TagInfo(lib)); }
+        try { return PickRateReport.Run(recipe, pools, Options(lib) with { LineCount = lines, StopWhenExhausted = false }, lib.Conflicts, TagInfo(lib)); }
         catch (GenerationValidationException ex) { throw new ToolError("생성할 수 없는 레시피입니다: " + ex.Message); }
     }
 
@@ -82,13 +82,11 @@ public sealed class CheckRunner(Library library)
         catch (GenerationValidationException ex) { throw new ToolError("생성할 수 없는 레시피입니다: " + ex.Message); }
     }
 
-    /// <summary>켜진 훅을 끼운 복사본. 원본 레시피는 바꾸지 않는다.</summary>
-    public static Recipe WithHooks(Recipe recipe, IReadOnlyDictionary<string, Pool> pools, LibrarySnapshot lib)
-    {
-        var copy = RecipeCopy.Of(recipe);
-        HookApplier.Apply(copy, lib.Hooks, pools);
-        return copy;
-    }
+    /// <summary>앱의 훅은 개인 영역이라 점검·샘플에 끼우지 않는다. 켜진 훅이 있으면 결과 끝에 이 한 줄을 붙인다.</summary>
+    private static readonly IReadOnlyList<GenerationHook> NoHooks = [];
+
+    public static string? HookNote(LibrarySnapshot lib) =>
+        lib.App.EnabledHooks > 0 ? $"켜진 훅 {lib.App.EnabledHooks}개는 넣지 않았습니다." : null;
 
     /// <summary>빈도 가중이나 자동 정렬을 쓸 때만 태그 사전을 읽는다(나머지는 결과에 영향이 없다).</summary>
     public ITagLookup? TagInfo(LibrarySnapshot lib) =>

@@ -21,6 +21,7 @@ mcp\install.cmd
 
 서버가 쓰는 곳은 위 AppData 폴더, `data/presets`, `data/conflicts.csv`(모두 git 제외)와 그 빌드 출력뿐이다.
 모든 쓰기는 `Services/WriteGate.cs` 하나를 지난다. 서버는 git을 실행하지 않는다.
+앱에서 사용자가 만든 것(앱 전용 레시피·풀, 훅, 설정, 묶음)은 서버 안에서 계산에만 쓰고 결과에는 개수만 낸다(`PrivacyTests`). 저장소의 `.claude/settings.json`은 Claude Code가 그 파일을 직접 읽지 못하게 막는다.
 
 ## 룰
 

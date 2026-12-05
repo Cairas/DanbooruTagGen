@@ -18,9 +18,7 @@ public sealed class Remover(McpPaths paths, Library library, Publisher publisher
         if (recipeQueries.Count + poolQueries.Count == 0) throw new ToolError("지울 레시피나 풀을 주세요.");
         var lib = library.Get();
         var recipes = recipeQueries.Select(library.Find).DistinctBy(e => e.Recipe.Id).OrderBy(e => e.Recipe.Id, StringComparer.Ordinal).ToList();
-        if (recipes.FirstOrDefault(r => r.Path is null) is { } app) throw new ToolError($"{app.Recipe.Id}는 앱 안에서만 만든 레시피입니다. 앱에서 지워 주세요.");
         var pools = poolQueries.Select(library.FindPool).DistinctBy(p => p.Id).OrderBy(p => p.Id, StringComparer.Ordinal).ToList();
-        if (pools.FirstOrDefault(p => !lib.BundledPoolIds.Contains(p.Id)) is { } appPool) throw new ToolError($"{appPool.Name}은 앱 안에서만 만든 풀입니다. 앱에서 지워 주세요.");
         var going = recipes.Select(r => r.Recipe.Id).ToHashSet();
         foreach (var pool in pools) RequireUnused(pool, lib, going);
 
@@ -67,8 +65,10 @@ public sealed class Remover(McpPaths paths, Library library, Publisher publisher
         var users = lib.Recipes.Select(r => r.Recipe).Where(r => !going.Contains(r.Id) && r.Slots.Any(s => RecipeText.PoolIds(s).Contains(pool.Id))).ToList();
         if (users.Count > 0)
             throw new ToolError($"풀 {pool.Name}({pool.Id})을 레시피 {users.Count}개가 쓰고 있어 지울 수 없습니다: {string.Join(", ", users.Take(10).Select(u => u.Id))}");
-        if (lib.AllHooks.FirstOrDefault(h => h.PoolId == pool.Id) is { } hook)
-            throw new ToolError($"풀 {pool.Name}({pool.Id})을 앱의 생성 훅 '{hook.Name}'이 쓰고 있어 지울 수 없습니다.");
+        // 앱 쪽(앱 전용 레시피·훅)은 개인 영역이라 이름 없이 개수만 알린다.
+        int app = lib.App.Recipes.Count(r => r.Slots.Any(s => RecipeText.PoolIds(s).Contains(pool.Id))) + lib.App.Hooks.Count(h => h.PoolId == pool.Id);
+        if (app > 0)
+            throw new ToolError($"풀 {pool.Name}({pool.Id})을 앱 쪽 항목 {app}개가 쓰고 있어 지울 수 없습니다.");
     }
 
     private string Describe(List<RecipeEntry> recipes, List<Pool> pools, LibrarySnapshot lib, HashSet<string> going)
@@ -78,8 +78,9 @@ public sealed class Remover(McpPaths paths, Library library, Publisher publisher
         lines.AddRange(pools.Select(p => $"  풀 {p.Name}({p.Id})"));
         var (presets, warning) = BatchPresets();
         if (warning != null) lines.Add(warning);
-        foreach (var p in presets.Where(p => p.Entries.Any(e => going.Contains(e.RecipeId))))
-            lines.Add($"앱 일괄 생성 묶음 '{p.Name}'에 들어 있음");
+        // 묶음은 사용자가 앱에서 만든 것이라 이름 없이 개수만 알린다.
+        int batches = presets.Count(p => p.Entries.Any(e => going.Contains(e.RecipeId)));
+        if (batches > 0) lines.Add($"앱 일괄 생성 묶음 {batches}개에 들어 있음");
         var orphans = recipes.SelectMany(r => r.Recipe.Slots).SelectMany(RecipeText.PoolIds).Distinct()
             .Where(id => lib.BundledPoolIds.Contains(id) && pools.All(p => p.Id != id))
             .Where(id => !lib.Recipes.Any(r => !going.Contains(r.Recipe.Id) && r.Recipe.Slots.Any(s => RecipeText.PoolIds(s).Contains(id)))).ToList();
@@ -94,7 +95,7 @@ public sealed class Remover(McpPaths paths, Library library, Publisher publisher
     private (IReadOnlyList<BatchSelectionPreset> Presets, string? Warning) BatchPresets()
     {
         try { return (JsonStore.LoadStrict(paths.AppFile("batch-presets.json"), new List<BatchSelectionPreset>()), null); }
-        catch (InvalidDataException ex) { return ([], $"⚠ 앱의 batch-presets.json을 읽지 못해 묶음 참조는 확인하지 못했습니다 — {ex.Message}"); }
+        catch (InvalidDataException) { return ([], "⚠ 앱의 batch-presets.json을 읽지 못해 묶음 참조는 확인하지 못했습니다."); }
     }
 
     private string Rel(string path) => Path.GetRelativePath(paths.DataDir, path).Replace('\\', '/');

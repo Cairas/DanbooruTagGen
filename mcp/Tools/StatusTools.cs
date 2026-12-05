@@ -27,8 +27,8 @@ public sealed class StatusTools(McpPaths paths, Library library, WorkLog work, H
         try
         {
             var lib = library.Get();
-            int app = lib.Recipes.Count(r => r.Origin == RecipeOrigin.AppOnly);
-            sb.AppendLine($"레시피 {lib.Recipes.Count - app}개{(app > 0 ? $"(앱 전용 {app}개 별도)" : "")} · 풀 {lib.BundledPoolIds.Count}개 · 모순 규칙 {lib.Conflicts.Count}개 · 켜진 훅 {lib.Hooks.Count}개");
+            int app = lib.App.Recipes.Count;
+            sb.AppendLine($"레시피 {lib.Recipes.Count}개{(app > 0 ? $"(앱 전용 {app}개 별도)" : "")} · 풀 {lib.BundledPoolIds.Count}개 · 모순 규칙 {lib.Conflicts.Count}개 · 켜진 훅 {lib.App.EnabledHooks}개");
             sb.AppendLine($"저장소 {paths.RepoRoot} · 앱 출력 {paths.OutputDataDirs.Count}곳{(lib.Settings.DevMode ? " · 앱 개발 모드" : "")}");
             if (lib.Warning != null) sb.AppendLine(lib.Warning);
             foreach (var b in history.Pending().Take(3))

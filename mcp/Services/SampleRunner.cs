@@ -24,12 +24,10 @@ public sealed class SampleRunner(Library library)
         var options = lib.Settings.Options with { LineCount = lines, Seed = used, CaptureOrigins = origins };
         var tagInfo = options.Sampling == SamplingMode.Weighted || options.AutoOrderTags ? library.Tags : null;
         GenerationResult result;
-        try { result = new WildcardGenerator().Generate(CheckRunner.WithHooks(recipe, pools, lib), pools, options, lib.Conflicts, tagInfo); }
+        try { result = new WildcardGenerator().Generate(recipe, pools, options, lib.Conflicts, tagInfo); }
         catch (GenerationValidationException ex) { throw new ToolError("생성할 수 없는 레시피입니다: " + ex.Message); }
 
-        var prefix = lib.Settings.QualityTagsText.Trim();
-        if (lib.Settings.QualityTagsEnabled && prefix.Length > 0)
-            result = result with { Lines = result.Lines.Select(l => l.Length == 0 ? l : $"{prefix}, {l}").ToList() };
+        // 앱 설정의 품질 태그 문구는 개인 영역이라 붙이지 않는다.
         return (result, used);
     }
 }

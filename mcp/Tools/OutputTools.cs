@@ -14,16 +14,17 @@ public sealed class OutputTools(Library library, SampleRunner samples, Reply rep
         var lib = library.Get();
         var r = library.Find(id).Recipe;
         var (result, used) = samples.Run(r, lib.Pools, lib, lines, seed);
-        return reply.Build("sample", Render($"{r.Id} {r.Name}", result, used, lines));
+        return reply.Build("sample", Render($"{r.Id} {r.Name}", result, used, lines, CheckRunner.HookNote(lib)));
     }
 
-    internal static string Render(string title, Core.Generation.GenerationResult result, int seed, int requested)
+    internal static string Render(string title, Core.Generation.GenerationResult result, int seed, int requested, string? note = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"{title} · {result.Lines.Count}줄{(result.Lines.Count < requested ? $"(요청 {requested}줄 — 서로 다른 줄이 바닥남)" : "")} · 시드 {seed}");
         foreach (var w in result.Warnings) sb.AppendLine("⚠ " + w);
         if (result.Conflicts.Count > 0) sb.AppendLine($"⚠ 모순이 남은 줄 {result.Conflicts.Count}개");
         for (int i = 0; i < result.Lines.Count; i++) sb.AppendLine($"{i + 1}. {result.Lines[i]}");
+        if (note != null) sb.AppendLine(note);
         return sb.ToString();
     }
 }

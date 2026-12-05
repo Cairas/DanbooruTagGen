@@ -119,16 +119,16 @@ public class LibraryTests
     }
 
     [Fact]
-    public void AppOnlyRecipe_HasNoPath()
+    public void AppOnlyRecipe_StaysInAppSide()
     {
         using var t = new TestRepo();
         TestRepo.Write(Path.Combine(t.AppData, "recipes.json"),
             "[" + TestRepo.RecipeJson("abc123", "내가 만든 것") + "," + TestRepo.RecipeJson("preset-r-n1", "앱 사본") + "]");
         var lib = new Library(t.Paths);
-        var mine = lib.Find("abc123");
-        Assert.Equal(RecipeOrigin.AppOnly, mine.Origin);
-        Assert.Null(mine.Path);
-        Assert.Equal(4, lib.Get().Recipes.Count);
+        Assert.Equal(Library.AppOnlyRefusal, Assert.Throws<ToolError>(() => lib.Find("abc123")).Message);
+        Assert.Equal(Library.AppOnlyRefusal, Assert.Throws<ToolError>(() => lib.Find("내가 만든 것")).Message);
+        Assert.Equal(3, lib.Get().Recipes.Count);
+        Assert.Equal(["abc123"], lib.Get().App.Recipes.Select(r => r.Id));
         Assert.Equal("공원 산책", lib.Find("n1").Recipe.Name);
         Assert.Equal(t.SourcePath("preset-r-n1"), lib.Find("n1").Path);
     }
@@ -143,20 +143,24 @@ public class LibraryTests
         File.WriteAllText(t.SettingsPath, File.ReadAllText(t.SettingsPath).Replace("\"pool-light\"", "\"pool-light\", \"pool-gone\""));
         File.Delete(t.SourcePath("preset-r-n2"));
         var lib = new Library(t.Paths).Get();
-        Assert.Equal(new[] { "abc123", "preset-r-n1", "preset-r-n3" }, lib.Recipes.Select(r => r.Recipe.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { "preset-r-n1", "preset-r-n3" }, lib.Recipes.Select(r => r.Recipe.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["abc123"], lib.App.Recipes.Select(r => r.Id));
         Assert.False(lib.Pools.ContainsKey("pool-gone"));
-        Assert.True(lib.Pools.ContainsKey("mine"));
+        Assert.False(lib.App.Pools.ContainsKey("pool-gone"));
+        Assert.False(lib.Pools.ContainsKey("mine"));
+        Assert.True(lib.App.Pools.ContainsKey("mine"));
     }
 
     [Fact]
-    public void AppPools_FillGaps()
+    public void AppPools_StayInAppSide()
     {
         using var t = new TestRepo();
         TestRepo.Write(Path.Combine(t.AppData, "pools.json"),
             """[{"id":"mine","name":"내 풀","candidates":["hat"]},{"id":"pool-place","name":"옛 사본","candidates":["x"]}]""");
-        var pools = new Library(t.Paths).Get().Pools;
-        Assert.Equal("내 풀", pools["mine"].Name);
-        Assert.Equal("[축] 장소", pools["pool-place"].Name);
+        var lib = new Library(t.Paths).Get();
+        Assert.False(lib.Pools.ContainsKey("mine"));
+        Assert.Equal("내 풀", lib.App.Pools["mine"].Name);
+        Assert.Equal("[축] 장소", lib.Pools["pool-place"].Name);
         Assert.Equal(new[] { "pool-light", "pool-place" }, new Library(t.Paths).Get().BundledPoolIds.Order());
     }
 

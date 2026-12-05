@@ -24,6 +24,7 @@ public sealed class CheckTools(Library library, CheckRunner checks, Reply reply)
             var report = checks.Report(e.Recipe, lib.Pools, lib, deep ?? true);
             sb.AppendLine($"{e.Recipe.Id}  {e.Recipe.Name} — {Verdict(report)}").AppendLine(report.Text).AppendLine();
         }
+        if (CheckRunner.HookNote(lib) is { } note) sb.AppendLine(note);
         return reply.Build("check", sb.ToString(), detail: true);
     }
 

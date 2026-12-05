@@ -89,7 +89,7 @@ public class CheckTests
         var lib = m.Lib.Get();
         var recipe = m.Lib.Find("n1").Recipe;
         var expected = RecipeCheckReport.Build(recipe, lib.Pools, lib.Settings.Options with { LineCount = 60, Seed = CheckRunner.Seed }, lib.Conflicts, m.Lib.Tags,
-            lib.Requires, lib.Hooks, t => new TagAdvisor(m.Lib.Tags).Suggest(t, 3), true, il: m.Lib.Counter(ModelKind.IL), anima: m.Lib.Counter(ModelKind.Anima)).Text;
+            lib.Requires, [], t => new TagAdvisor(m.Lib.Tags).Suggest(t, 3), true, il: m.Lib.Counter(ModelKind.IL), anima: m.Lib.Counter(ModelKind.Anima)).Text;
         Assert.Equal(expected, m.Check.Report(recipe, lib.Pools, lib, deep: true).Text);
     }
 
@@ -135,7 +135,7 @@ public class CheckTests
     }
 
     [Fact]
-    public void Sample_UsesHooksAndQualityTags_WithoutChangingRecipe()
+    public void Sample_SkipsAppHooksAndQualityTags()
     {
         using var t = new TestRepo();
         TestRepo.Write(Path.Combine(t.AppData, "hooks.json"),
@@ -144,8 +144,9 @@ public class CheckTests
         var m = Make(t);
         var recipe = m.Lib.Find("n1").Recipe;
         var lines = m.Sample.Run(recipe, m.Lib.Get().Pools, m.Lib.Get(), 4, 1).Result.Lines;
-        Assert.All(lines, l => Assert.StartsWith("masterpiece, ", l));
-        Assert.All(lines, l => Assert.Contains("umbrella", l));
+        // 훅과 품질 태그 문구는 앱의 개인 영역이라 샘플에 넣지 않는다.
+        Assert.All(lines, l => Assert.DoesNotContain("masterpiece", l));
+        Assert.All(lines, l => Assert.DoesNotContain("umbrella", l));
         Assert.All(lines, l => Assert.DoesNotContain("lamp", l));
         Assert.Equal(3, recipe.Slots.Count);
     }
