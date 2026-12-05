@@ -25,17 +25,6 @@ if (args is ["--brief"])
     return 0;
 }
 
-if (args is ["--import-rules", ..])
-{
-    try
-    {
-        var report = new RuleImporter(paths, gate).Run(args.Contains("--force"));
-        Console.Out.WriteLine($"옮김 {report.Imported}개 · 통째로 뺌 {report.Excluded.Count}개 · 문단만 뺌 {report.Trimmed.Count}곳 · 제목 겹침 {report.Duplicates.Count}개 — {Path.Combine(paths.Sub("reports"), "import-excluded.md")}");
-        return 0;
-    }
-    catch (ToolError ex) { Console.Error.WriteLine(ex.Message); return 1; }
-}
-
 var callLog = new CallLog(gate, paths);
 callLog.Prune(DateTime.Now);
 

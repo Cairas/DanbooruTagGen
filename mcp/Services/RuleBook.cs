@@ -59,6 +59,78 @@ public sealed class RuleBook(McpPaths paths, WriteGate gate)
         return WriteLocal(id, title, stage, text, now, "사용자", reason);
     }
 
+    /// <summary>로컬 룰을 고친다. 고치기 전 글은 rules-history/{id}/에 남긴다. 출처(source)는 그대로 둔다.</summary>
+    public Rule Edit(string id, string? title, string? stage, string? text, string reason)
+    {
+        var file = ActiveFile(id);
+        if (title == null && stage == null && text == null) throw new ToolError("고칠 제목·단계·본문 중 하나는 있어야 합니다.");
+        if (stage != null)
+        {
+            RequireStage(stage);
+            if (stage == "core") throw new ToolError("core 룰은 저장소 파일(mcp/rules/00-core.md)에서만 고칩니다.");
+        }
+        if (string.IsNullOrWhiteSpace(reason)) throw new ToolError("고친 이유가 필요합니다.");
+        if (title != null && string.IsNullOrWhiteSpace(title) || text != null && string.IsNullOrWhiteSpace(text))
+            throw new ToolError("제목과 본문은 비울 수 없습니다.");
+        var (rule, head) = Parse(file, local: true) ?? throw new ToolError($"룰 '{id}' 파일을 읽을 수 없습니다.");
+        KeepHistory(id, file);
+        return WriteLocal(id, title ?? rule.Title, stage ?? rule.Stage, text ?? rule.Text, DateTime.Now,
+            head.GetValueOrDefault("source") ?? "사용자", reason);
+    }
+
+    /// <summary>로컬 룰을 rules-archive/로 옮긴다. 지우지 않고 rules_get과 비슷한 룰 검사에서만 빠진다.</summary>
+    public Rule Archive(string id, string reason)
+    {
+        var file = ActiveFile(id);
+        if (string.IsNullOrWhiteSpace(reason)) throw new ToolError("보관하는 이유가 필요합니다.");
+        var (rule, _) = Parse(file, local: true) ?? throw new ToolError($"룰 '{id}' 파일을 읽을 수 없습니다.");
+        var target = ArchiveFile(id);
+        if (File.Exists(target)) throw new ToolError($"보관함에 같은 id '{id}'가 이미 있습니다.");
+        KeepHistory(id, file);
+        var text = File.ReadAllText(file, Encoding.UTF8).ReplaceLineEndings("\n");
+        gate.WriteText(target, "---\n" + $"archived: {DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)} {OneLine(reason)}\n" + text[4..]);
+        gate.Delete(file);
+        return rule;
+    }
+
+    /// <summary>보관한 룰을 되살린다. 같은 id가 이미 쓰이고 있으면 거절한다.</summary>
+    public Rule Restore(string id)
+    {
+        RequireId(id);
+        var source = ArchiveFile(id);
+        if (!File.Exists(source)) throw new ToolError($"보관한 룰 '{id}'가 없습니다. rules_get(archived: true)로 확인하세요.");
+        var target = Path.Combine(paths.Sub("rules"), id + ".md");
+        if (File.Exists(target) || Tracked().Any(r => r.Id == id)) throw new ToolError($"같은 id '{id}'의 룰이 이미 있어 되살리지 않습니다.");
+        // Archive가 머리 첫 줄에 넣은 표시만 뗀다 — 본문에 같은 낱말로 시작하는 줄이 있어도 건드리지 않는다.
+        var lines = File.ReadAllText(source, Encoding.UTF8).ReplaceLineEndings("\n").Split('\n').ToList();
+        if (lines.Count > 1 && lines[1].StartsWith("archived:")) lines.RemoveAt(1);
+        gate.WriteText(target, string.Join("\n", lines));
+        gate.Delete(source);
+        return Get(id) ?? throw new ToolError($"룰 '{id}'를 되살렸지만 읽을 수 없습니다.");
+    }
+
+    public IReadOnlyList<Rule> Archived() => ReadDir(paths.Sub("rules-archive"), local: true);
+
+    private string ActiveFile(string id)
+    {
+        RequireId(id);
+        if (Tracked().Any(r => r.Id == id)) throw new ToolError("운영 룰은 저장소 파일(mcp/rules/)에서만 고칩니다.");
+        var file = Path.Combine(paths.Sub("rules"), id + ".md");
+        return File.Exists(file) ? file : throw new ToolError($"룰 '{id}'가 없습니다.");
+    }
+
+    private string ArchiveFile(string id) => Path.Combine(paths.Sub("rules-archive"), id + ".md");
+
+    private void KeepHistory(string id, string file) =>
+        gate.WriteText(Path.Combine(paths.Sub("rules-history"), id, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + ".md"),
+            File.ReadAllText(file, Encoding.UTF8));
+
+    private static void RequireId(string id)
+    {
+        if (string.IsNullOrEmpty(id) || !id.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+            throw new ToolError($"룰 id '{id}'는 영문·숫자·'-'만 씁니다.");
+    }
+
     internal Rule WriteLocal(string id, string title, string stage, string text, DateTime date, string source, string reason)
     {
         gate.WriteText(Path.Combine(paths.Sub("rules"), id + ".md"),
@@ -78,21 +150,24 @@ public sealed class RuleBook(McpPaths paths, WriteGate gate)
     private static List<Rule> ReadDir(string dir, bool local)
     {
         if (!Directory.Exists(dir)) return [];
-        var list = new List<Rule>();
-        foreach (var file in Directory.EnumerateFiles(dir, "*.md").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
-        {
-            var lines = File.ReadAllText(file, Encoding.UTF8).ReplaceLineEndings("\n").Split('\n');
-            if (lines[0] != "---") continue;
-            int end = Array.IndexOf(lines, "---", 1);
-            if (end < 0) continue;
-            var head = lines[1..end].Select(l => l.Split(':', 2)).Where(p => p.Length == 2).ToDictionary(p => p[0].Trim(), p => p[1].Trim());
-            if (!head.TryGetValue("stage", out var stage) || !Stages.Contains(stage)) continue;
-            var body = string.Join("\n", lines[(end + 1)..]).Trim();
-            var id = Path.GetFileNameWithoutExtension(file);
-            var title = head.GetValueOrDefault("title") ?? lines.FirstOrDefault(l => l.StartsWith("# "))?[2..].Trim() ?? id;
-            list.Add(new Rule(id, title, stage, body, local));
-        }
-        return list;
+        return Directory.EnumerateFiles(dir, "*.md").OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .Select(f => Parse(f, local)?.Rule).OfType<Rule>().ToList();
+    }
+
+    /// <summary>머리(---) 사이의 키와 본문. 머리가 없거나 단계가 틀리면 null.</summary>
+    private static (Rule Rule, Dictionary<string, string> Head)? Parse(string file, bool local)
+    {
+        var lines = File.ReadAllText(file, Encoding.UTF8).ReplaceLineEndings("\n").Split('\n');
+        if (lines[0] != "---") return null;
+        int end = Array.IndexOf(lines, "---", 1);
+        if (end < 0) return null;
+        var head = lines[1..end].Select(l => l.Split(':', 2)).Where(p => p.Length == 2)
+            .GroupBy(p => p[0].Trim()).ToDictionary(g => g.Key, g => g.First()[1].Trim());
+        if (!head.TryGetValue("stage", out var stage) || !Stages.Contains(stage)) return null;
+        var body = string.Join("\n", lines[(end + 1)..]).Trim();
+        var id = Path.GetFileNameWithoutExtension(file);
+        var title = head.GetValueOrDefault("title") ?? lines.FirstOrDefault(l => l.StartsWith("# "))?[2..].Trim() ?? id;
+        return (new Rule(id, title, stage, body, local), head);
     }
 
     private static string OneLine(string s) => s.ReplaceLineEndings(" ").Trim();

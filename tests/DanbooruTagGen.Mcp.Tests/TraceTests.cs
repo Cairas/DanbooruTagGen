@@ -51,7 +51,10 @@ public class TraceTests
 
         Call("work_start", new { title = "흔적 시험" });
         Call("work_update", new { agreed = new[] { "하나" } });
-        Call("rule_add", new { title = "시험 룰", stage = "design", text = "본문", reason = "이유" });
+        var rule = Regex.Match(Call("rule_add", new { title = "시험 룰", stage = "design", text = "본문", reason = "이유" }), @"rule-[0-9a-f-]+").Value;
+        Call("rule_edit", new { id = rule, reason = "이유", text = "고친 본문" });
+        Call("rule_archive", new { id = rule, reason = "이유" });
+        Call("rule_restore", new { id = rule });
         Call("proposal_add", new { file = "requires.csv", change = "x", reason = "y" });
         var draft = Call("draft_new", new { name = "새 것", category = "야외", slots = new object[] { new { type = "fixed", label = "기본", tags = new[] { "1girl", "smile" } } } }).Split('\n')[0].Split(' ')[1];
         Call("draft_edit", new { draft, ops = new object[] { new { op = "pool_new", name = "[축] 소품", tags = new[] { "umbrella", "book" } }, new { op = "pool_add", poolId = "장소", tags = new[] { "bench" } } } });

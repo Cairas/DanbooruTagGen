@@ -14,8 +14,15 @@ public sealed class RuleTools(RuleBook rules, Reply reply)
     public string Get(
         [Description("core, flow, talk, design, format, verify, safety")] string? stage = null,
         [Description("룰 id")] string? id = null,
-        [Description("찾을 낱말(모두 맞는 것)")] string? query = null)
+        [Description("찾을 낱말(모두 맞는 것)")] string? query = null,
+        [Description("true면 보관한 룰 목록")] bool archived = false)
     {
+        if (archived)
+        {
+            var list = rules.Archived();
+            return reply.Build("rules_get", list.Count == 0 ? "보관한 룰이 없습니다."
+                : string.Join("\n", list.Select(r => $"{r.Id}  [{r.Stage}] {r.Title}")), detail: true);
+        }
         if (id != null)
         {
             var rule = rules.Get(id) ?? throw new ToolError($"룰 '{id}'가 없습니다.");
@@ -43,6 +50,32 @@ public sealed class RuleTools(RuleBook rules, Reply reply)
     {
         var rule = rules.Add(title, stage, text, reason, force);
         return reply.Build("rule_add", $"추가했습니다: {rule.Id}  [{rule.Stage}] {rule.Title}");
+    }
+
+    [McpServerTool(Name = "rule_edit"), Description("로컬 제작 룰의 제목·단계·본문을 고친다. 고치기 전 내용은 rules-history에 남는다. 운영 룰은 고치지 않는다.")]
+    public string Edit(
+        [Description("룰 id")] string id,
+        [Description("왜 고치는가")] string reason,
+        [Description("새 제목")] string? title = null,
+        [Description("새 단계: flow, talk, design, format, verify, safety")] string? stage = null,
+        [Description("새 본문(전체)")] string? text = null)
+    {
+        var rule = rules.Edit(id, title, stage, text, reason);
+        return reply.Build("rule_edit", $"고쳤습니다: {rule.Id}  [{rule.Stage}] {rule.Title} (이전 내용은 rules-history)");
+    }
+
+    [McpServerTool(Name = "rule_archive"), Description("로컬 제작 룰을 보관한다. 지우지 않고 rules_get과 비슷한 룰 검사에서 뺀다. rule_restore로 되살린다.")]
+    public string Archive([Description("룰 id")] string id, [Description("왜 보관하는가")] string reason)
+    {
+        var rule = rules.Archive(id, reason);
+        return reply.Build("rule_archive", $"보관했습니다: {rule.Id}  [{rule.Stage}] {rule.Title}");
+    }
+
+    [McpServerTool(Name = "rule_restore"), Description("보관한 제작 룰을 되살린다.")]
+    public string Restore([Description("룰 id")] string id)
+    {
+        var rule = rules.Restore(id);
+        return reply.Build("rule_restore", $"되살렸습니다: {rule.Id}  [{rule.Stage}] {rule.Title}");
     }
 
     private static string Render(IReadOnlyList<Rule> list)

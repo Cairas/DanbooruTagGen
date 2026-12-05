@@ -13,12 +13,6 @@ mcp\install.cmd
 코드나 룰을 고친 뒤 다시 실행하고 세션을 새로 열면 바뀐다. `.mcp.json`이 저장소에 있어 Claude Code는 자동으로 찾는다
 (처음 한 번 사용 승인을 묻는다).
 
-제작 문서(`guide.md`, `docs/`)를 로컬 룰로 옮기려면 한 번만:
-
-```
-%APPDATA%\DanbooruTagGen\mcp\run.cmd --import-rules
-```
-
 ## 무엇이 어디에
 
 | 저장소(git 추적) | `%APPDATA%\DanbooruTagGen\mcp` (git 밖) |
@@ -32,6 +26,8 @@ mcp\install.cmd
 
 - `rules/00-core.md`는 서버 안내문으로 항상 들어간다. 클라이언트가 자르므로 2,000자를 넘기지 않는다(테스트가 막는다).
 - 나머지 운영 룰은 `rules_get`으로 단계별로 읽는다. 컨셉 내용은 여기 적지 않는다 — 로컬 룰(`rule_add`)에 쌓인다.
+- 로컬 룰은 `rule_edit`로 고치고 `rule_archive`로 보관하며 `rule_restore`로 되살린다. 고치거나 보관하기 전 글은
+  `%APPDATA%\DanbooruTagGen\mcp\rules-history\{id}\`에, 보관한 룰은 `rules-archive\`에 남는다(`rules_get(archived: true)`로 목록).
 - 세션 시작과 압축 뒤에는 `.claude/settings.json`의 훅이 진행 중인 작업을 다시 넣어 준다.
 
 ## 개발
