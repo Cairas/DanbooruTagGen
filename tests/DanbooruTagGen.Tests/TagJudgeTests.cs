@@ -22,6 +22,11 @@ public class TagJudgeTests
         .Add("long_hair", 100, "머리")
         .Add("blue_eyes", 100, "눈")
         .Add("closed_eyes", 100, "눈")
+        .Add("half-closed_eyes", 100, "눈")
+        .Add("jitome", 100, "눈")
+        .Add("heart-shaped_pupils", 100, "눈")
+        .Add("blank_eyes", 100, "눈")
+        .Add("sparkling_eyes", 100, "눈")
         .Add("large_breasts", 100, "신체")
         .Add("comic", 100, "형식")
         .Add("korean_text", 100, "형식")
@@ -158,6 +163,29 @@ public class TagJudgeTests
         Assert.Equal("표정", closed.Group);
         Assert.Equal("표정 → 변주", closed.Reason);
         Assert.Equal(WorkbenchColumn.Excluded, One(ps, "blue_eyes").Column);
+    }
+
+    /// <summary>사용자 결정(2026-12-06): 눈 표정은 넣되 다양해지게 — 고정·장면이 아니라 표정 축으로 보내 줄마다 바뀌게 한다.</summary>
+    [Theory]
+    [InlineData("half-closed_eyes")]
+    [InlineData("jitome")]
+    [InlineData("heart-shaped_pupils")]
+    [InlineData("blank_eyes")]
+    [InlineData("sparkling_eyes")]
+    public void EyeExpressions_GoToExpressionAxis_EvenWhenInAllImages(string tag)
+    {
+        var tags = new[] { (tag, .9f) };
+        var p = One(Judge(new(), Image("a", tags), Image("b", tags)), tag);
+        Assert.Equal(WorkbenchColumn.Variation, p.Column);
+        Assert.Equal("표정", p.Group);
+    }
+
+    [Fact]
+    public void EyeExpressionKeys_ExistInTagDictionary()
+    {
+        var known = File.ReadLines(Path.Combine(RepoRoot(), "data", "danbooru.csv"))
+            .Select(line => line.Split(',')[0]).ToHashSet(StringComparer.Ordinal);
+        Assert.DoesNotContain(WorkbenchRules.EyeExpressionKeys, k => !known.Contains(k));
     }
 
     /// <summary>사용자 결정(2026-12-06): 체위·포즈는 그 장면과 함께 둔다. 공용 축으로 보내면 다른 장면의 체위가 붙는다.</summary>

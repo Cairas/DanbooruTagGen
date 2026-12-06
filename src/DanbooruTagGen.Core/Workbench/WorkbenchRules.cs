@@ -21,9 +21,13 @@ public static class WorkbenchRules
 
     public const string ExpressionGroup = "표정";
 
-    /// <summary>사전에서 "눈"으로 분류됐지만 생김새가 아니라 표정인 태그. 작업대는 빼지 않고 표정으로 다룬다(사용자 결정 2026-12-06).
-    /// 사전 분류 자체는 바꾸지 않는다(태그 순서 정렬 등 다른 곳도 쓴다).</summary>
-    public static readonly IReadOnlySet<string> EyeExpressionKeys = new HashSet<string>(StringComparer.Ordinal) { "closed_eyes" };
+    /// <summary>사전에서 "눈"으로 분류됐지만 생김새가 아니라 표정인 태그. 작업대는 빼지 않고 표정 축으로 보내 줄마다 바뀌게 한다
+    /// (사용자 결정 2026-12-06: 표정은 넣되 다양해지게). 사전 분류 자체는 바꾸지 않는다(태그 순서 정렬 등 다른 곳도 쓴다).
+    /// 눈 모양·색·동공 모양처럼 캐릭터 생김새인 것은 넣지 않는다.</summary>
+    public static readonly IReadOnlySet<string> EyeExpressionKeys = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "closed_eyes", "half-closed_eyes", "jitome", "heart-shaped_pupils", "blank_eyes", "sparkling_eyes",
+    };
 
     /// <summary>머리 모양 축 풀. 사전에 "머리" 그룹이 없는 머리 모양 태그도 머리·눈과 같은 이유(캐릭터 생김새)로 뺀다.
     /// 체형·가슴·피부·문신 같은 몸 특징 풀은 넣지 않는다 — 장면의 일부로 보고 빈도대로 고정·장면에 둔다(사용자 결정 2026-12-06).</summary>
