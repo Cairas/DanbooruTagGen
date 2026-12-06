@@ -96,6 +96,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         OnPropertyChanged(nameof(TabHeader));
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
+        DeleteCommand.NotifyCanExecuteChanged();
     }
 
     private void Load(WorkbenchDocument document)
@@ -233,6 +234,27 @@ public sealed partial class WorkbenchViewModel : ObservableObject
             return false;
         }
     }
+
+    /// <summary>열린 컨셉을 라이브러리에서 지운다(확인은 <see cref="MainViewModel.DeleteRecipe"/>가 묻는다). 지우면 저장 안 된 변경은 묻지 않고 버리고
+    /// 새 컨셉으로 넘어간다 — 지운 컨셉을 띄워 두면 다음 저장이 되살린다. 순서: 임시 저장 → 새 컨셉 → 부가 파일.
+    /// 임시 저장이 그 레시피를 가리키는 동안은 정리(ReleaseLeftovers)가 폴더를 건드리지 않으므로 먼저 지운다.</summary>
+    [RelayCommand(CanExecute = nameof(CanDelete))]
+    private void Delete()
+    {
+        var target = _main.SavedRecipes.FirstOrDefault(r => r.Id == Document.Recipe.Id) ?? Document.Recipe;
+        if (!_main.DeleteRecipe(target, OwnerWindow)) return;
+        DeleteDraft();
+        Load(WorkbenchDocument.CreateNew(NewConceptName));
+        try { WorkbenchStore.DeleteAll(AppPaths.WorkbenchDir, target.Id); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            AppLog.Exception("작업대 부가 파일 지우기 실패", ex);
+        }
+        StatusText = $"'{target.Name}'을(를) 삭제했습니다. 새 컨셉을 시작합니다.";
+    }
+
+    /// <summary>저장한 적 없는 새 컨셉은 지울 것이 없다([새로]로 버린다).</summary>
+    private bool CanDelete() => _main.SavedRecipes.Any(r => r.Id == Document.Recipe.Id);
 
     /// <summary>저장 직후: 임시 저장은 이제 필요 없다.</summary>
     private void AfterSaved() => DeleteDraft();

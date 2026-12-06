@@ -26,6 +26,10 @@
                     <Button Content="열기…" Command="{Binding OpenCommand}" Margin="4,0" Padding="10,3" ToolTip="기존 레시피를 골라 작업대에서 엽니다."/>
                     <Button Content="다른 이름으로 저장" Command="{Binding SaveAsCommand}" Margin="4,0" Padding="10,3" ToolTip="새 레시피로 저장합니다(원래 레시피는 그대로)."/>
                     <Button Content="저장" Command="{Binding SaveCommand}" Margin="4,0" Padding="14,3" FontWeight="Bold" ToolTip="(Ctrl+S) 레시피 라이브러리에 저장합니다."/>
+                    <!-- 저장 바로 옆이라 잘못 누르지 않게 조금 띄우고 빨갛게. 확인 창을 거친다. -->
+                    <Button Content="삭제…" Command="{Binding DeleteCommand}" Margin="10,0,4,0" Padding="10,3" Foreground="#B71C1C"
+                            ToolTip="이 컨셉을 레시피 라이브러리에서 지우고 새 컨셉을 시작합니다(확인 창을 거칩니다). 저장한 적 없는 새 컨셉은 [새로]로 버리세요."
+                            ToolTipService.ShowOnDisabled="True"/>
                     <Button Content="편집기로 열기" Command="{Binding OpenInEditorCommand}" Margin="4,0,0,0" Padding="10,3"
                             ToolTip="지금 작업대 내용을 메인 창 [레시피 편집] 탭에 불러옵니다(저장과는 별개)."/>
                 </StackPanel>

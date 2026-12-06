@@ -577,6 +577,8 @@ public sealed partial class MainViewModel : ObservableObject
         SaveRecipeLibrary();
         Generation?.RefreshBatchRecipes();
         RecipeLibrary?.Refresh();
+        // 작업대에 열린 컨셉을 일괄 목록에서 지웠으면 작업대 [삭제]를 끈다(저장하면 "다른 곳에서 지워졌습니다"를 묻는다).
+        Workbench?.DeleteCommand.NotifyCanExecuteChanged();
         Status = $"레시피 '{recipe.Name}' 삭제됨";
         return true;
     }

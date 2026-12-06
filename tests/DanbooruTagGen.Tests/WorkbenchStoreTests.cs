@@ -93,6 +93,28 @@ public sealed class WorkbenchStoreTests : IDisposable
     }
 
     [Fact]
+    public void DeleteAll_RemovesRecipeFolder()
+    {
+        WorkbenchStore.SaveMeta(_root, "gone", SampleMeta());
+        WriteThumb("gone", "a.jpg");
+        WorkbenchStore.SaveMeta(_root, "other", SampleMeta());
+        var otherThumb = WriteThumb("other", "b.jpg");
+
+        WorkbenchStore.DeleteAll(_root, "gone");
+
+        Assert.False(Directory.Exists(WorkbenchStore.DirFor(_root, "gone")));
+        Assert.NotNull(WorkbenchStore.LoadMeta(_root, "other"));
+        Assert.True(File.Exists(otherThumb));
+    }
+
+    [Fact]
+    public void DeleteAll_MissingFolder_DoesNothing()
+    {
+        WorkbenchStore.DeleteAll(_root, "never-made");
+        Assert.False(Directory.Exists(WorkbenchStore.DirFor(_root, "never-made")));
+    }
+
+    [Fact]
     public void PruneThumbnails_MissingFolder_DoesNothing() =>
         Assert.Equal(0, WorkbenchStore.PruneThumbnails(_root, "never-made", Array.Empty<string>()));
 

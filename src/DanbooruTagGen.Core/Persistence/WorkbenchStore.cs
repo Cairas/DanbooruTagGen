@@ -55,6 +55,13 @@ public static class WorkbenchStore
         }
     }
 
+    /// <summary>컨셉을 지울 때 그 레시피의 부가 파일(meta·썸네일)을 폴더째 지운다. 폴더가 없으면 아무것도 하지 않는다.</summary>
+    public static void DeleteAll(string root, string recipeId)
+    {
+        var dir = DirFor(root, recipeId);
+        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+    }
+
     /// <summary>작업대가 문서를 내려놓을 때(다른 레시피 열기 · 창 닫기): <paramref name="keepImageIds"/>의 썸네일만 남기고
     /// 나머지(버린 분석 · 지운 이미지 · 쓰다 만 임시 파일)를 지운다. meta도 썸네일도 남지 않으면 레시피 폴더도 지운다.
     /// 폴더가 없으면 아무것도 하지 않는다. 지운 파일 수를 돌려준다.</summary>
