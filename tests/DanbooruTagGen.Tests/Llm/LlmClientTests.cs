@@ -78,6 +78,68 @@ public class LlmClientTests
         var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.AskAsync(new ChatAsk(null, "q", null, 0.3, 10), CancellationToken.None));
         Assert.Contains("bad field", ex.Message);
     }
+
+    private const string Schema = """{"type":"object","properties":{"en":{"type":"string"}},"required":["en"]}""";
+
+    [Fact]
+    public void BuildBody_WithSchema_SendsSchemaShape()
+    {
+        using var doc = JsonDocument.Parse(LlmClient.BuildBody(new ChatAsk(null, "q", null, 0.3, 10, Schema)));
+        var format = doc.RootElement.GetProperty("response_format");
+        Assert.Equal("json_schema", format.GetProperty("type").GetString());
+        var schema = format.GetProperty("json_schema").GetProperty("schema");
+        Assert.Equal("object", schema.GetProperty("type").GetString());
+        Assert.Equal("en", schema.GetProperty("required")[0].GetString());
+    }
+
+    private static HttpResponseMessage OkReply() => ScriptedHandler.Json(
+        """{"choices":[{"message":{"role":"assistant","content":"{\"en\":\"x\"}"},"finish_reason":"stop"}]}""");
+
+    private static string FormatType(string body)
+    {
+        using var doc = JsonDocument.Parse(body);
+        return doc.RootElement.GetProperty("response_format").GetProperty("type").GetString()!;
+    }
+
+    [Fact]
+    public async Task AskAsync_SchemaRejected_RetriesAsJsonObjectOnce()
+    {
+        int n = 0;
+        var handler = new ScriptedHandler(_ => n++ == 0
+            ? ScriptedHandler.Json("""{"error":{"message":"json_schema not supported"}}""", HttpStatusCode.BadRequest)
+            : OkReply());
+        var client = new LlmClient(new HttpClient(handler), Base);
+        var reply = await client.AskAsync(new ChatAsk(null, "q", null, 0.3, 10, Schema), CancellationToken.None);
+        Assert.Equal("{\"en\":\"x\"}", reply.Content);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal("json_schema", FormatType(handler.Requests[0].Body));
+        Assert.Equal("json_object", FormatType(handler.Requests[1].Body));
+        Assert.True(client.SchemaRejected);
+    }
+
+    [Fact]
+    public async Task AskAsync_AfterSchemaRejected_SkipsSchema()
+    {
+        int n = 0;
+        var handler = new ScriptedHandler(_ => n++ == 0
+            ? ScriptedHandler.Json("""{"error":{"message":"bad schema"}}""", HttpStatusCode.BadRequest)
+            : OkReply());
+        var client = new LlmClient(new HttpClient(handler), Base);
+        await client.AskAsync(new ChatAsk(null, "q", null, 0.3, 10, Schema), CancellationToken.None);
+        await client.AskAsync(new ChatAsk(null, "q2", null, 0.3, 10, Schema), CancellationToken.None);
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.Equal("json_object", FormatType(handler.Requests[2].Body));
+    }
+
+    [Fact]
+    public async Task AskAsync_400WithoutSchema_StillThrows()
+    {
+        var handler = new ScriptedHandler(_ => ScriptedHandler.Json("""{"error":{"message":"nope"}}""", HttpStatusCode.BadRequest));
+        var client = new LlmClient(new HttpClient(handler), Base);
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.AskAsync(new ChatAsk(null, "q", null, 0.3, 10), CancellationToken.None));
+        Assert.Single(handler.Requests);
+        Assert.False(client.SchemaRejected);
+    }
 }
 
 public class ComfyGateTests

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -6,6 +7,7 @@ using DanbooruTagGen.Core.Workbench.Reading;
 namespace DanbooruTagGen.Llm;
 
 /// <summary>llama.cpp 서버의 OpenAI 호환 대화 API(<c>/v1/chat/completions</c>). 답은 늘 JSON 모드로 받는다.
+/// 스키마가 있으면 그 모양으로 묶어 달라고 하고, 서버가 400으로 거절하면 이 클라이언트가 사는 동안은 스키마 없이 묻는다.
 /// 제한 시간은 넘겨받은 HttpClient의 것을 쓴다(쪽 하나에 수십 초가 걸릴 수 있다).</summary>
 public sealed class LlmClient(HttpClient http, Uri baseUri) : ILlmChat
 {
@@ -15,13 +17,21 @@ public sealed class LlmClient(HttpClient http, Uri baseUri) : ILlmChat
     private const double DryBase = 1.75;
     private const int DryAllowedLength = 3;
 
+    /// <summary>서버가 스키마 요청을 한 번 거절했다(그 뒤로는 JSON 모드만).</summary>
+    public bool SchemaRejected { get; private set; }
+
     public async Task<ChatReply> AskAsync(ChatAsk ask, CancellationToken ct)
     {
-        using var content = new StringContent(BuildBody(ask), Encoding.UTF8, "application/json");
-        using var response = await http.PostAsync(new Uri(baseUri, "v1/chat/completions"), content, ct).ConfigureAwait(false);
-        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"언어 모델 서버가 요청을 거절했습니다({(int)response.StatusCode}): {ErrorMessage(text)}");
+        bool withSchema = ask.JsonSchema is not null && !SchemaRejected;
+        var (status, text) = await PostAsync(BuildBody(ask, withSchema), ct).ConfigureAwait(false);
+        if (status == HttpStatusCode.BadRequest && withSchema)
+        {
+            // 이 판의 서버가 스키마(또는 그 문법 변환)를 못 받는다 — 형식은 파서와 앱 검사가 받친다.
+            SchemaRejected = true;
+            (status, text) = await PostAsync(BuildBody(ask, useSchema: false), ct).ConfigureAwait(false);
+        }
+        if ((int)status is < 200 or > 299)
+            throw new HttpRequestException($"언어 모델 서버가 요청을 거절했습니다({(int)status}): {ErrorMessage(text)}");
         try
         {
             using var doc = JsonDocument.Parse(text);
@@ -36,7 +46,14 @@ public sealed class LlmClient(HttpClient http, Uri baseUri) : ILlmChat
         }
     }
 
-    internal static string BuildBody(ChatAsk ask)
+    private async Task<(HttpStatusCode Status, string Text)> PostAsync(string body, CancellationToken ct)
+    {
+        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync(new Uri(baseUri, "v1/chat/completions"), content, ct).ConfigureAwait(false);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+    }
+
+    internal static string BuildBody(ChatAsk ask, bool useSchema = true)
     {
         var messages = new JsonArray();
         if (ask.System is not null) messages.Add(new JsonObject { ["role"] = "system", ["content"] = ask.System });
@@ -57,7 +74,13 @@ public sealed class LlmClient(HttpClient http, Uri baseUri) : ILlmChat
             ["messages"] = messages,
             ["temperature"] = ask.Temperature,
             ["max_tokens"] = ask.MaxTokens,
-            ["response_format"] = new JsonObject { ["type"] = "json_object" },
+            ["response_format"] = useSchema && ask.JsonSchema is { } schema
+                ? new JsonObject
+                {
+                    ["type"] = "json_schema",
+                    ["json_schema"] = new JsonObject { ["name"] = "answer", ["schema"] = JsonNode.Parse(schema) },
+                }
+                : new JsonObject { ["type"] = "json_object" },
             ["dry_multiplier"] = DryMultiplier,
             ["dry_base"] = DryBase,
             ["dry_allowed_length"] = DryAllowedLength,

@@ -1,8 +1,9 @@
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
 /// <summary>로컬 언어 모델에 묻는 한 번. 답은 JSON으로 받는다(<see cref="ILlmChat"/> 구현이 JSON 모드로 요청한다).
-/// <paramref name="Jpeg"/>가 있으면 글 다음에 그림을 붙인다.</summary>
-public sealed record ChatAsk(string? System, string User, byte[]? Jpeg, double Temperature, int MaxTokens);
+/// <paramref name="Jpeg"/>가 있으면 글 다음에 그림을 붙인다. <paramref name="JsonSchema"/>가 있으면 답을 그 모양으로 묶어 달라고 한다
+/// (서버가 못 받으면 구현이 JSON 모드로 물러난다).</summary>
+public sealed record ChatAsk(string? System, string User, byte[]? Jpeg, double Temperature, int MaxTokens, string? JsonSchema = null);
 
 /// <summary>모델의 답. <paramref name="FinishReason"/>이 "length"면 최대 토큰에서 잘린 것이다(같은 말을 되풀이하다 잘린 경우가 많다).</summary>
 public sealed record ChatReply(string Content, string? FinishReason);
