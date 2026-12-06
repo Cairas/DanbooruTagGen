@@ -36,8 +36,15 @@ public sealed partial class FixedRowViewModel(WorkbenchViewModel owner, int slot
     private void Delete() => owner.DeleteSlot(slotIndex);
 }
 
+/// <summary>보드를 다시 만들어도 스크롤 위치를 잃지 않게 칸 이름별로 기억하는 곳(<see cref="Views.Workbench.WorkbenchBehaviors.KeepsScrollProperty"/>).</summary>
+public interface IScrollMemory
+{
+    double GetScroll(string part);
+    void SetScroll(string part, double offset);
+}
+
 /// <summary>장면 묶음 하나(대안 슬롯). 한 줄마다 카드 하나를 통째로 고른다.</summary>
-public sealed partial class SceneBundleViewModel : ObservableObject
+public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemory
 {
     private readonly WorkbenchViewModel _owner;
     private readonly string _label;
@@ -77,44 +84,68 @@ public sealed partial class SceneBundleViewModel : ObservableObject
 
     partial void OnIsListViewChanged(bool value) => _owner.RememberListView(SlotIndex, value);
 
+    public double GetScroll(string part) => _owner.ScrollOf(SlotIndex, part);
+    public void SetScroll(string part, double offset) => _owner.RememberScroll(SlotIndex, part, offset);
+
+    /// <summary>보이는 카드: 태그 모아 보기에서 태그를 골랐으면 그 태그가 든 카드만.</summary>
+    public IReadOnlyList<SceneCardViewModel> VisibleCards =>
+        IsTagsOpen && SelectedTag is { } tag ? Cards.Where(c => tag.GroupIndexes.Contains(c.GroupIndex)).ToList() : Cards;
+
+    public string FilterText => IsTagsOpen && SelectedTag is { } tag
+        ? $"'{tag.Display}' 든 카드 {tag.GroupIndexes.Count}장만 보는 중"
+        : "";
+
     // ───── 태그 모아 보기: 카드마다 따로 든 태그를 묶음 전체로 세어 한 번에 빼거나 옮긴다 ─────
 
-    /// <summary>태그 모아 보기를 열었는가(화면 상태 — 작업대가 슬롯마다 기억).</summary>
-    [ObservableProperty] private bool _isTagsOpen;
+    /// <summary>태그 모아 보기를 열었는가(화면 상태 — 작업대가 슬롯마다 기억). 닫으면 카드 거르기도 풀린다(고른 태그는 기억).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VisibleCards), nameof(FilterText))]
+    private bool _isTagsOpen;
 
-    partial void OnIsTagsOpenChanged(bool value) => _owner.RememberTagsOpen(SlotIndex, value);
+    partial void OnIsTagsOpenChanged(bool value)
+    {
+        _owner.RememberTagsOpen(SlotIndex, value);
+        if (value) EnsureTags();
+    }
 
     private IReadOnlyList<BundleTagViewModel>? _bundleTags;
 
-    /// <summary>많이 든 순의 태그. 열었을 때 처음 읽으면 만든다(편집마다 보드를 다시 만들어서, 닫힌 묶음까지 세면 느려진다).</summary>
-    public IReadOnlyList<BundleTagViewModel> BundleTagList
+    /// <summary>많이 든 순의 태그. 열려 있을 때만 센다(편집마다 보드를 다시 만들어서, 닫힌 묶음까지 세면 느려진다).</summary>
+    public IReadOnlyList<BundleTagViewModel> BundleTagList => _bundleTags ?? Array.Empty<BundleTagViewModel>();
+
+    /// <summary>태그 목록을 만들고 기억해 둔 선택을 되살린다. 보드를 만들 때(열려 있으면)와 처음 열 때 부른다.</summary>
+    internal void EnsureTags()
     {
-        get
-        {
-            if (_bundleTags is null)
-            {
-                _bundleTags = _owner.BuildBundleTags(this);
-                SelectedTag = _bundleTags.FirstOrDefault(t => t.IsSelected);
-            }
-            return _bundleTags;
-        }
+        if (_bundleTags is not null) return;
+        _bundleTags = _owner.BuildBundleTags(this);
+        SelectedTag = _bundleTags.FirstOrDefault(t => t.IsSelected);
+        OnPropertyChanged(nameof(BundleTagList));
+        OnPropertyChanged(nameof(TagsHeader));
     }
 
     public string TagsHeader => BundleTagList.Count == 0
         ? "카드에 든 태그가 없습니다."
-        : $"카드 {Cards.Count}장에 든 태그 {BundleTagList.Count}가지(많이 든 순, 문장은 세지 않음). 하나를 누르면 어느 카드에 있는지 보이고, 한 번에 빼거나 옮길 수 있습니다.";
+        : $"카드 {Cards.Count}장에 든 태그 {BundleTagList.Count}가지(많이 든 순, 문장은 세지 않음). 하나를 누르면 그 태그가 든 카드만 아래에 보이고, 한 번에 빼거나 옮길 수 있습니다. 다시 누르면 풀립니다.";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelectedTag))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedTag), nameof(VisibleCards), nameof(FilterText))]
     private BundleTagViewModel? _selectedTag;
 
     public bool HasSelectedTag => SelectedTag is not null;
 
+    /// <summary>태그를 고르면 그 태그가 든 카드만 보인다. 고른 태그를 다시 누르면 풀린다.</summary>
     internal void Select(BundleTagViewModel tag)
     {
-        foreach (var t in BundleTagList) t.IsSelected = ReferenceEquals(t, tag);
-        SelectedTag = tag;
-        _owner.RememberBundleTag(SlotIndex, tag.Key);
+        bool off = ReferenceEquals(SelectedTag, tag);
+        foreach (var t in BundleTagList) t.IsSelected = !off && ReferenceEquals(t, tag);
+        SelectedTag = off ? null : tag;
+        _owner.RememberBundleTag(SlotIndex, off ? null : tag.Key);
+    }
+
+    [RelayCommand]
+    private void ClearTagFilter()
+    {
+        if (SelectedTag is { } tag) Select(tag);
     }
 
     /// <summary>[고정으로 옮기기 ▾]의 자리들(고정 슬롯이 없으면 새로 만들 자리 하나).</summary>
@@ -146,10 +177,13 @@ public sealed partial class SceneBundleViewModel : ObservableObject
 }
 
 /// <summary>태그 모아 보기의 태그 하나: 몇 장의 카드에 들었는지와 그 카드 이름들.</summary>
-public sealed partial class BundleTagViewModel(SceneBundleViewModel bundle, string key, string display, string meaning, int count, int onCount, string cardNames)
-    : ObservableObject
+public sealed partial class BundleTagViewModel(SceneBundleViewModel bundle, string key, string display, string meaning,
+    IReadOnlyList<int> groupIndexes, int onCount, string cardNames) : ObservableObject
 {
+    private readonly int count = groupIndexes.Count;
+
     public string Key => key;
+    public IReadOnlyList<int> GroupIndexes => groupIndexes;
     public string Display => display;
     public string Meaning => meaning;
     public string CountText => $"{count}장";
@@ -263,7 +297,7 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
 
     /// <summary>참고 이미지를 크게 본다(원본 파일이 있으면 원본, 없으면 썸네일).</summary>
     [RelayCommand]
-    private void ShowImage() => _owner.ShowCardImage(SlotIndex, GroupIndex);
+    private void ShowImage() => _owner.ShowCardImage(SlotIndex, GroupIndex, _bundle.VisibleCards.Select(c => c.GroupIndex).ToList());
 
     [RelayCommand]
     private Task ReplaceImage() => _owner.ReplaceCardImageAsync(SlotIndex, GroupIndex);

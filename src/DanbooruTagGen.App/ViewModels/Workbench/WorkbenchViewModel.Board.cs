@@ -31,6 +31,8 @@ public sealed partial class WorkbenchViewModel
     /// <summary>장면 묶음마다 태그 모아 보기를 열었는가, 거기서 고른 태그 키(화면 상태).</summary>
     private readonly Dictionary<int, bool> _tagsOpenBySlot = new();
     private readonly Dictionary<int, string> _bundleTagBySlot = new();
+    /// <summary>묶음 안 스크롤 위치(칸 이름별). 편집마다 보드를 다시 만들어도 보던 자리에 머물게.</summary>
+    private readonly Dictionary<(int Slot, string Part), double> _scrollBySlot = new();
     private readonly Dictionary<string, (DateTime Stamp, ImageSource Image)> _thumbCache = new(StringComparer.OrdinalIgnoreCase);
     private (WorkbenchColumn Column, TagLocation? Location, string Raw)? _selected;
     private LocalRecommender? _recommender;
@@ -57,6 +59,7 @@ public sealed partial class WorkbenchViewModel
         _expandedBySlot.Clear();
         _tagsOpenBySlot.Clear();
         _bundleTagBySlot.Clear();
+        _scrollBySlot.Clear();
         _expandedRows.Clear();
         _selected = null;
     }
@@ -64,7 +67,14 @@ public sealed partial class WorkbenchViewModel
     internal void RememberListView(int slotIndex, bool value) => _listViewBySlot[slotIndex] = value;
     internal void RememberExpanded(int slotIndex, bool value) => _expandedBySlot[slotIndex] = value;
     internal void RememberTagsOpen(int slotIndex, bool value) => _tagsOpenBySlot[slotIndex] = value;
-    internal void RememberBundleTag(int slotIndex, string key) => _bundleTagBySlot[slotIndex] = key;
+    internal void RememberBundleTag(int slotIndex, string? key)
+    {
+        if (key is null) _bundleTagBySlot.Remove(slotIndex);
+        else _bundleTagBySlot[slotIndex] = key;
+    }
+
+    internal double ScrollOf(int slotIndex, string part) => _scrollBySlot.TryGetValue((slotIndex, part), out var v) ? v : 0;
+    internal void RememberScroll(int slotIndex, string part, double offset) => _scrollBySlot[(slotIndex, part)] = offset;
 
     /// <summary>문서에서 보드·오른쪽 패널 VM을 다시 만든다.</summary>
     public void Rebuild()
@@ -161,6 +171,7 @@ public sealed partial class WorkbenchViewModel
             double percent = total > 0 && group.Weight > 0 ? 100.0 * group.Weight / total : 0;
             bundle.Cards.Add(new SceneCardViewModel(this, bundle, g, group, chips, thumb, imageName, percent));
         }
+        if (tagsOpen) bundle.EnsureTags();
         return bundle;
     }
 
@@ -207,7 +218,7 @@ public sealed partial class WorkbenchViewModel
                + " — ⚠ 칩에 올리면 자세히 보입니다. 장면의 [태그 모아 보기]로 카드 쪽을 한 번에 뺄 수 있습니다.";
     }
 
-    /// <summary>태그 모아 보기 목록(<see cref="SceneBundleViewModel.BundleTagList"/>가 처음 읽힐 때).</summary>
+    /// <summary>태그 모아 보기 목록(<see cref="SceneBundleViewModel.EnsureTags"/>).</summary>
     internal IReadOnlyList<BundleTagViewModel> BuildBundleTags(SceneBundleViewModel bundle)
     {
         if (bundle.SlotIndex >= Document.Recipe.Slots.Count || Document.Recipe.Slots[bundle.SlotIndex] is not AlternativeSlot slot)
@@ -220,7 +231,7 @@ public sealed partial class WorkbenchViewModel
             var facts = FactsOf(tag.Raw, ctx, rules);
             var names = string.Join(", ", tag.GroupIndexes.Select(g => slot.Groups[g].Label));
             int on = tag.GroupIndexes.Count(g => slot.Groups[g].Weight > 0);
-            return new BundleTagViewModel(bundle, tag.Key, facts.Display, facts.Meaning, tag.GroupIndexes.Count, on, names)
+            return new BundleTagViewModel(bundle, tag.Key, facts.Display, facts.Meaning, tag.GroupIndexes, on, names)
             {
                 IsSelected = tag.Key == selectedKey,
             };
@@ -239,11 +250,12 @@ public sealed partial class WorkbenchViewModel
     private SceneLink? LinkOf(AlternativeGroup group) =>
         Document.Meta.SceneLinks.FirstOrDefault(l => ReferenceEquals(SceneLinks.Resolve(Document.Recipe, l), group));
 
-    /// <summary>카드 이미지 크게 보기. 같은 묶음에서 이미지가 있는 카드끼리 ←/→로 넘기고, 그 자리에서 켜고 끌 수 있다.</summary>
-    internal void ShowCardImage(int slotIndex, int groupIndex)
+    /// <summary>카드 이미지 크게 보기. <paramref name="order"/>(화면에 보이는 카드 — 태그로 걸렀으면 걸러진 것) 중 이미지가 있는 카드끼리
+    /// ←/→로 넘기고, 그 자리에서 켜고 끌 수 있다.</summary>
+    internal void ShowCardImage(int slotIndex, int groupIndex, IReadOnlyList<int> order)
     {
         if (slotIndex >= Document.Recipe.Slots.Count || Document.Recipe.Slots[slotIndex] is not AlternativeSlot slot) return;
-        var withImage = Enumerable.Range(0, slot.Groups.Count).Where(g => LinkOf(slot.Groups[g]) is not null).ToList();
+        var withImage = order.Where(g => g >= 0 && g < slot.Groups.Count && LinkOf(slot.Groups[g]) is not null).ToList();
         int start = withImage.IndexOf(groupIndex);
         if (start < 0) return;
         int altOrdinal = Document.Recipe.Slots.Take(slotIndex).OfType<AlternativeSlot>().Count();
@@ -545,6 +557,7 @@ public sealed partial class WorkbenchViewModel
     {
         _expandedRows.Clear();
         _bundleTagBySlot.Clear();
+        _scrollBySlot.Clear();
         foreach (var map in new[] { _listViewBySlot, _expandedBySlot, _tagsOpenBySlot })
         {
             var moved = map.Where(kv => kv.Key >= fromIndex).ToList();

@@ -66,16 +66,17 @@
         </DataTemplate>
         <!-- 묶음 본문: 카드 보기 / 목록 보기. 둘 중 보이는 쪽만 만든다(숨긴 쪽까지 만들면 큰 레시피에서 편집마다 몇 초씩 걸렸다). -->
         <DataTemplate x:Key="CardsViewTemplate" DataType="{x:Type vm:SceneBundleViewModel}">
-            <ItemsControl ItemsSource="{Binding Cards}" ItemTemplate="{StaticResource CardTemplate}" ItemsPanel="{StaticResource Wb.WrapPanel}"/>
+            <ItemsControl ItemsSource="{Binding VisibleCards}" ItemTemplate="{StaticResource CardTemplate}" ItemsPanel="{StaticResource Wb.WrapPanel}"/>
             <!-- 목록 보기: 카드가 많은 묶음용. 한 행 = 켜기 · 이름 · 태그 요약(뜻) · 비중 ± · 확률 · 복제 · ⋯. 행을 누르면 칩을 펼친다. -->
         </DataTemplate>
         <DataTemplate x:Key="ListViewTemplate" DataType="{x:Type vm:SceneBundleViewModel}">
             <!-- 카드가 수십 개인 묶음이 흔해서, 보이는 행만 만든다(가상화 · 묶음 안에서 따로 스크롤). -->
-            <ItemsControl x:Name="ListHost" ItemsSource="{Binding Cards}"
+            <ItemsControl x:Name="ListHost" ItemsSource="{Binding VisibleCards}"
                           MaxHeight="420" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
                 <ItemsControl.Template>
                     <ControlTemplate TargetType="ItemsControl">
-                        <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      wb:WorkbenchBehaviors.KeepsScroll="list">
                             <ItemsPresenter/>
                         </ScrollViewer>
                     </ControlTemplate>
@@ -171,7 +172,8 @@
             <Border Background="{DynamicResource Wb.Canvas}" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
                 <StackPanel>
                     <TextBlock Text="{Binding TagsHeader}" FontSize="11" Foreground="{DynamicResource Wb.MutedText}" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                    <ScrollViewer MaxHeight="190" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer MaxHeight="190" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  wb:WorkbenchBehaviors.KeepsScroll="tags">
                         <ItemsControl ItemsSource="{Binding BundleTagList}" ItemsPanel="{StaticResource Wb.WrapPanel}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="{x:Type vm:BundleTagViewModel}">
@@ -202,6 +204,8 @@
                         <StackPanel>
                             <TextBlock Text="{Binding SelectedTag.CardsText}" TextWrapping="Wrap"/>
                             <WrapPanel Margin="0,6,0,0">
+                                <Button Content="고르기 풀기" Command="{Binding ClearTagFilterCommand}" Padding="8,1" Margin="0,0,12,0"
+                                        ToolTip="태그 고르기를 풀고 모든 카드를 다시 봅니다(고른 태그를 한 번 더 눌러도 됩니다)."/>
                                 <Button Content="모든 카드에서 빼기" Command="{Binding RemoveSelectedTagCommand}" Padding="8,1" Margin="0,0,4,0"
                                         ToolTip="이 묶음의 모든 카드에서 이 태그를 뺍니다(가중치가 다른 모양까지, Ctrl+Z로 되돌리기)."/>
                                 <Menu Background="Transparent" VerticalAlignment="Center">
@@ -235,6 +239,8 @@
                     <TextBox Text="{Binding Label, UpdateSourceTrigger=LostFocus}" MinWidth="140" FontWeight="SemiBold" Foreground="{DynamicResource Wb.Scene.Text}"
                              ToolTip="장면 묶음 이름(슬롯 라벨)"/>
                     <TextBlock Text="{Binding SummaryText}" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"/>
+                    <TextBlock Text="{Binding FilterText}" Margin="10,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource Wb.Selected}"
+                               Visibility="{Binding FilterText, Converter={StaticResource NonEmptyToVis}}"/>
                 </StackPanel>
             </DockPanel>
             <ContentControl DockPanel.Dock="Top" Focusable="False">

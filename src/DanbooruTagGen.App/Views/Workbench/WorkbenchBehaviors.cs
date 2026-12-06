@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 using DanbooruTagGen.App.ViewModels.Workbench;
 
 namespace DanbooruTagGen.App.Views.Workbench;
@@ -15,6 +16,37 @@ public static class WorkbenchBehaviors
 
     private static Point? _dragStart;
     private static FrameworkElement? _dragSource;
+
+    // ───── 스크롤 위치 기억 ─────
+
+    /// <summary>편집마다 보드를 다시 만들어서 묶음 안 스크롤(목록 보기 · 태그 모아 보기)이 맨 위로 튀었다.
+    /// 값은 기억할 칸 이름. 스크롤할 때마다 DataContext(<see cref="IScrollMemory"/>)에 적고, 새로 만들어지면 되돌린다.</summary>
+    public static readonly DependencyProperty KeepsScrollProperty =
+        DependencyProperty.RegisterAttached("KeepsScroll", typeof(string), typeof(WorkbenchBehaviors), new PropertyMetadata(null, OnKeepsScrollChanged));
+
+    public static string? GetKeepsScroll(DependencyObject d) => (string?)d.GetValue(KeepsScrollProperty);
+    public static void SetKeepsScroll(DependencyObject d, string? value) => d.SetValue(KeepsScrollProperty, value);
+
+    private static void OnKeepsScrollChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not ScrollViewer viewer || e.NewValue is not string part || e.OldValue is not null) return;
+        bool restored = false;   // 되돌리기 전의 맨 위(0) 알림이 기억을 덮어쓰지 않게
+        viewer.Loaded += (_, _) =>
+        {
+            double offset = viewer.DataContext is IScrollMemory memory ? memory.GetScroll(part) : 0;
+            if (offset <= 0) { restored = true; return; }
+            // 항목이 다 놓인 뒤에 옮긴다(가상화 목록은 그 전엔 높이를 모른다).
+            viewer.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                viewer.ScrollToVerticalOffset(offset);
+                viewer.Dispatcher.BeginInvoke(DispatcherPriority.Background, () => restored = true);
+            });
+        };
+        viewer.ScrollChanged += (_, _) =>
+        {
+            if (restored && viewer.DataContext is IScrollMemory memory) memory.SetScroll(part, viewer.VerticalOffset);
+        };
+    }
 
     // ───── 칩(끌기 시작점 + 누르면 선택) ─────
 
