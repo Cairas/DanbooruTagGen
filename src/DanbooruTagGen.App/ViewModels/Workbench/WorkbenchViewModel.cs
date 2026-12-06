@@ -72,7 +72,6 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     internal WorkbenchContext Context => new(
         (Core.Generation.ITagLookup?)_main.TagInfo ?? EmptyLookup.Instance,
         TagJudge.AppearanceKeys(_main.Pools),
-        WorkbenchRules.MangaKeys,
         _main.Pools.ToDictionary(p => p.Id));
 
     private sealed class EmptyLookup : Core.Generation.ITagLookup

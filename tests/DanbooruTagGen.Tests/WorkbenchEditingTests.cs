@@ -10,7 +10,7 @@ namespace DanbooruTagGen.Tests;
 public class WorkbenchEditingTests
 {
     private static WorkbenchContext Ctx(params Pool[] pools) =>
-        new(Lookup(), new HashSet<string>(), WorkbenchRules.MangaKeys, pools.ToDictionary(p => p.Id));
+        new(Lookup(), new HashSet<string>(), pools.ToDictionary(p => p.Id));
 
     [Fact]
     public void PickWeights_GetSet_Roundtrip()

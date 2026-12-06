@@ -61,7 +61,7 @@ public static class WorkbenchAssembler
         foreach (var (img, tag) in analyzed)
         {
             if (meta.IsPinned(tag)) continue;
-            var c = TagJudge.Classify(tag, ctx.Lookup, ctx.AppearanceKeys, ctx.MangaKeys);
+            var c = TagJudge.Classify(tag, ctx.Lookup, ctx.AppearanceKeys);
             switch (c.Kind)
             {
                 case TagKind.Excluded: Count(excludedCounts, tag, $"{c.ExcludeReason} → 제외"); break;
@@ -116,7 +116,7 @@ public static class WorkbenchAssembler
         meta.Settings = settings;
 
         if (meta.AnalysisBorn)
-            ApplyNew(recipe, meta, TagJudge.Judge(meta.Images, settings, ctx.Lookup, ctx.AppearanceKeys, ctx.MangaKeys), ctx);
+            ApplyNew(recipe, meta, TagJudge.Judge(meta.Images, settings, ctx.Lookup, ctx.AppearanceKeys), ctx);
         else
         {
             meta.Excluded = meta.Excluded.Where(e => meta.IsPinned(e.Tag)).ToList();

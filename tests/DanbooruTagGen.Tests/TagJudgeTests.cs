@@ -1,3 +1,4 @@
+using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench;
 
@@ -17,10 +18,17 @@ public class TagJudgeTests
         .Add("from_side", 100, "시점")
         .Add("sitting", 100, "포즈")
         .Add("missionary", 100, "체위")
+        .Add("cowgirl_position", 100, "체위")
         .Add("long_hair", 100, "머리")
         .Add("blue_eyes", 100, "눈")
         .Add("large_breasts", 100, "신체")
         .Add("comic", 100, "형식")
+        .Add("korean_text", 100, "형식")
+        .Add("page_number", 100, "형식")
+        .Add("motion_lines", 100, "형식")
+        .Add("smoke", 100, "형식")
+        .Add("faceless_male", 100, "형식")
+        .Add("tribal", 100, "형식")
         .Add("monochrome", 100, "형식")
         .Add("masterpiece", 100, "품질");
 
@@ -33,7 +41,7 @@ public class TagJudgeTests
     private static readonly IReadOnlySet<string> NoAppearance = new HashSet<string>();
 
     private static IReadOnlyList<TagPlacement> Judge(SplitSettings settings, params AnalyzedImage[] images) =>
-        TagJudge.Judge(images, settings, Lookup(), NoAppearance, WorkbenchRules.MangaKeys);
+        TagJudge.Judge(images, settings, Lookup(), NoAppearance);
 
     private static TagPlacement One(IEnumerable<TagPlacement> ps, string tag) => Assert.Single(ps, p => p.Tag == tag);
 
@@ -88,11 +96,11 @@ public class TagJudgeTests
     }
 
     [Fact]
-    public void ExpressionViewpointPosePosition_AreVariation_EvenWhenInAllImages()
+    public void ExpressionAndViewpoint_AreVariation_EvenWhenInAllImages()
     {
-        var tags = new[] { ("smile", .9f), ("from_side", .9f), ("sitting", .9f), ("missionary", .9f) };
+        var tags = new[] { ("smile", .9f), ("from_side", .9f) };
         var ps = Judge(new(), Image("a", tags), Image("b", tags));
-        foreach (var (tag, group) in new[] { ("smile", "표정"), ("from_side", "시점"), ("sitting", "포즈"), ("missionary", "체위") })
+        foreach (var (tag, group) in new[] { ("smile", "표정"), ("from_side", "시점") })
         {
             var p = One(ps, tag);
             Assert.Equal(WorkbenchColumn.Variation, p.Column);
@@ -107,7 +115,7 @@ public class TagJudgeTests
     {
         var keys = TagJudge.AppearanceKeys(AppearancePools());
         var ps = TagJudge.Judge(new[] { Image("a", ("long_hair", .9f), ("blue_eyes", .9f), ("ponytail", .9f), ("large_breasts", .9f), ("tattoo", .9f)) },
-            new(), Lookup(), keys, WorkbenchRules.MangaKeys);
+            new(), Lookup(), keys);
         foreach (var tag in new[] { "long_hair", "blue_eyes", "ponytail" })
         {
             Assert.Equal(WorkbenchColumn.Excluded, One(ps, tag).Column);
@@ -123,7 +131,7 @@ public class TagJudgeTests
         var keys = TagJudge.AppearanceKeys(AppearancePools());
         var a = Image("a", ("maid", .9f), ("dark_skin", .9f));
         var b = Image("b", ("maid", .9f));
-        var ps = TagJudge.Judge(new[] { a, b }, new(), Lookup(), keys, WorkbenchRules.MangaKeys);
+        var ps = TagJudge.Judge(new[] { a, b }, new(), Lookup(), keys);
         var dark = One(ps, "dark_skin");
         Assert.Equal(WorkbenchColumn.Scene, dark.Column);
         Assert.Equal(new[] { a.Id }, dark.ImageIds);
@@ -138,14 +146,92 @@ public class TagJudgeTests
         new Pool { Name = "[축🔞] 몸매", Candidates = { "curvy" } },
     ];
 
+    /// <summary>사용자 결정(2026-12-06): 체위·포즈는 그 장면과 함께 둔다. 공용 축으로 보내면 다른 장면의 체위가 붙는다.</summary>
     [Fact]
-    public void MangaFormatTags_AreExcluded()
+    public void PoseAndPosition_StayInTheirImagesScene()
     {
-        var ps = Judge(new(), Image("a", ("comic", .9f), ("monochrome", .9f), ("speech_bubble", .9f), ("masterpiece", .9f)));
+        var a = Image("a", ("sitting", .9f), ("missionary", .9f));
+        var b = Image("b", ("missionary", .9f));
+        var c = Image("c", ("cowgirl_position", .9f));
+        var ps = Judge(new(), a, b, c);
+        var sitting = One(ps, "sitting");
+        Assert.Equal(WorkbenchColumn.Scene, sitting.Column);
+        Assert.Equal(new[] { a.Id }, sitting.ImageIds);
+        // 3장 중 2장 — 다른 태그라면 절반 기준으로 고정이지만, 체위는 모든 장에 나와야만 고정이다.
+        var missionary = One(ps, "missionary");
+        Assert.Equal(WorkbenchColumn.Scene, missionary.Column);
+        Assert.Equal(new[] { a.Id, b.Id }, missionary.ImageIds);
+        Assert.Equal("3장 중 2장 · 체위 → 장면", missionary.Reason);
+        Assert.Equal(new[] { c.Id }, One(ps, "cowgirl_position").ImageIds);
+    }
+
+    [Fact]
+    public void PoseInEveryImage_IsFixed()
+    {
+        var tags = new[] { ("sitting", .9f) };
+        var p = One(Judge(new(), Image("a", tags), Image("b", tags)), "sitting");
+        Assert.Equal(WorkbenchColumn.Fixed, p.Column);
+        Assert.Equal("2장 중 2장 · 포즈 → 고정", p.Reason);
+    }
+
+    [Fact]
+    public void FormatTags_AreExcluded()
+    {
+        var ps = Judge(new(), Image("a", ("comic", .9f), ("monochrome", .9f), ("speech_bubble", .9f), ("korean_text", .9f),
+            ("page_number", .9f), ("masterpiece", .9f)));
         Assert.All(ps, p => Assert.Equal(WorkbenchColumn.Excluded, p.Column));
-        Assert.Equal("만화 형식 → 제외", One(ps, "comic").Reason);
-        Assert.Equal("만화 형식 → 제외", One(ps, "speech_bubble").Reason); // 사전 그룹이 없어도 목록으로 잡힌다
+        Assert.Equal("형식 → 제외", One(ps, "comic").Reason);
+        Assert.Equal("형식 → 제외", One(ps, "speech_bubble").Reason); // 사전 그룹이 없어도 목록으로 잡힌다
+        Assert.Equal("형식 → 제외", One(ps, "page_number").Reason);
         Assert.Equal("품질 → 제외", One(ps, "masterpiece").Reason);
+    }
+
+    /// <summary>사용자 결정(2026-12-06): 사전의 "형식" 분류라도 그림 속에 보이는 것(효과선·연기·얼굴 없는 남자·문양)은 남긴다.</summary>
+    [Fact]
+    public void VisibleTagsInFormatGroup_AreKept()
+    {
+        var ps = Judge(new(), Image("a", ("motion_lines", .9f), ("smoke", .9f), ("faceless_male", .9f), ("tribal", .9f)));
+        Assert.Equal(4, ps.Count);
+        Assert.All(ps, p => Assert.Equal(WorkbenchColumn.Fixed, p.Column));
+    }
+
+    [Theory]
+    [InlineData("signature", true)]
+    [InlineData("Artist Name", true)]
+    [InlineData("1990s_(style)", true)]
+    [InlineData("dakimakura_(medium)", true)]
+    [InlineData("spoken_heart", true)]
+    [InlineData("twitter_username", true)]
+    [InlineData("white_border", true)]
+    [InlineData("2koma", true)]
+    [InlineData("name_connection", true)]
+    [InlineData("genderswap_(mtf)", true)]
+    [InlineData("2021", true)]
+    [InlineData("doujin_cover", true)]
+    [InlineData("69", false)]               // 체위
+    [InlineData("nude_cover", false)]       // 노출
+    [InlineData("bun_cover", false)]        // 머리 장식
+    [InlineData("jack-o'_challenge", false)] // 자세
+    [InlineData("chaldea_logo", false)]     // 옷에 그려진 문장
+    [InlineData("motion_lines", false)]
+    [InlineData("blood", false)]
+    [InlineData("steam", false)]
+    public void IsFormat_ListAndNameShapes(string tag, bool expected) =>
+        Assert.Equal(expected, FormatTags.IsFormat(TagKey.KeyOf(tag)));
+
+    [Fact]
+    public void FormatTagNames_ExistInTagDictionary()
+    {
+        var known = File.ReadLines(Path.Combine(RepoRoot(), "data", "danbooru.csv"))
+            .Select(line => line.Split(',')[0]).ToHashSet(StringComparer.Ordinal);
+        Assert.DoesNotContain(FormatTags.Names, n => !known.Contains(n));
+    }
+
+    private static string RepoRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "data", "danbooru.csv"))) return dir.FullName;
+        throw new DirectoryNotFoundException("data/danbooru.csv를 찾지 못했습니다.");
     }
 
     [Fact]

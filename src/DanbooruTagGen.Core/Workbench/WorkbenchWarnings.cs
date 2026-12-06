@@ -25,6 +25,6 @@ public static class WorkbenchWarnings
 
     /// <summary>시각 축(표정·시점·포즈·체위)이 0개인 줄을 만들 수 있으면 경고 문구(기존 제작 규칙: 시각 축은 매 줄 하나).</summary>
     public static string? GapWarning(RandomPoolSlot slot, string? axisGroup) =>
-        axisGroup is not null && WorkbenchRules.VariationGroupsInOrder.Contains(axisGroup) && (slot.MinCount == 0 || slot.ChancePercent < 100)
+        axisGroup is not null && WorkbenchRules.VisualAxisGroups.Contains(axisGroup) && (slot.MinCount == 0 || slot.ChancePercent < 100)
             ? GapText : null;
 }

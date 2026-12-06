@@ -3,7 +3,8 @@ using DanbooruTagGen.Core.Models;
 
 namespace DanbooruTagGen.Core.Workbench;
 
-public enum TagKind { Excluded, Variation, ByFrequency }
+/// <summary><see cref="SceneBound"/> = 나온 이미지의 장면 카드에 두고, 모든 이미지에 나왔을 때만 고정.</summary>
+public enum TagKind { Excluded, Variation, SceneBound, ByFrequency }
 
 /// <summary>태그 하나의 분류 결과. 빈도와 무관한 규칙(제외·변주)이 먼저고, 나머지는 빈도로 판단한다.</summary>
 public sealed record TagClass(TagKind Kind, string? Group, string? ExcludeReason);
@@ -16,24 +17,25 @@ public sealed record TagPlacement(string Tag, WorkbenchColumn Column, string? Gr
 public static class TagJudge
 {
     private const string AppearanceReason = "외모";
-    private const string MangaReason = "만화 형식";
+    private const string FormatReason = "형식";
     private const string CharacterReason = "작품·캐릭터 이름";
     private const string NoGroupText = "기타";
 
-    public static TagClass Classify(string tag, ITagLookup lookup, IReadOnlySet<string> appearanceKeys, IReadOnlySet<string> mangaKeys)
+    public static TagClass Classify(string tag, ITagLookup lookup, IReadOnlySet<string> appearanceKeys)
     {
         var key = TagKey.KeyOf(tag);
         var group = AxisGroups.GroupOf(tag, lookup);
-        if (mangaKeys.Contains(key)) return new(TagKind.Excluded, group, MangaReason);
+        if (FormatTags.IsFormat(key)) return new(TagKind.Excluded, group, FormatReason);
         if (group is not null && WorkbenchRules.ExcludedGroups.Contains(group))
             return new(TagKind.Excluded, group, group is "머리" or "눈" ? AppearanceReason : group);
         if (appearanceKeys.Contains(key)) return new(TagKind.Excluded, group, AppearanceReason);
         if (group is not null && WorkbenchRules.VariationGroupsInOrder.Contains(group)) return new(TagKind.Variation, group, null);
+        if (group is not null && WorkbenchRules.SceneBoundGroups.Contains(group)) return new(TagKind.SceneBound, group, null);
         return new(TagKind.ByFrequency, group, null);
     }
 
     public static IReadOnlyList<TagPlacement> Judge(IReadOnlyList<AnalyzedImage> images, SplitSettings settings, ITagLookup lookup,
-        IReadOnlySet<string> appearanceKeys, IReadOnlySet<string> mangaKeys)
+        IReadOnlySet<string> appearanceKeys)
     {
         int total = images.Count;
         int fixedMin = WorkbenchRules.FixedMinCount(total, settings.FixedRatio);
@@ -43,12 +45,14 @@ public static class TagJudge
         var result = new List<TagPlacement>();
         foreach (var (tag, ids) in general)
         {
-            var c = Classify(tag, lookup, appearanceKeys, mangaKeys);
+            var c = Classify(tag, lookup, appearanceKeys);
             int k = ids.Count;
             result.Add(c.Kind switch
             {
                 TagKind.Excluded => new(tag, WorkbenchColumn.Excluded, c.Group, ids, k, total, $"{c.ExcludeReason} → 제외"),
                 TagKind.Variation => new(tag, WorkbenchColumn.Variation, c.Group, ids, k, total, $"{c.Group} → 변주"),
+                TagKind.SceneBound when k >= total => new(tag, WorkbenchColumn.Fixed, c.Group, ids, k, total, FrequencyReason(total, k, c.Group, "고정")),
+                TagKind.SceneBound => new(tag, WorkbenchColumn.Scene, c.Group, ids, k, total, FrequencyReason(total, k, c.Group, "장면")),
                 _ when k >= fixedMin => new(tag, WorkbenchColumn.Fixed, c.Group, ids, k, total, FrequencyReason(total, k, c.Group, "고정")),
                 _ => new(tag, WorkbenchColumn.Scene, c.Group, ids, k, total, FrequencyReason(total, k, c.Group, "장면")),
             });

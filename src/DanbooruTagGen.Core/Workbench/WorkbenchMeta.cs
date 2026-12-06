@@ -13,7 +13,7 @@ public sealed record AutoPlacedTag(string Tag, WorkbenchColumn Column, string Re
 public sealed record ExcludedTag(string Tag, string Reason, int Count);
 
 /// <summary>판단·조립에 필요한 바깥 정보.</summary>
-public sealed record WorkbenchContext(ITagLookup Lookup, IReadOnlySet<string> AppearanceKeys, IReadOnlySet<string> MangaKeys,
+public sealed record WorkbenchContext(ITagLookup Lookup, IReadOnlySet<string> AppearanceKeys,
     IReadOnlyDictionary<string, Pool> PoolsById);
 
 /// <summary>레시피 하나에 딸린 작업대 정보(부가 파일 meta.json).</summary>

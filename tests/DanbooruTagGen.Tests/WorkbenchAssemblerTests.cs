@@ -9,7 +9,7 @@ namespace DanbooruTagGen.Tests;
 public class WorkbenchAssemblerTests
 {
     private static WorkbenchContext Ctx(params Pool[] pools) =>
-        new(Lookup(), new HashSet<string>(), WorkbenchRules.MangaKeys, pools.ToDictionary(p => p.Id));
+        new(Lookup(), new HashSet<string>(), pools.ToDictionary(p => p.Id));
 
     private static WorkbenchMeta Meta(params AnalyzedImage[] images)
     {
@@ -19,7 +19,7 @@ public class WorkbenchAssemblerTests
     }
 
     private static void Apply(Recipe r, WorkbenchMeta m, WorkbenchContext ctx) =>
-        WorkbenchAssembler.ApplyNew(r, m, TagJudge.Judge(m.Images, m.Settings, ctx.Lookup, ctx.AppearanceKeys, ctx.MangaKeys), ctx);
+        WorkbenchAssembler.ApplyNew(r, m, TagJudge.Judge(m.Images, m.Settings, ctx.Lookup, ctx.AppearanceKeys), ctx);
 
     private static FixedSlot FixedOf(Recipe r) => r.Slots.OfType<FixedSlot>().First();
     private static AlternativeSlot SceneOf(Recipe r, int ordinal = 0) => r.Slots.OfType<AlternativeSlot>().ElementAt(ordinal);
@@ -42,9 +42,9 @@ public class WorkbenchAssemblerTests
                 var a = Assert.IsType<AlternativeSlot>(s);
                 Assert.Equal("장면", a.Label);
                 Assert.Equal(new[] { "a", "b", "c" }, a.Groups.Select(g => g.Label));
-                Assert.Equal(new[] { "beach" }, a.Groups[0].Tags);
+                Assert.Equal(new[] { "beach", "sitting" }, a.Groups[0].Tags.Order());
                 Assert.Equal(new[] { "bedroom" }, a.Groups[1].Tags);
-                Assert.Equal(new[] { "night" }, a.Groups[2].Tags);
+                Assert.Equal(new[] { "night", "sitting" }, a.Groups[2].Tags.Order());
                 Assert.All(a.Groups, g => Assert.Equal(1, g.Weight));
             },
             s =>
@@ -53,8 +53,7 @@ public class WorkbenchAssemblerTests
                 Assert.Equal("표정", p.Label);
                 Assert.Equal(new[] { "blush", "smile" }, p.Tags.Order());
                 Assert.Equal((1, 1, 100), (p.MinCount, p.MaxCount, p.ChancePercent));
-            },
-            s => { var p = Assert.IsType<RandomPoolSlot>(s); Assert.Equal("포즈", p.Label); Assert.Equal(new[] { "sitting" }, p.Tags); });
+            });
 
         Assert.Equal(3, meta.SceneLinks.Count);
         Assert.Equal(new SceneLink(0, 1, "b", meta.Images[1].Id), meta.SceneLinks[1]);
@@ -245,7 +244,7 @@ public class WorkbenchAssemblerTests
     }
 
     [Fact]
-    public void AppendImages_VariationTagJoinsAxisOfSameGroup_OrCreatesOne()
+    public void AppendImages_VariationTagJoinsAxisOfSameGroup_PoseStaysInCard()
     {
         var r = Existing();
         var meta = new WorkbenchMeta();
@@ -254,10 +253,9 @@ public class WorkbenchAssemblerTests
         WorkbenchAssembler.AppendImages(r, meta, new[] { img }, 0, Ctx());
 
         var axes = r.Slots.OfType<RandomPoolSlot>().ToList();
-        Assert.Equal(new[] { "표정축", "포즈" }, axes.Select(a => a.Label));
+        Assert.Equal(new[] { "표정축" }, axes.Select(a => a.Label));
         Assert.Equal(new[] { "blush", "smile" }, axes[0].Tags);
-        Assert.Equal(new[] { "sitting" }, axes[1].Tags);
-        Assert.Empty(Card(r, "x").Tags);
+        Assert.Equal(new[] { "sitting" }, Card(r, "x").Tags);
         Assert.Equal("long_hair", Assert.Single(meta.Excluded).Tag);
     }
 

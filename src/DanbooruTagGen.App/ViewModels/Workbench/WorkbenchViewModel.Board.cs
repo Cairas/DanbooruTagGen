@@ -42,9 +42,9 @@ public sealed partial class WorkbenchViewModel
     public bool HasNoAxis => Axes.Count == 0;
     public TagInspectorViewModel Inspector { get; private set; } = default!;
 
-    /// <summary>[+ 축 추가] 메뉴: 변주 분류가 먼저, 그 밖의 분류가 뒤.</summary>
+    /// <summary>[+ 축 추가] 메뉴: 시각 축 분류가 먼저, 그 밖의 분류가 뒤.</summary>
     public IReadOnlyList<string> AxisGroupChoices { get; } =
-        WorkbenchRules.VariationGroupsInOrder.Concat(TagGroupKeywords.All.Except(WorkbenchRules.VariationGroupsInOrder).Order()).ToList();
+        WorkbenchRules.VisualAxisGroups.Concat(TagGroupKeywords.All.Except(WorkbenchRules.VisualAxisGroups).Order()).ToList();
 
     private LocalRecommender Recommender => _recommender ??= new LocalRecommender(_main.Pools, _main.TagDb!, _main.Conflicts);
 
