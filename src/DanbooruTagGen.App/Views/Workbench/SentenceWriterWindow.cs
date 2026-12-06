@@ -81,7 +81,7 @@ public sealed class SentenceWriterWindow : Window
         _more = MakeButton("더 만들기", () => Make(keepAll: true));
         _more.ToolTip = "지금 후보를 모두 두고 같은 요청으로 더 받습니다.";
         _insert = MakeButton("넣기", Insert);
-        _insert.ToolTip = "체크한 후보를 고른 자리에 넣습니다(한 번에 되돌리기 하나).";
+        _insert.ToolTip = "체크한 후보를 고른 자리에 넣습니다(한 번에 되돌리기 하나). 체크한 것이 없으면 누를 수 없습니다.";
         _stop = MakeButton("멈추기", () => _cts?.Cancel());
         _stop.Visibility = Visibility.Collapsed;
         var close = MakeButton("닫기", Close);
@@ -241,7 +241,8 @@ public sealed class SentenceWriterWindow : Window
         var texts = picked.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
         if (texts.Count == 0)
         {
-            _status.Text = "넣을 후보를 체크하세요.";
+            WriterLog.Append($"insert skipped: {(picked.Count == 0 ? "nothing checked" : "checked rows are blank")}");
+            _status.Text = picked.Count == 0 ? "넣을 후보를 체크하세요." : "체크한 후보의 영어 칸이 비어 있습니다.";
             return;
         }
         var (status, next) = _host.Insert(target, texts);
@@ -300,7 +301,10 @@ public sealed class SentenceWriterWindow : Window
         bool hasRequest = _request.Text.Trim().Length > 0;
         _make.IsEnabled = !_busy && hasRequest;
         _more.IsEnabled = !_busy && hasRequest && _rows.Count > 0;
-        _insert.IsEnabled = !_busy && _rows.Count > 0;
+        // 체크한 개수를 버튼에 보인다 — 체크 없이 눌러 아무것도 안 들어간 것을 놓치기 쉬웠다(사용자 시험)
+        int picked = _rows.Count(r => r.Use.IsChecked == true);
+        _insert.Content = picked > 0 ? $"넣기 ({picked}개)" : "넣기";
+        _insert.IsEnabled = !_busy && picked > 0;
         int length = _request.Text.Length;
         _count.Text = length >= WriterPrompts.MaxRequest ? $"{length}/{WriterPrompts.MaxRequest} — 여기까지만 씁니다" : $"{length}/{WriterPrompts.MaxRequest}";
         _count.Foreground = length >= WriterPrompts.MaxRequest ? Brushes.DarkOrange : Brushes.Gray;
@@ -318,6 +322,8 @@ public sealed class SentenceWriterWindow : Window
         var row = new Row(request, candidate);
         Show(row, candidate);
         row.En.TextChanged += (_, _) => ShowMeaning(row);
+        row.Use.Checked += (_, _) => Refresh();
+        row.Use.Unchecked += (_, _) => Refresh();
         row.Refine.Click += (_, _) =>
         {
             row.RefineBox.Visibility = row.RefineBox.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;

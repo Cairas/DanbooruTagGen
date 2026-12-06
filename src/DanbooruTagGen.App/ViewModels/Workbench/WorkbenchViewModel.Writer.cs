@@ -119,23 +119,45 @@ public sealed partial class WorkbenchViewModel
         }
     }
 
-    /// <summary>체크한 문장을 넣는다(되돌리기 한 번). 새 축에 넣었으면 다음 자리는 만든 그 축.</summary>
+    /// <summary>체크한 문장을 넣는다(되돌리기 한 번). 새 축에 넣었으면 다음 자리는 만든 그 축.
+    /// 상태 줄에 자리 이름을 밝힌다 — 새 장면 카드는 묶음 맨 끝에 붙어 못 찾기 쉬웠다(사용자 시험).</summary>
     private (string Status, WriterTarget Next) InsertWritten(WriterTarget target, IReadOnlyList<string> sentences)
     {
         var before = Document.Recipe.Slots.ToList();
+        var place = PlaceOf(target);
         var result = SentenceInsert.Apply(Document.Recipe, Document.Meta, target, sentences);
-        if (result.Placed == 0) return ("넣은 것이 없습니다 — 그 자리에 이미 있는 문장입니다.", target);
+        int skipped = sentences.Count - result.Placed;
+        if (result.Placed == 0)
+        {
+            WriterLog.Append($"insert 0 into {place}: all {sentences.Count} already there");
+            return ($"{place}에 이미 있는 문장이라 넣은 것이 없습니다.", target);
+        }
         if (result.ShiftedFrom is { } at) ShiftViewState(at, +1);
         Commit("문장 만들기");
 
         var next = target is WriteToNewAxis && Document.Recipe.Slots.OfType<RandomPoolSlot>().FirstOrDefault(s => !before.Contains(s)) is { } created
             ? new WriteToAxis(created)
             : target;
-        WriterLog.Append($"insert {result.Placed} into {target.GetType().Name}");
-        var status = $"문장 {result.Placed}개를 넣었습니다(창을 닫은 뒤 Ctrl+Z 한 번으로 되돌립니다).";
+        if (target is WriteToNewAxis) place = PlaceOf(next);
+        WriterLog.Append($"insert {result.Placed} into {place}" + (skipped > 0 ? $" ({skipped} already there)" : ""));
+        var status = $"{place}에 문장 {result.Placed}개를 넣었습니다" + (skipped > 0 ? $"({skipped}개는 이미 있어 건너뜀)" : "") +
+                     ". 창을 닫은 뒤 Ctrl+Z 한 번으로 되돌립니다.";
         StatusText = status;
         return (status, next);
     }
+
+    /// <summary>상태 줄·기록에 쓰는 자리 이름.</summary>
+    private string PlaceOf(WriterTarget target) => target switch
+    {
+        WriteToPremise => "'전제'",
+        WriteToCard card => $"'{BundleNameOf(card.Group)} › {NameOr(card.Group.Label, "(이름 없음)")}' 카드",
+        WriteToNewCard bundle => $"'{NameOr(bundle.Bundle.Label, "장면 묶음")}' 묶음 맨 끝의 새 카드",
+        WriteToAxis axis => $"'변주 › {NameOr(axis.Axis.Label, "(이름 없음)")}' 축",
+        _ => "새 변주 축",
+    };
+
+    private string BundleNameOf(AlternativeGroup group) =>
+        NameOr(Document.Recipe.Slots.OfType<AlternativeSlot>().FirstOrDefault(b => b.Groups.Contains(group))?.Label ?? "", "장면 묶음");
 
     /// <summary>GPU 메모리 부족 창(문장 분석과 같은 문구). [다시 확인]이면 true.</summary>
     private bool AskLlmMemoryRetry(Window? owner, LlmMemoryException ex) =>
