@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\DanbooruTagGen.Core\DanbooruTagGen.Core.csproj" />
     <ProjectReference Include="..\DanbooruTagGen.Tagging\DanbooruTagGen.Tagging.csproj" />
+    <ProjectReference Include="..\DanbooruTagGen.Llm\DanbooruTagGen.Llm.csproj" />
   </ItemGroup>
 
   <ItemGroup>

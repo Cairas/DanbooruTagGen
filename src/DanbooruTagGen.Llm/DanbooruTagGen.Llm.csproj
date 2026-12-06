@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 로컬 언어 모델(llama.cpp 서버)을 켜고 끄고 묻는 공용 부품. WPF에 기대지 않아 테스트 프로젝트에서 그대로 검증한다.
+       작업대의 문장 분석이 처음 쓰고, 글로 컨셉 만들기 같은 다음 기능이 같이 쓴다. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DanbooruTagGen.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DanbooruTagGen.Core\DanbooruTagGen.Core.csproj" />
+    <ProjectReference Include="..\DanbooruTagGen.Tagging\DanbooruTagGen.Tagging.csproj" />
+  </ItemGroup>
+
+</Project>

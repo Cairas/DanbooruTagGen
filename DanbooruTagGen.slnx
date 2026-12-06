@@ -3,6 +3,7 @@
     <Project Path="src/DanbooruTagGen.App/DanbooruTagGen.App.csproj" />
     <Project Path="src/DanbooruTagGen.Core/DanbooruTagGen.Core.csproj" />
     <Project Path="src/DanbooruTagGen.Launcher/DanbooruTagGen.Launcher.csproj" />
+    <Project Path="src/DanbooruTagGen.Llm/DanbooruTagGen.Llm.csproj" />
     <Project Path="src/DanbooruTagGen.Tagging/DanbooruTagGen.Tagging.csproj" />
   </Folder>
   <Folder Name="/tests/">
