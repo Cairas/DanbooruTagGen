@@ -57,10 +57,24 @@ public static class WorkbenchAssembler
         var sceneWork = new List<(AnalyzedImage Image, string Tag, string Reason)>();
         var variation = new List<(string Tag, string Group, string Reason)>();
         var excludedCounts = new Dictionary<string, (string Reason, int Count)>(StringComparer.Ordinal);
+        // 가슴 컨셉인지는 이 레시피에 분석해 둔 이미지 전체로 판단한다.
+        var breast = new BreastRule(meta.Images.Concat(images.Except(meta.Images)).ToList(), meta.Settings);
+        var bestSizes = images.Select(i => breast.BestSizeOf(i.Id)).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
         foreach (var (img, tag) in analyzed)
         {
             if (meta.IsPinned(tag)) continue;
+            var key = TagKey.KeyOf(tag);
+            if (BreastRule.Covers(key))
+            {
+                if (!breast.IsConcept) { Count(excludedCounts, tag, breast.NotConceptReason); continue; }
+                if (BreastRule.IsSize(key) && breast.BestSizeOf(img.Id) != tag)
+                {
+                    // 다른 이미지에서는 가장 확실한 크기라 카드에 들어가면 제외 목록에는 올리지 않는다.
+                    if (!bestSizes.Contains(tag)) Count(excludedCounts, tag, BreastRule.NotMostCertainReason);
+                    continue;
+                }
+            }
             var c = TagJudge.Classify(tag, ctx.Lookup, ctx.AppearanceKeys);
             switch (c.Kind)
             {

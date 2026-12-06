@@ -41,10 +41,16 @@ public static class TagJudge
         int fixedMin = WorkbenchRules.FixedMinCount(total, settings.FixedRatio);
         var general = CollectAbove(images, img => img.General, settings.Threshold);
         var character = CollectAbove(images, img => img.Character, WorkbenchRules.CharacterThreshold);
+        var breast = new BreastRule(images, settings);
 
         var result = new List<TagPlacement>();
         foreach (var (tag, ids) in general)
         {
+            if (BreastRule.Covers(TagKey.KeyOf(tag)) && JudgeBreast(tag, ids, total, breast, lookup) is { } placed)
+            {
+                result.Add(placed);
+                continue;
+            }
             var c = Classify(tag, lookup, appearanceKeys);
             int k = ids.Count;
             result.Add(c.Kind switch
@@ -66,6 +72,21 @@ public static class TagJudge
             .ThenByDescending(p => p.Count)
             .ThenBy(p => p.Tag, StringComparer.Ordinal)
             .ToList();
+    }
+
+    /// <summary>가슴 크기·breasts(<see cref="BreastRule"/>). 가슴 컨셉이 아니면 제외, 가슴 컨셉이면 크기는 이미지마다 가장 확실한 것만
+    /// 그 장면에(모든 이미지면 고정). null = 일반 규칙으로(가슴 컨셉의 breasts).</summary>
+    private static TagPlacement? JudgeBreast(string tag, List<string> ids, int total, BreastRule breast, ITagLookup lookup)
+    {
+        var group = AxisGroups.GroupOf(tag, lookup);
+        if (!breast.IsConcept) return new(tag, WorkbenchColumn.Excluded, group, ids, ids.Count, total, breast.NotConceptReason);
+        if (!BreastRule.IsSize(TagKey.KeyOf(tag))) return null;
+        var best = ids.Where(id => breast.BestSizeOf(id) == tag).ToList();
+        if (best.Count == 0) return new(tag, WorkbenchColumn.Excluded, group, ids, ids.Count, total, BreastRule.NotMostCertainReason);
+        int k = best.Count;
+        return k >= total
+            ? new(tag, WorkbenchColumn.Fixed, group, best, k, total, FrequencyReason(total, k, group, "고정"))
+            : new(tag, WorkbenchColumn.Scene, group, best, k, total, FrequencyReason(total, k, group, "장면"));
     }
 
     /// <summary>이름이 <see cref="WorkbenchRules.AppearancePoolNames"/>인 풀 후보의 판정 키 집합.</summary>

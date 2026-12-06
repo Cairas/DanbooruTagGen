@@ -30,7 +30,8 @@ public static class WorkbenchRules
     };
 
     /// <summary>머리 모양 축 풀. 사전에 "머리" 그룹이 없는 머리 모양 태그도 머리·눈과 같은 이유(캐릭터 생김새)로 뺀다.
-    /// 체형·가슴·피부·문신 같은 몸 특징 풀은 넣지 않는다 — 장면의 일부로 보고 빈도대로 고정·장면에 둔다(사용자 결정 2026-12-06).</summary>
+    /// 체형·피부·문신 같은 몸 특징 풀은 넣지 않는다 — 장면의 일부로 보고 빈도대로 고정·장면에 둔다(사용자 결정 2026-12-06).
+    /// 가슴 크기는 <see cref="BreastRule"/>이 따로 판단한다.</summary>
     public static readonly IReadOnlyList<string> AppearancePoolNames = ["[축] 헤어스타일"];
 
     /// <summary>고정 태그가 이보다 많으면 장면마다 다를 여지가 줄어 경고한다(guide.md: 고정은 8개 안팎).</summary>

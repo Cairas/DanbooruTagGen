@@ -120,14 +120,14 @@ public class TagJudgeTests
     public void HairEyesAndHairstylePoolTags_AreExcluded_BodyTagsGoByFrequency()
     {
         var keys = TagJudge.AppearanceKeys(AppearancePools());
-        var ps = TagJudge.Judge(new[] { Image("a", ("long_hair", .9f), ("blue_eyes", .9f), ("ponytail", .9f), ("large_breasts", .9f), ("tattoo", .9f)) },
+        var ps = TagJudge.Judge(new[] { Image("a", ("long_hair", .9f), ("blue_eyes", .9f), ("ponytail", .9f), ("curvy", .9f), ("tattoo", .9f)) },
             new(), Lookup(), keys);
         foreach (var tag in new[] { "long_hair", "blue_eyes", "ponytail" })
         {
             Assert.Equal(WorkbenchColumn.Excluded, One(ps, tag).Column);
             Assert.Equal("외모 → 제외", One(ps, tag).Reason);
         }
-        Assert.Equal(WorkbenchColumn.Fixed, One(ps, "large_breasts").Column);
+        Assert.Equal(WorkbenchColumn.Fixed, One(ps, "curvy").Column); // 몸매 풀 후보도 빼지 않는다
         Assert.Equal(WorkbenchColumn.Fixed, One(ps, "tattoo").Column);
     }
 
