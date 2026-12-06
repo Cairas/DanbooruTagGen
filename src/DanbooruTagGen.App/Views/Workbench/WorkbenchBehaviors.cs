@@ -133,7 +133,18 @@ public static class WorkbenchBehaviors
     private static bool Accepts(FrameworkElement el, DragEventArgs args) =>
         args.Data.GetDataPresent(ChipFormat) && el.DataContext is ITagTarget;
 
-    private static WorkbenchViewModel? WorkbenchOf(DependencyObject d) => Window.GetWindow(d)?.DataContext as WorkbenchViewModel;
+    /// <summary>요소가 속한 작업대. 작업대는 메인 창의 탭이라 창의 DataContext는 메인 VM이다 — 위로 올라가며 작업대 VM을 든 요소를 찾는다.
+    /// (창으로 찾던 때는 탭으로 옮긴 뒤 늘 null이라 태그 입력칸·칩 끌어 옮기기가 아무 일도 안 했다.)</summary>
+    private static WorkbenchViewModel? WorkbenchOf(DependencyObject d)
+    {
+        for (DependencyObject? node = d; node is not null; node = ParentOf(node))
+            if (node is FrameworkElement { DataContext: WorkbenchViewModel vm }) return vm;
+        return null;
+    }
+
+    private static DependencyObject? ParentOf(DependencyObject node) =>
+        (node is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D ? System.Windows.Media.VisualTreeHelper.GetParent(node) : null)
+        ?? LogicalTreeHelper.GetParent(node);
 
     // ───── 메뉴 버튼(누르면 붙은 ContextMenu를 연다) ─────
 
