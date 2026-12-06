@@ -28,6 +28,9 @@ public sealed partial class WorkbenchViewModel
     private readonly Dictionary<string, ChipFacts> _chipFacts = new(StringComparer.Ordinal);
     private ConflictRules? _chipFactsRules;
     private readonly Dictionary<int, bool> _expandedBySlot = new();
+    /// <summary>장면 묶음마다 태그 모아 보기를 열었는가, 거기서 고른 태그 키(화면 상태).</summary>
+    private readonly Dictionary<int, bool> _tagsOpenBySlot = new();
+    private readonly Dictionary<int, string> _bundleTagBySlot = new();
     private readonly Dictionary<string, (DateTime Stamp, ImageSource Image)> _thumbCache = new(StringComparer.OrdinalIgnoreCase);
     private (WorkbenchColumn Column, TagLocation? Location, string Raw)? _selected;
     private LocalRecommender? _recommender;
@@ -52,12 +55,16 @@ public sealed partial class WorkbenchViewModel
     {
         _listViewBySlot.Clear();
         _expandedBySlot.Clear();
+        _tagsOpenBySlot.Clear();
+        _bundleTagBySlot.Clear();
         _expandedRows.Clear();
         _selected = null;
     }
 
     internal void RememberListView(int slotIndex, bool value) => _listViewBySlot[slotIndex] = value;
     internal void RememberExpanded(int slotIndex, bool value) => _expandedBySlot[slotIndex] = value;
+    internal void RememberTagsOpen(int slotIndex, bool value) => _tagsOpenBySlot[slotIndex] = value;
+    internal void RememberBundleTag(int slotIndex, string key) => _bundleTagBySlot[slotIndex] = key;
 
     /// <summary>문서에서 보드·오른쪽 패널 VM을 다시 만든다.</summary>
     public void Rebuild()
@@ -70,6 +77,8 @@ public sealed partial class WorkbenchViewModel
         var fixedRows = new List<FixedRowViewModel>();
         var bundles = new List<SceneBundleViewModel>();
         var axes = new List<VariationAxisRowViewModel>();
+        // 축 후보가 켜진 카드와 겹치는지 보려고 카드 태그를 한 번만 모아 둔다(축에 후보가 있을 때만).
+        var cardIndex = recipe.Slots.Any(s => s is RandomPoolSlot { IsEnabled: true, Tags.Count: > 0 }) ? new CardTagIndex(recipe, rules) : null;
         int altOrdinal = 0;
         for (int i = 0; i < recipe.Slots.Count; i++)
         {
@@ -83,7 +92,7 @@ public sealed partial class WorkbenchViewModel
                     bundles.Add(BuildBundle(i, altOrdinal++, a, ctx, rules));
                     break;
                 case RandomPoolSlot r:
-                    axes.Add(BuildAxis(i, r, ctx, rules));
+                    axes.Add(BuildAxis(i, r, ctx, rules, cardIndex));
                     break;
             }
         }
@@ -117,13 +126,19 @@ public sealed partial class WorkbenchViewModel
     /// <summary>보드 밖 화면(표·미리보기 — Task 12·13)이 문서를 다시 읽는 자리.</summary>
     partial void RebuildExtras();
 
-    private ChipViewModel Chip(string raw, WorkbenchColumn column, TagLocation? location, WorkbenchContext ctx, ConflictRules rules, string? reason = null)
+    private ChipViewModel Chip(string raw, WorkbenchColumn column, TagLocation? location, WorkbenchContext ctx, ConflictRules rules,
+        string? reason = null, string? cardNote = null)
+    {
+        var chip = new ChipViewModel(this, raw, column, location, reason ?? ReasonFor(raw), FactsOf(raw, ctx, rules), cardNote);
+        if (_selected is { } s && s.Raw == raw && s.Column == column && s.Location == location) chip.IsSelected = true;
+        return chip;
+    }
+
+    private ChipFacts FactsOf(string raw, WorkbenchContext ctx, ConflictRules rules)
     {
         if (!ReferenceEquals(_chipFactsRules, rules)) { _chipFacts.Clear(); _chipFactsRules = rules; }
         if (!_chipFacts.TryGetValue(raw, out var facts)) _chipFacts[raw] = facts = ChipFacts.Of(raw, ctx.Lookup, rules);
-        var chip = new ChipViewModel(this, raw, column, location, reason ?? ReasonFor(raw), facts);
-        if (_selected is { } s && s.Raw == raw && s.Column == column && s.Location == location) chip.IsSelected = true;
-        return chip;
+        return facts;
     }
 
     private string ReasonFor(string raw)
@@ -135,7 +150,8 @@ public sealed partial class WorkbenchViewModel
     private SceneBundleViewModel BuildBundle(int slotIndex, int altOrdinal, AlternativeSlot slot, WorkbenchContext ctx, ConflictRules rules)
     {
         bool listView = _listViewBySlot.TryGetValue(slotIndex, out var lv) ? lv : slot.Groups.Count > ListViewAbove;
-        var bundle = new SceneBundleViewModel(this, slotIndex, altOrdinal, slot.Label, slot.IsEnabled, listView);
+        bool tagsOpen = _tagsOpenBySlot.TryGetValue(slotIndex, out var to) && to;
+        var bundle = new SceneBundleViewModel(this, slotIndex, altOrdinal, slot.Label, slot.IsEnabled, listView, tagsOpen);
         int total = slot.Groups.Where(g => g.Weight > 0).Sum(g => g.Weight);
         for (int g = 0; g < slot.Groups.Count; g++)
         {
@@ -148,9 +164,10 @@ public sealed partial class WorkbenchViewModel
         return bundle;
     }
 
-    private VariationAxisRowViewModel BuildAxis(int slotIndex, RandomPoolSlot slot, WorkbenchContext ctx, ConflictRules rules)
+    private VariationAxisRowViewModel BuildAxis(int slotIndex, RandomPoolSlot slot, WorkbenchContext ctx, ConflictRules rules, CardTagIndex? cardIndex)
     {
-        var chips = slot.Tags.Select(t => Chip(t, WorkbenchColumn.Variation, new TagLocation(slotIndex), ctx, rules)).ToList();
+        var chips = slot.Tags.Select(t => Chip(t, WorkbenchColumn.Variation, new TagLocation(slotIndex), ctx, rules,
+            cardNote: slot.IsEnabled && cardIndex is not null ? CardNoteOf(cardIndex, t) : null)).ToList();
         var pools = new[] { slot.PoolId }.Concat(slot.ExtraPoolIds)
             .Where(id => !string.IsNullOrEmpty(id))
             .Select(id => ctx.PoolsById.TryGetValue(id, out var p)
@@ -161,16 +178,101 @@ public sealed partial class WorkbenchViewModel
                     ?? (TagGroupKeywords.All.Contains(slot.Label) ? slot.Label : null);
         Document.Meta.LocalCopyOrigins.TryGetValue(slot.Label, out var origin);
         bool expanded = _expandedBySlot.TryGetValue(slotIndex, out var ex) && ex;
-        return new VariationAxisRowViewModel(this, slotIndex, slot, group, chips, pools, origin, expanded);
+        return new VariationAxisRowViewModel(this, slotIndex, slot, group, chips, pools, origin, expanded, CardOverlapSummary(chips));
+    }
+
+    /// <summary>축 후보가 켜진 카드에 이미 있거나(줄 안 중복 제거로 그 줄에선 아무것도 더하지 못한다) 카드 태그와 모순이면 그 알림. 문장 후보는 보지 않는다.</summary>
+    private static string? CardNoteOf(CardTagIndex cards, string raw)
+    {
+        if (BundleTags.IsSentence(raw)) return null;
+        var o = cards.Overlap(raw);
+        return (o.Same, o.Conflicting) switch
+        {
+            (0, 0) => null,
+            (> 0, 0) => $"켜진 카드 {o.Same}장에 이미 있음 — 그 카드가 뽑힌 줄에서는 이 후보가 뽑혀도 더해지는 게 없습니다",
+            (0, > 0) => $"켜진 카드 {o.Conflicting}장의 태그와 모순 — 그 카드와 한 줄에 나오면 모순입니다",
+            _ => $"켜진 카드 {o.Same}장에 이미 있고, {o.Conflicting}장의 태그와는 모순입니다",
+        };
+    }
+
+    private const int OverlapListed = 4;
+
+    /// <summary>축 행 아래 한 줄: 카드와 겹치는 후보 이름 몇 개.</summary>
+    private static string? CardOverlapSummary(IReadOnlyList<ChipViewModel> chips)
+    {
+        var hits = chips.Where(c => c.HasCardNote).ToList();
+        if (hits.Count == 0) return null;
+        return $"장면 카드와 겹치는 후보 {hits.Count}개: " + string.Join(", ", hits.Take(OverlapListed).Select(c => c.Display))
+               + (hits.Count > OverlapListed ? $" 외 {hits.Count - OverlapListed}개" : "")
+               + " — ⚠ 칩에 올리면 자세히 보입니다. 장면의 [태그 모아 보기]로 카드 쪽을 한 번에 뺄 수 있습니다.";
+    }
+
+    /// <summary>태그 모아 보기 목록(<see cref="SceneBundleViewModel.BundleTagList"/>가 처음 읽힐 때).</summary>
+    internal IReadOnlyList<BundleTagViewModel> BuildBundleTags(SceneBundleViewModel bundle)
+    {
+        if (bundle.SlotIndex >= Document.Recipe.Slots.Count || Document.Recipe.Slots[bundle.SlotIndex] is not AlternativeSlot slot)
+            return Array.Empty<BundleTagViewModel>();
+        var ctx = Context;
+        var rules = _main.Conflicts;
+        _bundleTagBySlot.TryGetValue(bundle.SlotIndex, out var selectedKey);
+        return BundleTags.Of(slot).Select(tag =>
+        {
+            var facts = FactsOf(tag.Raw, ctx, rules);
+            var names = string.Join(", ", tag.GroupIndexes.Select(g => slot.Groups[g].Label));
+            int on = tag.GroupIndexes.Count(g => slot.Groups[g].Weight > 0);
+            return new BundleTagViewModel(bundle, tag.Key, facts.Display, facts.Meaning, tag.GroupIndexes.Count, on, names)
+            {
+                IsSelected = tag.Key == selectedKey,
+            };
+        }).ToList();
     }
 
     /// <summary>카드에 연결된 이미지의 썸네일. 같은 파일은 다시 읽지 않는다(편집마다 보드를 다시 만들기 때문).</summary>
     private (ImageSource? Image, string? Name) ThumbnailFor(AlternativeGroup group)
     {
-        var link = Document.Meta.SceneLinks.FirstOrDefault(l => ReferenceEquals(SceneLinks.Resolve(Document.Recipe, l), group));
+        var link = LinkOf(group);
         if (link is null) return (null, null);
         var name = Document.Meta.Images.FirstOrDefault(i => i.Id == link.ImageId)?.DisplayName ?? "(분석 기록 없음)";
         return (ThumbnailOf(link.ImageId), name);
+    }
+
+    private SceneLink? LinkOf(AlternativeGroup group) =>
+        Document.Meta.SceneLinks.FirstOrDefault(l => ReferenceEquals(SceneLinks.Resolve(Document.Recipe, l), group));
+
+    /// <summary>카드 이미지 크게 보기. 같은 묶음에서 이미지가 있는 카드끼리 ←/→로 넘기고, 그 자리에서 켜고 끌 수 있다.</summary>
+    internal void ShowCardImage(int slotIndex, int groupIndex)
+    {
+        if (slotIndex >= Document.Recipe.Slots.Count || Document.Recipe.Slots[slotIndex] is not AlternativeSlot slot) return;
+        var withImage = Enumerable.Range(0, slot.Groups.Count).Where(g => LinkOf(slot.Groups[g]) is not null).ToList();
+        int start = withImage.IndexOf(groupIndex);
+        if (start < 0) return;
+        int altOrdinal = Document.Recipe.Slots.Take(slotIndex).OfType<AlternativeSlot>().Count();
+        ImagePreviewWindow.Browse(OwnerWindow, withImage.Count, start,
+            i => CardPreviewOf(slotIndex, withImage[i]),
+            (i, on) => SetGroupOn(slotIndex, altOrdinal, withImage[i], on));
+    }
+
+    /// <summary>미리보기 한 장: 원본 파일(분석할 때 기록한 경로)이 남아 있으면 원본, 아니면 썸네일.</summary>
+    private CardPreview CardPreviewOf(int slotIndex, int groupIndex)
+    {
+        var group = ((AlternativeSlot)Document.Recipe.Slots[slotIndex]).Groups[groupIndex];
+        var link = LinkOf(group);
+        var image = link is null ? null : Document.Meta.Images.FirstOrDefault(i => i.Id == link.ImageId);
+        string? path = image?.SourcePath is { } source && File.Exists(source) ? source : null;
+        bool fromThumb = false;
+        if (path is null && link is not null)
+        {
+            try
+            {
+                var thumb = WorkbenchStore.ThumbPath(AppPaths.WorkbenchDir, Document.Recipe.Id, link.ImageId);
+                if (File.Exists(thumb)) { path = thumb; fromThumb = true; }
+            }
+            catch (ArgumentException) { }
+        }
+        var ctx = Context;
+        var tags = string.Join(", ", group.Tags.Where(t => !BundleTags.IsSentence(t)).Select(t => FactsOf(t, ctx, _main.Conflicts).Display));
+        var title = image is null ? group.Label : $"{group.Label} — {image.DisplayName}";
+        return new CardPreview(title, path, fromThumb, group.Weight > 0, tags.Length > 0 ? tags : "태그 없음");
     }
 
     /// <summary>분석 이미지의 썸네일(없거나 못 읽으면 null). 같은 파일은 다시 읽지 않는다.</summary>
@@ -442,7 +544,8 @@ public sealed partial class WorkbenchViewModel
     private void ShiftViewState(int fromIndex, int delta)
     {
         _expandedRows.Clear();
-        foreach (var map in new[] { _listViewBySlot, _expandedBySlot })
+        _bundleTagBySlot.Clear();
+        foreach (var map in new[] { _listViewBySlot, _expandedBySlot, _tagsOpenBySlot })
         {
             var moved = map.Where(kv => kv.Key >= fromIndex).ToList();
             foreach (var kv in moved) map.Remove(kv.Key);
@@ -538,10 +641,71 @@ public sealed partial class WorkbenchViewModel
     {
         if (string.IsNullOrWhiteSpace(group)) return;
         var recipe = Document.Recipe;
+        // 분석이 만든 축과 같은 모양으로 접힌 채 시작한다(표는 [표 펼치기]로).
         recipe.Slots.Add(new RandomPoolSlot { Label = UniqueSlotLabel(group), MinCount = 1, MaxCount = 1, ChancePercent = 100 });
-        _expandedBySlot[recipe.Slots.Count - 1] = true;
         Commit("축 더하기");
     }
+
+    // ───────────── 태그 모아 보기 ─────────────
+
+    /// <summary>묶음의 모든 카드에서 그 태그를 뺀다. 분석이 넣은 것이었으면 다시 나누기 때 되살아나지 않게 고정 표시한다(칩 지우기와 같은 규칙).</summary>
+    internal void RemoveBundleTag(int slotIndex, string key)
+    {
+        if (slotIndex >= Document.Recipe.Slots.Count || Document.Recipe.Slots[slotIndex] is not AlternativeSlot slot) return;
+        var raws = VariantsIn(slot, key);
+        int cards = BundleTags.RemoveFromAll(slot, key);
+        if (cards == 0) return;
+        var meta = Document.Meta;
+        foreach (var raw in raws)
+            if (meta.AutoPlaced.RemoveAll(a => a.Tag == raw) > 0) meta.Pin(raw);
+        if (_selected is { } s && raws.Contains(s.Raw)) _selected = null;
+        _bundleTagBySlot.Remove(slotIndex);
+        StatusText = $"'{DisplayOf(raws[0])}'을(를) 카드 {cards}장에서 뺐습니다(Ctrl+Z로 되돌릴 수 있습니다).";
+        Commit("태그 모아 빼기");
+    }
+
+    /// <summary>묶음의 모든 카드에서 그 태그를 빼고 고정 줄이나 변주 축에 하나로 넣는다(칩 옮기기와 같은 고정 표시).
+    /// 받는 자리에 이미 있으면 카드에서만 뺀다. <see cref="NewAxisTarget"/>이면 그 태그의 분류 이름으로 축을 만든다.</summary>
+    internal void MoveBundleTag(int slotIndex, string key, ITagTarget target)
+    {
+        var recipe = Document.Recipe;
+        if (slotIndex >= recipe.Slots.Count || recipe.Slots[slotIndex] is not AlternativeSlot slot) return;
+        if (BundleTags.Of(slot).FirstOrDefault(t => t.Key == key) is not { } tag) return;
+        var raws = VariantsIn(slot, key);
+
+        TagLocation to;
+        string targetName;
+        if (target is NewAxisTarget)
+        {
+            var group = AxisGroups.GroupOf(tag.Raw, Context.Lookup) ?? "변주";
+            recipe.Slots.Add(new RandomPoolSlot { Label = UniqueSlotLabel(group), MinCount = 1, MaxCount = 1, ChancePercent = 100 });
+            to = new TagLocation(recipe.Slots.Count - 1);
+            targetName = $"새 축 '{recipe.Slots[^1].Label}'";
+        }
+        else
+        {
+            to = EnsureLocation(target);   // 고정 슬롯이 없으면 맨 앞에 만든다 — slot은 참조로 들고 있어 밀려도 괜찮다
+            targetName = target.TargetName;
+        }
+        bool added = RecipeEdits.AddTag(recipe, to, tag.Raw);
+        int cards = BundleTags.RemoveFromAll(slot, key);
+
+        var meta = Document.Meta;
+        meta.Pin(tag.Raw);
+        foreach (var raw in raws) meta.AutoPlaced.RemoveAll(a => a.Tag == raw);
+        _bundleTagBySlot.Remove(recipe.Slots.IndexOf(slot));
+        _selected = null;
+        StatusText = added
+            ? $"'{DisplayOf(tag.Raw)}'을(를) 카드 {cards}장에서 빼서 {targetName}에 넣었습니다(Ctrl+Z로 되돌릴 수 있습니다)."
+            : $"{targetName}에 이미 있어서 카드 {cards}장에서만 뺐습니다(Ctrl+Z로 되돌릴 수 있습니다).";
+        Commit("태그 모아 옮기기");
+    }
+
+    /// <summary>묶음 카드들에 든 그 키의 원문 모양들(가중치 다른 것까지).</summary>
+    private static List<string> VariantsIn(AlternativeSlot slot, string key) =>
+        slot.Groups.SelectMany(g => g.Tags).Where(r => !BundleTags.IsSentence(r) && BundleTags.KeyOf(r) == key).Distinct().ToList();
+
+    private string DisplayOf(string raw) => FactsOf(raw, Context, _main.Conflicts).Display;
 
     internal void AttachPool(int slotIndex)
     {

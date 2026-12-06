@@ -48,6 +48,9 @@
                 <TextBlock x:Name="Name" Text="{Binding Display}" VerticalAlignment="Center" Foreground="{DynamicResource Wb.Fixed.Text}"/>
                 <TextBlock Text="{Binding Meaning}" Margin="5,0,0,0" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"
                            Visibility="{Binding Meaning, Converter={StaticResource Wb.NonEmptyToVis}}"/>
+                <!-- 변주 축 후보가 켜진 카드에 이미 있거나 카드 태그와 모순일 때(자세한 것은 툴팁) -->
+                <TextBlock Text="⚠" Margin="4,0,0,0" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Wb.Warning}"
+                           Visibility="{Binding CardNote, Converter={StaticResource Wb.NonEmptyToVis}}"/>
                 <Button Content="✕" Command="{Binding RemoveCommand}" Style="{StaticResource Wb.ChipCloseButton}" ToolTip="지우기"/>
             </StackPanel>
         </Border>

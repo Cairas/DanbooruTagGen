@@ -46,7 +46,8 @@ public sealed partial class ChipViewModel : ObservableObject
     private readonly WorkbenchViewModel _owner;
     private readonly ChipFacts _facts;
 
-    internal ChipViewModel(WorkbenchViewModel owner, string raw, WorkbenchColumn column, TagLocation? location, string reason, ChipFacts facts)
+    internal ChipViewModel(WorkbenchViewModel owner, string raw, WorkbenchColumn column, TagLocation? location, string reason, ChipFacts facts,
+        string? cardNote = null)
     {
         _owner = owner;
         _facts = facts;
@@ -54,6 +55,7 @@ public sealed partial class ChipViewModel : ObservableObject
         Column = column;
         Location = location;
         Reason = reason;
+        CardNote = cardNote;
     }
 
     public string Raw { get; }
@@ -69,6 +71,10 @@ public sealed partial class ChipViewModel : ObservableObject
     public int PickWeight => _facts.PickWeight;
     public string WeightBadge => _facts.WeightBadge;
 
+    /// <summary>변주 축 후보가 켜진 장면 카드와 겹칠 때의 알림("카드 3장에도 있음 · 카드 2장과 모순"). 없으면 null.</summary>
+    public string? CardNote { get; }
+    public bool HasCardNote => CardNote is not null;
+
     public string Tooltip => string.Join("\n", new[]
     {
         Raw != Display ? "원문: " + Raw : null,
@@ -76,6 +82,7 @@ public sealed partial class ChipViewModel : ObservableObject
         "분류: " + (Group ?? "기타") + (Tag is { } tag ? $" · 빈도 {tag.PostCount:N0}" : ""),
         "판단: " + Reason,
         Problem,
+        CardNote is null ? null : "⚠ " + CardNote,
     }.Where(l => l is not null));
 
     [ObservableProperty] private bool _isSelected;

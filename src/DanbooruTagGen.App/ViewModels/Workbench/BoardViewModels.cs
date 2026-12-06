@@ -43,7 +43,7 @@ public sealed partial class SceneBundleViewModel : ObservableObject
     private readonly string _label;
     private readonly bool _isEnabled;
 
-    public SceneBundleViewModel(WorkbenchViewModel owner, int slotIndex, int altOrdinal, string label, bool isEnabled, bool isListView)
+    public SceneBundleViewModel(WorkbenchViewModel owner, int slotIndex, int altOrdinal, string label, bool isEnabled, bool isListView, bool isTagsOpen)
     {
         _owner = owner;
         SlotIndex = slotIndex;
@@ -51,6 +51,7 @@ public sealed partial class SceneBundleViewModel : ObservableObject
         _label = label;
         _isEnabled = isEnabled;
         _isListView = isListView;
+        _isTagsOpen = isTagsOpen;
     }
 
     public int SlotIndex { get; }
@@ -76,11 +77,101 @@ public sealed partial class SceneBundleViewModel : ObservableObject
 
     partial void OnIsListViewChanged(bool value) => _owner.RememberListView(SlotIndex, value);
 
+    // ───── 태그 모아 보기: 카드마다 따로 든 태그를 묶음 전체로 세어 한 번에 빼거나 옮긴다 ─────
+
+    /// <summary>태그 모아 보기를 열었는가(화면 상태 — 작업대가 슬롯마다 기억).</summary>
+    [ObservableProperty] private bool _isTagsOpen;
+
+    partial void OnIsTagsOpenChanged(bool value) => _owner.RememberTagsOpen(SlotIndex, value);
+
+    private IReadOnlyList<BundleTagViewModel>? _bundleTags;
+
+    /// <summary>많이 든 순의 태그. 열었을 때 처음 읽으면 만든다(편집마다 보드를 다시 만들어서, 닫힌 묶음까지 세면 느려진다).</summary>
+    public IReadOnlyList<BundleTagViewModel> BundleTagList
+    {
+        get
+        {
+            if (_bundleTags is null)
+            {
+                _bundleTags = _owner.BuildBundleTags(this);
+                SelectedTag = _bundleTags.FirstOrDefault(t => t.IsSelected);
+            }
+            return _bundleTags;
+        }
+    }
+
+    public string TagsHeader => BundleTagList.Count == 0
+        ? "카드에 든 태그가 없습니다."
+        : $"카드 {Cards.Count}장에 든 태그 {BundleTagList.Count}가지(많이 든 순, 문장은 세지 않음). 하나를 누르면 어느 카드에 있는지 보이고, 한 번에 빼거나 옮길 수 있습니다.";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedTag))]
+    private BundleTagViewModel? _selectedTag;
+
+    public bool HasSelectedTag => SelectedTag is not null;
+
+    internal void Select(BundleTagViewModel tag)
+    {
+        foreach (var t in BundleTagList) t.IsSelected = ReferenceEquals(t, tag);
+        SelectedTag = tag;
+        _owner.RememberBundleTag(SlotIndex, tag.Key);
+    }
+
+    /// <summary>[고정으로 옮기기 ▾]의 자리들(고정 슬롯이 없으면 새로 만들 자리 하나).</summary>
+    public IReadOnlyList<MoveTargetOption> FixedTargets => _owner.FixedRows.Select(r => new MoveTargetOption(r.TargetName, r)).ToList();
+
+    /// <summary>[변주로 옮기기 ▾]의 자리들: 지금 있는 축 + 새 축.</summary>
+    public IReadOnlyList<MoveTargetOption> AxisTargets => _owner.Axes
+        .Select(a => new MoveTargetOption(a.TargetName, a))
+        .Append(new MoveTargetOption("새 축 만들기", NewAxisTarget.Instance))
+        .ToList();
+
+    [RelayCommand]
+    private void RemoveSelectedTag()
+    {
+        if (SelectedTag is { } tag) _owner.RemoveBundleTag(SlotIndex, tag.Key);
+    }
+
+    [RelayCommand]
+    private void MoveSelectedTag(MoveTargetOption? option)
+    {
+        if (SelectedTag is { } tag && option is not null) _owner.MoveBundleTag(SlotIndex, tag.Key, option.Target);
+    }
+
     [RelayCommand]
     private void AddCard() => _owner.AddEmptyScene(SlotIndex);
 
     [RelayCommand]
     private void Delete() => _owner.DeleteSlot(SlotIndex);
+}
+
+/// <summary>태그 모아 보기의 태그 하나: 몇 장의 카드에 들었는지와 그 카드 이름들.</summary>
+public sealed partial class BundleTagViewModel(SceneBundleViewModel bundle, string key, string display, string meaning, int count, int onCount, string cardNames)
+    : ObservableObject
+{
+    public string Key => key;
+    public string Display => display;
+    public string Meaning => meaning;
+    public string CountText => $"{count}장";
+
+    /// <summary>고른 태그 설명: "smile(웃음) — 카드 12장(켜진 것 9장): 장면 1, 장면 3, …".</summary>
+    public string CardsText =>
+        $"{display}{(meaning.Length > 0 ? $"({meaning})" : "")} — 카드 {count}장{(onCount != count ? $"(켜진 것 {onCount}장)" : "")}: {cardNames}";
+
+    [ObservableProperty] private bool _isSelected;
+
+    [RelayCommand]
+    private void Select() => bundle.Select(this);
+}
+
+/// <summary>[변주로 옮기기 ▾]의 "새 축 만들기" 자리. 옮길 때 그 태그의 분류 이름으로 축을 만든다.</summary>
+internal sealed class NewAxisTarget : ITagTarget
+{
+    public static readonly NewAxisTarget Instance = new();
+    public WorkbenchColumn Column => WorkbenchColumn.Variation;
+    public TagLocation? Location => null;
+    public string FocusKey => "";
+    public string TargetName => "새 축";
 }
 
 /// <summary>장면 카드 하나(대안 그룹).</summary>
@@ -170,6 +261,10 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     [RelayCommand]
     private void Duplicate() => _owner.DuplicateCard(SlotIndex, GroupIndex);
 
+    /// <summary>참고 이미지를 크게 본다(원본 파일이 있으면 원본, 없으면 썸네일).</summary>
+    [RelayCommand]
+    private void ShowImage() => _owner.ShowCardImage(SlotIndex, GroupIndex);
+
     [RelayCommand]
     private Task ReplaceImage() => _owner.ReplaceCardImageAsync(SlotIndex, GroupIndex);
 
@@ -200,7 +295,7 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
     private readonly RandomPoolSlot _slot;
 
     public VariationAxisRowViewModel(WorkbenchViewModel owner, int slotIndex, RandomPoolSlot slot, string? axisGroup,
-        IReadOnlyList<ChipViewModel> chips, IReadOnlyList<PoolChipViewModel> pools, string? localCopyOrigin, bool isExpanded)
+        IReadOnlyList<ChipViewModel> chips, IReadOnlyList<PoolChipViewModel> pools, string? localCopyOrigin, bool isExpanded, string? cardOverlap)
     {
         _owner = owner;
         _slot = slot;
@@ -210,6 +305,7 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
         Pools = pools;
         LocalCopyOrigin = localCopyOrigin;
         _isExpanded = isExpanded;
+        CardOverlap = cardOverlap;
     }
 
     public int SlotIndex { get; }
@@ -222,6 +318,9 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
     public string CountText => _slot.MinCount == _slot.MaxCount ? $"한 줄 {_slot.MinCount}개" : $"한 줄 {_slot.MinCount}~{_slot.MaxCount}개";
     public string ChanceText => _slot.ChancePercent == 100 ? "" : $"· 발동 {_slot.ChancePercent}%";
     public string? GapWarning => WorkbenchWarnings.GapWarning(_slot, AxisGroup);
+
+    /// <summary>켜진 장면 카드에 이미 있거나 카드 태그와 모순인 후보들의 한 줄 요약(칩마다 ⚠). 없으면 null.</summary>
+    public string? CardOverlap { get; }
     public bool IsEmpty => Chips.Count == 0 && Pools.Count == 0;
 
     public string Label
