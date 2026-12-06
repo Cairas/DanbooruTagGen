@@ -157,6 +157,35 @@ public class WorkbenchEditingTests
     }
 
     [Fact]
+    public void OnGroupRemoved_DropsItsLinks_AndShiftsLaterOnes()
+    {
+        var r = TwoBundles();
+        var meta = new WorkbenchMeta
+        {
+            SceneLinks = { new SceneLink(1, 0, "beach", "i0"), new SceneLink(1, 1, "pool", "i1"), new SceneLink(0, 0, "x", "i2") },
+            DisabledGroupWeights = { ["1/1"] = 3, ["1/0"] = 2, ["0/0"] = 4 },
+        };
+        r.Slots.OfType<AlternativeSlot>().Last().Groups.RemoveAt(0);
+        SceneLinks.OnGroupRemoved(meta, 1, 0);
+        Assert.Equal(new[] { new SceneLink(1, 0, "pool", "i1"), new SceneLink(0, 0, "x", "i2") }, meta.SceneLinks);
+        Assert.Equal(new Dictionary<string, int> { ["1/0"] = 3, ["0/0"] = 4 }, meta.DisabledGroupWeights);
+        Assert.NotNull(SceneLinks.Resolve(r, meta.SceneLinks[0]));
+    }
+
+    [Fact]
+    public void OnBundleRemoved_DropsItsLinks_AndShiftsLaterBundles()
+    {
+        var meta = new WorkbenchMeta
+        {
+            SceneLinks = { new SceneLink(0, 0, "x", "i0"), new SceneLink(1, 1, "pool", "i1") },
+            DisabledGroupWeights = { ["0/0"] = 2, ["1/1"] = 3 },
+        };
+        SceneLinks.OnBundleRemoved(meta, 0);
+        Assert.Equal(new[] { new SceneLink(0, 1, "pool", "i1") }, meta.SceneLinks);
+        Assert.Equal(new Dictionary<string, int> { ["0/1"] = 3 }, meta.DisabledGroupWeights);
+    }
+
+    [Fact]
     public void MoveTag_FixedToSceneGroup()
     {
         var r = TwoBundles();

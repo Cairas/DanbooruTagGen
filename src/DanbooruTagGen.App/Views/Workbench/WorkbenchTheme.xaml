@@ -25,6 +25,10 @@
     <SolidColorBrush x:Key="Wb.MutedText" Color="#6E7781"/>
     <SolidColorBrush x:Key="Wb.Warning" Color="#B26A00"/>
     <SolidColorBrush x:Key="Wb.Warning.Fill" Color="#FFF4E5"/>
+    <!-- 사전에 없는 태그·문법 오류(빌더의 TagProblemBrush와 같은 색) -->
+    <SolidColorBrush x:Key="Wb.Problem" Color="#C62828"/>
+    <!-- 끌어 놓을 자리 강조 -->
+    <SolidColorBrush x:Key="Wb.DropHighlight" Color="#DDF4FF"/>
 
     <!-- 바탕·테두리·선택 -->
     <SolidColorBrush x:Key="Wb.Surface" Color="#FFFFFF"/>

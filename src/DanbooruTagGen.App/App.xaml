@@ -9,6 +9,8 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Views/Workbench/WorkbenchTheme.xaml"/>
+                <!-- 작업대 템플릿·스타일: 작업대 UserControl들이 StaticResource로 찾으므로 창이 아니라 앱 수준에 둔다. -->
+                <ResourceDictionary Source="Views/Workbench/WorkbenchTemplates.xaml"/>
             </ResourceDictionary.MergedDictionaries>
             <conv:CategoryToBrushConverter x:Key="CategoryToBrush"/>
             <conv:AliasesToTextConverter x:Key="AliasesToText"/>

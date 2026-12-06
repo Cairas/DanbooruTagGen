@@ -1,0 +1,109 @@
+<!-- 작업대 공용 템플릿: 태그 칩. 칸 색은 칩이 들어 있는 칸(Column)을 따른다. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:vm="clr-namespace:DanbooruTagGen.App.ViewModels.Workbench"
+                    xmlns:core="clr-namespace:DanbooruTagGen.Core.Workbench;assembly=DanbooruTagGen.Core"
+                    xmlns:wb="clr-namespace:DanbooruTagGen.App.Views.Workbench"
+                    xmlns:conv="clr-namespace:DanbooruTagGen.App.Converters">
+
+    <conv:InverseBoolConverter x:Key="InverseBool"/>
+    <!-- 이 사전은 App.xaml의 MergedDictionaries로 먼저 읽혀서, 안의 템플릿이 앱 쪽 키(NonEmptyToVis 등)를 StaticResource로 못 찾는다.
+         여기서 쓰는 변환기는 이 사전 안에 따로 둔다. -->
+    <conv:StringToVisibilityConverter x:Key="Wb.NonEmptyToVis"/>
+
+    <Style x:Key="Wb.ChipCloseButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="3,0"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="Margin" Value="2,0,0,0"/>
+        <Setter Property="FontSize" Value="10"/>
+        <Setter Property="Foreground" Value="{DynamicResource Wb.MutedText}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter VerticalAlignment="Center"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <DataTemplate DataType="{x:Type vm:ChipViewModel}">
+        <Border x:Name="Box" CornerRadius="11" BorderThickness="1" Padding="8,2,4,2" Margin="0,0,4,4" Cursor="Hand"
+                ToolTip="{Binding Tooltip}" wb:WorkbenchBehaviors.IsChipSource="True"
+                Background="{DynamicResource Wb.Fixed.Fill}" BorderBrush="{DynamicResource Wb.Fixed.Border}">
+            <Border.ContextMenu>
+                <ContextMenu>
+                    <MenuItem Header="원문 고치기…" Command="{Binding EditRawCommand}"/>
+                    <MenuItem Header="지우기" Command="{Binding RemoveCommand}"/>
+                </ContextMenu>
+            </Border.ContextMenu>
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="Weight" Text="{Binding WeightBadge}" FontSize="10" Margin="0,0,4,0" VerticalAlignment="Center"
+                           Visibility="{Binding WeightBadge, Converter={StaticResource Wb.NonEmptyToVis}}"/>
+                <TextBlock x:Name="Name" Text="{Binding Display}" VerticalAlignment="Center" Foreground="{DynamicResource Wb.Fixed.Text}"/>
+                <TextBlock Text="{Binding Meaning}" Margin="5,0,0,0" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"
+                           Visibility="{Binding Meaning, Converter={StaticResource Wb.NonEmptyToVis}}"/>
+                <Button Content="✕" Command="{Binding RemoveCommand}" Style="{StaticResource Wb.ChipCloseButton}" ToolTip="지우기"/>
+            </StackPanel>
+        </Border>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding Column}" Value="{x:Static core:WorkbenchColumn.Scene}">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource Wb.Scene.Fill}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Wb.Scene.Border}"/>
+                <Setter TargetName="Name" Property="Foreground" Value="{DynamicResource Wb.Scene.Text}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Column}" Value="{x:Static core:WorkbenchColumn.Variation}">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource Wb.Variation.Fill}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Wb.Variation.Border}"/>
+                <Setter TargetName="Name" Property="Foreground" Value="{DynamicResource Wb.Variation.Text}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Column}" Value="{x:Static core:WorkbenchColumn.Excluded}">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource Wb.Excluded.Fill}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Wb.Excluded.Border}"/>
+                <Setter TargetName="Name" Property="Foreground" Value="{DynamicResource Wb.Excluded.Text}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding PickWeight}" Value="0">
+                <Setter TargetName="Box" Property="Opacity" Value="0.55"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding HasProblem}" Value="True">
+                <Setter TargetName="Name" Property="Foreground" Value="{DynamicResource Wb.Problem}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Wb.Selected}"/>
+                <Setter TargetName="Box" Property="BorderThickness" Value="2"/>
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
+
+    <!-- 칩 목록(줄바꿈) -->
+    <ItemsPanelTemplate x:Key="Wb.WrapPanel">
+        <WrapPanel/>
+    </ItemsPanelTemplate>
+
+    <!-- 끌어 놓을 자리: 칩을 끌고 올라오면 배경이 바뀐다 -->
+    <Style x:Key="Wb.DropZone" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource Wb.Surface}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="Padding" Value="8"/>
+        <Setter Property="Margin" Value="0,0,0,8"/>
+        <Setter Property="wb:WorkbenchBehaviors.IsDropTarget" Value="True"/>
+        <Style.Triggers>
+            <Trigger Property="wb:WorkbenchBehaviors.IsDragOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Wb.DropHighlight}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="Wb.SectionHeader" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Margin" Value="0,10,0,6"/>
+    </Style>
+
+</ResourceDictionary>

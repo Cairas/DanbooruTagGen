@@ -1,0 +1,240 @@
+using System.Windows.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench;
+
+namespace DanbooruTagGen.App.ViewModels.Workbench;
+
+/// <summary>고정 슬롯 하나(③ 고정 띠의 한 줄). 슬롯이 아직 없으면 SlotIndex −1 — 태그를 넣으면 그때 만든다.</summary>
+public sealed partial class FixedRowViewModel(WorkbenchViewModel owner, int slotIndex, string label, bool isEnabled, IReadOnlyList<ChipViewModel> chips)
+    : ObservableObject, ITagTarget
+{
+    public int SlotIndex => slotIndex;
+    public IReadOnlyList<ChipViewModel> Chips => chips;
+    public bool Exists => slotIndex >= 0;
+    public string CountText => $"{chips.Count}개";
+
+    public string Label
+    {
+        get => label;
+        set { if (Exists) owner.RenameSlot(slotIndex, value); }
+    }
+
+    public bool IsEnabled
+    {
+        get => isEnabled;
+        set { if (Exists) owner.SetSlotEnabled(slotIndex, value); }
+    }
+
+    public WorkbenchColumn Column => WorkbenchColumn.Fixed;
+    public TagLocation? Location => new TagLocation(slotIndex);
+    public string FocusKey => $"f{slotIndex}";
+    public string TargetName => Exists ? $"고정 › {label}" : "고정";
+
+    [RelayCommand]
+    private void Delete() => owner.DeleteSlot(slotIndex);
+}
+
+/// <summary>장면 묶음 하나(대안 슬롯). 한 줄마다 카드 하나를 통째로 고른다.</summary>
+public sealed partial class SceneBundleViewModel : ObservableObject
+{
+    private readonly WorkbenchViewModel _owner;
+    private readonly string _label;
+    private readonly bool _isEnabled;
+
+    public SceneBundleViewModel(WorkbenchViewModel owner, int slotIndex, int altOrdinal, string label, bool isEnabled, bool isListView)
+    {
+        _owner = owner;
+        SlotIndex = slotIndex;
+        AltOrdinal = altOrdinal;
+        _label = label;
+        _isEnabled = isEnabled;
+        _isListView = isListView;
+    }
+
+    public int SlotIndex { get; }
+    public int AltOrdinal { get; }
+    public List<SceneCardViewModel> Cards { get; } = new();
+
+    public string Label
+    {
+        get => _label;
+        set => _owner.RenameSlot(SlotIndex, value);
+    }
+
+    public bool IsEnabled
+    {
+        get => _isEnabled;
+        set => _owner.SetSlotEnabled(SlotIndex, value);
+    }
+
+    public string SummaryText => $"카드 {Cards.Count}개 · 켜진 것 {Cards.Count(c => c.IsOn)}개";
+
+    /// <summary>카드 보기 / 목록 보기. 화면 상태라 문서에 기록하지 않는다(작업대가 슬롯마다 기억).</summary>
+    [ObservableProperty] private bool _isListView;
+
+    partial void OnIsListViewChanged(bool value) => _owner.RememberListView(SlotIndex, value);
+
+    [RelayCommand]
+    private void AddCard() => _owner.AddEmptyScene(SlotIndex);
+
+    [RelayCommand]
+    private void Delete() => _owner.DeleteSlot(SlotIndex);
+}
+
+/// <summary>장면 카드 하나(대안 그룹).</summary>
+public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
+{
+    private readonly WorkbenchViewModel _owner;
+    private readonly SceneBundleViewModel _bundle;
+    private readonly string _label;
+
+    public SceneCardViewModel(WorkbenchViewModel owner, SceneBundleViewModel bundle, int groupIndex, AlternativeGroup group,
+        IReadOnlyList<ChipViewModel> chips, ImageSource? thumbnail, string? imageName, double percent)
+    {
+        _owner = owner;
+        _bundle = bundle;
+        _label = group.Label;
+        GroupIndex = groupIndex;
+        Weight = group.Weight;
+        Chips = chips;
+        Thumbnail = thumbnail;
+        ImageName = imageName;
+        Percent = percent;
+    }
+
+    public int SlotIndex => _bundle.SlotIndex;
+    public int AltOrdinal => _bundle.AltOrdinal;
+    public int GroupIndex { get; }
+    public int Weight { get; }
+    public bool IsOn => Weight > 0;
+    public IReadOnlyList<ChipViewModel> Chips { get; }
+    public ImageSource? Thumbnail { get; }
+    public bool HasImage => Thumbnail is not null;
+    public string? ImageName { get; }
+    public double Percent { get; }
+    public string PercentText => IsOn ? $"{Percent:0.#}%" : "꺼짐";
+    public string Summary => string.Join(", ", Chips.Take(6).Select(c => c.Meaning.Length > 0 ? c.Meaning : c.Display)) + (Chips.Count > 6 ? " …" : "");
+
+    public string Label
+    {
+        get => _label;
+        set => _owner.RenameGroup(SlotIndex, AltOrdinal, GroupIndex, value);
+    }
+
+    /// <summary>켜기·끄기(끄기 = 비중 0, 켤 때 원래 비중으로).</summary>
+    public bool IsOnToggle
+    {
+        get => IsOn;
+        set => _owner.SetGroupOn(SlotIndex, AltOrdinal, GroupIndex, value);
+    }
+
+    public WorkbenchColumn Column => WorkbenchColumn.Scene;
+    public TagLocation? Location => new TagLocation(SlotIndex, GroupIndex);
+    public string FocusKey => $"s{SlotIndex}/{GroupIndex}";
+    public string TargetName => $"{_bundle.Label} › {_label}";
+
+    [RelayCommand]
+    private void IncreaseWeight() => _owner.SetGroupWeight(SlotIndex, GroupIndex, Weight + 1);
+
+    [RelayCommand]
+    private void DecreaseWeight() => _owner.SetGroupWeight(SlotIndex, GroupIndex, Weight - 1);
+
+    [RelayCommand]
+    private void Duplicate() => _owner.DuplicateCard(SlotIndex, GroupIndex);
+
+    [RelayCommand]
+    private void Delete() => _owner.DeleteCard(SlotIndex, AltOrdinal, GroupIndex);
+}
+
+/// <summary>변주 축에 붙은 공용 풀 칩.</summary>
+public sealed partial class PoolChipViewModel(WorkbenchViewModel owner, int slotIndex, string poolId, string name, int count) : ObservableObject
+{
+    public string Name => name;
+    public string CountText => $"후보 {count}";
+
+    [RelayCommand]
+    private void Remove() => owner.DetachPool(slotIndex, poolId);
+}
+
+/// <summary>변주 축 하나(랜덤 슬롯). 행을 펼치면 랜덤·다양성 표가 열린다.</summary>
+public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTarget
+{
+    private readonly WorkbenchViewModel _owner;
+    private readonly RandomPoolSlot _slot;
+
+    public VariationAxisRowViewModel(WorkbenchViewModel owner, int slotIndex, RandomPoolSlot slot, string? axisGroup,
+        IReadOnlyList<ChipViewModel> chips, IReadOnlyList<PoolChipViewModel> pools, string? localCopyOrigin, bool isExpanded)
+    {
+        _owner = owner;
+        _slot = slot;
+        SlotIndex = slotIndex;
+        AxisGroup = axisGroup;
+        Chips = chips;
+        Pools = pools;
+        LocalCopyOrigin = localCopyOrigin;
+        _isExpanded = isExpanded;
+    }
+
+    public int SlotIndex { get; }
+    public string? AxisGroup { get; }
+    public string AxisGroupText => AxisGroup is null ? "" : $"({AxisGroup})";
+    public IReadOnlyList<ChipViewModel> Chips { get; }
+    public IReadOnlyList<PoolChipViewModel> Pools { get; }
+    public string? LocalCopyOrigin { get; }
+    public string LocalCopyText => LocalCopyOrigin is null ? "" : $"「{LocalCopyOrigin}」에서 만든 전용 사본";
+    public string CountText => _slot.MinCount == _slot.MaxCount ? $"한 줄 {_slot.MinCount}개" : $"한 줄 {_slot.MinCount}~{_slot.MaxCount}개";
+    public string ChanceText => _slot.ChancePercent == 100 ? "" : $"· 발동 {_slot.ChancePercent}%";
+    public string? GapWarning => WorkbenchWarnings.GapWarning(_slot, AxisGroup);
+    public bool IsEmpty => Chips.Count == 0 && Pools.Count == 0;
+
+    public string Label
+    {
+        get => _slot.Label;
+        set => _owner.RenameSlot(SlotIndex, value);
+    }
+
+    public bool IsEnabled
+    {
+        get => _slot.IsEnabled;
+        set => _owner.SetSlotEnabled(SlotIndex, value);
+    }
+
+    /// <summary>랜덤·다양성 표 펼침. 화면 상태라 문서에 기록하지 않는다.</summary>
+    [ObservableProperty] private bool _isExpanded;
+
+    partial void OnIsExpandedChanged(bool value) => _owner.RememberExpanded(SlotIndex, value);
+
+    /// <summary>펼친 표(Task 12가 채운다).</summary>
+    public object? Table { get; set; }
+
+    public WorkbenchColumn Column => WorkbenchColumn.Variation;
+    public TagLocation? Location => new TagLocation(SlotIndex);
+    public string FocusKey => $"v{SlotIndex}";
+    public string TargetName => $"변주 › {_slot.Label}";
+
+    [RelayCommand]
+    private void AttachPool() => _owner.AttachPool(SlotIndex);
+
+    [RelayCommand]
+    private void Delete() => _owner.DeleteSlot(SlotIndex);
+}
+
+public sealed record ExcludedGroupViewModel(string Reason, IReadOnlyList<ChipViewModel> Chips);
+
+/// <summary>⑥ 제외 칸. 칩을 끌어 오면 레시피에서 빠지고, 끌어 내면 되살아난다.</summary>
+public sealed class ExcludedTrayViewModel(IReadOnlyList<ExcludedGroupViewModel> groups) : ITagTarget
+{
+    public IReadOnlyList<ExcludedGroupViewModel> Groups => groups;
+    public int Count => groups.Sum(g => g.Chips.Count);
+    public string HeaderText => $"제외 {Count}개 — 레시피에 넣지 않은 태그. 칩을 위로 끌어 오면 되살아납니다.";
+
+    public WorkbenchColumn Column => WorkbenchColumn.Excluded;
+    public TagLocation? Location => null;
+    public string FocusKey => "x";
+    public string TargetName => "제외";
+}
+
+/// <summary>옮기기 메뉴 항목.</summary>
+public sealed record MoveTargetOption(string Text, ITagTarget Target);

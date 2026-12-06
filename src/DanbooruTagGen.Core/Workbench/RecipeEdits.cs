@@ -48,7 +48,8 @@ public static class RecipeEdits
         return copy;
     }
 
-    internal static IList<string>? TagsAt(Recipe recipe, TagLocation at)
+    /// <summary>그 자리의 태그 목록(없는 자리면 null). 원문 고치기처럼 목록을 직접 다뤄야 할 때 쓴다.</summary>
+    public static IList<string>? TagsAt(Recipe recipe, TagLocation at)
     {
         if (at.SlotIndex < 0 || at.SlotIndex >= recipe.Slots.Count) return null;
         return recipe.Slots[at.SlotIndex] switch

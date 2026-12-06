@@ -86,14 +86,10 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         RedoCommand.NotifyCanExecuteChanged();
     }
 
-    /// <summary>문서에서 보드·표·미리보기 VM을 다시 만든다.</summary>
-    public void Rebuild()
-    {
-    }
-
     private void Load(WorkbenchDocument document)
     {
         Document = document;
+        ResetViewState();
         AfterChange();
     }
 
@@ -109,7 +105,9 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     private void Open()
     {
         if (!ConfirmDiscard()) return;
-        if (RecipePickerWindow.Pick(OwnerWindow, _main.SavedRecipes) is { } recipe) OpenStored(recipe);
+        if (ListPickerWindow.Pick(OwnerWindow, _main.SavedRecipes,
+                r => string.IsNullOrWhiteSpace(r.Category) ? r.Name : $"{r.Name}  ·  {r.Category}", "레시피 열기", "열기") is { } recipe)
+            OpenStored(recipe);
     }
 
     /// <summary>바깥(라이브러리 [작업대에서 열기])에서 연다. 저장 안 된 변경이 있으면 먼저 묻는다.</summary>

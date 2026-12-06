@@ -1,0 +1,141 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using DanbooruTagGen.App.ViewModels.Workbench;
+
+namespace DanbooruTagGen.App.Views.Workbench;
+
+/// <summary>작업대 화면의 붙임 동작: 칩 끌어 옮기기, 놓을 자리, 메뉴 버튼, 태그 입력칸 → 칸에 넣기.
+/// 템플릿 안의 요소마다 이벤트 처리기를 달 수 없어서(리소스 사전에는 코드비하인드가 없다) 붙임 속성으로 둔다.</summary>
+public static class WorkbenchBehaviors
+{
+    /// <summary>끌어 옮기기 데이터 형식 이름. 다른 앱에서 끌어온 것과 섞이지 않게 앱 고유 이름을 쓴다.</summary>
+    public const string ChipFormat = "DanbooruTagGen.WorkbenchChip";
+
+    private static Point? _dragStart;
+    private static FrameworkElement? _dragSource;
+
+    // ───── 칩(끌기 시작점 + 누르면 선택) ─────
+
+    public static readonly DependencyProperty IsChipSourceProperty =
+        DependencyProperty.RegisterAttached("IsChipSource", typeof(bool), typeof(WorkbenchBehaviors), new PropertyMetadata(false, OnIsChipSourceChanged));
+
+    public static bool GetIsChipSource(DependencyObject d) => (bool)d.GetValue(IsChipSourceProperty);
+    public static void SetIsChipSource(DependencyObject d, bool value) => d.SetValue(IsChipSourceProperty, value);
+
+    private static void OnIsChipSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not FrameworkElement el || e.NewValue is not true) return;
+        el.PreviewMouseLeftButtonDown += (_, args) =>
+        {
+            if (IsInsideButton(args.OriginalSource as DependencyObject, el)) return;   // ✕ 버튼은 끌기·선택이 아니다
+            _dragStart = args.GetPosition(null);
+            _dragSource = el;
+        };
+        el.MouseMove += (_, args) =>
+        {
+            if (_dragSource != el || _dragStart is not { } start || args.LeftButton != MouseButtonState.Pressed) return;
+            var now = args.GetPosition(null);
+            if (Math.Abs(now.X - start.X) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(now.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            _dragStart = null;
+            _dragSource = null;
+            if (el.DataContext is ChipViewModel chip)
+                DragDrop.DoDragDrop(el, new DataObject(ChipFormat, chip), DragDropEffects.Move);
+        };
+        el.MouseLeftButtonUp += (_, args) =>
+        {
+            if (_dragSource == el && el.DataContext is ChipViewModel chip) chip.SelectCommand.Execute(null);
+            _dragStart = null;
+            _dragSource = null;
+        };
+    }
+
+    private static bool IsInsideButton(DependencyObject? from, DependencyObject stop)
+    {
+        for (var d = from; d != null && d != stop; d = System.Windows.Media.VisualTreeHelper.GetParent(d))
+            if (d is ButtonBase) return true;
+        return false;
+    }
+
+    // ───── 놓을 자리 ─────
+
+    public static readonly DependencyProperty IsDropTargetProperty =
+        DependencyProperty.RegisterAttached("IsDropTarget", typeof(bool), typeof(WorkbenchBehaviors), new PropertyMetadata(false, OnIsDropTargetChanged));
+
+    public static bool GetIsDropTarget(DependencyObject d) => (bool)d.GetValue(IsDropTargetProperty);
+    public static void SetIsDropTarget(DependencyObject d, bool value) => d.SetValue(IsDropTargetProperty, value);
+
+    /// <summary>칩을 끌고 이 위에 있을 때 true — 템플릿이 배경을 바꾸는 데 쓴다.</summary>
+    public static readonly DependencyProperty IsDragOverProperty =
+        DependencyProperty.RegisterAttached("IsDragOver", typeof(bool), typeof(WorkbenchBehaviors), new PropertyMetadata(false));
+
+    public static bool GetIsDragOver(DependencyObject d) => (bool)d.GetValue(IsDragOverProperty);
+    public static void SetIsDragOver(DependencyObject d, bool value) => d.SetValue(IsDragOverProperty, value);
+
+    private static void OnIsDropTargetChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not FrameworkElement el || e.NewValue is not true) return;
+        el.AllowDrop = true;
+        el.DragEnter += (_, args) => { if (Accepts(el, args)) SetIsDragOver(el, true); };
+        el.DragLeave += (_, _) => SetIsDragOver(el, false);
+        el.DragOver += (_, args) =>
+        {
+            args.Effects = Accepts(el, args) ? DragDropEffects.Move : DragDropEffects.None;
+            args.Handled = true;
+        };
+        el.Drop += (_, args) =>
+        {
+            SetIsDragOver(el, false);
+            if (!Accepts(el, args)) return;
+            args.Handled = true;
+            var chip = (ChipViewModel)args.Data.GetData(ChipFormat)!;
+            var target = (ITagTarget)el.DataContext;
+            // 끌기 도중에 보드를 다시 만들면 끌던 요소가 사라져 WPF가 혼란스러워한다 — 끌기가 끝난 뒤에 옮긴다.
+            el.Dispatcher.BeginInvoke(() => WorkbenchOf(el)?.MoveChip(chip, target));
+        };
+    }
+
+    private static bool Accepts(FrameworkElement el, DragEventArgs args) =>
+        args.Data.GetDataPresent(ChipFormat) && el.DataContext is ITagTarget;
+
+    private static WorkbenchViewModel? WorkbenchOf(DependencyObject d) => Window.GetWindow(d)?.DataContext as WorkbenchViewModel;
+
+    // ───── 메뉴 버튼(누르면 붙은 ContextMenu를 연다) ─────
+
+    public static readonly DependencyProperty OpensContextMenuProperty =
+        DependencyProperty.RegisterAttached("OpensContextMenu", typeof(bool), typeof(WorkbenchBehaviors), new PropertyMetadata(false, OnOpensContextMenuChanged));
+
+    public static bool GetOpensContextMenu(DependencyObject d) => (bool)d.GetValue(OpensContextMenuProperty);
+    public static void SetOpensContextMenu(DependencyObject d, bool value) => d.SetValue(OpensContextMenuProperty, value);
+
+    private static void OnOpensContextMenuChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not Button button || e.NewValue is not true) return;
+        button.Click += (_, _) =>
+        {
+            if (button.ContextMenu is not { } menu) return;
+            menu.PlacementTarget = button;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        };
+    }
+
+    // ───── 태그 입력칸 → 그 칸에 넣기 ─────
+
+    public static readonly DependencyProperty AddsToTargetProperty =
+        DependencyProperty.RegisterAttached("AddsToTarget", typeof(bool), typeof(WorkbenchBehaviors), new PropertyMetadata(false, OnAddsToTargetChanged));
+
+    public static bool GetAddsToTarget(DependencyObject d) => (bool)d.GetValue(AddsToTargetProperty);
+    public static void SetAddsToTarget(DependencyObject d, bool value) => d.SetValue(AddsToTargetProperty, value);
+
+    private static void OnAddsToTargetChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not TagAutocompleteBox box || e.NewValue is not true) return;
+        box.Committed += (_, raws) =>
+        {
+            if (box.DataContext is ITagTarget target) WorkbenchOf(box)?.AddTags(target, raws);
+        };
+    }
+}

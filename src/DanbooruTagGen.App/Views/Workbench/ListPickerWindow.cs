@@ -1,28 +1,27 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using DanbooruTagGen.Core.Models;
 
 namespace DanbooruTagGen.App.Views.Workbench;
 
-/// <summary>작업대 [열기…]: 이름(부분 일치)으로 레시피 하나를 고른다. 레시피가 수백 개라 검색칸이 먼저다.</summary>
-public sealed class RecipePickerWindow : Window
+/// <summary>검색칸 + 목록에서 하나를 고르는 작은 창(레시피 열기, 축에 풀 붙이기). 항목이 수백 개라 검색칸이 먼저다.</summary>
+public sealed class ListPickerWindow : Window
 {
     private readonly IReadOnlyList<Item> _all;
     private readonly TextBox _search = new() { Margin = new Thickness(0, 0, 0, 6) };
     private readonly ListBox _list = new() { DisplayMemberPath = nameof(Item.Text) };
 
-    private sealed record Item(Recipe Recipe, string Text);
+    private sealed record Item(object Value, string Text);
 
-    private RecipePickerWindow(IEnumerable<Recipe> recipes, string title)
+    private ListPickerWindow(IEnumerable<Item> items, string title, string okText)
     {
         Title = title;
-        Width = 520;
+        Width = 560;
         Height = 560;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        _all = recipes.Select(r => new Item(r, string.IsNullOrWhiteSpace(r.Category) ? r.Name : $"{r.Name}  ·  {r.Category}")).ToList();
+        _all = items.ToList();
 
-        var ok = new Button { Content = "열기", IsDefault = true, Padding = new Thickness(14, 2, 14, 2), Margin = new Thickness(0, 0, 6, 0) };
+        var ok = new Button { Content = okText, IsDefault = true, Padding = new Thickness(14, 2, 14, 2), Margin = new Thickness(0, 0, 6, 0) };
         var cancel = new Button { Content = "취소", IsCancel = true, Padding = new Thickness(14, 2, 14, 2) };
         ok.Click += (_, _) => { if (_list.SelectedItem != null) DialogResult = true; };
         _list.MouseDoubleClick += (_, _) => { if (_list.SelectedItem != null) DialogResult = true; };
@@ -35,14 +34,15 @@ public sealed class RecipePickerWindow : Window
             e.Handled = true;
         };
 
+        var label = new TextBlock { Text = "이름으로 찾기", Margin = new Thickness(0, 0, 0, 2) };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
         buttons.Children.Add(ok);
         buttons.Children.Add(cancel);
         var root = new DockPanel { Margin = new Thickness(10) };
+        DockPanel.SetDock(label, Dock.Top);
         DockPanel.SetDock(_search, Dock.Top);
         DockPanel.SetDock(buttons, Dock.Bottom);
-        root.Children.Add(new TextBlock { Text = "이름으로 찾기", Margin = new Thickness(0, 0, 0, 2) });
-        DockPanel.SetDock(root.Children[0], Dock.Top);
+        root.Children.Add(label);
         root.Children.Add(_search);
         root.Children.Add(buttons);
         root.Children.Add(_list);
@@ -57,9 +57,9 @@ public sealed class RecipePickerWindow : Window
         _list.ItemsSource = q.Length == 0 ? _all : _all.Where(i => i.Text.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
-    public static Recipe? Pick(Window? owner, IEnumerable<Recipe> recipes, string title = "레시피 열기")
+    public static T? Pick<T>(Window? owner, IEnumerable<T> items, Func<T, string> text, string title, string okText = "고르기") where T : class
     {
-        var win = new RecipePickerWindow(recipes, title) { Owner = owner ?? Application.Current.MainWindow };
-        return win.ShowDialog() == true && win._list.SelectedItem is Item item ? item.Recipe : null;
+        var win = new ListPickerWindow(items.Select(i => new Item(i, text(i))), title, okText) { Owner = owner ?? Application.Current.MainWindow };
+        return win.ShowDialog() == true && win._list.SelectedItem is Item item ? (T)item.Value : null;
     }
 }

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using DanbooruTagGen.App.ViewModels.Workbench;
 
 namespace DanbooruTagGen.App.Views;
@@ -20,6 +21,13 @@ public partial class WorkbenchWindow : Window
     }
 
     private WorkbenchViewModel Vm => (WorkbenchViewModel)DataContext;
+
+    /// <summary>[고정으로 ▾]·[장면으로 ▾]·[변주로 ▾]의 하위 항목. 하위 메뉴는 팝업 안이라 명령 바인딩 대신 여기서 넘긴다.</summary>
+    private void MoveMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is MenuItem { DataContext: MoveTargetOption option })
+            Vm.Inspector.MoveToCommand.Execute(option);
+    }
 
     protected override void OnClosing(CancelEventArgs e)
     {
