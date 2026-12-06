@@ -41,17 +41,23 @@ public static class WriterPrompts
         return sb.ToString();
     }
 
-    public static string Refine(WriterCandidate original, string instruction, string request, WriterContext ctx)
+    /// <summary>다듬기. 실측(2026-12-07): 원문을 앞에 두고 "나머지는 그대로"로 끝내면 8B가 원문을 그대로 돌려줬다.
+    /// 그래서 바꿀 점을 먼저 영어로 적게 하고(스키마에서 change가 en보다 앞), 원문과 달라야 한다고 못박는다.
+    /// <paramref name="repeated"/>: 지난 답이 원문 그대로였다 — 다시 물을 때 그 사실을 알린다.</summary>
+    public static string Refine(WriterCandidate original, string instruction, string request, WriterContext ctx, bool repeated = false)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("A sentence for an image-generation prompt (adult artwork):");
-        sb.AppendLine(original.En);
+        sb.AppendLine("You rewrite one sentence of an image-generation prompt (adult artwork).");
         AppendContext(sb, ctx);
         sb.AppendLine("The original request: " + Cap(request));
-        sb.AppendLine("Change the sentence as instructed (the instruction may be in Korean): " + Cap(instruction));
-        sb.AppendLine("Keep everything the instruction does not touch.");
+        sb.AppendLine();
+        sb.AppendLine("Original sentence: " + original.En);
+        sb.AppendLine("Requested change (it may be in Korean): " + Cap(instruction));
+        if (repeated) sb.AppendLine("Your last answer repeated the original sentence unchanged. This time you must apply the change.");
+        sb.AppendLine("First write the requested change in plain English in \"change\". Then write the new sentence in \"en\": " +
+                      "apply the change fully and keep the other parts of the original. The new sentence must be different from the original.");
         sb.AppendLine(Rules);
-        sb.AppendLine("Reply with JSON only: {\"en\":\"...\",\"ko\":\"...\"}");
+        sb.AppendLine("Reply with JSON only: {\"change\":\"...\",\"en\":\"...\",\"ko\":\"...\"}");
         return sb.ToString();
     }
 
@@ -59,7 +65,9 @@ public static class WriterPrompts
         "{\"type\":\"object\",\"properties\":{\"candidates\":{\"type\":\"array\",\"minItems\":" + count + ",\"maxItems\":" + count +
         ",\"items\":" + ItemSchema + "}},\"required\":[\"candidates\"]}";
 
-    public const string SingleSchema = ItemSchema;
+    /// <summary>다듬기 답: 바꿀 점(영어) → 새 문장 → 뜻. 속성 순서대로 쓰게 된다(서버가 스키마를 문법으로 바꿀 때 순서를 지킨다).</summary>
+    public const string RefineSchema =
+        "{\"type\":\"object\",\"properties\":{\"change\":{\"type\":\"string\",\"maxLength\":200},\"en\":{\"type\":\"string\",\"maxLength\":300},\"ko\":{\"type\":\"string\",\"maxLength\":200}},\"required\":[\"change\",\"en\",\"ko\"]}";
 
     private const string ItemSchema =
         "{\"type\":\"object\",\"properties\":{\"en\":{\"type\":\"string\",\"maxLength\":300},\"ko\":{\"type\":\"string\",\"maxLength\":200}},\"required\":[\"en\",\"ko\"]}";

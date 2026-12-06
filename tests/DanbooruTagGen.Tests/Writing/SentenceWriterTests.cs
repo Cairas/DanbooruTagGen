@@ -158,13 +158,29 @@ public class SentenceWriterTests
         Assert.NotNull(ask.JsonSchema);
         Assert.Contains("더 크게 웃게", ask.User);
         Assert.Contains(Original.En, ask.User);
+        // 실측: 지시를 영어로 먼저 적게 하지 않으면 8B가 원문을 그대로 돌려줬다 — 스키마에서 change가 en보다 앞에 온다
+        Assert.True(ask.JsonSchema!.IndexOf("\"change\"", StringComparison.Ordinal) is >= 0 and var c && c < ask.JsonSchema.IndexOf("\"en\"", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task Refine_SameText_Unchanged()
+    public async Task Refine_SameTextTwice_RetriesWarmerThenUnchanged()
     {
-        var result = await Refine(new ScriptedChat(ScriptedChat.Ok(Item(Original.En))));
+        var chat = new ScriptedChat(ScriptedChat.Ok(Item(Original.En)));
+        var result = await Refine(chat);
         Assert.Equal(RefineOutcome.Unchanged, result.Outcome);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.Equal(0.8, chat.Asks[1].Temperature);
+        Assert.Contains("repeated the original", chat.Asks[1].User);
+        Assert.DoesNotContain("repeated the original", chat.Asks[0].User);
+    }
+
+    [Fact]
+    public async Task Refine_SameThenChanged_Changed()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Item(Original.En)), ScriptedChat.Ok(Item("A woman laughs out loud at the camera at night")));
+        var result = await Refine(chat);
+        Assert.Equal(RefineOutcome.Changed, result.Outcome);
+        Assert.Equal("A woman laughs out loud at the camera at night", result.Candidate!.En);
     }
 
     [Fact]

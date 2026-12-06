@@ -23,7 +23,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
     public const int BatchSize = 5;
     private const int MaxCalls = 3;
     private const double BatchTemp = 0.8, BatchFormatRetryTemp = 0.4, BatchRefusalRetryTemp = 1.0;
-    private const double RefineTemp = 0.4, RefineFormatRetryTemp = 0.2, RefineRefusalRetryTemp = 0.8;
+    private const double RefineTemp = 0.4, RefineFormatRetryTemp = 0.2, RefineRefusalRetryTemp = 0.8, RefineUnchangedRetryTemp = 0.8;
     private const int BatchTokens = 900, RefineTokens = 200;
 
     public async Task<WriterBatch> CandidatesAsync(string request, WriterContext ctx, IReadOnlyList<string> shown, CancellationToken ct)
@@ -81,22 +81,24 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
         return new WriterBatch(kept, dropped, kept.Count > 0 ? WriterFailure.None : failure);
     }
 
+    /// <summary>한 줄 지시로 후보 하나를 다시 쓴다. 원문 그대로 돌아오면 그 사실을 알리고 조금 더 뜨겁게 한 번 더 묻는다(실측: 8B가 베끼곤 했다).</summary>
     public async Task<RefineResult> RefineAsync(WriterCandidate original, string instruction, string request, WriterContext ctx, CancellationToken ct)
     {
         string? system = null;
         double temp = RefineTemp;
-        bool formatRetried = false, refusalRetried = false;
+        bool formatRetried = false, refusalRetried = false, repeated = false;
+        RefineResult? unchanged = null;
         var originalEn = SentenceGuard.Clean(original.En);
         var against = ctx.Existing.Where(e => !string.Equals(SentenceGuard.Clean(e), originalEn, StringComparison.OrdinalIgnoreCase)).ToList();
 
         for (int calls = 0; calls < MaxCalls; calls++)
         {
-            var reply = await AskAsync(system, WriterPrompts.Refine(original, instruction, request, ctx), temp, RefineTokens, WriterPrompts.SingleSchema, ct);
+            var reply = await AskAsync(system, WriterPrompts.Refine(original, instruction, request, ctx, repeated), temp, RefineTokens, WriterPrompts.RefineSchema, ct);
             var candidate = WriterParser.Single(reply.Content);
             if (candidate is null)
             {
                 Log("unreadable");
-                if (formatRetried) return new RefineResult(null, RefineOutcome.Unreadable);
+                if (formatRetried) return unchanged ?? new RefineResult(null, RefineOutcome.Unreadable);
                 formatRetried = true;
                 temp = RefineFormatRetryTemp;
                 continue;
@@ -116,11 +118,15 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
                 Log($"drop {reason}: {candidate.En}");
                 return new RefineResult(null, RefineOutcome.Dropped, reason);
             }
-            return string.Equals(ok.En, originalEn, StringComparison.OrdinalIgnoreCase)
-                ? new RefineResult(ok, RefineOutcome.Unchanged)
-                : new RefineResult(ok, RefineOutcome.Changed);
+            if (!string.Equals(ok.En, originalEn, StringComparison.OrdinalIgnoreCase)) return new RefineResult(ok, RefineOutcome.Changed);
+
+            unchanged = new RefineResult(ok, RefineOutcome.Unchanged);
+            Log("unchanged");
+            if (repeated) return unchanged;
+            repeated = true;
+            temp = RefineUnchangedRetryTemp;
         }
-        return new RefineResult(null, RefineOutcome.Unreadable);
+        return unchanged ?? new RefineResult(null, RefineOutcome.Unreadable);
     }
 
     private async Task<ChatReply> AskAsync(string? system, string prompt, double temp, int tokens, string schema, CancellationToken ct)
