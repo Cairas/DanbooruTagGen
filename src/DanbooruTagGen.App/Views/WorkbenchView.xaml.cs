@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using System.Windows.Threading;
@@ -17,11 +16,7 @@ public partial class WorkbenchView : UserControl
         Loaded += (_, _) => Attach();
         // 태그 데이터를 읽는 동안 이 탭을 열어 두었으면 VM이 나중에 들어온다.
         DataContextChanged += (_, _) => { if (IsLoaded) Attach(); };
-        // Ctrl+Enter는 메인 창에서 '생성'이다 — 작업대에서는 보이지 않는 생성 카드가 돌지 않게 여기서 멈춘다.
-        KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) e.Handled = true;
-        };
+        // Ctrl+Enter는 메인 창의 '생성'이 그대로 받는다 — 작업대 탭에서는 작업대의 저장 전 구성을 뽑는다.
         // 참고 이미지 파일을 작업대 어디에나 끌어 놓을 수 있다. 입력칸(이름 · 태그)이 파일을 먼저 받아 버리지 않게
         // 내려가는(Preview) 단계에서 가로챈다. 칩 끌기는 파일이 아니라서 각 칸이 그대로 받는다.
         AllowDrop = true;

@@ -27,7 +27,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnSelectedTabIndexChanged(int value)
     {
-        if (Generation is { } g) g.IsMultiRecipeMode = value == 0;
+        if (Generation is not { } g) return;
+        g.IsMultiRecipeMode = value == 0;
+        g.RefreshTarget();
     }
 
     /// <summary>레시피 편집 탭으로(불러오기·컨셉 빌더 보내기 뒤).</summary>

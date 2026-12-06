@@ -155,7 +155,7 @@ public sealed partial class GenerationViewModel : ObservableObject
     public const int PreviewLinesPerRecipe = 3;
     public const int PreviewLinesSingle = 10;
 
-    /// <summary>카드 머리: 무엇을 생성하는지("대상: 체크한 레시피 12개" / "대상: 레시피 빌더의 지금 구성").</summary>
+    /// <summary>카드 머리: 무엇을 생성하는지("대상: 체크한 레시피 12개" / "대상: 레시피 빌더의 지금 구성" / "대상: 컨셉 작업대의 지금 구성").</summary>
     [ObservableProperty] private string _targetText = "";
     /// <summary>생성 뒤 요약 한 줄("✓ 12개 레시피 2,350줄 → nsfw.txt · 덮어쓰기 · 시드 …").</summary>
     [ObservableProperty] private string _resultSummaryText = "";
@@ -443,6 +443,26 @@ public sealed partial class GenerationViewModel : ObservableObject
     /// <summary>잠금 기준 키. 단일 생성은 빌더에 불러온 레시피(바꿔 불러오면 다른 키라 이전 레시피의 잠근 줄이 안 섞인다).</summary>
     private string BuilderLockKey() => "builder:" + (_main.RecipeBuilder.LoadedRecipeId ?? "");
 
+    /// <summary>레시피 하나 모드이고 지금 탭이 컨셉 작업대면, 대상은 작업대의 지금(저장 전) 구성이다 — 저장하지 않고 뽑아 보며 고치려고.</summary>
+    private bool IsWorkbenchTarget =>
+        !IsMultiRecipeMode && _main.SelectedTabIndex == MainViewModel.WorkbenchTabIndex && _main.Workbench is not null;
+
+    /// <summary>레시피 하나 모드의 대상: 작업대 탭이면 작업대 문서, 아니면 레시피 빌더의 지금 구성.</summary>
+    private (Recipe Recipe, string Key, int Lines) SingleSource() => IsWorkbenchTarget
+        ? (_main.Workbench!.Document.Recipe, "workbench:" + _main.Workbench.Document.Recipe.Id, LineCount)
+        : (_main.RecipeBuilder.BuildRecipeForRun(), BuilderLockKey(), LineCount);
+
+    /// <summary>"최근 사용" 표시에 쓸 레시피 Id. 작업대는 라이브러리에 저장된 컨셉일 때만(저장 전 새 컨셉은 남기지 않는다).</summary>
+    private string? SingleSourceRecipeId()
+    {
+        if (!IsWorkbenchTarget) return _main.RecipeBuilder.LoadedRecipeId;
+        var id = _main.Workbench!.Document.Recipe.Id;
+        return _main.SavedRecipes.Any(r => r.Id == id) ? id : null;
+    }
+
+    /// <summary>탭이 바뀌었을 때 카드의 "대상:" 문구를 다시 맞춘다(편집 ↔ 작업대는 모드가 같아 저절로 안 바뀐다).</summary>
+    internal void RefreshTarget() => RefreshCheckedCount();
+
     public GenerationViewModel(MainViewModel main)
     {
         _main = main;
@@ -526,7 +546,7 @@ public sealed partial class GenerationViewModel : ObservableObject
             : $"체크 {total}개 · 예상 {expected:N0}줄" + (hidden > 0 ? $" (검색·보기에 가려진 체크 {hidden}개 포함)" : "");
         TargetText = IsMultiRecipeMode
             ? (total == 0 ? "대상: 체크한 레시피 없음 — 왼쪽 목록에서 고르세요" : $"대상: 체크한 레시피 {total}개")
-            : "대상: 레시피 빌더의 지금 구성";
+            : IsWorkbenchTarget ? "대상: 컨셉 작업대의 지금 구성" : "대상: 레시피 빌더의 지금 구성";
         ChangedFilterText = $"🆕 새로·바뀜 {_allBatchItems.Count(b => _main.ChangeBadgeOf(b.Recipe.Id).Length > 0)}";
     }
 
@@ -901,7 +921,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         // 정해서는 안 된다.
         var sources = IsMultiRecipeMode
             ? _allBatchItems.Where(b => b.IsChecked).Select(b => (Recipe: b.Recipe, Key: b.Recipe.Id, Lines: b.LineCountOverride ?? LineCount)).ToList()
-            : new List<(Recipe Recipe, string Key, int Lines)> { (_main.RecipeBuilder.BuildRecipeForRun(), BuilderLockKey(), LineCount) };
+            : new List<(Recipe Recipe, string Key, int Lines)> { SingleSource() };
         var recipes = sources.Select(s => Clone(s.Recipe)).ToList();
         var lockKeys = sources.Select(s => s.Key).ToList();
 
@@ -1366,7 +1386,7 @@ public sealed partial class GenerationViewModel : ObservableObject
             SaveGenerationRecord(job, outputs);
             _main.MarkRecipesUsed(IsMultiRecipeMode
                 ? _allBatchItems.Where(b => b.IsChecked).Select(b => (string?)b.Recipe.Id)
-                : new[] { _main.RecipeBuilder.LoadedRecipeId });
+                : new[] { SingleSourceRecipeId() });
             // 쓴 내용을 목록에도 띄운다 — 예전엔 파일로만 나가서 무엇이 써졌는지 보려면 파일을 열어야 했다.
             ShowResults(outputs);
             LogProblems(job, outputs, isPreview: false);
