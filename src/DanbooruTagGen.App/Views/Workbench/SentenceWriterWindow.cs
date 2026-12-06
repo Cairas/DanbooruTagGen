@@ -46,6 +46,8 @@ public sealed class SentenceWriterWindow : Window
     private readonly TextBlock _conceptHint = Muted("");
     /// <summary>사용자가 고른 섞기 상태(창이 열린 동안 기억). 전제를 고르면 잠시 켜 두었다가 다른 자리로 가면 되돌린다.</summary>
     private bool _conceptChoice;
+    /// <summary>"새 변주 축"으로 넣어 만든 축(요청별). 같은 요청으로 또 넣으면 새로 만들지 않고 그 축에 더한다.</summary>
+    private readonly Dictionary<string, WriterTarget> _axisByRequest = new(StringComparer.Ordinal);
     private readonly TextBlock _count = new() { Foreground = Brushes.Gray, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
     private readonly StackPanel _list = new();
     private readonly TextBlock _empty = Muted("요청을 쓰고 [만들기]를 누르면 후보가 여기에 나옵니다. 체크한 것만 넣습니다.");
@@ -210,7 +212,7 @@ public sealed class SentenceWriterWindow : Window
         var options = _host.Targets();
         _target.ItemsSource = options;
         _target.SelectedItem = options.FirstOrDefault(o => select is not null && o.Target.Equals(select))
-                               ?? options.FirstOrDefault(o => o.Target is WriteToNewCard)
+                               ?? options.FirstOrDefault(o => o.Target is WriteToNewAxis)   // 기본은 랜덤 풀(사용자: 장면 카드가 아니라 랜덤 풀처럼)
                                ?? options.FirstOrDefault();
     }
 
@@ -220,7 +222,8 @@ public sealed class SentenceWriterWindow : Window
         WriteToCard => "이 카드의 맨 앞(이미 있는 문장 뒤)에 넣습니다(가중치 1.7).",
         WriteToNewCard => "체크한 문장마다 새 장면 카드를 하나씩 만듭니다(문장만, 가중치 1.7).",
         WriteToAxis => "이 축의 후보로 넣습니다(가중치 1.3) — 줄마다 후보 중 하나가 나옵니다.",
-        WriteToNewAxis => "새 변주 축 \"문장\"을 만들어 후보로 넣습니다(가중치 1.3, 줄마다 하나).",
+        WriteToNewAxis => "랜덤 풀(새 변주 축)로 넣습니다 — 줄마다 그중 하나가 어느 장면에든 붙습니다(가중치 1.3). " +
+                          "축 이름은 요청 앞부분이고, 같은 요청으로 다시 넣으면 그 축에 더합니다.",
         _ => "",
     };
 
@@ -291,9 +294,21 @@ public sealed class SentenceWriterWindow : Window
             _status.Text = picked.Count == 0 ? "넣을 후보를 체크하세요." : "체크한 후보의 영어 칸이 비어 있습니다.";
             return;
         }
+        // 새 변주 축: 요청으로 이름을 짓고, 같은 요청으로 이미 만든 축이 있으면 그 축에 더한다
+        string request = picked[0].Request;
+        bool toNewAxis = target is WriteToNewAxis;
+        if (toNewAxis)
+            target = _axisByRequest.TryGetValue(request, out var made) && _host.Targets().Any(o => o.Target.Equals(made))
+                ? made
+                : new WriteToNewAxis(SentenceInsert.AxisLabelOf(request));
         var (status, next) = _host.Insert(target, texts);
         foreach (var row in picked) RemoveRow(row);
-        LoadTargets(next);
+        if (toNewAxis)
+        {
+            if (next is WriteToAxis) _axisByRequest[request] = next;
+            LoadTargets(new WriteToNewAxis());   // 다음 요청도 제 축을 갖게 "새 변주 축"을 그대로 둔다
+        }
+        else LoadTargets(next);
         _status.Text = status;
     }
 

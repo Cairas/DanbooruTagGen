@@ -9,7 +9,8 @@ public sealed record WriteToPremise : WriterTarget;
 public sealed record WriteToCard(AlternativeGroup Group) : WriterTarget;
 public sealed record WriteToNewCard(AlternativeSlot Bundle) : WriterTarget;
 public sealed record WriteToAxis(RandomPoolSlot Axis) : WriterTarget;
-public sealed record WriteToNewAxis : WriterTarget;
+/// <summary>새 변주 축(랜덤 풀 — 줄마다 하나). <see cref="Label"/>이 없거나 쓸 수 없으면 "문장".</summary>
+public sealed record WriteToNewAxis(string? Label = null) : WriterTarget;
 
 /// <summary>넣은 문장 수와, 다른 슬롯들 앞에 새 슬롯이 끼어들었으면 그 자리(화면 상태를 같이 밀어야 한다).</summary>
 public sealed record InsertResult(int Placed, int? ShiftedFrom);
@@ -32,7 +33,7 @@ public static class SentenceInsert
             WriteToCard card => (IntoCard(card.Group, texts), (int?)null),
             WriteToNewCard bundle => (IntoNewCards(bundle.Bundle, texts), null),
             WriteToAxis axis => (Append(axis.Axis.Tags, texts, AxisWeight), null),
-            WriteToNewAxis => (Append(NewAxis(recipe).Tags, texts, AxisWeight), null),
+            WriteToNewAxis newAxis => (Append(NewAxis(recipe, newAxis.Label).Tags, texts, AxisWeight), null),
             WriteToPremise => IntoPremise(recipe, texts),
             _ => throw new ArgumentOutOfRangeException(nameof(target)),
         };
@@ -82,11 +83,22 @@ public static class SentenceInsert
         return placed;
     }
 
-    private static RandomPoolSlot NewAxis(Recipe recipe)
+    /// <summary>요청으로 지은 축 이름: 공백을 하나로, 길면 앞 15자 + "…". 비었거나 "전제"면(전제 축으로 오해된다) "문장".</summary>
+    public static string AxisLabelOf(string request)
     {
+        var label = string.Join(' ', (request ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (label.Length == 0 || label == SentenceAssembler.PremiseLabel) return NewAxisLabel;
+        return label.Length > MaxAxisLabel ? label[..(MaxAxisLabel - 1)].TrimEnd() + "…" : label;
+    }
+
+    private const int MaxAxisLabel = 16;
+
+    private static RandomPoolSlot NewAxis(Recipe recipe, string? label)
+    {
+        var name = label is { Length: > 0 } && label != SentenceAssembler.PremiseLabel ? label : NewAxisLabel;
         var slot = new RandomPoolSlot
         {
-            Label = UniqueLabel(recipe.Slots.Select(s => s.Label), NewAxisLabel, numbered: false),
+            Label = UniqueLabel(recipe.Slots.Select(s => s.Label), name, numbered: false),
             MinCount = 1, MaxCount = 1, ChancePercent = 100,
         };
         recipe.Slots.Add(slot);

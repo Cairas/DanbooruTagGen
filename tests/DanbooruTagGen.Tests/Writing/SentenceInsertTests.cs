@@ -78,6 +78,25 @@ public class SentenceInsertTests
         Assert.Null(result.ShiftedFrom);
     }
 
+    // 사용자: 만든 문장은 장면 카드가 아니라 랜덤 풀처럼 들어가야 한다 — 새 축이 기본 자리, 이름은 요청에서
+    [Fact]
+    public void NewAxis_NamedAfterRequest()
+    {
+        var (recipe, _, _) = WithCard("smile");
+        SentenceInsert.Apply(recipe, new WorkbenchMeta(), new WriteToNewAxis(SentenceInsert.AxisLabelOf("사후에 멍한 표정")), new[] { S1, S2 });
+        var axis = Assert.IsType<RandomPoolSlot>(recipe.Slots[^1]);
+        Assert.Equal("사후에 멍한 표정", axis.Label);
+        Assert.Equal(2, axis.Tags.Count);
+    }
+
+    [Theory]
+    [InlineData("  사후에   멍한\n표정  ", "사후에 멍한 표정")]
+    [InlineData("그녀가 땀에 젖어 숨을 몰아쉬는 모습을 더 넣고 싶어", "그녀가 땀에 젖어 숨을 몰아…")]
+    [InlineData("", "문장")]
+    [InlineData("전제", "문장")]   // 전제 축으로 오해되면 안 된다
+    public void AxisLabelOf_ShortensRequest(string request, string expected) =>
+        Assert.Equal(expected, SentenceInsert.AxisLabelOf(request));
+
     [Fact]
     public void Premise_ExistingAxis_AddsThere()
     {

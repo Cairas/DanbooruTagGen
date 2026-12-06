@@ -59,10 +59,14 @@ public sealed partial class WorkbenchViewModel
         }
     }
 
-    /// <summary>넣을 자리 목록: 전제 / 묶음마다 새 장면 카드와 각 카드 / 전제 축을 뺀 변주 축 / 새 축.</summary>
+    /// <summary>넣을 자리 목록: 새 변주 축(기본) / 전제 / 묶음마다 새 장면 카드와 각 카드 / 전제 축을 뺀 변주 축.</summary>
     private List<WriterTargetOption> WriterTargets()
     {
-        var options = new List<WriterTargetOption> { new("전제", new WriteToPremise()) };
+        var options = new List<WriterTargetOption>
+        {
+            new("새 변주 축 (랜덤 풀 — 줄마다 하나)", new WriteToNewAxis()),
+            new("전제", new WriteToPremise()),
+        };
         foreach (var bundle in Document.Recipe.Slots.OfType<AlternativeSlot>())
         {
             var name = NameOr(bundle.Label, "장면 묶음");
@@ -72,7 +76,6 @@ public sealed partial class WorkbenchViewModel
         }
         foreach (var axis in Document.Recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.Label != SentenceAssembler.PremiseLabel))
             options.Add(new($"변주 축 — {NameOr(axis.Label, "(이름 없음)")}", new WriteToAxis(axis)));
-        options.Add(new("새 축", new WriteToNewAxis()));
         return options;
     }
 
