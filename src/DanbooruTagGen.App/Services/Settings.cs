@@ -87,4 +87,8 @@ public sealed class Settings
     /// <summary>레시피 라이브러리 창 왼쪽 목록 패널의 너비(GridSplitter로 조절). 0 이하면
     /// XAML 기본값(220) 사용. 사용자별 화면 설정이라 git엔 안 올라가고 %APPDATA%에만 남는다.</summary>
     public double RecipeLibraryLeftPanelWidth { get; set; }
+
+    /// <summary>사용자가 "이미 가진 파일 지정"으로 고른 태거 모델·라벨 경로. 비어 있으면 AppPaths.ModelsDir에 받은 것을 쓴다.</summary>
+    public string? TaggerModelPath { get; set; }
+    public string? TaggerLabelsPath { get; set; }
 }

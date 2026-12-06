@@ -124,5 +124,12 @@ public static class AppPaths
     /// <summary>생성 기록 폴더 — Core.Persistence.GenerationHistoryStore.</summary>
     public static string GenerationHistoryDir => Path.Combine(AppDataDir, "generations");
 
+    /// <summary>컨셉 작업대 부가 파일(레시피별 meta.json·썸네일, 임시 저장) — Core.Persistence.WorkbenchStore.</summary>
+    public static string WorkbenchDir => Path.Combine(AppDataDir, "workbench");
+
+    /// <summary>태그 분석 모델(1 GB 넘음). 로밍 프로필에 실리면 안 되므로 AppData가 아니라 LocalAppData에 둔다.</summary>
+    public static string ModelsDir { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DanbooruTagGen", "models");
+
     public static void EnsureAppDataDir() => Directory.CreateDirectory(AppDataDir);
 }

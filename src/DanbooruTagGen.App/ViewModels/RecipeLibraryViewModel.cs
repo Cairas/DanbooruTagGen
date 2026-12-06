@@ -753,28 +753,8 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
             _main.RecordRecipeVersion(b.Json, b.Id, SelectedRecipe.Name, Core.Persistence.RecipeHistoryStore.BaselineReason);
             _baseline = null;
         }
-        if (SelectedRecipe != null) _main.RecordRecipeVersion(SelectedRecipe, Core.Persistence.RecipeHistoryStore.EditReason);
-        if (SelectedRecipe == null || !_main.IsBundled(SelectedRecipe.Id)) return;
-        var fileName = SelectedRecipe.Id + ".json";
-        var targets = new List<string> { Path.Combine(AppPaths.PresetRecipesDir, fileName) };
-        if (AppPaths.RepoSourceRecipesDir is { } repoDir)
-            targets.Add(Path.Combine(repoDir, fileName));
-        // 개발 모드면 두 경로가 같은 파일이다 — 두 번 쓰지 않는다.
-        targets = targets.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-
-        var failures = new List<string>();
-        foreach (var path in targets)
-        {
-            try
-            {
-                if (File.Exists(path)) File.Copy(path, path + ".bak", overwrite: true);
-                JsonStore.SaveAtomic(SelectedRecipe, path);
-            }
-            catch (IOException ex) { failures.Add($"{path} ({ex.Message})"); }
-        }
-        _main.Status = failures.Count == 0
-            ? $"📦 '{SelectedRecipe.Name}' 수정을 번들 소스에도 저장했습니다({targets.Count}곳, .bak 백업 남김)."
-            : $"⚠ '{SelectedRecipe.Name}' 일부 저장 실패 — {string.Join("; ", failures)}";
+        if (SelectedRecipe == null) return;
+        if (new RecipeSaveService(_main).WriteThrough(SelectedRecipe) is { } status) _main.Status = status;
     }
 
     [RelayCommand]

@@ -532,6 +532,18 @@ public sealed partial class MainViewModel : ObservableObject
     // 백업 복원 후 재시작 중(AppWriteGuard)이면 아무것도 안 쓴다 — 방금 되돌린 파일을 옛 상태로 덮어쓰지 않게.
     public void SavePools() { if (!AppWriteGuard.Frozen) PoolStore.Save(Pools, AppPaths.PoolsFile); }
     public void SaveRecipeLibrary() { if (!AppWriteGuard.Frozen) RecipeLibraryStore.Save(SavedRecipes, AppPaths.RecipesFile); }
+
+    /// <summary>바깥(컨셉 작업대)에서 고친 레시피를 라이브러리에 넣는다: 같은 Id면 바꿔치기, 없으면 추가.
+    /// 라이브러리 VM은 자기 목록 사본을 갖고 있다가 창을 닫을 때 되쓰므로, 창이 닫혀 있어도 늘 다시 읽힌다(안 그러면 옛 사본이 이걸 덮는다).</summary>
+    public void UpsertRecipe(Recipe recipe)
+    {
+        int i = SavedRecipes.FindIndex(r => r.Id == recipe.Id);
+        if (i >= 0) SavedRecipes[i] = recipe;
+        else SavedRecipes.Add(recipe);
+        SaveRecipeLibrary();
+        Generation?.RefreshBatchRecipes();
+        RecipeLibrary?.Refresh();
+    }
     public void SaveHooks() { if (!AppWriteGuard.Frozen) HookStore.Save(Hooks, AppPaths.HooksFile); }
     public void SaveBatchPresets() { if (!AppWriteGuard.Frozen) BatchPresetStore.Save(BatchPresets, AppPaths.BatchPresetsFile); }
 

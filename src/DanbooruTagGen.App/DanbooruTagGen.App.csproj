@@ -2,10 +2,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DanbooruTagGen.Core\DanbooruTagGen.Core.csproj" />
+    <ProjectReference Include="..\DanbooruTagGen.Tagging\DanbooruTagGen.Tagging.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <!-- 태거의 GPU 실행(DirectML)에 필요한 DirectML.dll을 exe 옆에 복사한다. OnnxRuntime.DirectML이 요구하는 버전과 같아야 한다.
+         이 패키지는 PlatformTarget이 x64일 때만 dll을 복사하고, 없으면 Windows에 든 오래된 DirectML을 잡아 GPU 실행이 실패한다. -->
+    <PackageReference Include="Microsoft.AI.DirectML" Version="1.15.4" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -19,6 +23,9 @@
     <!-- 동적 PGO 끔: 켜 두면 실행 후 첫 생성이 계측용 코드로 돌아 3~4배 느리다(상납 200줄 첫 회 1.28초 → 0.56초,
          이후 회차 0.33초 → 0.37초, 2026-11-20 실측). 생성은 대개 앱을 켜고 몇 번 돌리는 식이라 첫 회가 더 중요하다. -->
     <TieredPGO>false</TieredPGO>
+    <!-- 태거(OnnxRuntime·DirectML)가 x64 네이티브 dll이라 64비트로 고정한다. 출력 폴더는 그대로다(Platform이 아니라 PlatformTarget). -->
+    <PlatformTarget>x64</PlatformTarget>
+    <Microsoft_AI_DirectML_SkipDebugLayerCopy>true</Microsoft_AI_DirectML_SkipDebugLayerCopy>
   </PropertyGroup>
 
   <ItemGroup>
