@@ -188,9 +188,11 @@ public sealed partial class GenerationViewModel : ObservableObject
         OnPropertyChanged(nameof(IsNew));
     }
 
+    /// <summary>모드에 맞게 탭을 옮긴다: 여러 레시피 → 일괄 탭, 레시피 하나 → 일괄 탭에 있을 때만 편집 탭.
+    /// 작업대 탭으로 가면서 모드가 꺼진 경우는 탭을 그대로 둔다 — 편집 탭으로 되돌리면 화면은 작업대인데 생성 카드가 다시 뜬다.</summary>
     partial void OnIsMultiRecipeModeChanged(bool value)
     {
-        if (_main.SelectedTabIndex != (value ? 0 : 1)) _main.SelectedTabIndex = value ? 0 : 1;
+        if (value ? _main.SelectedTabIndex != 0 : _main.SelectedTabIndex == 0) _main.SelectedTabIndex = value ? 0 : 1;
         RefreshCheckedCount();
     }
 
