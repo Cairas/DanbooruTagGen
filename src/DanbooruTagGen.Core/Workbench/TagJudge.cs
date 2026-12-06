@@ -1,0 +1,98 @@
+using DanbooruTagGen.Core.Generation;
+using DanbooruTagGen.Core.Models;
+
+namespace DanbooruTagGen.Core.Workbench;
+
+public enum TagKind { Excluded, Variation, ByFrequency }
+
+/// <summary>태그 하나의 분류 결과. 빈도와 무관한 규칙(제외·변주)이 먼저고, 나머지는 빈도로 판단한다.</summary>
+public sealed record TagClass(TagKind Kind, string? Group, string? ExcludeReason);
+
+/// <summary>태그 하나를 어느 칸에 둘지와 그 이유. <paramref name="ImageIds"/> = 그 태그가 나온 이미지들(장면 카드를 고를 때).</summary>
+public sealed record TagPlacement(string Tag, WorkbenchColumn Column, string? Group, IReadOnlyList<string> ImageIds,
+    int Count, int Total, string Reason);
+
+/// <summary>분석 결과를 네 칸으로 나눈다(설계 "판단 규칙" 1~3, 7).</summary>
+public static class TagJudge
+{
+    private const string AppearanceReason = "외모";
+    private const string MangaReason = "만화 형식";
+    private const string CharacterReason = "작품·캐릭터 이름";
+    private const string NoGroupText = "기타";
+
+    public static TagClass Classify(string tag, ITagLookup lookup, IReadOnlySet<string> appearanceKeys, IReadOnlySet<string> mangaKeys)
+    {
+        var key = TagKey.KeyOf(tag);
+        var group = AxisGroups.GroupOf(tag, lookup);
+        if (mangaKeys.Contains(key)) return new(TagKind.Excluded, group, MangaReason);
+        if (group is not null && WorkbenchRules.ExcludedGroups.Contains(group))
+            return new(TagKind.Excluded, group, group is "머리" or "눈" ? AppearanceReason : group);
+        if (appearanceKeys.Contains(key)) return new(TagKind.Excluded, group, AppearanceReason);
+        if (group is not null && WorkbenchRules.VariationGroupsInOrder.Contains(group)) return new(TagKind.Variation, group, null);
+        return new(TagKind.ByFrequency, group, null);
+    }
+
+    public static IReadOnlyList<TagPlacement> Judge(IReadOnlyList<AnalyzedImage> images, SplitSettings settings, ITagLookup lookup,
+        IReadOnlySet<string> appearanceKeys, IReadOnlySet<string> mangaKeys)
+    {
+        int total = images.Count;
+        int fixedMin = WorkbenchRules.FixedMinCount(total, settings.FixedRatio);
+        var general = CollectAbove(images, img => img.General, settings.Threshold);
+        var character = CollectAbove(images, img => img.Character, WorkbenchRules.CharacterThreshold);
+
+        var result = new List<TagPlacement>();
+        foreach (var (tag, ids) in general)
+        {
+            var c = Classify(tag, lookup, appearanceKeys, mangaKeys);
+            int k = ids.Count;
+            result.Add(c.Kind switch
+            {
+                TagKind.Excluded => new(tag, WorkbenchColumn.Excluded, c.Group, ids, k, total, $"{c.ExcludeReason} → 제외"),
+                TagKind.Variation => new(tag, WorkbenchColumn.Variation, c.Group, ids, k, total, $"{c.Group} → 변주"),
+                _ when k >= fixedMin => new(tag, WorkbenchColumn.Fixed, c.Group, ids, k, total, FrequencyReason(total, k, c.Group, "고정")),
+                _ => new(tag, WorkbenchColumn.Scene, c.Group, ids, k, total, FrequencyReason(total, k, c.Group, "장면")),
+            });
+        }
+        foreach (var (tag, ids) in character)
+            if (!general.ContainsKey(tag))
+                result.Add(new(tag, WorkbenchColumn.Excluded, null, ids, ids.Count, total, $"{CharacterReason} → 제외"));
+
+        return result
+            .OrderBy(p => p.Column)
+            .ThenByDescending(p => p.Count)
+            .ThenBy(p => p.Tag, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>이름이 <see cref="WorkbenchRules.AppearancePoolNames"/>인 풀 후보의 판정 키 집합.</summary>
+    public static IReadOnlySet<string> AppearanceKeys(IEnumerable<Pool> pools)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var pool in pools)
+        {
+            if (!WorkbenchRules.AppearancePoolNames.Contains(pool.Name)) continue;
+            foreach (var raw in pool.Candidates)
+                foreach (var f in TagKey.Split(raw))
+                    if (!f.IsImplied) keys.Add(f.Key);
+        }
+        return keys;
+    }
+
+    private static string FrequencyReason(int total, int count, string? group, string column) =>
+        $"{total}장 중 {count}장 · {group ?? NoGroupText} → {column}";
+
+    /// <summary>태그 → 그 태그가 기준을 넘은 이미지 Id들(이미지 순서). 순서를 지켜야 판단 결과가 매번 같다.</summary>
+    private static Dictionary<string, List<string>> CollectAbove(IReadOnlyList<AnalyzedImage> images,
+        Func<AnalyzedImage, Dictionary<string, float>> scores, float threshold)
+    {
+        var map = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var img in images)
+            foreach (var (tag, score) in scores(img))
+            {
+                if (score <= threshold) continue;
+                if (!map.TryGetValue(tag, out var ids)) map[tag] = ids = new List<string>();
+                ids.Add(img.Id);
+            }
+        return map;
+    }
+}

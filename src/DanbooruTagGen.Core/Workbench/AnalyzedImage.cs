@@ -1,0 +1,14 @@
+namespace DanbooruTagGen.Core.Workbench;
+
+/// <summary>태거가 분석한 참고 이미지 한 장. 원본 이미지는 저장하지 않고(사용자 파일) 점수와 썸네일만 부가 파일에 둔다.
+/// 점수를 남겨 두는 이유: 기준(고정 비율·확신도)을 바꿔 다시 나눌 때 모델을 다시 돌리지 않으려고.</summary>
+public sealed class AnalyzedImage
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string DisplayName { get; set; } = "";
+    public string Model { get; set; } = "";
+    public DateTime AnalyzedAt { get; set; }
+    public Dictionary<string, float> General { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, float> Character { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, float> Rating { get; set; } = new(StringComparer.Ordinal);
+}
