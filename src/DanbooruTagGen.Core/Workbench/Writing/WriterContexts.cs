@@ -11,9 +11,13 @@ public static class WriterContexts
     public static string TextOf(string raw) =>
         string.Join(", ", TagKey.Split(raw).Where(f => !f.IsImplied).Select(f => f.Text).Where(t => t.Length > 0));
 
-    public static WriterContext For(Recipe recipe, WriterTarget target)
+    /// <summary><paramref name="showConcept"/>가 false면 자리 내용을 비우고 자리 설명에서 컨셉을 뺀다(사용자 시험: 상태 하나만 원해도
+    /// 컨셉 낱말이 섞였다). 전제는 컨셉 그 자체라 늘 보인다.</summary>
+    public static WriterContext For(Recipe recipe, WriterTarget target, bool showConcept = true)
     {
         var premises = Premises(recipe);
+        if (!showConcept && target is not WriteToPremise)
+            return new WriterContext(recipe.Name, premises, PlainDescription(target), Array.Empty<string>(), Sentences(recipe), ShowConcept: false);
         var (description, content) = target switch
         {
             WriteToPremise => ("the premise: one sentence that sets up the whole concept and appears in every prompt", premises),
@@ -27,6 +31,13 @@ public static class WriterContexts
         };
         return new WriterContext(recipe.Name, premises, description, content, Sentences(recipe));
     }
+
+    private static string PlainDescription(WriterTarget target) => target switch
+    {
+        WriteToCard => "an extra sentence added to one scene; it must read well on its own",
+        WriteToNewCard => "each sentence becomes a scene of its own",
+        _ => "each prompt picks one entry and adds it to any scene, so every sentence must work on its own as a small variation",
+    };
 
     /// <summary>전제 축의 문장 + 고정 슬롯의 전제(가중치 1.3) 문장.</summary>
     private static IReadOnlyList<string> Premises(Recipe recipe)

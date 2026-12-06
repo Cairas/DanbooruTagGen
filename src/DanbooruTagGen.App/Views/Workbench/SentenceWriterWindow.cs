@@ -19,8 +19,9 @@ public interface ISentenceWriterHost
 {
     IReadOnlyList<WriterTargetOption> Targets();
     bool IsModelOn { get; }
-    Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, IReadOnlyList<string> shown, CancellationToken ct);
-    Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, CancellationToken ct);
+    /// <summary><paramref name="showConcept"/>가 false면 모델에게 컨셉을 보이지 않는다(요청한 표현만 쓰게).</summary>
+    Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, IReadOnlyList<string> shown, CancellationToken ct);
+    Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct);
 
     /// <summary>넣고 상태 문구와 다음에 고를 자리(새 축에 넣었으면 만든 그 축)를 돌려준다.</summary>
     (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<string> sentences);
@@ -39,6 +40,12 @@ public sealed class SentenceWriterWindow : Window
     private readonly TextBlock _targetHint = Muted("");
     private readonly TextBlock _model = new() { Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly TextBox _request = new() { MaxLength = WriterPrompts.MaxRequest, TextWrapping = TextWrapping.Wrap, MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Top };
+    private readonly CheckBox _concept = new() { Content = "컨셉 내용 섞기", Margin = new Thickness(0, 6, 0, 0),
+        ToolTip = "끄면 모델에게 요청만 보여 줍니다 — 상태·표정 같은 표현에 컨셉의 인물·장소·물건이 섞이지 않습니다." + Environment.NewLine +
+                  "켜면 컨셉 이름·전제·넣을 자리의 내용도 보여 줍니다(\"이 컨셉에 맞는 장면\" 같은 요청에). 전제는 늘 켜집니다." };
+    private readonly TextBlock _conceptHint = Muted("");
+    /// <summary>사용자가 고른 섞기 상태(창이 열린 동안 기억). 전제를 고르면 잠시 켜 두었다가 다른 자리로 가면 되돌린다.</summary>
+    private bool _conceptChoice;
     private readonly TextBlock _count = new() { Foreground = Brushes.Gray, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
     private readonly StackPanel _list = new();
     private readonly TextBlock _empty = Muted("요청을 쓰고 [만들기]를 누르면 후보가 여기에 나옵니다. 체크한 것만 넣습니다.");
@@ -109,6 +116,8 @@ public sealed class SentenceWriterWindow : Window
         requestRow.Children.Add(_request);
         requestRow.Children.Add(makeBox);
         top.Children.Add(requestRow);
+        top.Children.Add(_concept);
+        top.Children.Add(_conceptHint);
 
         var bottom = new StackPanel();
         bottom.Children.Add(_status);
@@ -134,7 +143,13 @@ public sealed class SentenceWriterWindow : Window
         root.Children.Add(new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 4, 4, 0) });
         Content = root;
 
-        _target.SelectionChanged += (_, _) => _targetHint.Text = HintOf((_target.SelectedItem as WriterTargetOption)?.Target);
+        _target.SelectionChanged += (_, _) =>
+        {
+            _targetHint.Text = HintOf(SelectedTarget);
+            ShowConceptChoice();
+        };
+        _concept.Checked += (_, _) => OnConceptChanged();
+        _concept.Unchecked += (_, _) => OnConceptChanged();
         _request.TextChanged += (_, _) => Refresh();
         _request.PreviewKeyDown += (_, e) =>
         {
@@ -160,6 +175,35 @@ public sealed class SentenceWriterWindow : Window
     }
 
     private WriterTarget? SelectedTarget => (_target.SelectedItem as WriterTargetOption)?.Target;
+
+    private bool ShowConcept => _concept.IsChecked == true;
+
+    /// <summary>전제는 컨셉 그 자체라 늘 섞는다(체크칸을 켜고 잠근다). 다른 자리는 사용자가 고른 대로.</summary>
+    private void ShowConceptChoice()
+    {
+        if (SelectedTarget is WriteToPremise)
+        {
+            _concept.IsEnabled = false;
+            _concept.IsChecked = true;
+        }
+        else
+        {
+            _concept.IsEnabled = true;
+            _concept.IsChecked = _conceptChoice;
+        }
+        ShowConceptHint();
+    }
+
+    private void OnConceptChanged()
+    {
+        if (_concept.IsEnabled) _conceptChoice = _concept.IsChecked == true;
+        ShowConceptHint();
+    }
+
+    private void ShowConceptHint() => _conceptHint.Text =
+        SelectedTarget is WriteToPremise ? "전제는 컨셉을 보고 씁니다."
+        : ShowConcept ? "컨셉의 인물·장소·물건이 문장에 들어갈 수 있습니다(요청에 없는 것은 더하지 말라고 합니다)."
+        : "요청한 표현만 씁니다 — 모델에게 컨셉(전제·카드 내용)을 보여 주지 않습니다.";
 
     private void LoadTargets(WriterTarget? select)
     {
@@ -188,7 +232,7 @@ public sealed class SentenceWriterWindow : Window
         {
             _status.Text = "후보를 만드는 중…";
             var shown = _rows.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
-            var call = await _host.CandidatesAsync(request, target, shown, ct);
+            var call = await _host.CandidatesAsync(request, target, ShowConcept, shown, ct);
             if (call.Value is not { } batch)
             {
                 _status.Text = call.Error ?? "";
@@ -207,10 +251,11 @@ public sealed class SentenceWriterWindow : Window
         var en = SentenceGuard.Clean(row.En.Text);
         if (_busy || instruction.Length == 0 || en.Length == 0 || SelectedTarget is not { } target) return;
         var original = new WriterCandidate(en, en == row.Model.En ? row.Model.Ko : "");
+        bool showConcept = ShowConcept;
         Run(async ct =>
         {
             _status.Text = "다듬는 중…";
-            var call = await _host.RefineAsync(original, instruction, row.Request, target, ct);
+            var call = await _host.RefineAsync(original, instruction, row.Request, target, showConcept, ct);
             if (call.Value is not { } result)
             {
                 _status.Text = call.Error ?? "";

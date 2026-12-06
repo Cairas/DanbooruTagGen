@@ -141,6 +141,52 @@ public class SentenceWriterTests
             Assert.Contains(part, user);
     }
 
+    // 사용자 시험: "사후의 멍한 표정"만 원해도 컨셉 낱말(용·동굴·결정)이 섞였다 — 모델은 보이는 낱말을 가져다 쓴다.
+    // 컨셉을 섞지 않을 때는 컨셉 이름·전제·자리 내용·피할 문장을 아예 보이지 않는다(겹침은 앱이 받은 뒤 거른다).
+    private static WriterContext Plain(params string[] existing) =>
+        new("용의 신부", new[] { "A woman who married a dragon" }, "an extra sentence for one scene", new[] { "crystal cave" }, existing, ShowConcept: false);
+
+    [Fact]
+    public async Task Batch_ConceptOff_PromptHasOnlyTheRequest()
+    {
+        var chat = new ScriptedChat(Reply(Five));
+        await Run(chat, Plain("A woman bathes in a hot spring"), "사후의 멍한 표정", "A woman dances in the rain");
+        var user = chat.Asks[0].User;
+        Assert.Contains("사후의 멍한 표정", user);
+        foreach (var part in new[] { "용의 신부", "A woman who married a dragon", "crystal cave", "A woman bathes in a hot spring", "A woman dances in the rain" })
+            Assert.DoesNotContain(part, user);
+        Assert.Contains("Do not add", user);
+        Assert.DoesNotContain("place", user);   // 장소를 바꿔 가며 쓰라는 말이 없어야 한다(요청에 없는 장소를 지어낸다)
+    }
+
+    [Fact]
+    public async Task Batch_ConceptOff_StillDropsNearDuplicatesOfRecipe()
+    {
+        var chat = new ScriptedChat(Reply(Five), Reply("A woman sleeps curled under a blanket in dim light"));   // 하나 빠지면 한 번 채운다
+        var batch = await Run(chat, Plain(Five[0]));
+        Assert.DoesNotContain(batch.Candidates, c => c.En == Five[0]);
+        Assert.Equal(1, batch.Dropped[DropReason.Similar]);
+    }
+
+    [Fact]
+    public async Task Batch_ConceptOn_WarnsAgainstUnaskedElements()
+    {
+        var chat = new ScriptedChat(Reply(Five));
+        await Run(chat);
+        Assert.Contains("does not ask for", chat.Asks[0].User);
+    }
+
+    [Fact]
+    public async Task Refine_ConceptOff_PromptHasNoConcept()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Item("A woman laughs out loud at the camera")));
+        await new SentenceWriter(chat).RefineAsync(Original, "더 크게 웃게", "웃는 장면", Plain(), CancellationToken.None);
+        var user = chat.Asks[0].User;
+        Assert.Contains(Original.En, user);
+        foreach (var part in new[] { "용의 신부", "A woman who married a dragon", "crystal cave" })
+            Assert.DoesNotContain(part, user);
+    }
+
     private static readonly WriterCandidate Original = new("A woman smiles at the camera", "여자가 카메라를 보며 웃는다");
 
     private static Task<RefineResult> Refine(ScriptedChat chat, Action<string>? log = null) =>

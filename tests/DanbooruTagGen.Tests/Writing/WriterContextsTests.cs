@@ -78,6 +78,25 @@ public class WriterContextsTests
     }
 
     [Fact]
+    public void ConceptOff_HidesPlaceContentButKeepsExistingForTheFilter()
+    {
+        var (recipe, _, card, _) = Build();
+        var ctx = WriterContexts.For(recipe, new WriteToCard(card), showConcept: false);
+
+        Assert.False(ctx.ShowConcept);
+        Assert.Empty(ctx.TargetContent);
+        Assert.DoesNotContain("concept", ctx.TargetDescription);
+        Assert.Contains(Scene, ctx.Existing);
+    }
+
+    [Fact]
+    public void Premise_AlwaysShowsConcept()
+    {
+        var (recipe, _, _, _) = Build();
+        Assert.True(WriterContexts.For(recipe, new WriteToPremise(), showConcept: false).ShowConcept);
+    }
+
+    [Fact]
     public void NewPlaces_HaveNoContent()
     {
         var (recipe, bundle, _, _) = Build();

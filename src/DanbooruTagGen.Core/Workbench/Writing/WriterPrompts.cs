@@ -30,12 +30,22 @@ public static class WriterPrompts
         var sb = new StringBuilder();
         sb.AppendLine("You write sentences for an image-generation prompt (adult artwork).");
         AppendContext(sb, ctx);
-        sb.AppendLine("Sentences that already exist - do not repeat or paraphrase them:");
-        AppendList(sb, avoid.TakeLast(MaxAvoid).ToList(), "(none)");
+        if (ctx.ShowConcept)
+        {
+            // 컨셉을 섞지 않을 때는 피할 문장도 보이지 않는다 — 거기 든 컨셉 낱말을 가져다 쓴다. 겹침은 앱이 받은 뒤 거른다.
+            sb.AppendLine("Sentences that already exist - do not repeat or paraphrase them:");
+            AppendList(sb, avoid.TakeLast(MaxAvoid).ToList(), "(none)");
+        }
         sb.AppendLine("The user's request (it may be in Korean): " + Cap(request));
         sb.AppendLine();
-        sb.AppendLine($"Write {count} different candidate sentences that fulfil the request and fit the concept. " +
-                      "Make them differ from each other in pose, place, expression or framing.");
+        if (ctx.ShowConcept)
+            sb.AppendLine($"Write {count} different candidate sentences that fulfil the request and fit the concept. " +
+                          "Make them differ from each other in pose, place, expression or framing. " +
+                          "Use the concept to stay consistent, but do not add characters, creatures, places or objects that the request does not ask for.");
+        else
+            sb.AppendLine($"Write {count} different candidate sentences that describe only what the request asks for. " +
+                          "Do not add characters, creatures, locations, objects or story details that the request does not mention. " +
+                          "Make them differ from each other in how the requested state shows: expression, gaze, posture or body details.");
         sb.AppendLine(Rules);
         sb.AppendLine($"Reply with JSON only: {{\"candidates\":[{{\"en\":\"...\",\"ko\":\"...\"}}]}} with exactly {count} items.");
         return sb.ToString();
@@ -49,6 +59,7 @@ public static class WriterPrompts
         var sb = new StringBuilder();
         sb.AppendLine("You rewrite one sentence of an image-generation prompt (adult artwork).");
         AppendContext(sb, ctx);
+        if (!ctx.ShowConcept) sb.AppendLine("Do not add characters, creatures, locations or objects that the sentence and the change do not mention.");
         sb.AppendLine("The original request: " + Cap(request));
         sb.AppendLine();
         sb.AppendLine("Original sentence: " + original.En);
@@ -74,6 +85,11 @@ public static class WriterPrompts
 
     private static void AppendContext(StringBuilder sb, WriterContext ctx)
     {
+        if (!ctx.ShowConcept)
+        {
+            sb.AppendLine("Where the sentences go: " + ctx.TargetDescription);
+            return;
+        }
         sb.AppendLine("Concept: " + ctx.RecipeName);
         sb.AppendLine("Premise (already in every prompt, do not repeat it): " + (ctx.Premises.Count == 0 ? "(none)" : string.Join(" / ", ctx.Premises)));
         sb.AppendLine("Where the sentences go: " + ctx.TargetDescription);

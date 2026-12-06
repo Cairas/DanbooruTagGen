@@ -172,17 +172,17 @@ public sealed partial class WorkbenchViewModel
 
         public IReadOnlyList<WriterTargetOption> Targets() => owner.WriterTargets();
 
-        public Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, IReadOnlyList<string> shown, CancellationToken ct)
+        public Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, IReadOnlyList<string> shown, CancellationToken ct)
         {
-            var ctx = WriterContexts.For(owner.Document.Recipe, target);
-            WriterLog.Append($"request {target.GetType().Name}: {request}");
+            var ctx = WriterContexts.For(owner.Document.Recipe, target, showConcept);
+            WriterLog.Append($"request {owner.PlaceOf(target)} concept={(ctx.ShowConcept ? "on" : "off")}: {request}");
             return owner.CallWriterAsync(session, (writer, token) => writer.CandidatesAsync(request, ctx, shown, token), ct);
         }
 
-        public Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, CancellationToken ct)
+        public Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct)
         {
-            var ctx = WriterContexts.For(owner.Document.Recipe, target);
-            WriterLog.Append($"refine: {instruction} | {original.En}");
+            var ctx = WriterContexts.For(owner.Document.Recipe, target, showConcept);
+            WriterLog.Append($"refine concept={(ctx.ShowConcept ? "on" : "off")}: {instruction} | {original.En}");
             return owner.CallWriterAsync(session, (writer, token) => writer.RefineAsync(original, instruction, request, ctx, token), ct);
         }
 
