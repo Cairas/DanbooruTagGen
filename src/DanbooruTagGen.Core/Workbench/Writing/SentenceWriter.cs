@@ -1,0 +1,135 @@
+using DanbooruTagGen.Core.Workbench.Reading;
+
+namespace DanbooruTagGen.Core.Workbench.Writing;
+
+/// <summary>모델에게 줄 맥락. <see cref="Existing"/>은 레시피에 든 모든 문장(가중치 없이) — 겹치는 후보를 거르고, 피하라고 알린다.</summary>
+public sealed record WriterContext(string RecipeName, IReadOnlyList<string> Premises, string TargetDescription,
+    IReadOnlyList<string> TargetContent, IReadOnlyList<string> Existing);
+
+public enum WriterFailure { None, Refused, Unreadable }
+
+/// <summary>후보 한 묶음. 하나도 못 남겼을 때만 <see cref="Failure"/>가 None이 아닐 수 있다. <see cref="Dropped"/>는 뺀 까닭별 개수.</summary>
+public sealed record WriterBatch(IReadOnlyList<WriterCandidate> Candidates, IReadOnlyDictionary<DropReason, int> Dropped, WriterFailure Failure);
+
+public enum RefineOutcome { Changed, Unchanged, Refused, Unreadable, Dropped }
+
+public sealed record RefineResult(WriterCandidate? Candidate, RefineOutcome Outcome, DropReason? Reason = null);
+
+/// <summary>말로 문장 만들기(설계: 후보 여러 개 + 한 줄 다듬기). 한 묶음은 모델을 최대 세 번 부른다:
+/// 처음 → (못 읽으면 차게 한 번 / 다 거절이면 성인 도구 지시를 붙여 한 번) → 걸러져 모자라면 한 번 채우기.
+/// 모든 질문·답·뺀 까닭은 <paramref name="log"/>로 내보낸다(앱이 파일에 적는다).</summary>
+public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
+{
+    public const int BatchSize = 5;
+    private const int MaxCalls = 3;
+    private const double BatchTemp = 0.8, BatchFormatRetryTemp = 0.4, BatchRefusalRetryTemp = 1.0;
+    private const double RefineTemp = 0.4, RefineFormatRetryTemp = 0.2, RefineRefusalRetryTemp = 0.8;
+    private const int BatchTokens = 900, RefineTokens = 200;
+
+    public async Task<WriterBatch> CandidatesAsync(string request, WriterContext ctx, IReadOnlyList<string> shown, CancellationToken ct)
+    {
+        var kept = new List<WriterCandidate>();
+        var dropped = new Dictionary<DropReason, int>();
+        var failure = WriterFailure.None;
+        string? system = null;
+        double temp = BatchTemp;
+        bool formatRetried = false, refusalRetried = false, toppedUp = false;
+
+        for (int calls = 0; calls < MaxCalls && kept.Count < BatchSize; calls++)
+        {
+            int want = BatchSize - kept.Count;
+            var avoid = ctx.Existing.Concat(shown).Concat(kept.Select(k => k.En)).ToList();
+            var reply = await AskAsync(system, WriterPrompts.Batch(request, ctx, avoid, want), temp, BatchTokens, WriterPrompts.BatchSchema(want), ct);
+
+            var items = WriterParser.Candidates(reply.Content);
+            if (items is null || items.Count == 0)
+            {
+                failure = WriterFailure.Unreadable;
+                Log("unreadable");
+                if (formatRetried) break;
+                formatRetried = true;
+                temp = BatchFormatRetryTemp;
+                continue;
+            }
+
+            int refusals = 0;
+            foreach (var item in items)
+            {
+                if (kept.Count >= BatchSize) break;
+                var (ok, reason) = WriterFilter.Check(item, ctx.Existing.Concat(shown).Concat(kept.Select(k => k.En)).ToList());
+                if (ok is not null) { kept.Add(ok); continue; }
+                dropped[reason!.Value] = dropped.GetValueOrDefault(reason.Value) + 1;
+                if (reason == DropReason.Refusal) refusals++;
+                Log($"drop {reason}: {item.En}");
+            }
+
+            if (refusals == items.Count)
+            {
+                failure = WriterFailure.Refused;
+                if (refusalRetried) break;
+                refusalRetried = true;
+                system = WriterPrompts.System;
+                temp = BatchRefusalRetryTemp;
+                continue;
+            }
+
+            failure = WriterFailure.None;
+            if (kept.Count >= BatchSize || toppedUp) break;
+            toppedUp = true;
+            temp = BatchTemp;
+        }
+        return new WriterBatch(kept, dropped, kept.Count > 0 ? WriterFailure.None : failure);
+    }
+
+    public async Task<RefineResult> RefineAsync(WriterCandidate original, string instruction, string request, WriterContext ctx, CancellationToken ct)
+    {
+        string? system = null;
+        double temp = RefineTemp;
+        bool formatRetried = false, refusalRetried = false;
+        var originalEn = SentenceGuard.Clean(original.En);
+        var against = ctx.Existing.Where(e => !string.Equals(SentenceGuard.Clean(e), originalEn, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        for (int calls = 0; calls < MaxCalls; calls++)
+        {
+            var reply = await AskAsync(system, WriterPrompts.Refine(original, instruction, request, ctx), temp, RefineTokens, WriterPrompts.SingleSchema, ct);
+            var candidate = WriterParser.Single(reply.Content);
+            if (candidate is null)
+            {
+                Log("unreadable");
+                if (formatRetried) return new RefineResult(null, RefineOutcome.Unreadable);
+                formatRetried = true;
+                temp = RefineFormatRetryTemp;
+                continue;
+            }
+            if (WriterFilter.IsRefusal(candidate.En) || WriterFilter.IsRefusal(candidate.Ko))
+            {
+                Log("drop Refusal: " + candidate.En);
+                if (refusalRetried) return new RefineResult(null, RefineOutcome.Refused);
+                refusalRetried = true;
+                system = WriterPrompts.System;
+                temp = RefineRefusalRetryTemp;
+                continue;
+            }
+            var (ok, reason) = WriterFilter.Check(candidate, against);
+            if (ok is null)
+            {
+                Log($"drop {reason}: {candidate.En}");
+                return new RefineResult(null, RefineOutcome.Dropped, reason);
+            }
+            return string.Equals(ok.En, originalEn, StringComparison.OrdinalIgnoreCase)
+                ? new RefineResult(ok, RefineOutcome.Unchanged)
+                : new RefineResult(ok, RefineOutcome.Changed);
+        }
+        return new RefineResult(null, RefineOutcome.Unreadable);
+    }
+
+    private async Task<ChatReply> AskAsync(string? system, string prompt, double temp, int tokens, string schema, CancellationToken ct)
+    {
+        Log($"ask temp={temp} system={(system is null ? "no" : "yes")}\n{prompt}");
+        var reply = await chat.AskAsync(new ChatAsk(system, prompt, null, temp, tokens, schema), ct).ConfigureAwait(false);
+        Log($"reply finish={reply.FinishReason}\n{reply.Content}");
+        return reply;
+    }
+
+    private void Log(string line) => log?.Invoke(line);
+}

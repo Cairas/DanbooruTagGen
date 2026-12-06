@@ -47,4 +47,11 @@ public class WriterParserTests
         Assert.Null(WriterParser.Single("garbage"));
         Assert.Null(WriterParser.Single("""{"ko":"가"}"""));
     }
+
+    [Fact]
+    public void Candidates_Truncated_SalvagesCompleteItems()
+    {
+        var items = WriterParser.Candidates("""{"candidates":[{"en":"A","ko":"가"},{"en":"B","ko":"나"},{"en":"C wa""")!;
+        Assert.Equal(new[] { "A", "B" }, items.Select(i => i.En));
+    }
 }

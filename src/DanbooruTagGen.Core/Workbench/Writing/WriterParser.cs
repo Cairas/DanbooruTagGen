@@ -49,11 +49,19 @@ public static partial class WriterParser
             : TrySpan(text, '{', '}') ?? TrySpan(text, '[', ']');
     }
 
+    /// <summary>첫 여는 괄호부터 마지막 닫는 괄호까지. 길이 한도에서 잘려 목록이 안 닫혔으면 마지막 온전한 항목 뒤를 닫아 본다
+    /// (<c>{"candidates":[{…},{…},{"en":"C 잘림</c> → 앞의 두 개).</summary>
     private static JsonDocument? TrySpan(string text, char open, char close)
     {
         int start = text.IndexOf(open), end = text.LastIndexOf(close);
         if (start < 0 || end <= start) return null;
-        try { return JsonDocument.Parse(text[start..(end + 1)]); }
+        var span = text[start..(end + 1)];
+        return TryParse(span) ?? (open == '{' ? TryParse(span + "]}") : TryParse(span + "]"));
+    }
+
+    private static JsonDocument? TryParse(string json)
+    {
+        try { return JsonDocument.Parse(json); }
         catch (JsonException) { return null; }
     }
 
