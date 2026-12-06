@@ -41,6 +41,11 @@ public static class ReadingParser
 
     public static string? Summary(string json) => Read(json, o => Str(o, "summary"));
 
+    public static string? Korean(string json) => Read(json, o => Str(o, "korean"));
+
+    /// <summary>한글이 한 글자라도 있는가.</summary>
+    public static bool HasHangul(string text) => text.Any(c => c is >= '가' and <= '힣');
+
     private static T? Read<T>(string json, Func<JsonElement, T> map) where T : class
     {
         // 답이 ```json 울타리에 싸여 올 때가 있다 — 첫 '{'부터 마지막 '}'까지만 본다.

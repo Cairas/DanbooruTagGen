@@ -116,6 +116,28 @@ public class SentenceReadingTests
     }
 
     [Fact]
+    public async Task Facts_EnglishStory_AsksForKorean()
+    {
+        var chat = new ScriptedChat((_, i) => i == 0
+            ? ScriptedChat.Ok("""{"woman":"a nurse","story_ko":"A nurse moves away."}""")
+            : ScriptedChat.Ok("""{"korean":"간호사가 떠난다."}"""));
+        var f = await new SentenceReading(chat).FactsAsync(new[] { Note("1", "s", "hello") }, CancellationToken.None);
+        Assert.Equal("간호사가 떠난다.", f?.StoryKo);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.Contains("A nurse moves away.", chat.Asks[1].User);
+    }
+
+    [Fact]
+    public async Task Facts_TranslationNotKorean_KeepsEnglish()
+    {
+        var chat = new ScriptedChat((_, i) => i == 0
+            ? ScriptedChat.Ok("""{"story_ko":"A nurse moves away."}""")
+            : ScriptedChat.Ok("""{"korean":"Still English."}"""));
+        var f = await new SentenceReading(chat).FactsAsync(new[] { Note("1", "s", "hello") }, CancellationToken.None);
+        Assert.Equal("A nurse moves away.", f?.StoryKo);
+    }
+
+    [Fact]
     public async Task Facts_NothingToRead_NullWithoutAsking()
     {
         var chat = new ScriptedChat(ScriptedChat.Ok("{}"));

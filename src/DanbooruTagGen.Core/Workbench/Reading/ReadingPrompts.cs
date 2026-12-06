@@ -99,6 +99,13 @@ public static class ReadingPrompts
         }
         """;
 
+    private const string KoreanAsk = """
+        Translate the text below into natural Korean. Keep the meaning and add nothing. Reply with JSON only:
+        {"korean": "the Korean translation, one plain string"}
+        Text:
+        @TEXT@
+        """;
+
     public static string Page(TagHintGroups? hints)
     {
         if (hints is null) return PageAsk;
@@ -114,6 +121,9 @@ public static class ReadingPrompts
         .Replace("@NOTES@", notes);
 
     public static string ChunkSummary(string notes) => ChunkAsk.Replace("@NOTES@", notes);
+
+    /// <summary>사실 묻기의 한국어 줄거리가 영어로 올 때가 많다(지시를 어김) — 따로 옮겨 달라고 한다.</summary>
+    public static string ToKorean(string text) => KoreanAsk.Replace("@TEXT@", text);
 
     public static string Premise(string factsJson) => PremiseAsk.Replace("@FACTS@", factsJson);
 
