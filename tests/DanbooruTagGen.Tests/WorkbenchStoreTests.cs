@@ -36,6 +36,66 @@ public sealed class WorkbenchStoreTests : IDisposable
     [Fact]
     public void LoadMeta_Missing_ReturnsNull() => Assert.Null(WorkbenchStore.LoadMeta(_root, "nope"));
 
+    private string WriteThumb(string recipeId, string fileName)
+    {
+        var path = Path.Combine(Path.GetDirectoryName(WorkbenchStore.ThumbPath(_root, recipeId, "x"))!, fileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "jpg");
+        return path;
+    }
+
+    [Fact]
+    public void PruneThumbnails_DeletesUnreferencedAndLeftoverTemp_KeepsReferenced()
+    {
+        WorkbenchStore.SaveMeta(_root, "r1", SampleMeta());
+        var keep = WriteThumb("r1", "a.jpg");
+        var drop = WriteThumb("r1", "b.jpg");
+        var temp = WriteThumb("r1", "a.jpg.tmp");
+
+        int removed = WorkbenchStore.PruneThumbnails(_root, "r1", new[] { "a" });
+
+        Assert.Equal(2, removed);
+        Assert.True(File.Exists(keep));
+        Assert.False(File.Exists(drop));
+        Assert.False(File.Exists(temp));
+    }
+
+    [Fact]
+    public void PruneThumbnails_NothingLeft_RemovesRecipeFolder()
+    {
+        WriteThumb("r2", "x.jpg");
+
+        WorkbenchStore.PruneThumbnails(_root, "r2", Array.Empty<string>());
+
+        Assert.False(Directory.Exists(WorkbenchStore.DirFor(_root, "r2")));
+    }
+
+    [Fact]
+    public void PruneThumbnails_FolderWithMeta_IsKept()
+    {
+        WorkbenchStore.SaveMeta(_root, "r3", SampleMeta());
+        WriteThumb("r3", "y.jpg");
+
+        WorkbenchStore.PruneThumbnails(_root, "r3", Array.Empty<string>());
+
+        Assert.NotNull(WorkbenchStore.LoadMeta(_root, "r3"));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(WorkbenchStore.ThumbPath(_root, "r3", "y"))));
+    }
+
+    [Fact]
+    public void MetaExists_TrueEvenWhenCorrupt()
+    {
+        Assert.False(WorkbenchStore.MetaExists(_root, "r4"));
+        Directory.CreateDirectory(WorkbenchStore.DirFor(_root, "r4"));
+        File.WriteAllText(Path.Combine(WorkbenchStore.DirFor(_root, "r4"), "meta.json"), "{ broken");
+        Assert.Null(WorkbenchStore.LoadMeta(_root, "r4"));
+        Assert.True(WorkbenchStore.MetaExists(_root, "r4"));
+    }
+
+    [Fact]
+    public void PruneThumbnails_MissingFolder_DoesNothing() =>
+        Assert.Equal(0, WorkbenchStore.PruneThumbnails(_root, "never-made", Array.Empty<string>()));
+
     [Fact]
     public void DirFor_RejectsPathLikeIds()
     {

@@ -88,9 +88,11 @@ public sealed partial class WorkbenchViewModel : ObservableObject
 
     private void Load(WorkbenchDocument document)
     {
+        var leaving = Document.Recipe.Id;
         Document = document;
         ResetViewState();
         AfterChange();
+        if (leaving != document.Recipe.Id) ReleaseLeftovers(leaving);
     }
 
     [RelayCommand]
@@ -181,10 +183,18 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         {
             StatusText = "⚠ 썸네일을 새 이름으로 옮기지 못했습니다 — " + ex.Message;
         }
-        var meta = Document.Meta;
-        Document = WorkbenchDocument.Open(copy, meta);
-        if (!WriteDocument(Document.Recipe)) return false;
+        var previous = Document;
+        Document = WorkbenchDocument.Open(copy, previous.Meta);
+        if (!WriteDocument(Document.Recipe))
+        {
+            // 저장하지 못했으면 원래 문서로 돌아간다 — 새 사본이 저장된 것처럼 보여 닫을 때 묻지 않는 일이 없게.
+            Document = previous;
+            AfterChange();
+            ReleaseLeftovers(copy.Id);
+            return false;
+        }
         AfterChange();
+        ReleaseLeftovers(oldId);
         return true;
     }
 

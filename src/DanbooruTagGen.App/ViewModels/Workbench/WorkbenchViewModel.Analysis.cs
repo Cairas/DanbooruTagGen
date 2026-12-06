@@ -107,9 +107,11 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>창에 파일을 끌어 놓았을 때. 이미지가 아닌 파일은 건너뛴다.</summary>
+    internal static bool IsImageFile(string path) => ImageExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
     internal async Task AnalyzeDroppedFilesAsync(IEnumerable<string> paths, int altOrdinal)
     {
-        var images = paths.Where(p => ImageExtensions.Contains(Path.GetExtension(p).ToLowerInvariant())).ToList();
+        var images = paths.Where(IsImageFile).ToList();
         if (images.Count == 0) { StatusText = "이미지 파일(png · jpg · webp · bmp)만 넣을 수 있습니다."; return; }
         await AnalyzeFilesAsync(images, altOrdinal >= 0 ? altOrdinal : SelectedAltOrdinal());
     }
@@ -185,7 +187,7 @@ public sealed partial class WorkbenchViewModel
             }
         }
         catch (OperationCanceledException) { cancelled = true; }
-        catch (ObjectDisposedException) when (_closed) { return null; }   // 분석 중에 창을 닫음
+        catch (ObjectDisposedException) when (_closed) { cancelled = true; }   // 분석 중에 창을 닫음
         finally
         {
             _analysisCts = null;
@@ -193,7 +195,7 @@ public sealed partial class WorkbenchViewModel
             AnalysisText = "";
             AnalysisProgress = 0;
         }
-        if (_closed) return null;
+        if (_closed) { DiscardResults(recipeId, images); return null; }
         if (modelProblem is not null)
         {
             StatusText = "태그 분석 모델을 쓰지 못해 분석을 멈췄습니다 — " + modelProblem;
@@ -203,6 +205,7 @@ public sealed partial class WorkbenchViewModel
         }
         if (Document.Recipe.Id != recipeId)
         {
+            DiscardResults(recipeId, images);
             StatusText = "분석하는 동안 다른 레시피를 열어서 결과를 넣지 않았습니다.";
             return null;
         }
@@ -231,6 +234,7 @@ public sealed partial class WorkbenchViewModel
     /// 연결이 없던 카드면 그냥 붙인다.</summary>
     internal async Task ReplaceCardImageAsync(int slotIndex, int groupIndex)
     {
+        if (IsAnalyzing) { StatusText = "이미 분석 중입니다. 끝난 뒤에 다시 하세요."; return; }
         var dialog = new OpenFileDialog { Title = "이 장면의 참고 이미지 고르기", Filter = ImageFilter };
         if (dialog.ShowDialog(OwnerWindow) != true) return;
         if (Document.Recipe.Slots[slotIndex] is not AlternativeSlot slot || groupIndex >= slot.Groups.Count) return;
@@ -240,7 +244,12 @@ public sealed partial class WorkbenchViewModel
         if (result is not { } r) return;
         if (r.Images.Count == 0) { StatusText = "이미지를 바꾸지 않았습니다."; ReportFailures(r.Failures); return; }
         // 분석하는 동안 고쳤을 수 있으니 카드를 다시 찾는다(되돌리기로 객체가 바뀌었으면 못 찾는다).
-        if (FindCard(card) is not { } at) { StatusText = "분석하는 동안 그 장면 카드가 바뀌어 이미지를 바꾸지 않았습니다."; return; }
+        if (FindCard(card) is not { } at)
+        {
+            DeleteThumbnails(Document.Recipe.Id, r.Images);
+            StatusText = "분석하는 동안 그 장면 카드가 바뀌어 이미지를 바꾸지 않았습니다.";
+            return;
+        }
 
         var meta = Document.Meta;
         foreach (var link in meta.SceneLinks.Where(l => ReferenceEquals(SceneLinks.Resolve(Document.Recipe, l), card)).ToList())
@@ -353,7 +362,11 @@ public sealed partial class WorkbenchViewModel
                 Load(WorkbenchDocument.FromDraft(draft));
                 StatusText = "지난번 작업대 내용을 복원했습니다. 저장해야 라이브러리에 들어갑니다.";
             }
-            else DeleteDraft();
+            else
+            {
+                DeleteDraft();
+                ReleaseLeftovers(draft.Recipe.Id);
+            }
         }
         _draftsEnabled = true;
     }
@@ -397,5 +410,57 @@ public sealed partial class WorkbenchViewModel
         StopBackgroundWork();
         _draftTimer?.Stop();
         if (Document.ChangeCount == 0) DeleteDraft();
+        ReleaseLeftovers(Document.Recipe.Id);
+    }
+
+    // ───────────── 남은 썸네일 정리 ─────────────
+
+    /// <summary>문서를 내려놓을 때(다른 레시피 열기 · 새로 · 창 닫기 · 다른 이름으로 저장한 뒤 예전 Id):
+    /// 저장된 기록이 가리키는 썸네일만 남긴다. 라이브러리에 없는 레시피(저장 안 한 새 컨셉)면 폴더째 지운다.
+    /// 임시 저장본이 그 레시피를 가리키거나(복원에 필요) 기록이 손상돼 읽을 수 없으면 건드리지 않는다.</summary>
+    private void ReleaseLeftovers(string recipeId)
+    {
+        var root = AppPaths.WorkbenchDir;
+        try
+        {
+            if (WorkbenchStore.LoadDraft(root)?.Recipe.Id == recipeId) return;
+            var keep = new List<string>();
+            if (_main.SavedRecipes.Any(r => r.Id == recipeId))
+            {
+                var meta = WorkbenchStore.LoadMeta(root, recipeId);
+                if (meta is null && WorkbenchStore.MetaExists(root, recipeId)) return;
+                if (meta is not null) keep.AddRange(meta.Images.Select(i => i.Id));
+            }
+            WorkbenchStore.PruneThumbnails(root, recipeId, keep);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            AppLog.Exception("작업대 남은 썸네일 정리 실패", ex);
+        }
+    }
+
+    /// <summary>창을 닫았거나 다른 레시피를 열어 넣지 못한 분석 결과: 그 썸네일을 지우고, 이미 내려놓은 레시피의 폴더도 다시 정리한다
+    /// (분석이 끝나기 전에 정리가 먼저 돌았을 수 있다).</summary>
+    private void DiscardResults(string recipeId, IEnumerable<AnalyzedImage> images)
+    {
+        DeleteThumbnails(recipeId, images);
+        ReleaseLeftovers(recipeId);
+    }
+
+    /// <summary>넣지 않고 버린 분석 결과의 썸네일.</summary>
+    private static void DeleteThumbnails(string recipeId, IEnumerable<AnalyzedImage> images)
+    {
+        foreach (var image in images)
+        {
+            try
+            {
+                var path = WorkbenchStore.ThumbPath(AppPaths.WorkbenchDir, recipeId, image.Id);
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                AppLog.Exception("버린 분석의 썸네일 지우기 실패", ex);
+            }
+        }
     }
 }

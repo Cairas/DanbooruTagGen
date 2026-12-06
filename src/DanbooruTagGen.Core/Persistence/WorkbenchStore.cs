@@ -27,6 +27,10 @@ public static class WorkbenchStore
     public static WorkbenchMeta? LoadMeta(string root, string recipeId) =>
         JsonStore.LoadOrDefault<WorkbenchMeta?>(Path.Combine(DirFor(root, recipeId), MetaFileName), null);
 
+    /// <summary>meta 파일이 있는가(읽을 수 있는지와 별개 — 손상돼서 <see cref="LoadMeta"/>가 null이어도 true).</summary>
+    public static bool MetaExists(string root, string recipeId) =>
+        File.Exists(Path.Combine(DirFor(root, recipeId), MetaFileName));
+
     public static void SaveMeta(string root, string recipeId, WorkbenchMeta meta)
     {
         var dir = DirFor(root, recipeId);
@@ -49,6 +53,29 @@ public static class WorkbenchStore
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             File.Copy(file, dest, overwrite: true);
         }
+    }
+
+    /// <summary>작업대가 문서를 내려놓을 때(다른 레시피 열기 · 창 닫기): <paramref name="keepImageIds"/>의 썸네일만 남기고
+    /// 나머지(버린 분석 · 지운 이미지 · 쓰다 만 임시 파일)를 지운다. meta도 썸네일도 남지 않으면 레시피 폴더도 지운다.
+    /// 폴더가 없으면 아무것도 하지 않는다. 지운 파일 수를 돌려준다.</summary>
+    public static int PruneThumbnails(string root, string recipeId, IReadOnlyCollection<string> keepImageIds)
+    {
+        var dir = DirFor(root, recipeId);
+        var thumbs = Path.Combine(dir, ThumbsFolder);
+        int removed = 0;
+        if (Directory.Exists(thumbs))
+        {
+            var keep = new HashSet<string>(keepImageIds.Select(id => id + ThumbExtension), StringComparer.OrdinalIgnoreCase);
+            foreach (var file in Directory.EnumerateFiles(thumbs).ToList())
+            {
+                if (keep.Contains(Path.GetFileName(file))) continue;
+                File.Delete(file);
+                removed++;
+            }
+            if (!Directory.EnumerateFileSystemEntries(thumbs).Any()) Directory.Delete(thumbs);
+        }
+        if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+        return removed;
     }
 
     public static void SaveDraft(string root, WorkbenchDraft draft)
