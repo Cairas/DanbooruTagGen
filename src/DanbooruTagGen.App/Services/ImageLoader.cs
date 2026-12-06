@@ -27,16 +27,32 @@ public static class ImageLoader
     /// <summary>썸네일(JPEG). 투명한 부분은 흰색으로 채운다 — JPEG에는 알파가 없어 그대로 두면 검게 나온다.</summary>
     public static void SaveThumbnail(string sourcePath, string destJpg, int longSide = 256) => Guard(sourcePath, () =>
     {
-        var flat = TaggerPreprocessor.CompositeOnWhite(ToBuffer(Open(sourcePath, longSide)));
-        var bitmap = BitmapSource.Create(flat.Width, flat.Height, 96, 96, PixelFormats.Bgra32, null, flat.Bgra, flat.Width * 4);
-        var encoder = new JpegBitmapEncoder { QualityLevel = ThumbJpegQuality };
-        encoder.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(bitmap, PixelFormats.Bgr24, null, 0)));
+        var encoder = Jpeg(sourcePath, longSide, ThumbJpegQuality);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destJpg))!);
         var tmp = destJpg + ".tmp";
         using (var stream = File.Create(tmp)) encoder.Save(stream);
         File.Move(tmp, destJpg, overwrite: true);
         return 0;
     });
+
+    /// <summary>언어 모델에 줄 그림(JPEG 바이트). 긴 변 1600px — 만화 대사를 읽을 만큼 크고, 모델 입력은 작게.</summary>
+    public static byte[] EncodeJpeg(string path, int maxLongSide = 1600, int quality = 88) => Guard(path, () =>
+    {
+        var encoder = Jpeg(path, maxLongSide, quality);
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    });
+
+    /// <summary>줄여 읽고 투명한 부분은 흰색으로 채운 JPEG 인코더 — JPEG에는 알파가 없어 그대로 두면 검게 나온다.</summary>
+    private static JpegBitmapEncoder Jpeg(string path, int longSide, int quality)
+    {
+        var flat = TaggerPreprocessor.CompositeOnWhite(ToBuffer(Open(path, longSide)));
+        var bitmap = BitmapSource.Create(flat.Width, flat.Height, 96, 96, PixelFormats.Bgra32, null, flat.Bgra, flat.Width * 4);
+        var encoder = new JpegBitmapEncoder { QualityLevel = quality };
+        encoder.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(bitmap, PixelFormats.Bgr24, null, 0)));
+        return encoder;
+    }
 
     /// <summary>머리만 읽어 크기를 알고, 긴 변이 <paramref name="maxLongSide"/>를 넘으면 그 크기로 줄여 디코딩한다(비율 유지).</summary>
     private static BitmapSource Open(string path, int maxLongSide)

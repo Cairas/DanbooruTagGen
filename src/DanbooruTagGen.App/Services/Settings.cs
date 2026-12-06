@@ -91,4 +91,13 @@ public sealed class Settings
     /// <summary>사용자가 "이미 가진 파일 지정"으로 고른 태거 모델·라벨 경로. 비어 있으면 AppPaths.ModelsDir에 받은 것을 쓴다.</summary>
     public string? TaggerModelPath { get; set; }
     public string? TaggerLabelsPath { get; set; }
+
+    /// <summary>문장 분석 언어 모델: "가진 파일 지정"으로 고른 llama-server.exe · 모델 .gguf · mmproj .gguf. 셋 다 있어야 쓰고,
+    /// 비어 있으면 AppPaths.ModelsDir에 받은 것을 쓴다.</summary>
+    public string? LlmServerPath { get; set; }
+    public string? LlmModelPath { get; set; }
+    public string? LlmProjectorPath { get; set; }
+
+    /// <summary>문장 분석 전에 생성이 끝나길 기다리고 모델을 내리게 할 ComfyUI 주소.</summary>
+    public string ComfyUiUrl { get; set; } = "http://127.0.0.1:8188";
 }

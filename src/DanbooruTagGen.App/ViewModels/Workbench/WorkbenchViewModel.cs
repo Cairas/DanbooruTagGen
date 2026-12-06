@@ -19,11 +19,13 @@ public sealed partial class WorkbenchViewModel : ObservableObject
 
     private readonly MainViewModel _main;
     private readonly TaggerService _tagger;
+    private readonly LlmService _llm;
 
-    public WorkbenchViewModel(MainViewModel main, TaggerService tagger)
+    public WorkbenchViewModel(MainViewModel main, TaggerService tagger, LlmService llm)
     {
         _main = main;
         _tagger = tagger;
+        _llm = llm;
         Document = WorkbenchDocument.CreateNew(NewConceptName);
         Rebuild();
     }
@@ -43,6 +45,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
 
     internal MainViewModel Main => _main;
     internal TaggerService Tagger => _tagger;
+    internal LlmService Llm => _llm;
 
     [ObservableProperty] private string _changeText = "";
     [ObservableProperty] private string _statusText = "";

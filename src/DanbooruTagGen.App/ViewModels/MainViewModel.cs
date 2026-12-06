@@ -328,7 +328,8 @@ public sealed partial class MainViewModel : ObservableObject
         // Generation 뒤에 만든다 — 훅 창이 생성 옵션(자동 정렬)을 읽어 경고를 띄운다.
         HookLibrary = new HookLibraryViewModel(this);
         // 작업대는 미리보기에 Generation을 쓰므로 맨 뒤. 분석 세션은 처음 분석할 때 읽는다.
-        Workbench ??= new ViewModels.Workbench.WorkbenchViewModel(this, new TaggerService(AppPaths.ModelsDir, Settings));
+        Workbench ??= new ViewModels.Workbench.WorkbenchViewModel(this, new TaggerService(AppPaths.ModelsDir, Settings),
+            new LlmService(AppPaths.ModelsDir, Settings));
         OnPropertyChanged(nameof(Workbench));
         OnPropertyChanged(nameof(TagSearch));
         OnPropertyChanged(nameof(PoolLibrary));
@@ -853,12 +854,13 @@ public sealed partial class MainViewModel : ObservableObject
         return workbench.ConfirmDiscard();
     }
 
-    /// <summary>앱을 닫은 뒤: 작업대 정리와 분석 세션 해제.</summary>
+    /// <summary>앱을 닫은 뒤: 작업대 정리와 분석 세션 해제. 문장 분석 서버는 Shutdown의 취소로 꺼진다(못 끄면 작업 개체가 앱과 같이 끈다).</summary>
     public void ShutdownWorkbench()
     {
         if (Workbench is not { } workbench) return;
         workbench.Shutdown();
         workbench.Tagger.Dispose();
+        workbench.Llm.Dispose();
     }
 
     /// <summary>컨셉 빌더 위저드. 자기완결형 만들기 흐름이라 모달로 띄운다

@@ -167,6 +167,7 @@ public sealed partial class WorkbenchViewModel
                 try
                 {
                     var image = await _tagger.AnalyzeAsync(path, cts.Token);
+                    image.SourcePath = Path.GetFullPath(path);   // 문장 분석이 원본 해상도로 다시 읽는다
                     var thumb = WorkbenchStore.ThumbPath(AppPaths.WorkbenchDir, recipeId, image.Id);
                     await Task.Run(() => ImageLoader.SaveThumbnail(path, thumb), cts.Token);
                     images.Add(image);
