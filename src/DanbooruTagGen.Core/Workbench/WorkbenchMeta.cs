@@ -1,5 +1,6 @@
 using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.Core.Workbench;
 
@@ -40,6 +41,9 @@ public sealed class WorkbenchMeta
 
     /// <summary>전용 사본이 된 축(슬롯 라벨) → 원래 공용 풀 이름. 화면에 "「풀」에서 만든 사본"이라고 보이려고.</summary>
     public Dictionary<string, string> LocalCopyOrigins { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>문장 분석이 넣은 전제·장면 문장. 다시 돌릴 때 사용자가 고친 문장을 덮어쓰지 않으려고 넣은 문자열을 기억한다.</summary>
+    public List<AutoSentence> AutoSentences { get; set; } = new();
 
     public void Pin(string raw) => PinnedTags.UnionWith(CandidateKeys.Of(raw));
 
