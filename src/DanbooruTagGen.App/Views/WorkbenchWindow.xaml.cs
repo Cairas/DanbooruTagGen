@@ -44,6 +44,8 @@ public partial class WorkbenchWindow : Window
             if (d is FrameworkElement { DataContext: SceneCardViewModel card }) { altOrdinal = card.AltOrdinal; break; }
             if (d is not System.Windows.Media.Visual) break;
         }
+        // 끌어 온 쪽(탐색기)은 이 처리기가 돌아올 때까지 멈춰 있다. 모델 받기 창 같은 대화상자가 뜨기 전에 먼저 돌려보낸다.
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
         await Vm.AnalyzeDroppedFilesAsync(files, altOrdinal);
     }
 

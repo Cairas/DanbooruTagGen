@@ -73,6 +73,17 @@ public sealed class ModelSetupDialog : Window
         return dialog._ready;
     }
 
+    /// <summary>준비된 줄 알았던 모델로 분석하지 못했을 때(잘못 지정한 파일 · 짝이 안 맞는 csv · 손상된 파일):
+    /// 이유를 보이고 다시 받거나 다른 파일을 지정하게 한다. 고쳤으면 true.</summary>
+    public static bool Repair(Window? owner, TaggerService tagger, string reason)
+    {
+        var dialog = new ModelSetupDialog(tagger) { Owner = owner ?? Application.Current.MainWindow };
+        dialog._message.Text = $"태그 분석 모델로 분석하지 못했습니다 — {reason}\n" +
+                               $"[받기]로 다시 받거나({TaggerModel.ApproxDownloadText}), 짝이 맞는 .onnx · selected_tags.csv를 지정하세요. 그다음 이미지를 다시 넣으면 됩니다.";
+        dialog.ShowDialog();
+        return dialog._ready;
+    }
+
     private async Task DownloadAsync()
     {
         _cts = new CancellationTokenSource();

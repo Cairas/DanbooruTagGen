@@ -2,6 +2,7 @@ using System.IO;
 using System.Net.Http;
 using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Tagging;
+using Microsoft.ML.OnnxRuntime;
 
 namespace DanbooruTagGen.App.Services;
 
@@ -65,8 +66,19 @@ public sealed class TaggerService : IDisposable
                 ct.ThrowIfCancellationRequested();
                 var pixels = ImageLoader.Decode(imagePath);
                 ct.ThrowIfCancellationRequested();
-                _tagger ??= WdTagger.Load(ModelPath, LabelsPath, preferGpu: true);
-                var scores = _tagger.Tag(pixels);
+                ImageTagScores scores;
+                try
+                {
+                    _tagger ??= WdTagger.Load(ModelPath, LabelsPath, preferGpu: true);
+                    scores = _tagger.Tag(pixels);
+                }
+                catch (Exception ex) when (ex is OnnxRuntimeException or InvalidDataException or IOException or UnauthorizedAccessException)
+                {
+                    // 이미지가 아니라 모델 쪽 문제(잘못 지정한 파일 · 짝이 안 맞는 csv · 손상된 모델): 세션을 버리고 따로 알린다.
+                    _tagger?.Dispose();
+                    _tagger = null;
+                    throw new TaggerModelException(ex.Message, ex);
+                }
                 return new AnalyzedImage
                 {
                     DisplayName = Path.GetFileNameWithoutExtension(imagePath),
@@ -104,3 +116,6 @@ public sealed class TaggerService : IDisposable
 
     private static string? NonEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 }
+
+/// <summary>태그 분석 모델을 쓸 수 없다(로드 실패 · 라벨 수 불일치 등). 이미지 하나의 문제가 아니라 다음 이미지도 같이 실패한다.</summary>
+public sealed class TaggerModelException(string message, Exception inner) : Exception(message, inner);

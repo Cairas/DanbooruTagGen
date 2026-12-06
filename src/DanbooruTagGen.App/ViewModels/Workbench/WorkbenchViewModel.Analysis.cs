@@ -8,7 +8,6 @@ using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
-using Microsoft.ML.OnnxRuntime;
 using Microsoft.Win32;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
@@ -151,6 +150,7 @@ public sealed partial class WorkbenchViewModel
         var images = new List<AnalyzedImage>();
         var failures = new List<string>();
         bool cancelled = false;
+        string? modelProblem = null;
         using var cts = new CancellationTokenSource();
         _analysisCts = cts;
         IsAnalyzing = true;
@@ -170,7 +170,14 @@ public sealed partial class WorkbenchViewModel
                     OnPropertyChanged(nameof(DeviceText));
                 }
                 catch (ImageLoadException ex) { failures.Add($"{ex.FileName} — {ex.Reason}"); }
-                catch (Exception ex) when (ex is OnnxRuntimeException or IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+                catch (TaggerModelException ex)
+                {
+                    // 모델 문제는 남은 이미지도 다 실패한다 — 멈추고 모델을 고치게 한다.
+                    AppLog.Exception("작업대 태그 분석 모델을 쓰지 못함", ex);
+                    modelProblem = ex.Message;
+                    break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
                 {
                     AppLog.Exception($"작업대 이미지 분석 실패: {Path.GetFileName(path)}", ex);
                     failures.Add($"{Path.GetFileName(path)} — {ex.Message}");
@@ -187,6 +194,13 @@ public sealed partial class WorkbenchViewModel
             AnalysisProgress = 0;
         }
         if (_closed) return null;
+        if (modelProblem is not null)
+        {
+            StatusText = "태그 분석 모델을 쓰지 못해 분석을 멈췄습니다 — " + modelProblem;
+            if (ModelSetupDialog.Repair(OwnerWindow, _tagger, modelProblem))
+                StatusText = "태그 분석 모델을 다시 준비했습니다. 이미지를 다시 넣어 주세요.";
+            if (images.Count == 0) return null;
+        }
         if (Document.Recipe.Id != recipeId)
         {
             StatusText = "분석하는 동안 다른 레시피를 열어서 결과를 넣지 않았습니다.";
