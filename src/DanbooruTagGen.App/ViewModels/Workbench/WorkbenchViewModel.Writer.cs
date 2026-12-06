@@ -124,11 +124,12 @@ public sealed partial class WorkbenchViewModel
 
     /// <summary>체크한 문장을 넣는다(되돌리기 한 번). 새 축에 넣었으면 다음 자리는 만든 그 축.
     /// 상태 줄에 자리 이름을 밝힌다 — 새 장면 카드는 묶음 맨 끝에 붙어 못 찾기 쉬웠다(사용자 시험).</summary>
-    private (string Status, WriterTarget Next) InsertWritten(WriterTarget target, IReadOnlyList<string> sentences)
+    private (string Status, WriterTarget Next) InsertWritten(WriterTarget target, IReadOnlyList<string> sentences, double weight)
     {
         var before = Document.Recipe.Slots.ToList();
         var place = PlaceOf(target);
-        var result = SentenceInsert.Apply(Document.Recipe, Document.Meta, target, sentences);
+        var result = SentenceInsert.Apply(Document.Recipe, Document.Meta, target, sentences, weight);
+        if (target is WriteToPremise) weight = SentenceAssembler.PremiseWeight;   // 전제는 고른 세기와 상관없이 1.3
         int skipped = sentences.Count - result.Placed;
         if (result.Placed == 0)
         {
@@ -142,8 +143,9 @@ public sealed partial class WorkbenchViewModel
             ? new WriteToAxis(created)
             : target;
         if (target is WriteToNewAxis) place = PlaceOf(next);
-        WriterLog.Append($"insert {result.Placed} into {place}" + (skipped > 0 ? $" ({skipped} already there)" : ""));
-        var status = $"{place}에 문장 {result.Placed}개를 넣었습니다" + (skipped > 0 ? $"({skipped}개는 이미 있어 건너뜀)" : "") +
+        var strength = SentenceStrength.Format(weight);
+        WriterLog.Append($"insert {result.Placed} into {place} at {strength}" + (skipped > 0 ? $" ({skipped} already there)" : ""));
+        var status = $"{place}에 문장 {result.Placed}개를 넣었습니다(세기 {strength})" + (skipped > 0 ? $" — {skipped}개는 이미 있어 건너뜀" : "") +
                      ". 창을 닫은 뒤 Ctrl+Z 한 번으로 되돌립니다.";
         StatusText = status;
         return (status, next);
@@ -189,6 +191,7 @@ public sealed partial class WorkbenchViewModel
             return owner.CallWriterAsync(session, (writer, token) => writer.RefineAsync(original, instruction, request, ctx, token), ct);
         }
 
-        public (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<string> sentences) => owner.InsertWritten(target, sentences);
+        public (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<string> sentences, double weight) =>
+            owner.InsertWritten(target, sentences, weight);
     }
 }

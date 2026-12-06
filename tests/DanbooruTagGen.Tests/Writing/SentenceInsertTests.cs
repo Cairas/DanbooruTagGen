@@ -166,6 +166,44 @@ public class SentenceInsertTests
         Assert.Empty(meta.AutoSentences);
     }
 
+    // 사용자: 변주에 세기(강조)도 고를 수 있어야 한다
+    [Fact]
+    public void Apply_UsesChosenStrength()
+    {
+        var (recipe, bundle, card) = WithCard();
+        SentenceInsert.Apply(recipe, new WorkbenchMeta(), new WriteToNewAxis(), new[] { S1 }, weight: 1.5);
+        SentenceInsert.Apply(recipe, new WorkbenchMeta(), new WriteToCard(card), new[] { S1 }, weight: 1.2);
+        SentenceInsert.Apply(recipe, new WorkbenchMeta(), new WriteToNewCard(bundle), new[] { S2 }, weight: 1.0);
+        Assert.Equal(new[] { W(S1, "1.5") }, Assert.IsType<RandomPoolSlot>(recipe.Slots[^1]).Tags);
+        Assert.Equal(new[] { W(S1, "1.2") }, card.Tags);
+        Assert.Equal(new[] { W(S2, "1") }, bundle.Groups[^1].Tags);
+    }
+
+    [Fact]
+    public void Apply_SameSentenceAtOtherStrength_IsDuplicate()
+    {
+        var (recipe, bundle, card) = WithCard(W(S1, "1.7"));
+        var axis = new RandomPoolSlot { Label = "문장" };
+        axis.Tags.Add(W(S2, "1.3"));
+        recipe.Slots.Add(axis);
+        Assert.Equal(0, SentenceInsert.Apply(recipe, new WorkbenchMeta(), new WriteToAxis(axis), new[] { S2 }, weight: 1.5).Placed);
+        Assert.Equal(0, SentenceInsert.Apply(recipe, new WorkbenchMeta(), new WriteToCard(card), new[] { S1 }, weight: 1.2).Placed);
+        Assert.Equal(0, SentenceInsert.Apply(recipe, new WorkbenchMeta(), new WriteToNewCard(bundle), new[] { S1 }, weight: 1.0).Placed);
+        Assert.Equal(new[] { W(S2, "1.3") }, axis.Tags);
+        Assert.Equal(new[] { W(S1, "1.7") }, card.Tags);
+        Assert.Single(bundle.Groups);
+    }
+
+    // 고정 슬롯의 전제는 1.3으로 알아본다 — 세기를 골라도 전제는 1.3
+    [Fact]
+    public void Apply_PremiseIgnoresChosenStrength()
+    {
+        var (recipe, _, _) = WithCard("smile");
+        recipe.Slots.Insert(0, Fixed("1girl"));
+        SentenceInsert.Apply(recipe, new WorkbenchMeta(), new WriteToPremise(), new[] { P1 }, weight: 1.7);
+        Assert.Equal(W(P1, "1.3"), ((FixedSlot)recipe.Slots[0]).Tags[0]);
+    }
+
     [Fact]
     public void Apply_CleansWeightBreakingCharacters()
     {

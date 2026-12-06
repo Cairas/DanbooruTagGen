@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench;
+using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
 
@@ -23,7 +24,8 @@ public interface ITagTarget
 
 /// <summary>원문 하나에서 나오는 칩 표시 정보(사전 찾기 · 분류 · 빠른 검사). 편집마다 보드를 통째로 다시 만들어서,
 /// 같은 원문은 작업대가 이걸 기억해 두고 다시 계산하지 않는다(큰 레시피에서 편집 한 번이 느려지던 원인 중 하나).</summary>
-internal sealed record ChipFacts(string Display, int PickWeight, string WeightBadge, Tag? Tag, string Meaning, string? Group, string? Problem)
+internal sealed record ChipFacts(string Display, int PickWeight, string WeightBadge, Tag? Tag, string Meaning, string? Group, string? Problem,
+    double? Strength)
 {
     private const int DisplayMaxLength = 48;
 
@@ -34,7 +36,8 @@ internal sealed record ChipFacts(string Display, int PickWeight, string WeightBa
         int weight = TagKey.ParsePickWeight(raw).Weight;
         var tag = CandidateKeys.Of(raw).Select(lookup.Lookup).FirstOrDefault(t => t is not null);
         return new ChipFacts(display, weight, weight switch { 1 => "", 0 => "꺼짐", _ => $"×{weight}" },
-            tag, ChipViewModel.ShortMeaning(tag), AxisGroups.GroupOf(raw, lookup), RecipeValidator.QuickCheck(raw, lookup, rules));
+            tag, ChipViewModel.ShortMeaning(tag), AxisGroups.GroupOf(raw, lookup), RecipeValidator.QuickCheck(raw, lookup, rules),
+            SentenceStrength.Of(raw));
     }
 
     private static string Shorten(string s) => s.Length <= DisplayMaxLength ? s : s[..DisplayMaxLength] + "…";
@@ -71,6 +74,12 @@ public sealed partial class ChipViewModel : ObservableObject
     public int PickWeight => _facts.PickWeight;
     public string WeightBadge => _facts.WeightBadge;
 
+    /// <summary>문장 세기(강조 가중치). 세기를 고칠 수 있는 문장 칩만 값이 있다 — 태그·범위 가중치·문장 여럿 묶음은 null.</summary>
+    public double? Strength => _facts.Strength;
+    /// <summary>−/+를 보일까: 레시피 안의 문장 칩만(제외 칸은 레시피 밖이다).</summary>
+    public bool CanAdjustStrength => Strength is not null && Column != WorkbenchColumn.Excluded && Location is not null;
+    public string StrengthText => Strength is { } w ? w.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) : "";
+
     /// <summary>변주 축 후보가 켜진 장면 카드와 겹칠 때의 알림("카드 3장에도 있음 · 카드 2장과 모순"). 없으면 null.</summary>
     public string? CardNote { get; }
     public bool HasCardNote => CardNote is not null;
@@ -95,6 +104,12 @@ public sealed partial class ChipViewModel : ObservableObject
 
     [RelayCommand]
     private void Select() => _owner.SelectChip(this);
+
+    [RelayCommand]
+    private void Stronger() => _owner.StepChipStrength(this, +1);
+
+    [RelayCommand]
+    private void Weaker() => _owner.StepChipStrength(this, -1);
 
     /// <summary>짧은 한국어 뜻: 별칭 중 한글이 든 첫 낱말(분류 키워드는 뺀다). 없으면 설명 앞부분.</summary>
     internal static string ShortMeaning(Tag? tag)

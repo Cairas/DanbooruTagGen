@@ -24,7 +24,7 @@ public interface ISentenceWriterHost
     Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct);
 
     /// <summary>넣고 상태 문구와 다음에 고를 자리(새 축에 넣었으면 만든 그 축)를 돌려준다.</summary>
-    (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<string> sentences);
+    (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<string> sentences, double weight);
 }
 
 /// <summary>말로 문장 만들기(설계: 후보 여러 개 + 한 줄 다듬기). 요청 한 줄 → 후보(영어 + 한국어 뜻) → 덜 맞는 것은 [다듬기],
@@ -44,6 +44,11 @@ public sealed class SentenceWriterWindow : Window
         ToolTip = "끄면 모델에게 요청만 보여 줍니다 — 상태·표정 같은 표현에 컨셉의 인물·장소·물건이 섞이지 않습니다." + Environment.NewLine +
                   "켜면 컨셉 이름·전제·넣을 자리의 내용도 보여 줍니다(\"이 컨셉에 맞는 장면\" 같은 요청에). 전제는 늘 켜집니다." };
     private readonly TextBlock _conceptHint = Muted("");
+    private const string StrengthTip = "세기: 넣은 문장이 그림에 얼마나 세게 먹히나(강조 가중치). 기본은 장면 1.7, 변주 축 1.3입니다." + "\n" +
+                                       "자주도(랜덤 풀에서 얼마나 자주 뽑히나)와는 다릅니다. 넣은 뒤에도 문장 칩의 −/+로 고칠 수 있습니다.";
+    private readonly ComboBox _strength = new() { Width = 64, VerticalAlignment = VerticalAlignment.Center, ItemStringFormat = "0.0", ToolTip = StrengthTip };
+    /// <summary>사용자가 고른 세기(장면 쪽 · 변주 쪽 따로, 창이 열린 동안 기억). 넣은 뒤 자리를 다시 골라도 되돌아가지 않게.</summary>
+    private readonly Dictionary<bool, double> _strengthByScene = new();
     /// <summary>사용자가 고른 섞기 상태(창이 열린 동안 기억). 전제를 고르면 잠시 켜 두었다가 다른 자리로 가면 되돌린다.</summary>
     private bool _conceptChoice;
     /// <summary>"새 변주 축"으로 넣어 만든 축(요청별). 같은 요청으로 또 넣으면 새로 만들지 않고 그 축에 더한다.</summary>
@@ -128,6 +133,9 @@ public sealed class SentenceWriterWindow : Window
         left.Children.Add(_more);
         left.Children.Add(_stop);
         var right = new StackPanel { Orientation = Orientation.Horizontal };
+        right.Children.Add(new TextBlock { Text = "세기", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), ToolTip = StrengthTip });
+        _strength.Margin = new Thickness(0, 0, 8, 0);
+        right.Children.Add(_strength);
         right.Children.Add(_insert);
         right.Children.Add(close);
         DockPanel.SetDock(left, Dock.Left);
@@ -149,6 +157,12 @@ public sealed class SentenceWriterWindow : Window
         {
             _targetHint.Text = HintOf(SelectedTarget);
             ShowConceptChoice();
+            ShowStrength();
+        };
+        _strength.ItemsSource = SentenceStrength.Choices;
+        _strength.SelectionChanged += (_, _) =>
+        {
+            if (_strength.IsEnabled && _strength.SelectedItem is double w && SelectedTarget is { } t) _strengthByScene[IsScene(t)] = w;
         };
         _concept.Checked += (_, _) => OnConceptChanged();
         _concept.Unchecked += (_, _) => OnConceptChanged();
@@ -202,6 +216,22 @@ public sealed class SentenceWriterWindow : Window
         ShowConceptHint();
     }
 
+    private static bool IsScene(WriterTarget target) => target is WriteToCard or WriteToNewCard;
+
+    /// <summary>세기: 전제는 1.3으로 잠근다(고정 슬롯의 전제를 그 값으로 알아본다). 다른 자리는 고른 값, 없으면 자리 기본값.</summary>
+    private void ShowStrength()
+    {
+        if (SelectedTarget is not { } target) return;
+        bool premise = target is WriteToPremise;
+        double value = premise ? SentenceInsert.AxisWeight
+            : _strengthByScene.TryGetValue(IsScene(target), out var chosen) ? chosen : SentenceStrength.DefaultFor(target);
+        _strength.IsEnabled = false;   // 아래 SelectedItem 바꾸기를 사용자 선택으로 기억하지 않게
+        _strength.SelectedItem = SentenceStrength.Choices.FirstOrDefault(c => c == value, SentenceStrength.DefaultFor(target));
+        _strength.IsEnabled = !premise;
+    }
+
+    private double Strength => _strength.SelectedItem is double w ? w : SelectedTarget is { } t ? SentenceStrength.DefaultFor(t) : SentenceInsert.AxisWeight;
+
     private void ShowConceptHint() => _conceptHint.Text =
         SelectedTarget is WriteToPremise ? "전제는 컨셉을 보고 씁니다."
         : ShowConcept ? "컨셉의 인물·장소·물건이 문장에 들어갈 수 있습니다(요청에 없는 것은 더하지 말라고 합니다)."
@@ -218,11 +248,11 @@ public sealed class SentenceWriterWindow : Window
 
     private static string HintOf(WriterTarget? target) => target switch
     {
-        WriteToPremise => "모든 줄에 들어가는 설정 문장(가중치 1.3). 전제가 하나면 고정 맨 앞, 여럿이면 줄마다 하나씩 나옵니다.",
-        WriteToCard => "이 카드의 맨 앞(이미 있는 문장 뒤)에 넣습니다(가중치 1.7).",
-        WriteToNewCard => "체크한 문장마다 새 장면 카드를 하나씩 만듭니다(문장만, 가중치 1.7).",
-        WriteToAxis => "이 축의 후보로 넣습니다(가중치 1.3) — 줄마다 후보 중 하나가 나옵니다.",
-        WriteToNewAxis => "랜덤 풀(새 변주 축)로 넣습니다 — 줄마다 그중 하나가 어느 장면에든 붙습니다(가중치 1.3). " +
+        WriteToPremise => "모든 줄에 들어가는 설정 문장(세기 1.3 고정). 전제가 하나면 고정 맨 앞, 여럿이면 줄마다 하나씩 나옵니다.",
+        WriteToCard => "이 카드의 맨 앞(이미 있는 문장 뒤)에 넣습니다.",
+        WriteToNewCard => "체크한 문장마다 새 장면 카드를 하나씩 만듭니다(문장만).",
+        WriteToAxis => "이 축의 후보로 넣습니다 — 줄마다 후보 중 하나가 나옵니다.",
+        WriteToNewAxis => "랜덤 풀(새 변주 축)로 넣습니다 — 줄마다 그중 하나가 어느 장면에든 붙습니다. " +
                           "축 이름은 요청 앞부분이고, 같은 요청으로 다시 넣으면 그 축에 더합니다.",
         _ => "",
     };
@@ -301,7 +331,7 @@ public sealed class SentenceWriterWindow : Window
             target = _axisByRequest.TryGetValue(request, out var made) && _host.Targets().Any(o => o.Target.Equals(made))
                 ? made
                 : new WriteToNewAxis(SentenceInsert.AxisLabelOf(request));
-        var (status, next) = _host.Insert(target, texts);
+        var (status, next) = _host.Insert(target, texts, Strength);
         foreach (var row in picked) RemoveRow(row);
         if (toNewAxis)
         {

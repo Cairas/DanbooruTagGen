@@ -7,6 +7,7 @@ using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
+using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
 
@@ -517,6 +518,21 @@ public sealed partial class WorkbenchViewModel
         Document.Meta.AutoPlaced.RemoveAll(a => a.Tag == chip.Raw);
         _selected = (chip.Column, chip.Location, edited);
         Commit("원문 고치기");
+    }
+
+    /// <summary>문장 칩의 세기를 0.1 올리거나 내린다(원문 고치기와 같은 길 — 되돌리기 하나).</summary>
+    internal void StepChipStrength(ChipViewModel chip, int direction)
+    {
+        if (!chip.CanAdjustStrength || SentenceStrength.Step(chip.Raw, direction) is not { } edited || edited == chip.Raw) return;
+        if (RecipeEdits.TagsAt(Document.Recipe, chip.Location!.Value) is not { } tags) return;
+        int i = tags.IndexOf(chip.Raw);
+        if (i < 0 || tags.Contains(edited)) return;
+        tags[i] = edited;
+        Document.Meta.Pin(edited);
+        Document.Meta.AutoPlaced.RemoveAll(a => a.Tag == chip.Raw);
+        _selected = (chip.Column, chip.Location, edited);
+        Commit("문장 세기");
+        StatusText = $"문장 세기 {chip.StrengthText} → {SentenceStrength.Format(SentenceStrength.Of(edited) ?? 1)}";
     }
 
     internal void RenameSlot(int slotIndex, string label)

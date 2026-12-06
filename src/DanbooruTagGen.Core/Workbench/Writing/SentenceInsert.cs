@@ -15,7 +15,7 @@ public sealed record WriteToNewAxis(string? Label = null) : WriterTarget;
 /// <summary>넣은 문장 수와, 다른 슬롯들 앞에 새 슬롯이 끼어들었으면 그 자리(화면 상태를 같이 밀어야 한다).</summary>
 public sealed record InsertResult(int Placed, int? ShiftedFrom);
 
-/// <summary>사람이 고른 문장을 레시피에 넣는다. 가중치: 장면 1.7, 전제 1.3, 변주 축 1.3.
+/// <summary>사람이 고른 문장을 레시피에 넣는다. 기본 세기: 장면 1.7, 전제 1.3, 변주 축 1.3(고를 수 있다, 전제 빼고).
 /// 사람이 고른 것이라 자동 문장 기록(<see cref="WorkbenchMeta.AutoSentences"/>)에는 넣지 않고 고정 표시만 한다 —
 /// [문장 분석]을 다시 돌려도 지워지지 않는다. 빈 것과 그 자리에 이미 있는 것은 건너뛴다.</summary>
 public static class SentenceInsert
@@ -24,16 +24,18 @@ public static class SentenceInsert
     public const string NewAxisLabel = "문장";
     public const string NewCardLabel = "문장 장면";
 
-    public static InsertResult Apply(Recipe recipe, WorkbenchMeta meta, WriterTarget target, IReadOnlyList<string> sentences)
+    /// <param name="weight">세기. 없으면 자리 기본값(<see cref="SentenceStrength.DefaultFor"/>). 전제는 늘 1.3 — 고정 슬롯의 전제를 그 값으로 알아본다.</param>
+    public static InsertResult Apply(Recipe recipe, WorkbenchMeta meta, WriterTarget target, IReadOnlyList<string> sentences, double? weight = null)
     {
         var texts = sentences.Select(SentenceGuard.Clean).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         if (texts.Count == 0) return new InsertResult(0, null);
+        double w = weight ?? SentenceStrength.DefaultFor(target);
         var (placed, shifted) = target switch
         {
-            WriteToCard card => (IntoCard(card.Group, texts), (int?)null),
-            WriteToNewCard bundle => (IntoNewCards(bundle.Bundle, texts), null),
-            WriteToAxis axis => (Append(axis.Axis.Tags, texts, AxisWeight), null),
-            WriteToNewAxis newAxis => (Append(NewAxis(recipe, newAxis.Label).Tags, texts, AxisWeight), null),
+            WriteToCard card => (IntoCard(card.Group, texts, w), (int?)null),
+            WriteToNewCard bundle => (IntoNewCards(bundle.Bundle, texts, w), null),
+            WriteToAxis axis => (Append(axis.Axis.Tags, texts, w), null),
+            WriteToNewAxis newAxis => (Append(NewAxis(recipe, newAxis.Label).Tags, texts, w), null),
             WriteToPremise => IntoPremise(recipe, texts),
             _ => throw new ArgumentOutOfRangeException(nameof(target)),
         };
@@ -42,14 +44,15 @@ public static class SentenceInsert
     }
 
     /// <summary>카드 맨 앞의 문장들 뒤, 태그 앞에 넣는다(장면 문장이 먼저 오게).</summary>
-    private static List<string> IntoCard(AlternativeGroup group, List<string> texts)
+    private static List<string> IntoCard(AlternativeGroup group, List<string> texts, double weight)
     {
         int at = 0;
         while (at < group.Tags.Count && BundleTags.IsSentence(group.Tags[at])) at++;
         var placed = new List<string>();
-        foreach (var raw in texts.Select(t => SentenceAssembler.Weighted(t, SentenceAssembler.SceneWeight)))
+        foreach (var text in texts)
         {
-            if (group.Tags.Contains(raw)) continue;
+            if (Holds(group.Tags, text)) continue;
+            var raw = SentenceAssembler.Weighted(text, weight);
             group.Tags.Insert(at++, raw);
             placed.Add(raw);
         }
@@ -57,12 +60,13 @@ public static class SentenceInsert
     }
 
     /// <summary>문장마다 카드 하나(문장만, 비중 1). 끝에 붙인다 — 중간에 넣으면 뒤 카드의 이미지 연결 번호가 밀린다.</summary>
-    private static List<string> IntoNewCards(AlternativeSlot bundle, List<string> texts)
+    private static List<string> IntoNewCards(AlternativeSlot bundle, List<string> texts, double weight)
     {
         var placed = new List<string>();
-        foreach (var raw in texts.Select(t => SentenceAssembler.Weighted(t, SentenceAssembler.SceneWeight)))
+        foreach (var text in texts)
         {
-            if (bundle.Groups.Any(g => g.Tags.Contains(raw))) continue;
+            if (bundle.Groups.Any(g => Holds(g.Tags, text))) continue;
+            var raw = SentenceAssembler.Weighted(text, weight);
             var card = new AlternativeGroup { Label = UniqueLabel(bundle.Groups.Select(g => g.Label), NewCardLabel, numbered: true), Weight = 1 };
             card.Tags.Add(raw);
             bundle.Groups.Add(card);
@@ -74,14 +78,19 @@ public static class SentenceInsert
     private static List<string> Append(IList<string> tags, List<string> texts, double weight)
     {
         var placed = new List<string>();
-        foreach (var raw in texts.Select(t => SentenceAssembler.Weighted(t, weight)))
+        foreach (var text in texts)
         {
-            if (tags.Contains(raw)) continue;
+            if (Holds(tags, text)) continue;
+            var raw = SentenceAssembler.Weighted(text, weight);
             tags.Add(raw);
             placed.Add(raw);
         }
         return placed;
     }
+
+    /// <summary>같은 글의 문장이 이미 있나(세기는 따지지 않는다 — 세기만 바꿔 다시 넣으면 같은 문장이 둘 생긴다).</summary>
+    private static bool Holds(IEnumerable<string> tags, string text) =>
+        tags.Any(t => string.Equals(WriterContexts.TextOf(t), text, StringComparison.Ordinal));
 
     /// <summary>요청으로 지은 축 이름: 공백을 하나로, 길면 앞 15자 + "…". 비었거나 "전제"면(전제 축으로 오해된다) "문장".</summary>
     public static string AxisLabelOf(string request)

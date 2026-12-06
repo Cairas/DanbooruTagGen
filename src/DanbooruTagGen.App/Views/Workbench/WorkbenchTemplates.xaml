@@ -51,6 +51,13 @@
                 <!-- 변주 축 후보가 켜진 카드에 이미 있거나 카드 태그와 모순일 때(자세한 것은 툴팁) -->
                 <TextBlock Text="⚠" Margin="4,0,0,0" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Wb.Warning}"
                            Visibility="{Binding CardNote, Converter={StaticResource Wb.NonEmptyToVis}}"/>
+                <!-- 문장 세기(강조 가중치) — 자주도(×N)와 다르다 -->
+                <StackPanel x:Name="Strength" Orientation="Horizontal" Margin="4,0,0,0" Visibility="Collapsed"
+                            ToolTip="세기: 이 문장이 그림에 얼마나 세게 먹히나(강조 가중치). −/+로 0.1씩. 자주도(×N)와는 다릅니다.">
+                    <Button Content="−" Command="{Binding WeakerCommand}" Style="{StaticResource Wb.ChipCloseButton}" FontSize="12"/>
+                    <TextBlock Text="{Binding StrengthText}" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"/>
+                    <Button Content="+" Command="{Binding StrongerCommand}" Style="{StaticResource Wb.ChipCloseButton}" FontSize="12"/>
+                </StackPanel>
                 <Button Content="✕" Command="{Binding RemoveCommand}" Style="{StaticResource Wb.ChipCloseButton}" ToolTip="지우기"/>
             </StackPanel>
         </Border>
@@ -69,6 +76,9 @@
                 <Setter TargetName="Box" Property="Background" Value="{DynamicResource Wb.Excluded.Fill}"/>
                 <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Wb.Excluded.Border}"/>
                 <Setter TargetName="Name" Property="Foreground" Value="{DynamicResource Wb.Excluded.Text}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding CanAdjustStrength}" Value="True">
+                <Setter TargetName="Strength" Property="Visibility" Value="Visible"/>
             </DataTrigger>
             <DataTrigger Binding="{Binding PickWeight}" Value="0">
                 <Setter TargetName="Box" Property="Opacity" Value="0.55"/>
