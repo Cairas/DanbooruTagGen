@@ -209,10 +209,10 @@ public sealed partial class WorkbenchViewModel
             return;
         }
 
-        var plan = new SentencePlan(choice.Premise, text.Lines, choice.DisableStoryCards ? storyIds : new HashSet<string>());
+        var plan = new SentencePlan(choice.Premises, text.Lines, choice.DisableStoryCards ? storyIds : new HashSet<string>());
         var result = SentenceAssembler.Apply(Document.Recipe, Document.Meta, plan);
         Commit("문장 분석");
-        var summary = $"전제 {(result.PremisePlaced ? 1 : 0)}개 · 장면 문장 {result.LinesPlaced}장을 넣었습니다";
+        var summary = $"전제 {result.PremisesPlaced}개" + (result.PremisesPlaced > 1 ? "(줄마다 하나)" : "") + $" · 장면 문장 {result.LinesPlaced}장을 넣었습니다";
         if (result.LinesKeptByUser > 0) summary += $"(고친 문장 {result.LinesKeptByUser}장은 그대로)";
         if (result.CardsDisabled > 0) summary += $" · 이야기 카드 {result.CardsDisabled}장을 껐습니다";
         StatusText = summary + "." + missingNote;

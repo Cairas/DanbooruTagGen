@@ -32,9 +32,15 @@ public class SentenceAssemblerTests
     }
 
     private static SentencePlan Plan(string? premise, params (string Id, string Line)[] lines) =>
-        new(premise is null ? null : new PremiseCandidate(premise, "전제"),
+        new(premise is null ? Array.Empty<PremiseCandidate>() : new[] { new PremiseCandidate(premise, "전제") },
             lines.ToDictionary(l => l.Id, l => new SceneLine(true, l.Line, "뜻")),
             new HashSet<string>());
+
+    private static SentencePlan Premises(params string[] premises) =>
+        new(premises.Select(p => new PremiseCandidate(p, "뜻 " + p)).ToList(), new Dictionary<string, SceneLine>(), new HashSet<string>());
+
+    private static RandomPoolSlot PremiseSlot(Recipe recipe) =>
+        Assert.Single(recipe.Slots.OfType<RandomPoolSlot>(), s => s.Label == SentenceAssembler.PremiseLabel);
 
     [Fact]
     public void Apply_New_PremiseFrontOfFixed_LinesFrontOfCards()
@@ -47,7 +53,7 @@ public class SentenceAssemblerTests
         Assert.Equal(2, meta.AutoSentences.Count);
         Assert.Contains(new AutoSentence(null, "(p:1.3)", "전제"), meta.AutoSentences);
         Assert.Contains(new AutoSentence("i1", "(l:1.7)", "뜻"), meta.AutoSentences);
-        Assert.Equal(new SentenceApplyResult(true, 1, 0, 0), result);
+        Assert.Equal(new SentenceApplyResult(1, 1, 0, 0), result);
     }
 
     [Fact]
@@ -63,7 +69,7 @@ public class SentenceAssemblerTests
     public void Apply_NotNudeLine_NotPlaced()
     {
         var (recipe, meta, _, scenes) = Setup();
-        var plan = new SentencePlan(null, new Dictionary<string, SceneLine> { ["i1"] = new(false, "", "") }, new HashSet<string>());
+        var plan = new SentencePlan(Array.Empty<PremiseCandidate>(), new Dictionary<string, SceneLine> { ["i1"] = new(false, "", "") }, new HashSet<string>());
         Assert.Equal(0, SentenceAssembler.Apply(recipe, meta, plan).LinesPlaced);
         Assert.Equal(new[] { "x" }, scenes.Groups[0].Tags);
         Assert.Empty(meta.AutoSentences);
@@ -89,7 +95,7 @@ public class SentenceAssemblerTests
         scenes.Groups[0].Tags[0] = "(old, but mine:1.7)";
         var result = SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", "new")));
         Assert.Equal(new[] { "(old, but mine:1.7)", "x" }, scenes.Groups[0].Tags);
-        Assert.Equal(new SentenceApplyResult(false, 0, 1, 0), result);
+        Assert.Equal(new SentenceApplyResult(0, 0, 1, 0), result);
         Assert.Equal("(old:1.7)", Assert.Single(meta.AutoSentences).Text);
     }
 
@@ -132,15 +138,81 @@ public class SentenceAssemblerTests
         var (recipe, meta, fixedSlot, _) = Setup();
         SentenceAssembler.Apply(recipe, meta, Plan("old"));
         var result = SentenceAssembler.Apply(recipe, meta, Plan(null));
-        Assert.False(result.PremisePlaced);
+        Assert.Equal(0, result.PremisesPlaced);
         Assert.Equal(new[] { "(old:1.3)", "a" }, fixedSlot.Tags);
+    }
+
+    [Fact]
+    public void Apply_SeveralPremises_OnePickedPerLine_BeforeFixed()
+    {
+        var (recipe, meta, fixedSlot, _) = Setup();
+        var result = SentenceAssembler.Apply(recipe, meta, Premises("p1", "p2", "p3"));
+        var slot = PremiseSlot(recipe);
+        Assert.Same(slot, recipe.Slots[0]);
+        Assert.Same(fixedSlot, recipe.Slots[1]);
+        Assert.Equal(new[] { "(p1:1.3)", "(p2:1.3)", "(p3:1.3)" }, slot.Tags);
+        Assert.Equal((1, 1, 100), (slot.MinCount, slot.MaxCount, slot.ChancePercent));
+        Assert.Equal(new[] { "a" }, fixedSlot.Tags);
+        Assert.Equal(3, result.PremisesPlaced);
+        Assert.Equal(3, meta.AutoSentences.Count(a => a.ImageId is null));
+        Assert.Contains(new AutoSentence(null, "(p2:1.3)", "뜻 p2"), meta.AutoSentences);
+    }
+
+    [Fact]
+    public void Apply_Rerun_SeveralPremises_ReplacedInSameSlot()
+    {
+        var (recipe, meta, _, _) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Premises("p1", "p2", "p3"));
+        SentenceAssembler.Apply(recipe, meta, Premises("n1", "n2"));
+        Assert.Equal(new[] { "(n1:1.3)", "(n2:1.3)" }, PremiseSlot(recipe).Tags);
+        Assert.Equal(2, meta.AutoSentences.Count(a => a.ImageId is null));
+    }
+
+    [Fact]
+    public void Apply_Rerun_OneThenSeveral_MovesOutOfFixed()
+    {
+        var (recipe, meta, fixedSlot, _) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Premises("old"));
+        SentenceAssembler.Apply(recipe, meta, Premises("n1", "n2"));
+        Assert.Equal(new[] { "a" }, fixedSlot.Tags);
+        Assert.Equal(new[] { "(n1:1.3)", "(n2:1.3)" }, PremiseSlot(recipe).Tags);
+    }
+
+    [Fact]
+    public void Apply_Rerun_SeveralThenOne_StaysInRandomSlot()
+    {
+        var (recipe, meta, fixedSlot, _) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Premises("p1", "p2"));
+        SentenceAssembler.Apply(recipe, meta, Premises("only"));
+        Assert.Equal(new[] { "(only:1.3)" }, PremiseSlot(recipe).Tags);
+        Assert.Equal(new[] { "a" }, fixedSlot.Tags);
+    }
+
+    [Fact]
+    public void Apply_Rerun_UserEditedPremise_Kept()
+    {
+        var (recipe, meta, _, _) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Premises("p1", "p2"));
+        PremiseSlot(recipe).Tags[1] = "(my own:1.3)";
+        SentenceAssembler.Apply(recipe, meta, Premises("n1", "n2"));
+        Assert.Equal(new[] { "(n1:1.3)", "(n2:1.3)", "(my own:1.3)" }, PremiseSlot(recipe).Tags);
+    }
+
+    [Fact]
+    public void Apply_SeveralPremises_NoFixedSlot_SlotFirst()
+    {
+        var (recipe, meta, _, scenes) = Setup(withFixed: false);
+        SentenceAssembler.Apply(recipe, meta, Premises("p1", "p2"));
+        Assert.Same(PremiseSlot(recipe), recipe.Slots[0]);
+        Assert.Same(scenes, recipe.Slots[1]);
+        Assert.Empty(recipe.Slots.OfType<FixedSlot>());
     }
 
     [Fact]
     public void Apply_DisableIds_TurnsCardOff_Reversible()
     {
         var (recipe, meta, _, scenes) = Setup();
-        var plan = new SentencePlan(null, new Dictionary<string, SceneLine>(), new HashSet<string> { "i2", "nope" });
+        var plan = new SentencePlan(Array.Empty<PremiseCandidate>(), new Dictionary<string, SceneLine>(), new HashSet<string> { "i2", "nope" });
         Assert.Equal(1, SentenceAssembler.Apply(recipe, meta, plan).CardsDisabled);
         Assert.Equal(0, scenes.Groups[1].Weight);
         Assert.Equal(3, meta.DisabledGroupWeights[SceneGroups.Key(0, 1)]);
