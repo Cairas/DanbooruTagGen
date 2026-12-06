@@ -7,6 +7,9 @@
              xmlns:views="clr-namespace:DanbooruTagGen.App.Views">
     <Application.Resources>
         <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Views/Workbench/WorkbenchTheme.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
             <conv:CategoryToBrushConverter x:Key="CategoryToBrush"/>
             <conv:AliasesToTextConverter x:Key="AliasesToText"/>
             <conv:StringToVisibilityConverter x:Key="NonEmptyToVis"/>

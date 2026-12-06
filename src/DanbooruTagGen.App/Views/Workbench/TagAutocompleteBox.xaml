@@ -1,0 +1,40 @@
+<UserControl x:Class="DanbooruTagGen.App.Views.Workbench.TagAutocompleteBox"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="Root">
+    <Grid>
+        <TextBox x:Name="Input" MinWidth="110" Padding="4,1"
+                 TextChanged="Input_TextChanged" PreviewKeyDown="Input_PreviewKeyDown" LostKeyboardFocus="Input_LostKeyboardFocus"
+                 ToolTip="영어 앞글자나 한국어 뜻으로 찾습니다. ↑↓로 고르고 Enter로 넣습니다(고르지 않으면 친 글자 그대로). 쉼표로 여러 개."/>
+        <TextBlock x:Name="Hint" Text="{Binding Placeholder, ElementName=Root}" Margin="7,0,0,0" VerticalAlignment="Center"
+                   Foreground="{DynamicResource Wb.MutedText}" IsHitTestVisible="False"/>
+        <Popup x:Name="SuggestionPopup" PlacementTarget="{Binding ElementName=Input}" Placement="Bottom" StaysOpen="True" AllowsTransparency="True">
+            <Border Background="{DynamicResource Wb.Surface}" BorderBrush="{DynamicResource Wb.PanelBorder}" BorderThickness="1" Padding="2">
+                <ListBox x:Name="List" MinWidth="300" MaxHeight="280" BorderThickness="0" Focusable="False"
+                         PreviewMouseLeftButtonUp="List_PreviewMouseLeftButtonUp">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Focusable" Value="False"/>
+                            <Setter Property="Padding" Value="4,2"/>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding Display}" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Meaning}" Margin="8,0" Foreground="{DynamicResource Wb.MutedText}"
+                                           TextTrimming="CharacterEllipsis" MaxWidth="220"/>
+                                <TextBlock Grid.Column="2" Text="{Binding CountText}" Foreground="{DynamicResource Wb.MutedText}"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Border>
+        </Popup>
+    </Grid>
+</UserControl>

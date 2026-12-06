@@ -31,9 +31,9 @@ public sealed class NamePromptWindow : Window
         Loaded += (_, _) => { _box.Focus(); _box.SelectAll(); };
     }
 
-    public static string? Ask(string title, string prompt, string initial = "")
+    public static string? Ask(string title, string prompt, string initial = "", Window? owner = null)
     {
-        var win = new NamePromptWindow(title, prompt, initial) { Owner = Application.Current.MainWindow };
+        var win = new NamePromptWindow(title, prompt, initial) { Owner = owner ?? Application.Current.MainWindow };
         return win.ShowDialog() == true && win._box.Text.Trim() is { Length: > 0 } name ? name : null;
     }
 }

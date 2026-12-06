@@ -1,0 +1,245 @@
+using System.IO;
+using System.Windows;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using DanbooruTagGen.App.Services;
+using DanbooruTagGen.App.Views.Workbench;
+using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Persistence;
+using DanbooruTagGen.Core.Tags;
+using DanbooruTagGen.Core.Workbench;
+
+namespace DanbooruTagGen.App.ViewModels.Workbench;
+
+/// <summary>컨셉 작업대 창. 레시피의 깊은 복사본(<see cref="WorkbenchDocument"/>)을 고치고, 편집마다 문서에 기록한 뒤 화면을 다시 만든다.
+/// 화면(보드·표·미리보기)의 자식 VM은 문서에서 매번 새로 만든다 — 되돌리기가 레시피 인스턴스를 통째로 바꾸므로 그쪽이 단순하고 틀릴 일이 없다.</summary>
+public sealed partial class WorkbenchViewModel : ObservableObject
+{
+    private const string NewConceptName = "새 컨셉";
+
+    private readonly MainViewModel _main;
+    private readonly TaggerService _tagger;
+
+    public WorkbenchViewModel(MainViewModel main, TaggerService tagger)
+    {
+        _main = main;
+        _tagger = tagger;
+        Document = WorkbenchDocument.CreateNew(NewConceptName);
+        Rebuild();
+    }
+
+    /// <summary>대화 상자의 주인 창(창 코드비하인드가 넣는다).</summary>
+    public Window? OwnerWindow { get; set; }
+
+    public WorkbenchDocument Document { get; private set; }
+
+    public TagDatabase? TagDb => _main.TagDb;
+
+    internal MainViewModel Main => _main;
+    internal TaggerService Tagger => _tagger;
+
+    [ObservableProperty] private string _changeText = "";
+    [ObservableProperty] private string _statusText = "";
+
+    public string RecipeName
+    {
+        get => Document.Recipe.Name;
+        set
+        {
+            var name = (value ?? "").Trim();
+            if (name.Length == 0 || name == Document.Recipe.Name) { OnPropertyChanged(); return; }
+            Document.Recipe.Name = name;
+            Commit("이름 바꾸기");
+        }
+    }
+
+    public string WindowTitle => $"컨셉 작업대 — {Document.Recipe.Name}";
+
+    /// <summary>판단·조립에 쓰는 바깥 정보. 풀 목록은 작업 중에도 바뀔 수 있어 쓸 때마다 만든다(외모 풀은 넷뿐이라 싸다).</summary>
+    internal WorkbenchContext Context => new(
+        (Core.Generation.ITagLookup?)_main.TagInfo ?? EmptyLookup.Instance,
+        TagJudge.AppearanceKeys(_main.Pools),
+        WorkbenchRules.MangaKeys,
+        _main.Pools.ToDictionary(p => p.Id));
+
+    private sealed class EmptyLookup : Core.Generation.ITagLookup
+    {
+        public static readonly EmptyLookup Instance = new();
+        public Tag? Lookup(string tagName) => null;
+    }
+
+    /// <summary>편집 하나가 끝났을 때. 기록 → 화면 다시 만들기.</summary>
+    internal void Commit(string description)
+    {
+        Document.Commit(description);
+        AfterChange();
+    }
+
+    /// <summary>문서가 바뀐 뒤(편집·되돌리기·열기) 화면 전체를 다시 맞춘다.</summary>
+    private void AfterChange()
+    {
+        Rebuild();
+        ChangeText = Document.ChangeCount > 0 ? $"· 저장 안 된 변경 {Document.ChangeCount}" : "";
+        OnPropertyChanged(nameof(RecipeName));
+        OnPropertyChanged(nameof(WindowTitle));
+        UndoCommand.NotifyCanExecuteChanged();
+        RedoCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>문서에서 보드·표·미리보기 VM을 다시 만든다.</summary>
+    public void Rebuild()
+    {
+    }
+
+    private void Load(WorkbenchDocument document)
+    {
+        Document = document;
+        AfterChange();
+    }
+
+    [RelayCommand]
+    private void New()
+    {
+        if (!ConfirmDiscard()) return;
+        Load(WorkbenchDocument.CreateNew(NewConceptName));
+        StatusText = "새 컨셉을 시작했습니다. 참고 이미지를 더하거나 태그를 직접 넣으세요.";
+    }
+
+    [RelayCommand]
+    private void Open()
+    {
+        if (!ConfirmDiscard()) return;
+        if (RecipePickerWindow.Pick(OwnerWindow, _main.SavedRecipes) is { } recipe) OpenStored(recipe);
+    }
+
+    /// <summary>바깥(라이브러리 [작업대에서 열기])에서 연다. 저장 안 된 변경이 있으면 먼저 묻는다.</summary>
+    public void RequestOpen(Recipe recipe)
+    {
+        if (recipe.Id == Document.Recipe.Id && Document.OriginalJson != null && Document.ChangeCount == 0) return;
+        if (!ConfirmDiscard()) return;
+        OpenStored(recipe);
+    }
+
+    private void OpenStored(Recipe stored)
+    {
+        WorkbenchMeta? meta = null;
+        try { meta = WorkbenchStore.LoadMeta(AppPaths.WorkbenchDir, stored.Id); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            StatusText = "⚠ 작업대 기록(이미지 연결)을 읽지 못해 레시피만 엽니다 — " + ex.Message;
+        }
+        Load(WorkbenchDocument.Open(stored, meta));
+        if (meta is null || StatusText.Length == 0) StatusText = $"'{stored.Name}'을(를) 열었습니다.";
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUndo))]
+    private void Undo()
+    {
+        if (Document.Undo()) AfterChange();
+    }
+
+    private bool CanUndo() => Document.CanUndo;
+
+    [RelayCommand(CanExecute = nameof(CanRedo))]
+    private void Redo()
+    {
+        if (Document.Redo()) AfterChange();
+    }
+
+    private bool CanRedo() => Document.CanRedo;
+
+    [RelayCommand]
+    private void Save() => TrySave();
+
+    /// <summary>저장. 연 뒤에 저장본이 다른 곳에서 바뀌었으면(라이브러리 편집·프리셋 갱신·MCP 반영) 말없이 덮지 않고 묻는다.</summary>
+    internal bool TrySave()
+    {
+        var stored = _main.SavedRecipes.FirstOrDefault(r => r.Id == Document.Recipe.Id);
+        if (Document.StoredChanged(stored))
+        {
+            var what = stored is null ? "지워졌습니다" : "바뀌었습니다";
+            int choice = ChoiceDialog.Ask(OwnerWindow, "저장",
+                $"'{Document.Recipe.Name}'이(가) 작업대에서 연 뒤 다른 곳에서 {what}. 어떻게 할까요?",
+                cancelIndex: 2, "덮어쓰기", "다른 이름으로 저장", "취소");
+            if (choice == 2) return false;
+            if (choice == 1) return TrySaveAs();
+        }
+        return WriteDocument(Document.Recipe);
+    }
+
+    [RelayCommand]
+    private void SaveAs() => TrySaveAs();
+
+    /// <summary>새 Id의 레시피로 저장하고, 작업대는 그 새 레시피를 이어서 연다(원래 레시피는 그대로 남는다).</summary>
+    private bool TrySaveAs()
+    {
+        if (Views.NamePromptWindow.Ask("다른 이름으로 저장", "새 레시피 이름:", Document.Recipe.Name + " 사본", OwnerWindow) is not { } name) return false;
+        var oldId = Document.Recipe.Id;
+        var copy = WorkbenchDocument.Clone(Document.Recipe);
+        copy.Id = Guid.NewGuid().ToString("N");
+        copy.Name = name;
+        try { WorkbenchStore.CopyAll(AppPaths.WorkbenchDir, oldId, copy.Id); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            StatusText = "⚠ 썸네일을 새 이름으로 옮기지 못했습니다 — " + ex.Message;
+        }
+        var meta = Document.Meta;
+        Document = WorkbenchDocument.Open(copy, meta);
+        if (!WriteDocument(Document.Recipe)) return false;
+        AfterChange();
+        return true;
+    }
+
+    /// <summary>라이브러리에 넣기 → 버전 기록·번들 되쓰기 → 부가 파일 → 기준 갱신.</summary>
+    private bool WriteDocument(Recipe recipe)
+    {
+        try
+        {
+            var copy = WorkbenchDocument.Clone(recipe);
+            _main.UpsertRecipe(copy);
+            var bundleStatus = new RecipeSaveService(_main).WriteThrough(copy);
+            WorkbenchStore.SaveMeta(AppPaths.WorkbenchDir, copy.Id, Document.Meta);
+            Document.MarkSaved();
+            AfterSaved();
+            StatusText = bundleStatus ?? $"'{copy.Name}'을(를) 저장했습니다.";
+            _main.Status = StatusText;
+            AfterChange();
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            StatusText = "⚠ 저장하지 못했습니다 — " + ex.Message;
+            MessageBox.Show(OwnerWindow!, StatusText, "컨셉 작업대", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+    }
+
+    /// <summary>저장 직후 할 일(임시 저장 지우기 등 — Task 13).</summary>
+    private void AfterSaved()
+    {
+    }
+
+    [RelayCommand]
+    private void OpenInEditor()
+    {
+        _main.RecipeBuilder.LoadRecipe(WorkbenchDocument.Clone(Document.Recipe));
+        _main.ShowEditTab();
+        Application.Current.MainWindow?.Activate();
+        _main.Status = $"작업대의 '{Document.Recipe.Name}'을(를) 편집 탭에 불러왔습니다(저장본이 아니라 지금 작업대 내용).";
+    }
+
+    /// <summary>저장 안 된 변경이 있으면 [저장 / 버리기 / 취소]를 묻는다. 계속해도 되면 true.</summary>
+    public bool ConfirmDiscard()
+    {
+        if (Document.ChangeCount == 0) return true;
+        int choice = ChoiceDialog.Ask(OwnerWindow, "컨셉 작업대",
+            $"'{Document.Recipe.Name}'에 저장 안 된 변경이 {Document.ChangeCount}개 있습니다.",
+            cancelIndex: 2, "저장", "버리기", "취소");
+        return choice switch
+        {
+            0 => TrySave(),
+            1 => true,
+            _ => false,
+        };
+    }
+}

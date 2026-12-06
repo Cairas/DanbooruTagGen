@@ -1137,6 +1137,19 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void OpenInWorkbench()
+    {
+        if (SelectedRecipe == null)
+        {
+            _main.Status = "작업대에서 열 레시피를 먼저 선택하세요.";
+            return;
+        }
+        // 라이브러리에서 고친 내용이 작업대가 여는 저장본에 들어가 있게 먼저 반영한다.
+        SyncToMain();
+        _main.ShowWorkbench(SelectedRecipe);
+    }
+
+    [RelayCommand]
     private void RemoveSelected()
     {
         // Pool과 동일한 이유로 확인창을 둔다: 되돌리기가 없고 창을 닫기만 해도 자동 저장된다.

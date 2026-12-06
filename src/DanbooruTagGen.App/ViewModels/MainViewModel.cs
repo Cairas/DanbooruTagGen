@@ -793,6 +793,41 @@ public sealed partial class MainViewModel : ObservableObject
         if (height > 100) win.Height = height;
     }
 
+    private Views.WorkbenchWindow? _workbenchWindow;
+
+    [RelayCommand]
+    private void OpenWorkbench() => ShowWorkbench(null);
+
+    /// <summary>컨셉 작업대(별도 창, 하나만). 이미 열려 있으면 앞으로 가져오고, 레시피를 주면 그걸 연다
+    /// (저장 안 된 변경이 있으면 작업대가 먼저 묻는다). 메인 창을 막지 않는다.</summary>
+    public void ShowWorkbench(Recipe? recipe)
+    {
+        if (TagDb == null)
+        {
+            Status = "태그 데이터 로드가 끝난 뒤에 사용할 수 있습니다.";
+            return;
+        }
+        if (_workbenchWindow is { } open)
+        {
+            if (open.WindowState == System.Windows.WindowState.Minimized) open.WindowState = System.Windows.WindowState.Normal;
+            open.Activate();
+            if (recipe != null) ((ViewModels.Workbench.WorkbenchViewModel)open.DataContext).RequestOpen(recipe);
+            return;
+        }
+
+        var tagger = new TaggerService(AppPaths.ModelsDir, Settings);
+        var vm = new ViewModels.Workbench.WorkbenchViewModel(this, tagger);
+        var win = new Views.WorkbenchWindow(vm) { Owner = System.Windows.Application.Current.MainWindow };
+        _workbenchWindow = win;
+        win.Closed += (_, _) =>
+        {
+            _workbenchWindow = null;
+            tagger.Dispose();
+        };
+        win.Show();
+        if (recipe != null) vm.RequestOpen(recipe);
+    }
+
     /// <summary>컨셉 빌더 위저드. 자기완결형 만들기 흐름이라 모달로 띄운다
     /// (풀 라이브러리처럼 태그 검색 패널과 동시에 쓸 필요가 없음).</summary>
     [RelayCommand]

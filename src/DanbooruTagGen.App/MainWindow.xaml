@@ -28,6 +28,8 @@
                         ToolTip="생성할 때만 레시피에 끼워 넣는 사용자 정의 슬롯을 설정합니다(레시피 자체는 안 바뀝니다)."/>
                 <Button Content="컨셉 빌더" Command="{Binding OpenConceptWizardCommand}" Margin="4,2"
                         ToolTip="테마 키워드로 관련 태그를 모아 컨셉 레시피를 자동 조립합니다."/>
+                <Button Content="컨셉 작업대" Command="{Binding OpenWorkbenchCommand}" Margin="4,2"
+                        ToolTip="참고 이미지를 분석해 고정·장면·변주로 나눈 컨셉을 만들거나, 기존 레시피를 열어 고칩니다(별도 창)."/>
                 <Separator/>
                 <Button Content="⟳ 프리셋 갱신" Command="{Binding SyncBundledPresetsCommand}" Margin="4,2"
                         ToolTip="제공 축 풀·컨셉 팩을 최신 내용으로 갱신합니다. 바뀔 레시피를 먼저 보여 주고 확인받습니다."/>
