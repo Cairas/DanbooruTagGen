@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\DanbooruTagGen.Core\DanbooruTagGen.Core.csproj" />
+    <ProjectReference Include="..\..\src\DanbooruTagGen.Tagging\DanbooruTagGen.Tagging.csproj" />
   </ItemGroup>
 
 </Project>

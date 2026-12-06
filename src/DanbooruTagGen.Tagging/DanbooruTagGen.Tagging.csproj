@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 이미지 태거(WD EVA02). WPF에 기대지 않아야 전처리·라벨 처리를 Core 테스트 프로젝트에서 그대로 검증할 수 있다.
+       이미지 디코딩(WIC)은 App이 맡고, 여기는 디코딩된 픽셀 버퍼부터 다룬다. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>
