@@ -24,7 +24,7 @@ public static class TagJudge
     public static TagClass Classify(string tag, ITagLookup lookup, IReadOnlySet<string> appearanceKeys)
     {
         var key = TagKey.KeyOf(tag);
-        var group = AxisGroups.GroupOf(tag, lookup);
+        var group = WorkbenchRules.EyeExpressionKeys.Contains(key) ? WorkbenchRules.ExpressionGroup : AxisGroups.GroupOf(tag, lookup);
         if (FormatTags.IsFormat(key)) return new(TagKind.Excluded, group, FormatReason);
         if (group is not null && WorkbenchRules.ExcludedGroups.Contains(group))
             return new(TagKind.Excluded, group, group is "머리" or "눈" ? AppearanceReason : group);

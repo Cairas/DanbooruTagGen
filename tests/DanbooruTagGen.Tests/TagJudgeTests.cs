@@ -21,6 +21,7 @@ public class TagJudgeTests
         .Add("cowgirl_position", 100, "체위")
         .Add("long_hair", 100, "머리")
         .Add("blue_eyes", 100, "눈")
+        .Add("closed_eyes", 100, "눈")
         .Add("large_breasts", 100, "신체")
         .Add("comic", 100, "형식")
         .Add("korean_text", 100, "형식")
@@ -145,6 +146,19 @@ public class TagJudgeTests
         new Pool { Name = "[축🔞] 가슴 크기", Candidates = { "large_breasts" } },
         new Pool { Name = "[축🔞] 몸매", Candidates = { "curvy" } },
     ];
+
+    /// <summary>사용자 결정(2026-12-06): 감은 눈은 사전에서 "눈"이지만 생김새가 아니라 표정이다 — 빼지 않고 표정 축으로 보낸다.</summary>
+    [Fact]
+    public void ClosedEyes_IsExpressionVariation_NotExcluded()
+    {
+        var tags = new[] { ("closed_eyes", .9f), ("blue_eyes", .9f) };
+        var ps = Judge(new(), Image("a", tags), Image("b", tags));
+        var closed = One(ps, "closed_eyes");
+        Assert.Equal(WorkbenchColumn.Variation, closed.Column);
+        Assert.Equal("표정", closed.Group);
+        Assert.Equal("표정 → 변주", closed.Reason);
+        Assert.Equal(WorkbenchColumn.Excluded, One(ps, "blue_eyes").Column);
+    }
 
     /// <summary>사용자 결정(2026-12-06): 체위·포즈는 그 장면과 함께 둔다. 공용 축으로 보내면 다른 장면의 체위가 붙는다.</summary>
     [Fact]

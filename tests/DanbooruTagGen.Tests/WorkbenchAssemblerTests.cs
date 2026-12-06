@@ -248,13 +248,13 @@ public class WorkbenchAssemblerTests
     {
         var r = Existing();
         var meta = new WorkbenchMeta();
-        var img = Image("x", ("smile", .9f), ("blush", .9f), ("sitting", .9f), ("long_hair", .9f));
+        var img = Image("x", ("smile", .9f), ("blush", .9f), ("closed_eyes", .9f), ("sitting", .9f), ("long_hair", .9f));
         meta.Images.Add(img);
         WorkbenchAssembler.AppendImages(r, meta, new[] { img }, 0, Ctx());
 
         var axes = r.Slots.OfType<RandomPoolSlot>().ToList();
         Assert.Equal(new[] { "표정축" }, axes.Select(a => a.Label));
-        Assert.Equal(new[] { "blush", "smile" }, axes[0].Tags);
+        Assert.Equal(new[] { "blush", "closed_eyes", "smile" }, axes[0].Tags.Order());
         Assert.Equal(new[] { "sitting" }, Card(r, "x").Tags);
         Assert.Equal("long_hair", Assert.Single(meta.Excluded).Tag);
     }
