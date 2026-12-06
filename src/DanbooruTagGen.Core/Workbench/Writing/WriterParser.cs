@@ -1,0 +1,84 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace DanbooruTagGen.Core.Workbench.Writing;
+
+/// <summary>문장 만들기 후보 하나. <see cref="Ko"/>는 보기용 한국어 뜻(없으면 빈 문자열).</summary>
+public sealed record WriterCandidate(string En, string Ko);
+
+/// <summary>모델 답에서 후보를 읽는다. 스키마가 먹으면 깔끔하지만, 서버가 스키마를 못 받거나 다른 모델을 쓰면 군더더기가 붙는다:
+/// 생각 블록(<c>&lt;think&gt;</c>)과 앞뒤 말을 건너뛰고, 필드 이름이 달라도(sentence · text …) 문자열만 와도 받아 준다.
+/// 끝까지 읽을 수 없으면 null — 고치는 시도(다시 묻기)는 부르는 쪽이 한다.</summary>
+public static partial class WriterParser
+{
+    private static readonly string[] EnNames = { "en", "sentence", "text", "english" };
+    private static readonly string[] KoNames = { "ko", "korean", "meaning" };
+
+    [GeneratedRegex(@"<think>.*?</think>", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
+    private static partial Regex ThinkBlock();
+
+    /// <summary>후보 목록. 읽을 수 없으면 null.</summary>
+    public static IReadOnlyList<WriterCandidate>? Candidates(string content)
+    {
+        using var doc = Parse(content);
+        if (doc is null) return null;
+        var array = doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement : FirstArray(doc.RootElement);
+        if (array is not { } items) return null;
+        return items.EnumerateArray().Select(Item).Where(c => c is not null).Select(c => c!).ToList();
+    }
+
+    /// <summary>다듬기 답 하나: <c>{en, ko}</c> 또는 목록의 첫 후보. 영어가 없으면 null.</summary>
+    public static WriterCandidate? Single(string content)
+    {
+        using var doc = Parse(content);
+        if (doc is null) return null;
+        var root = doc.RootElement;
+        if (root.ValueKind == JsonValueKind.Object && Item(root) is { En.Length: > 0 } direct) return direct;
+        var array = root.ValueKind == JsonValueKind.Array ? root : FirstArray(root);
+        return array is { } items ? items.EnumerateArray().Select(Item).FirstOrDefault(c => c is { En.Length: > 0 }) : null;
+    }
+
+    /// <summary>객체를 먼저 보되, 맨 앞이 '['면 배열부터 본다(첫 '{'부터 읽으면 배열의 첫 항목만 잡힌다).</summary>
+    private static JsonDocument? Parse(string content)
+    {
+        var text = ThinkBlock().Replace(content ?? "", "");
+        int obj = text.IndexOf('{'), arr = text.IndexOf('[');
+        bool arrayFirst = arr >= 0 && (obj < 0 || arr < obj);
+        return arrayFirst
+            ? TrySpan(text, '[', ']') ?? TrySpan(text, '{', '}')
+            : TrySpan(text, '{', '}') ?? TrySpan(text, '[', ']');
+    }
+
+    private static JsonDocument? TrySpan(string text, char open, char close)
+    {
+        int start = text.IndexOf(open), end = text.LastIndexOf(close);
+        if (start < 0 || end <= start) return null;
+        try { return JsonDocument.Parse(text[start..(end + 1)]); }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>"candidates"가 있으면 그것, 없으면 처음 나오는 배열 값.</summary>
+    private static JsonElement? FirstArray(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        if (root.TryGetProperty("candidates", out var c) && c.ValueKind == JsonValueKind.Array) return c;
+        foreach (var p in root.EnumerateObject())
+            if (p.Value.ValueKind == JsonValueKind.Array) return p.Value;
+        return null;
+    }
+
+    private static WriterCandidate? Item(JsonElement e) => e.ValueKind switch
+    {
+        JsonValueKind.String => new WriterCandidate(e.GetString() ?? "", ""),
+        JsonValueKind.Object => new WriterCandidate(Field(e, EnNames), Field(e, KoNames)),
+        _ => null,
+    };
+
+    private static string Field(JsonElement o, string[] names)
+    {
+        foreach (var p in o.EnumerateObject())
+            if (names.Contains(p.Name, StringComparer.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? "";
+        return "";
+    }
+}
