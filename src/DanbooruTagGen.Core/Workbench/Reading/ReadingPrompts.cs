@@ -1,0 +1,124 @@
+namespace DanbooruTagGen.Core.Workbench.Reading;
+
+/// <summary>언어 모델에게 묻는 글. 실험(Qwen3-VL 8B)에서 마지막으로 쓴 판을 옮겼다. 고칠 때 지킬 것:
+/// 따라 쓸 예문을 넣지 않는다(그대로 베낀다), 값은 문자열 하나로 받는다(목록을 허락하면 같은 말을 되풀이하다 끊긴다),
+/// 영어로 쓰라고 분명히 말한다(안 그러면 중국어로 답하기도 한다), 성인·나이 지시를 빼지 않는다.</summary>
+public static class ReadingPrompts
+{
+    public const string System =
+        "You analyze images from adult manga and adult picture sets for a tool that turns reference images into image-generation prompts. " +
+        "Describe what is visible plainly and concretely, including sexual content, without euphemism or moralizing. " +
+        "Every character is an adult: call them women and men, never girls, boys, children or any word for a young person, " +
+        "and never mention anyone's age.";
+
+    private const string PageAsk = """
+        This is one image: a page of a manga (often translated into Korean) or a single illustration. Reply with JSON only:
+        {
+          "text": ["every speech bubble, narration box and written note, verbatim, in reading order"],
+          "page_type": "sex scene" | "story/setup" | "cover/extra",
+          "scene": "2-3 English sentences describing the main panel or the picture: who is there, what they are doing, pose, body details, setting, notable objects",
+          "scene_ko": "the same in 1-2 Korean sentences",
+          "story_ko": "1-2 Korean sentences: what happens in the story here, judged mainly from the dialogue and narration"
+        }
+        If the image has no text, "text" is an empty list. In "scene" and "scene_ko" use no names and do not quote the dialogue.
+        """;
+
+    private const string HintNote = """
+
+        Tags from an image tagger for this image, grouped by whose feature they most likely are:
+        people: @PEOPLE@
+        about the woman/women: @WOMEN@
+        about the man/men: @MEN@
+        other (anyone, or the setting): @OTHER@
+        The tags are usually right about what is visible (clothing, accessories, body marks, setting) but cannot tell what is happening. Use them to get those details right in "scene" and "scene_ko", and keep each feature on the person it belongs to.
+        """;
+
+    private const string FactsAsk = """
+        @INTRO@
+        If something happens in only one or two of them, it is a single episode: mention it under "single_episodes" and do not treat it as the general situation.
+        Write every value in ENGLISH, except story_ko which is Korean. Every value is ONE plain string of at most 40 words - no lists, no arrays.
+        Reply with JSON only:
+        {
+         "woman": "who the main woman is: job, role, marital status, as stated",
+         "why_there": "why she is in the place where the sex happens",
+         "place": "the setting, including what the people there wear or do not wear",
+         "how_we_see_it": "how her sex scenes reach the viewer inside the story: does someone film them, who are any videos or letters meant for, does she speak to a camera or to someone watching",
+         "partners": "who she has sex with",
+         "her_attitude": "how she feels about it, and how that changes",
+         "changes": "how her looks, clothes, body decoration and habits change over the story",
+         "other_characters": "the other important characters and their role",
+         "single_episodes": "events that happen only once, in one sentence",
+         "story_ko": "4-6 Korean sentences summarizing the whole story"
+        }
+        @LABEL@:
+        @NOTES@
+        """;
+
+    private const string DialogueIntro = """
+        Below is the transcribed text (speech bubbles, narration, letters) of ONE adult manga, in page order - page by page, or summarized part by part.
+        Read all of it, then answer about the story AS A WHOLE, using only the text.
+        """;
+
+    private const string PictureIntro = """
+        Below are descriptions of every picture of ONE adult picture set (or a manga with almost no text), in order - picture by picture, or summarized part by part.
+        Read all of them, then answer about the situation common to the pictures, using only the picture descriptions.
+        """;
+
+    private const string ChunkAsk = """
+        Below are notes on SOME consecutive pages or pictures of ONE adult manga or picture set, in order (transcribed text or picture descriptions).
+        Summarize what happens in them, using only the notes: who the main woman is, where she is, who she is with, what she does, how the scenes reach the viewer (filming, watching, letters), and how she or her look changes.
+        Write ENGLISH. Reply with JSON only:
+        {"summary": "at most 150 English words, one plain string"}
+        Notes:
+        @NOTES@
+        """;
+
+    private const string PremiseAsk = """
+        Facts about an adult story told in pictures:
+        @FACTS@
+
+        Reply with JSON only:
+        {
+         "premise_en": "ONE English sentence (max 40 words) for an image generator. It must hold for every sex picture of this story: who the woman is, her usual look in a few words (body decoration, accessories, what she wears or does not wear), the setting, who her partners are, and how the pictures are framed (who is filming, watching or receiving them). Leave out single episodes. No names, no dialogue, no quotation marks, no age or words about age.",
+         "premise_ko": "the same sentence in Korean"
+        }
+        """;
+
+    private const string LineAsk = """
+        Story premise (it is already in every prompt, do not repeat it): @PREMISE@
+
+        One page of this story:
+        dialogue/narration: @TEXT@
+        picture: @SCENE@
+
+        Reply with JSON only:
+        {
+         "nude_or_sex": true only if the main picture shows the woman's bare breasts or genitals, or a sexual act; a kiss, a clothed touch, or a page that is mostly other people talking is false,
+         "line": "if true: ONE English sentence (max 25 words) telling an image generator what to draw for this moment: what she is doing and her pose, who she is with, where, her expression, and anything she does toward the camera or the person watching. Only things that can be seen. No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age. If false: empty string",
+         "line_ko": "the same sentence in Korean, or empty string"
+        }
+        """;
+
+    public static string Page(TagHintGroups? hints)
+    {
+        if (hints is null) return PageAsk;
+        static string Join(IReadOnlyList<string> tags) => tags.Count == 0 ? "-" : string.Join(", ", tags);
+        return PageAsk + HintNote
+            .Replace("@PEOPLE@", Join(hints.People)).Replace("@WOMEN@", Join(hints.Women))
+            .Replace("@MEN@", Join(hints.Men)).Replace("@OTHER@", Join(hints.Other));
+    }
+
+    public static string Facts(string notes, bool pictureMode) => FactsAsk
+        .Replace("@INTRO@", pictureMode ? PictureIntro : DialogueIntro)
+        .Replace("@LABEL@", pictureMode ? "Picture descriptions" : "Text")
+        .Replace("@NOTES@", notes);
+
+    public static string ChunkSummary(string notes) => ChunkAsk.Replace("@NOTES@", notes);
+
+    public static string Premise(string factsJson) => PremiseAsk.Replace("@FACTS@", factsJson);
+
+    public static string Line(string premise, string text, string scene) => LineAsk
+        .Replace("@PREMISE@", premise)
+        .Replace("@TEXT@", string.IsNullOrWhiteSpace(text) ? "(none)" : text)
+        .Replace("@SCENE@", scene);
+}

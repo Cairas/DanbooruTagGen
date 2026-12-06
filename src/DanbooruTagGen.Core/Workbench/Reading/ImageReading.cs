@@ -7,7 +7,7 @@ public sealed class ImageReading
     /// <summary>그림 속 글(대사·효과음·나레이션). 이야기 추리에만 쓰고 문장에는 넣지 않는다.</summary>
     public List<string> Text { get; set; } = new();
 
-    /// <summary>"cover" · "story" · "sex" 등 모델이 고른 쪽 종류.</summary>
+    /// <summary>모델이 고른 쪽 종류("sex scene" · "story/setup" · "cover/extra"). 참고용이다 — 넣을지는 장면 문장의 판정으로 정한다.</summary>
     public string PageType { get; set; } = "";
 
     /// <summary>보이는 장면을 그리는 영어 문장(프롬프트에 들어갈 것).</summary>
