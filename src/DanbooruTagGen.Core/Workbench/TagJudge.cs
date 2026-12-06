@@ -71,9 +71,7 @@ public static class TagJudge
         foreach (var pool in pools)
         {
             if (!WorkbenchRules.AppearancePoolNames.Contains(pool.Name)) continue;
-            foreach (var raw in pool.Candidates)
-                foreach (var f in TagKey.Split(raw))
-                    if (!f.IsImplied) keys.Add(f.Key);
+            keys.UnionWith(CandidateKeys.Collect(pool.Candidates));
         }
         return keys;
     }

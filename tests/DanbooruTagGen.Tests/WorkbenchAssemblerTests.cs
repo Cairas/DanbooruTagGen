@@ -1,0 +1,292 @@
+using System.Text.Json;
+using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Persistence;
+using DanbooruTagGen.Core.Workbench;
+using static DanbooruTagGen.Tests.TagJudgeTests;
+
+namespace DanbooruTagGen.Tests;
+
+public class WorkbenchAssemblerTests
+{
+    private static WorkbenchContext Ctx(params Pool[] pools) =>
+        new(Lookup(), new HashSet<string>(), WorkbenchRules.MangaKeys, pools.ToDictionary(p => p.Id));
+
+    private static WorkbenchMeta Meta(params AnalyzedImage[] images)
+    {
+        var meta = new WorkbenchMeta { AnalysisBorn = true };
+        meta.Images.AddRange(images);
+        return meta;
+    }
+
+    private static void Apply(Recipe r, WorkbenchMeta m, WorkbenchContext ctx) =>
+        WorkbenchAssembler.ApplyNew(r, m, TagJudge.Judge(m.Images, m.Settings, ctx.Lookup, ctx.AppearanceKeys, ctx.MangaKeys), ctx);
+
+    private static FixedSlot FixedOf(Recipe r) => r.Slots.OfType<FixedSlot>().First();
+    private static AlternativeSlot SceneOf(Recipe r, int ordinal = 0) => r.Slots.OfType<AlternativeSlot>().ElementAt(ordinal);
+    private static AlternativeGroup Card(Recipe r, string label) => r.Slots.OfType<AlternativeSlot>().SelectMany(s => s.Groups).Single(g => g.Label == label);
+
+    [Fact]
+    public void ApplyNew_ThreeImages_BuildsFixedSceneAndAxes_InOrder()
+    {
+        var meta = Meta(
+            Image("a", ("maid", .9f), ("beach", .9f), ("smile", .9f), ("sitting", .9f)),
+            Image("b", ("maid", .9f), ("bedroom", .9f), ("blush", .9f)),
+            Image("c", ("maid", .9f), ("night", .9f), ("sitting", .9f)));
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+
+        Assert.Collection(r.Slots,
+            s => { var f = Assert.IsType<FixedSlot>(s); Assert.Equal("고정", f.Label); Assert.Equal(new[] { "maid" }, f.Tags); },
+            s =>
+            {
+                var a = Assert.IsType<AlternativeSlot>(s);
+                Assert.Equal("장면", a.Label);
+                Assert.Equal(new[] { "a", "b", "c" }, a.Groups.Select(g => g.Label));
+                Assert.Equal(new[] { "beach" }, a.Groups[0].Tags);
+                Assert.Equal(new[] { "bedroom" }, a.Groups[1].Tags);
+                Assert.Equal(new[] { "night" }, a.Groups[2].Tags);
+                Assert.All(a.Groups, g => Assert.Equal(1, g.Weight));
+            },
+            s =>
+            {
+                var p = Assert.IsType<RandomPoolSlot>(s);
+                Assert.Equal("표정", p.Label);
+                Assert.Equal(new[] { "blush", "smile" }, p.Tags.Order());
+                Assert.Equal((1, 1, 100), (p.MinCount, p.MaxCount, p.ChancePercent));
+            },
+            s => { var p = Assert.IsType<RandomPoolSlot>(s); Assert.Equal("포즈", p.Label); Assert.Equal(new[] { "sitting" }, p.Tags); });
+
+        Assert.Equal(3, meta.SceneLinks.Count);
+        Assert.Equal(new SceneLink(0, 1, "b", meta.Images[1].Id), meta.SceneLinks[1]);
+    }
+
+    [Fact]
+    public void ApplyNew_SingleImage_CreatesNoSceneBundle()
+    {
+        var meta = Meta(Image("a", ("maid", .9f), ("beach", .9f), ("smile", .9f)));
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        Assert.Empty(r.Slots.OfType<AlternativeSlot>());
+        Assert.Equal(new[] { "beach", "maid" }, FixedOf(r).Tags.Order());
+        Assert.Empty(meta.SceneLinks);
+    }
+
+    [Fact]
+    public void ApplyNew_AxisReusesExistingSlotWithSameMajorityGroup()
+    {
+        var face = new Pool { Name = "얼굴 풀", Candidates = { "smile", "2::blush" } };
+        var r = new Recipe
+        {
+            Slots =
+            {
+                new RandomPoolSlot { Label = "얼굴", Tags = { "blush" } },
+                new RandomPoolSlot { Label = "x", PoolId = face.Id },
+            },
+        };
+        var meta = Meta(Image("a", ("smile", .9f), ("from_side", .9f)));
+        Apply(r, meta, Ctx(face));
+
+        var axes = r.Slots.OfType<RandomPoolSlot>().ToList();
+        Assert.Equal(new[] { "얼굴", "x", "시점" }, axes.Select(s => s.Label));
+        Assert.Equal(new[] { "blush", "smile" }, axes[0].Tags);
+        Assert.Empty(axes[1].Tags);
+    }
+
+    [Fact]
+    public void ApplyNew_AxisFoundThroughPoolCandidates_DoesNotDuplicatePoolTag()
+    {
+        var face = new Pool { Name = "얼굴 풀", Candidates = { "smile", "2::blush" } };
+        var r = new Recipe { Slots = { new RandomPoolSlot { Label = "x", PoolId = face.Id } } };
+        Apply(r, Meta(Image("a", ("blush", .9f))), Ctx(face));
+        var axis = Assert.Single(r.Slots.OfType<RandomPoolSlot>());
+        Assert.Empty(axis.Tags);
+    }
+
+    [Fact]
+    public void ApplyNew_DoesNotDuplicateExistingKey()
+    {
+        var r = new Recipe { Slots = { new FixedSlot { Label = "기본", Tags = { "(maid:1.2)" } } } };
+        var meta = Meta(Image("a", ("maid", .9f), ("apron", .9f)));
+        Apply(r, meta, Ctx());
+        Assert.Equal(new[] { "(maid:1.2)", "apron" }, FixedOf(r).Tags);
+        Assert.DoesNotContain(meta.AutoPlaced, a => a.Tag == "maid");
+    }
+
+    [Fact]
+    public void ApplyNew_RecordsAutoPlacedWithReason()
+    {
+        var meta = Meta(Image("a", ("maid", .9f), ("beach", .9f), ("long_hair", .9f)), Image("b", ("maid", .9f), ("long_hair", .9f)));
+        Apply(new Recipe(), meta, Ctx());
+        Assert.Contains(new AutoPlacedTag("maid", WorkbenchColumn.Fixed, "2장 중 2장 · 의상 → 고정"), meta.AutoPlaced);
+        Assert.Contains(new AutoPlacedTag("beach", WorkbenchColumn.Scene, "2장 중 1장 · 배경 → 장면"), meta.AutoPlaced);
+        Assert.Equal(new ExcludedTag("long_hair", "외모 → 제외", 2), Assert.Single(meta.Excluded));
+    }
+
+    private static (Recipe, WorkbenchMeta) ApronInTwoOfThree()
+    {
+        var meta = Meta(Image("a", ("apron", .9f), ("beach", .9f)), Image("b", ("apron", .9f), ("bedroom", .9f)), Image("c", ("night", .9f)));
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        return (r, meta);
+    }
+
+    [Fact]
+    public void Resplit_ChangingRatioMovesTagsBetweenFixedAndScene()
+    {
+        var (r, meta) = ApronInTwoOfThree();
+        Assert.Contains("apron", FixedOf(r).Tags);
+
+        WorkbenchAssembler.Resplit(r, meta, new SplitSettings(1.0), Ctx());
+        Assert.DoesNotContain("apron", FixedOf(r).Tags);
+        Assert.Equal(new[] { "apron", "beach" }, Card(r, "a").Tags.Order());
+        Assert.Equal(new[] { "apron", "bedroom" }, Card(r, "b").Tags.Order());
+        Assert.Equal(new[] { "night" }, Card(r, "c").Tags);
+        Assert.Equal(1.0, meta.Settings.FixedRatio);
+        Assert.Single(r.Slots.OfType<AlternativeSlot>());
+
+        WorkbenchAssembler.Resplit(r, meta, new SplitSettings(0.5), Ctx());
+        Assert.Contains("apron", FixedOf(r).Tags);
+        Assert.DoesNotContain("apron", Card(r, "a").Tags);
+        Assert.Equal(3, SceneOf(r).Groups.Count);
+    }
+
+    [Fact]
+    public void Resplit_KeepsPinnedTagsWhereUserPutThem()
+    {
+        var (r, meta) = ApronInTwoOfThree();
+        FixedOf(r).Tags.Remove("apron");
+        Card(r, "c").Tags.Add("apron");
+        meta.Pin("apron");
+        meta.AutoPlaced.RemoveAll(a => a.Tag == "apron");
+
+        WorkbenchAssembler.Resplit(r, meta, new SplitSettings(0.5), Ctx());
+        Assert.DoesNotContain("apron", FixedOf(r).Tags);
+        Assert.Equal(new[] { "apron" }, Card(r, "c").Tags.Where(t => t == "apron"));
+        Assert.DoesNotContain("apron", Card(r, "a").Tags);
+    }
+
+    [Fact]
+    public void Resplit_KeepsUserAddedTagsUntouched()
+    {
+        var (r, meta) = ApronInTwoOfThree();
+        FixedOf(r).Tags.Add("outdoors");
+        Card(r, "a").Tags.Add("sunset");
+
+        WorkbenchAssembler.Resplit(r, meta, new SplitSettings(1.0), Ctx());
+        Assert.Contains("outdoors", FixedOf(r).Tags);
+        Assert.Contains("sunset", Card(r, "a").Tags);
+    }
+
+    [Fact]
+    public void Resplit_ExcludedTrayIsRebuilt_KeepingPinnedEntries()
+    {
+        var meta = Meta(Image("a", ("long_hair", .9f), ("maid", .9f)));
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        FixedOf(r).Tags.Remove("maid");
+        meta.Excluded.Add(new ExcludedTag("maid", "손으로 뺌", 1));
+        meta.Pin("maid");
+
+        WorkbenchAssembler.Resplit(r, meta, new SplitSettings(0.5, 0.95f), Ctx());
+        Assert.Equal(new[] { "maid" }, meta.Excluded.Select(e => e.Tag));
+        Assert.DoesNotContain("maid", FixedOf(r).Tags);
+    }
+
+    private static Recipe Existing() => new()
+    {
+        Slots =
+        {
+            new FixedSlot { Label = "기본", Tags = { "1girl", "(maid:1.2)" } },
+            new AlternativeSlot { Label = "장면 A", Groups = { new AlternativeGroup { Label = "g1", Tags = { "kitchen" } } } },
+            new AlternativeSlot { Label = "장면 B" },
+            new RandomPoolSlot { Label = "표정축", Tags = { "blush" } },
+        },
+    };
+
+    [Fact]
+    public void AppendImages_AddsOneCardPerImage_ToChosenBundle()
+    {
+        var r = Existing();
+        var meta = new WorkbenchMeta();
+        var imgs = new[] { Image("x", ("beach", .9f)), Image("y", ("bedroom", .9f)) };
+        meta.Images.AddRange(imgs);
+        WorkbenchAssembler.AppendImages(r, meta, imgs, 1, Ctx());
+
+        Assert.Single(SceneOf(r, 0).Groups);
+        Assert.Equal(new[] { "x", "y" }, SceneOf(r, 1).Groups.Select(g => g.Label));
+        Assert.Equal(new[] { "beach" }, SceneOf(r, 1).Groups[0].Tags);
+        Assert.Equal(new[] { new SceneLink(1, 0, "x", imgs[0].Id), new SceneLink(1, 1, "y", imgs[1].Id) }, meta.SceneLinks);
+        Assert.Equal(new[] { "1girl", "(maid:1.2)" }, FixedOf(r).Tags);
+    }
+
+    [Fact]
+    public void AppendImages_NoBundle_CreatesSceneBundleAfterFixed()
+    {
+        var r = new Recipe { Slots = { new FixedSlot { Label = "기본", Tags = { "1girl" } }, new RandomPoolSlot { Label = "포즈", Tags = { "standing" } } } };
+        var meta = new WorkbenchMeta();
+        var img = Image("x", ("beach", .9f));
+        meta.Images.Add(img);
+        WorkbenchAssembler.AppendImages(r, meta, new[] { img }, -1, Ctx());
+        var alt = Assert.IsType<AlternativeSlot>(r.Slots[1]);
+        Assert.Equal("장면", alt.Label);
+        Assert.Equal(new[] { "beach" }, alt.Groups.Single().Tags);
+    }
+
+    [Fact]
+    public void AppendImages_SkipsTagAlreadyInFixed_EvenWhenWeighted()
+    {
+        var r = Existing();
+        var meta = new WorkbenchMeta();
+        var img = Image("x", ("maid", .9f), ("beach", .9f), ("1girl", .9f));
+        meta.Images.Add(img);
+        WorkbenchAssembler.AppendImages(r, meta, new[] { img }, 0, Ctx());
+        Assert.Equal(new[] { "beach" }, Card(r, "x").Tags);
+        Assert.Contains(new AutoPlacedTag("beach", WorkbenchColumn.Scene, "이미지 추가 · 배경 → 장면"), meta.AutoPlaced);
+    }
+
+    [Fact]
+    public void AppendImages_VariationTagJoinsAxisOfSameGroup_OrCreatesOne()
+    {
+        var r = Existing();
+        var meta = new WorkbenchMeta();
+        var img = Image("x", ("smile", .9f), ("blush", .9f), ("sitting", .9f), ("long_hair", .9f));
+        meta.Images.Add(img);
+        WorkbenchAssembler.AppendImages(r, meta, new[] { img }, 0, Ctx());
+
+        var axes = r.Slots.OfType<RandomPoolSlot>().ToList();
+        Assert.Equal(new[] { "표정축", "포즈" }, axes.Select(a => a.Label));
+        Assert.Equal(new[] { "blush", "smile" }, axes[0].Tags);
+        Assert.Equal(new[] { "sitting" }, axes[1].Tags);
+        Assert.Empty(Card(r, "x").Tags);
+        Assert.Equal("long_hair", Assert.Single(meta.Excluded).Tag);
+    }
+
+    [Fact]
+    public void WorkbenchMeta_JsonRoundTrip()
+    {
+        var img = Image("a", ("maid", .9f));
+        img.Character["hatsune_miku"] = .95f;
+        img.Rating["general"] = .8f;
+        img.Model = "wd";
+        img.AnalyzedAt = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Utc);
+        var meta = new WorkbenchMeta
+        {
+            AnalysisBorn = true,
+            Images = { img },
+            SceneLinks = { new SceneLink(0, 1, "a", img.Id) },
+            AutoPlaced = { new AutoPlacedTag("maid", WorkbenchColumn.Fixed, "1장 중 1장 · 의상 → 고정") },
+            Excluded = { new ExcludedTag("long_hair", "외모 → 제외", 1) },
+            Settings = new SplitSettings(1 / 3.0, 0.3f),
+            DisabledGroupWeights = { ["0/1"] = 3 },
+            LocalCopyOrigins = { ["포즈"] = "[축] 포즈" },
+        };
+        meta.Pin("apron");
+
+        var json = JsonSerializer.Serialize(meta, JsonStore.Options);
+        var back = JsonSerializer.Deserialize<WorkbenchMeta>(json, JsonStore.Options)!;
+        Assert.Equal(json, JsonSerializer.Serialize(back, JsonStore.Options));
+        Assert.True(back.IsPinned("apron"));
+        Assert.Equal(meta.Settings, back.Settings);
+        Assert.Equal(meta.SceneLinks, back.SceneLinks);
+    }
+}

@@ -1,0 +1,206 @@
+using DanbooruTagGen.Core.Generation;
+using DanbooruTagGen.Core.Models;
+
+namespace DanbooruTagGen.Core.Workbench;
+
+/// <summary>판단 결과를 레시피 슬롯에 넣는다. 레시피를 직접 고친다(중간 모델이 없어야 기존 레시피를 열고 닫아도 손실이 없다).
+/// 넣은 태그는 meta.AutoPlaced에 남겨, 기준을 바꿔 다시 나눌 때 그것만 걷어 낸다.</summary>
+public static class WorkbenchAssembler
+{
+    private const string FixedLabel = "고정";
+    private const string SceneLabel = "장면";
+    private const string AppendReasonHead = "이미지 추가";
+    private const string CharacterReason = "작품·캐릭터 이름 → 제외";
+    private const string NoGroupText = "기타";
+
+    /// <summary>분석으로 태어난 컨셉에 판단 결과를 넣는다.</summary>
+    public static void ApplyNew(Recipe recipe, WorkbenchMeta meta, IReadOnlyList<TagPlacement> placements, WorkbenchContext ctx)
+    {
+        var fixedTags = placements.Where(p => p.Column == WorkbenchColumn.Fixed && !meta.IsPinned(p.Tag)).ToList();
+        if (fixedTags.Count > 0)
+        {
+            var target = recipe.Slots.OfType<FixedSlot>().FirstOrDefault();
+            if (target is null) recipe.Slots.Insert(0, target = new FixedSlot { Label = FixedLabel });
+            foreach (var p in fixedTags)
+                if (AddIfAbsent(target.Tags, p.Tag)) Record(meta, p.Tag, WorkbenchColumn.Fixed, p.Reason);
+        }
+
+        var sceneTags = placements.Where(p => p.Column == WorkbenchColumn.Scene && !meta.IsPinned(p.Tag)).ToList();
+        if (sceneTags.Count > 0)
+        {
+            int altOrdinal = 0;
+            if (!recipe.Slots.OfType<AlternativeSlot>().Any())
+                recipe.Slots.Insert(AfterLast<FixedSlot>(recipe), new AlternativeSlot { Label = SceneLabel });
+            var cards = CardsFor(recipe, meta, meta.Images, altOrdinal);
+            foreach (var p in sceneTags)
+                foreach (var imageId in p.ImageIds)
+                    if (cards.TryGetValue(imageId, out var card) && AddIfAbsent(card.Tags, p.Tag))
+                        Record(meta, p.Tag, WorkbenchColumn.Scene, p.Reason);
+        }
+
+        AddVariation(recipe, meta, placements.Where(p => p.Column == WorkbenchColumn.Variation).Select(p => (p.Tag, p.Group!, p.Reason)), ctx);
+
+        var excluded = meta.Excluded.Where(e => meta.IsPinned(e.Tag)).ToList();
+        excluded.AddRange(placements.Where(p => p.Column == WorkbenchColumn.Excluded && !meta.IsPinned(p.Tag))
+            .Select(p => new ExcludedTag(p.Tag, p.Reason, p.Count)));
+        meta.Excluded = excluded;
+    }
+
+    /// <summary>기존 레시피에 이미지를 더한다. 이미지마다 장면 카드 하나. 이미 있는 고정·축 구성은 다시 나누지 않고,
+    /// 고정 슬롯 어디에도 없는 태그만 카드에 넣는다(설계 판단 규칙 8). <paramref name="altOrdinal"/>가 없는 묶음이면 새 묶음을 만든다.</summary>
+    public static void AppendImages(Recipe recipe, WorkbenchMeta meta, IReadOnlyList<AnalyzedImage> images, int altOrdinal, WorkbenchContext ctx)
+    {
+        float threshold = meta.Settings.Threshold;
+        var analyzed = images.SelectMany(img => img.General.Where(kv => kv.Value > threshold).Select(kv => (Image: img, kv.Key))).ToList();
+        var fixedRaws = recipe.Slots.OfType<FixedSlot>().SelectMany(s => s.Tags).ToList();
+
+        var sceneWork = new List<(AnalyzedImage Image, string Tag, string Reason)>();
+        var variation = new List<(string Tag, string Group, string Reason)>();
+        var excludedCounts = new Dictionary<string, (string Reason, int Count)>(StringComparer.Ordinal);
+
+        foreach (var (img, tag) in analyzed)
+        {
+            if (meta.IsPinned(tag)) continue;
+            var c = TagJudge.Classify(tag, ctx.Lookup, ctx.AppearanceKeys, ctx.MangaKeys);
+            switch (c.Kind)
+            {
+                case TagKind.Excluded: Count(excludedCounts, tag, $"{c.ExcludeReason} → 제외"); break;
+                case TagKind.Variation: variation.Add((tag, c.Group!, $"{c.Group} → 변주")); break;
+                default:
+                    if (!CandidateKeys.Overlaps(fixedRaws, tag))
+                        sceneWork.Add((img, tag, $"{AppendReasonHead} · {c.Group ?? NoGroupText} → 장면"));
+                    break;
+            }
+        }
+        foreach (var img in images)
+            foreach (var (tag, score) in img.Character)
+                if (score > WorkbenchRules.CharacterThreshold && !meta.IsPinned(tag)) Count(excludedCounts, tag, CharacterReason);
+
+        if (images.Count > 0)
+        {
+            if (recipe.Slots.OfType<AlternativeSlot>().ElementAtOrDefault(altOrdinal) is null || altOrdinal < 0)
+            {
+                altOrdinal = recipe.Slots.OfType<AlternativeSlot>().Count();
+                int at = altOrdinal > 0 ? AfterLast<AlternativeSlot>(recipe) : AfterLast<FixedSlot>(recipe);
+                recipe.Slots.Insert(at, new AlternativeSlot { Label = UniqueSlotLabel(recipe, SceneLabel) });
+            }
+            var cards = CardsFor(recipe, meta, images, altOrdinal);
+            foreach (var (img, tag, reason) in sceneWork)
+                if (cards.TryGetValue(img.Id, out var card) && AddIfAbsent(card.Tags, tag))
+                    Record(meta, tag, WorkbenchColumn.Scene, reason);
+        }
+
+        AddVariation(recipe, meta, variation, ctx);
+
+        foreach (var (tag, (reason, count)) in excludedCounts)
+        {
+            int i = meta.Excluded.FindIndex(e => e.Tag == tag);
+            if (i >= 0) meta.Excluded[i] = meta.Excluded[i] with { Count = meta.Excluded[i].Count + count };
+            else meta.Excluded.Add(new ExcludedTag(tag, reason, count));
+        }
+    }
+
+    /// <summary>기준을 바꿔 저장해 둔 점수로 다시 나눈다. 분석이 넣은 태그만 걷어 내고 다시 넣는다 —
+    /// 사용자가 옮기거나 넣은 태그는 그대로다. 비게 된 슬롯은 지우지 않는다(사용자가 만든 슬롯일 수 있다).</summary>
+    public static void Resplit(Recipe recipe, WorkbenchMeta meta, SplitSettings settings, WorkbenchContext ctx)
+    {
+        var linked = meta.SceneLinks.Select(l => SceneLinks.Resolve(recipe, l)).OfType<AlternativeGroup>().Distinct().ToList();
+        foreach (var auto in meta.AutoPlaced)
+        {
+            if (meta.IsPinned(auto.Tag)) continue;
+            foreach (var s in recipe.Slots.OfType<FixedSlot>()) s.Tags.Remove(auto.Tag);
+            foreach (var g in linked) g.Tags.Remove(auto.Tag);
+            foreach (var s in recipe.Slots.OfType<RandomPoolSlot>()) s.Tags.Remove(auto.Tag);
+        }
+        meta.AutoPlaced.Clear();
+        meta.Settings = settings;
+
+        if (meta.AnalysisBorn)
+            ApplyNew(recipe, meta, TagJudge.Judge(meta.Images, settings, ctx.Lookup, ctx.AppearanceKeys, ctx.MangaKeys), ctx);
+        else
+        {
+            meta.Excluded = meta.Excluded.Where(e => meta.IsPinned(e.Tag)).ToList();
+            AppendImages(recipe, meta, meta.Images, 0, ctx);
+        }
+    }
+
+    /// <summary>이미지 Id → 그 이미지의 카드. 연결이 있으면 그 카드(다른 묶음이어도), 연결이 없으면 대상 묶음에 새 카드를 만든다.
+    /// 연결이 있는데 못 찾으면(다른 곳에서 이름을 바꿈 등) 새로 만들지 않는다 — 카드가 겹치지 않게 "연결 없음"으로 남겨 사용자가 붙인다.</summary>
+    private static Dictionary<string, AlternativeGroup> CardsFor(Recipe recipe, WorkbenchMeta meta, IEnumerable<AnalyzedImage> images, int altOrdinal)
+    {
+        var alt = recipe.Slots.OfType<AlternativeSlot>().ElementAt(altOrdinal);
+        var cards = new Dictionary<string, AlternativeGroup>(StringComparer.Ordinal);
+        foreach (var img in images)
+        {
+            var links = meta.SceneLinks.Where(l => l.ImageId == img.Id).ToList();
+            if (links.Count > 0)
+            {
+                if (links.Select(l => SceneLinks.Resolve(recipe, l)).FirstOrDefault(g => g is not null) is { } found) cards[img.Id] = found;
+                continue;
+            }
+            var card = new AlternativeGroup { Label = img.DisplayName, Weight = 1 };
+            alt.Groups.Add(card);
+            meta.SceneLinks.Add(new SceneLink(altOrdinal, alt.Groups.Count - 1, card.Label, img.Id));
+            cards[img.Id] = card;
+        }
+        return cards;
+    }
+
+    /// <summary>변주 태그를 분류가 같은 축에 넣는다. 축이 없으면 끝에 새로 만든다(새 축 순서 = <see cref="WorkbenchRules.VariationGroupsInOrder"/>).
+    /// 넣을 태그가 없으면 축을 만들지 않는다.</summary>
+    private static void AddVariation(Recipe recipe, WorkbenchMeta meta, IEnumerable<(string Tag, string Group, string Reason)> items, WorkbenchContext ctx)
+    {
+        var byGroup = items.Where(i => !meta.IsPinned(i.Tag)).GroupBy(i => i.Group).ToDictionary(g => g.Key, g => g.ToList());
+        var order = WorkbenchRules.VariationGroupsInOrder.Concat(byGroup.Keys.Except(WorkbenchRules.VariationGroupsInOrder));
+        foreach (var group in order)
+        {
+            if (!byGroup.TryGetValue(group, out var list)) continue;
+            var axis = FindAxis(recipe, group, ctx);
+            var present = axis is null ? new List<string>() : WildcardGenerator.ResolveCandidates(axis, ctx.PoolsById).ToList();
+            var toAdd = new List<(string Tag, string Reason)>();
+            foreach (var (tag, _, reason) in list)
+                if (!CandidateKeys.Overlaps(present, tag) && !toAdd.Any(t => t.Tag == tag)) toAdd.Add((tag, reason));
+            if (toAdd.Count == 0) continue;
+
+            if (axis is null) recipe.Slots.Add(axis = new RandomPoolSlot { Label = group, MinCount = 1, MaxCount = 1, ChancePercent = 100 });
+            foreach (var (tag, reason) in toAdd)
+            {
+                axis.Tags.Add(tag);
+                Record(meta, tag, WorkbenchColumn.Variation, reason);
+            }
+        }
+    }
+
+    /// <summary>분류가 <paramref name="group"/>인 첫 축: 라벨이 그 분류 이름이거나, 후보(공용 풀 포함)의 최빈 분류가 그것.</summary>
+    public static RandomPoolSlot? FindAxis(Recipe recipe, string group, WorkbenchContext ctx) =>
+        recipe.Slots.OfType<RandomPoolSlot>().FirstOrDefault(s =>
+            s.Label == group || AxisGroups.MajorityGroup(WildcardGenerator.ResolveCandidates(s, ctx.PoolsById), ctx.Lookup) == group);
+
+    private static bool AddIfAbsent(IList<string> tags, string tag)
+    {
+        if (CandidateKeys.Overlaps(tags, tag)) return false;
+        tags.Add(tag);
+        return true;
+    }
+
+    private static void Record(WorkbenchMeta meta, string tag, WorkbenchColumn column, string reason)
+    {
+        if (!meta.AutoPlaced.Any(a => a.Tag == tag && a.Column == column)) meta.AutoPlaced.Add(new AutoPlacedTag(tag, column, reason));
+    }
+
+    private static void Count(Dictionary<string, (string Reason, int Count)> map, string tag, string reason) =>
+        map[tag] = map.TryGetValue(tag, out var e) ? (e.Reason, e.Count + 1) : (reason, 1);
+
+    private static int AfterLast<T>(Recipe recipe) where T : Slot
+    {
+        int last = recipe.Slots.FindLastIndex(s => s is T);
+        return last + 1;
+    }
+
+    private static string UniqueSlotLabel(Recipe recipe, string baseLabel)
+    {
+        if (!recipe.Slots.Any(s => s.Label == baseLabel)) return baseLabel;
+        for (int n = 2; ; n++)
+            if (!recipe.Slots.Any(s => s.Label == $"{baseLabel} {n}")) return $"{baseLabel} {n}";
+    }
+}

@@ -1,0 +1,47 @@
+using DanbooruTagGen.Core.Generation;
+using DanbooruTagGen.Core.Models;
+
+namespace DanbooruTagGen.Core.Workbench;
+
+/// <summary>장면 카드(대안 그룹)와 이미지의 연결. 레시피 형식을 바꾸지 않으려고 레시피 밖에 둔다.
+/// 순번·인덱스만으로는 다른 곳에서 순서를 바꾸면 엉뚱한 카드로 가므로 라벨도 같이 기억한다(<see cref="SceneLinks.Resolve"/>).</summary>
+public sealed record SceneLink(int AltOrdinal, int GroupIndex, string GroupLabel, string ImageId);
+
+/// <summary>분석이 자동으로 넣은 태그. 기준을 바꿔 다시 나눌 때 이것만 걷어 낸다(사용자가 넣은 것은 건드리지 않는다).</summary>
+public sealed record AutoPlacedTag(string Tag, WorkbenchColumn Column, string Reason);
+
+public sealed record ExcludedTag(string Tag, string Reason, int Count);
+
+/// <summary>판단·조립에 필요한 바깥 정보.</summary>
+public sealed record WorkbenchContext(ITagLookup Lookup, IReadOnlySet<string> AppearanceKeys, IReadOnlySet<string> MangaKeys,
+    IReadOnlyDictionary<string, Pool> PoolsById);
+
+/// <summary>레시피 하나에 딸린 작업대 정보(부가 파일 meta.json).</summary>
+public sealed class WorkbenchMeta
+{
+    public int SchemaVersion { get; set; } = 1;
+
+    /// <summary>작업대에서 분석으로 새로 만든 컨셉이면 true. 이때만 기준을 바꾸면 고정까지 다시 나눈다.
+    /// 기존 레시피에 이미지를 더한 경우는 이미 있는 고정·축 구성을 다시 나누지 않는다(설계 판단 규칙 8).</summary>
+    public bool AnalysisBorn { get; set; }
+
+    public List<AnalyzedImage> Images { get; set; } = new();
+    public List<SceneLink> SceneLinks { get; set; } = new();
+    public List<AutoPlacedTag> AutoPlaced { get; set; } = new();
+
+    /// <summary>사용자가 손으로 옮기거나 넣은 태그의 판정 키. 다시 나눌 때 이 태그는 그 자리에 둔다.</summary>
+    public HashSet<string> PinnedTags { get; set; } = new(StringComparer.Ordinal);
+
+    public List<ExcludedTag> Excluded { get; set; } = new();
+    public SplitSettings Settings { get; set; } = new();
+
+    /// <summary>끈 장면 카드의 원래 비중("대안 순번/그룹 인덱스" → 비중). 켜면 이 값으로 돌아간다.</summary>
+    public Dictionary<string, int> DisabledGroupWeights { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>전용 사본이 된 축(슬롯 라벨) → 원래 공용 풀 이름. 화면에 "「풀」에서 만든 사본"이라고 보이려고.</summary>
+    public Dictionary<string, string> LocalCopyOrigins { get; set; } = new(StringComparer.Ordinal);
+
+    public void Pin(string raw) => PinnedTags.UnionWith(CandidateKeys.Of(raw));
+
+    public bool IsPinned(string raw) => CandidateKeys.Of(raw).Any(PinnedTags.Contains);
+}
