@@ -16,4 +16,18 @@ public static class SceneLinks
         var same = alt.Groups.Where(g => g.Label == link.GroupLabel).Take(2).ToList();
         return same.Count == 1 ? same[0] : null;
     }
+
+    /// <summary>작업대에서 카드 이름을 바꾸면 연결의 라벨도 바꾼다(안 바꾸면 다음에 열 때 "연결 없음"이 된다).</summary>
+    public static void OnGroupRenamed(WorkbenchMeta meta, int altOrdinal, int groupIndex, string newLabel)
+    {
+        for (int i = 0; i < meta.SceneLinks.Count; i++)
+        {
+            var l = meta.SceneLinks[i];
+            if (l.AltOrdinal == altOrdinal && l.GroupIndex == groupIndex) meta.SceneLinks[i] = l with { GroupLabel = newLabel };
+        }
+    }
+
+    /// <summary>어느 카드에도 연결되지 않은 이미지(연결이 없거나, 있어도 못 찾음). 경고 줄의 "연결 없는 이미지"다.</summary>
+    public static IReadOnlyList<AnalyzedImage> Orphans(Recipe recipe, WorkbenchMeta meta) =>
+        meta.Images.Where(img => !meta.SceneLinks.Any(l => l.ImageId == img.Id && Resolve(recipe, l) is not null)).ToList();
 }
