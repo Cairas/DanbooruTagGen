@@ -70,6 +70,26 @@ public class WorkbenchDocumentTests
     private static FixedSlot Fixed(WorkbenchDocument d) => (FixedSlot)d.Recipe.Slots[0];
 
     [Fact]
+    public void FromDraft_KeepsStoredOriginalAndCountsAsUnsaved()
+    {
+        var stored = Everything();
+        var doc = WorkbenchDocument.Open(stored, null);
+        Fixed(doc).Tags.Add("smile");
+        doc.Commit("편집");
+        var draft = new WorkbenchDraft(doc.Recipe, doc.Meta, doc.OriginalJson);
+
+        var restored = WorkbenchDocument.FromDraft(draft);
+
+        Assert.Equal(doc.OriginalJson, restored.OriginalJson);
+        Assert.Contains("smile", Fixed(restored).Tags);
+        Assert.True(restored.ChangeCount >= 1);
+        Assert.False(restored.StoredChanged(stored));
+        Assert.False(restored.CanUndo);
+        Fixed(restored).Tags.Add("blush");
+        Assert.DoesNotContain("blush", draft.Recipe.Slots.OfType<FixedSlot>().First().Tags);
+    }
+
+    [Fact]
     public void Undo_RestoresRecipeAndMeta()
     {
         var doc = WorkbenchDocument.Open(Everything(), null);

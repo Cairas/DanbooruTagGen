@@ -18,6 +18,33 @@ public partial class WorkbenchWindow : Window
 #pragma warning restore WPF0001
         DataContext = vm;
         vm.OwnerWindow = this;
+        Loaded += (_, _) => vm.OfferDraftRestore();
+        // 참고 이미지 파일을 창 어디에나 끌어 놓을 수 있다(칩 끌기는 각 칸이 받고, 파일은 여기까지 올라온다).
+        AllowDrop = true;
+        DragOver += OnFileDragOver;
+        Drop += OnFileDrop;
+    }
+
+    private static void OnFileDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        e.Effects = DragDropEffects.Copy;
+        e.Handled = true;
+    }
+
+    private async void OnFileDrop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files) return;
+        e.Handled = true;
+        // 장면 묶음 위에 놓았으면 그 묶음에, 아니면 기본 묶음에 카드를 더한다.
+        int altOrdinal = -1;
+        for (var d = e.OriginalSource as DependencyObject; d is not null; d = System.Windows.Media.VisualTreeHelper.GetParent(d))
+        {
+            if (d is FrameworkElement { DataContext: SceneBundleViewModel bundle }) { altOrdinal = bundle.AltOrdinal; break; }
+            if (d is FrameworkElement { DataContext: SceneCardViewModel card }) { altOrdinal = card.AltOrdinal; break; }
+            if (d is not System.Windows.Media.Visual) break;
+        }
+        await Vm.AnalyzeDroppedFilesAsync(files, altOrdinal);
     }
 
     private WorkbenchViewModel Vm => (WorkbenchViewModel)DataContext;
@@ -37,7 +64,7 @@ public partial class WorkbenchWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        Vm.StopBackgroundWork();
+        Vm.OnWindowClosed();
         base.OnClosed(e);
     }
 }

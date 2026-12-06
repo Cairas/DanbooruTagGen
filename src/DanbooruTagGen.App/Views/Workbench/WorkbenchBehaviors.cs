@@ -82,6 +82,7 @@ public static class WorkbenchBehaviors
         el.DragLeave += (_, _) => SetIsDragOver(el, false);
         el.DragOver += (_, args) =>
         {
+            if (!args.Data.GetDataPresent(ChipFormat)) return;   // 파일 끌어 놓기는 창이 받는다
             args.Effects = Accepts(el, args) ? DragDropEffects.Move : DragDropEffects.None;
             args.Handled = true;
         };

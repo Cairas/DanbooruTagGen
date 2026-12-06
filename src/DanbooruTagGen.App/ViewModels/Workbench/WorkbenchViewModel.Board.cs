@@ -169,13 +169,19 @@ public sealed partial class WorkbenchViewModel
     {
         var link = Document.Meta.SceneLinks.FirstOrDefault(l => ReferenceEquals(SceneLinks.Resolve(Document.Recipe, l), group));
         if (link is null) return (null, null);
-        var name = Document.Meta.Images.FirstOrDefault(i => i.Id == link.ImageId)?.DisplayName;
+        var name = Document.Meta.Images.FirstOrDefault(i => i.Id == link.ImageId)?.DisplayName ?? "(분석 기록 없음)";
+        return (ThumbnailOf(link.ImageId), name);
+    }
+
+    /// <summary>분석 이미지의 썸네일(없거나 못 읽으면 null). 같은 파일은 다시 읽지 않는다.</summary>
+    internal ImageSource? ThumbnailOf(string imageId)
+    {
         string path;
-        try { path = WorkbenchStore.ThumbPath(AppPaths.WorkbenchDir, Document.Recipe.Id, link.ImageId); }
-        catch (ArgumentException) { return (null, name); }
-        if (!File.Exists(path)) return (null, name);
+        try { path = WorkbenchStore.ThumbPath(AppPaths.WorkbenchDir, Document.Recipe.Id, imageId); }
+        catch (ArgumentException) { return null; }
+        if (!File.Exists(path)) return null;
         var stamp = File.GetLastWriteTimeUtc(path);
-        if (_thumbCache.TryGetValue(path, out var cached) && cached.Stamp == stamp) return (cached.Image, name);
+        if (_thumbCache.TryGetValue(path, out var cached) && cached.Stamp == stamp) return cached.Image;
         try
         {
             var image = new BitmapImage();
@@ -187,11 +193,11 @@ public sealed partial class WorkbenchViewModel
             image.EndInit();
             image.Freeze();
             _thumbCache[path] = (stamp, image);
-            return (image, name);
+            return image;
         }
         catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return (null, name);
+            return null;
         }
     }
 
@@ -206,8 +212,6 @@ public sealed partial class WorkbenchViewModel
         }
         if (WorkbenchWarnings.ExpressionOverlap(recipe, ctx))
             list.Add("장면 카드에 표정이 있는데 켜진 표정 축도 있습니다 — 한 줄에 표정이 겹쳐 얼굴이 뭉개질 수 있습니다.");
-        int orphans = SceneLinks.Orphans(recipe, Document.Meta).Count;
-        if (orphans > 0) list.Add($"연결 없는 이미지 {orphans}장 — 어느 장면 카드에도 붙어 있지 않습니다.");
         return list;
     }
 

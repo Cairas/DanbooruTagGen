@@ -212,10 +212,8 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         }
     }
 
-    /// <summary>저장 직후 할 일(임시 저장 지우기 등 — Task 13).</summary>
-    private void AfterSaved()
-    {
-    }
+    /// <summary>저장 직후: 임시 저장은 이제 필요 없다.</summary>
+    private void AfterSaved() => DeleteDraft();
 
     [RelayCommand]
     private void OpenInEditor()
@@ -236,7 +234,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         return choice switch
         {
             0 => TrySave(),
-            1 => true,
+            1 => DiscardChanges(),
             _ => false,
         };
     }

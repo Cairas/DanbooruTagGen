@@ -95,6 +95,16 @@
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="16,8,16,24">
+            <!-- 연결 없는 이미지 -->
+            <Border Background="{DynamicResource Wb.Warning.Fill}" BorderBrush="{DynamicResource Wb.Warning}" BorderThickness="1"
+                    CornerRadius="4" Padding="8,4" Margin="0,4,0,0" Visibility="{Binding HasOrphans, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="보기…" Command="{Binding ShowOrphansCommand}" Padding="8,1" Margin="8,0,0,0"
+                            ToolTip="카드에 다시 붙이거나 지웁니다."/>
+                    <TextBlock Text="{Binding OrphanText, StringFormat=⚠ {0}}" Foreground="{DynamicResource Wb.Warning}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
+
             <!-- 경고 줄 -->
             <ItemsControl ItemsSource="{Binding Warnings}" Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVis}}" Margin="0,4,0,4">
                 <ItemsControl.ItemTemplate>

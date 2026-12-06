@@ -45,6 +45,7 @@ public sealed partial class WorkbenchViewModel
         Restart(ref _rateTimer, RateDelay, ComputeRates);
         Preview.IsStale = true;
         Restart(ref _previewTimer, PreviewDelay, RefreshPreview);
+        RefreshAnalysisState();
     }
 
     /// <summary>편집이 멎고 delay 뒤에 한 번 돈다(연달아 고치면 계속 미룬다).</summary>

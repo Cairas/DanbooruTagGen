@@ -45,6 +45,11 @@ public sealed class WorkbenchDocument
     public static WorkbenchDocument Open(Recipe stored, WorkbenchMeta? meta) =>
         new(Clone(stored), meta is null ? new WorkbenchMeta { AnalysisBorn = false } : CloneMeta(meta), Serialize(stored));
 
+    /// <summary>임시 저장본에서 되살린다. 열 때의 저장본(<see cref="OriginalJson"/>)을 그대로 이어받아 덮어쓰기 확인이 계속 동작하고,
+    /// 저장한 상태로 돌아갈 길이 없으니 저장 안 된 변경으로 센다. 되돌리기 기록은 없다.</summary>
+    public static WorkbenchDocument FromDraft(WorkbenchDraft draft) =>
+        new(Clone(draft.Recipe), CloneMeta(draft.Meta), draft.OriginalJson) { _savedPosition = null };
+
     /// <summary>편집 하나가 끝나면 부른다.</summary>
     public void Commit(string description)
     {

@@ -47,6 +47,26 @@
                         ToolTip="첫 장면 묶음에 빈 카드를 하나 만듭니다(묶음이 없으면 묶음부터)."/>
                 <Button Content="+ 장면 묶음" Command="{Binding AddSceneBundleCommand}" Margin="0,0,4,0" Padding="8,2"
                         ToolTip="장면 묶음(대안 슬롯)을 하나 더 만듭니다."/>
+                <Border Width="1" Margin="6,2" Background="{DynamicResource Wb.PanelBorder}"/>
+                <Button Content="+ 이미지로 장면 추가" Command="{Binding AddImagesCommand}" IsEnabled="{Binding IsIdle}" Margin="0,0,4,0" Padding="8,2"
+                        ToolTip="참고 이미지(한 장 또는 여러 장)를 분석해 장면 카드로 더합니다. 창에 이미지 파일을 끌어 놓아도 됩니다."/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
+                            Visibility="{Binding IsAnalyzing, Converter={StaticResource BoolToVis}}">
+                    <ProgressBar Width="120" Height="10" Minimum="0" Maximum="1" Value="{Binding AnalysisProgress, Mode=OneWay}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding AnalysisText}" Margin="6,0" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"/>
+                    <Button Content="멈추기" Command="{Binding CancelAnalysisCommand}" Padding="8,1" ToolTip="분석을 멈춥니다. 이미 끝난 이미지는 남습니다."/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
+                            Visibility="{Binding HasImages, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="고정 기준" VerticalAlignment="Center" Margin="0,0,4,0"
+                               ToolTip="참고 이미지 중 이 비율 이상에 나온 태그를 '고정'으로 둡니다."/>
+                    <ComboBox ItemsSource="{Binding RatioChoices}" SelectedItem="{Binding SelectedRatio}" DisplayMemberPath="Text"
+                              IsEnabled="{Binding IsIdle}" MinWidth="110" Margin="0,0,10,0"/>
+                    <TextBlock Text="확신도" VerticalAlignment="Center" Margin="0,0,4,0"
+                               ToolTip="태그 분석 점수가 이 값 이상인 태그만 씁니다. 낮추면 더 많이, 높이면 확실한 것만."/>
+                    <ComboBox ItemsSource="{Binding ThresholdChoices}" SelectedItem="{Binding SelectedThreshold}" DisplayMemberPath="Text"
+                              IsEnabled="{Binding IsIdle}" MinWidth="80"/>
+                </StackPanel>
             </WrapPanel>
         </Border>
 
@@ -168,7 +188,10 @@
 
         <!-- 상태 줄 -->
         <Border Grid.Row="3" Background="{DynamicResource Wb.Surface}" BorderBrush="{DynamicResource Wb.PanelBorder}" BorderThickness="0,1,0,0" Padding="12,3">
-            <TextBlock Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Wb.MutedText}"/>
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding DeviceText}" Margin="12,0,0,0" Foreground="{DynamicResource Wb.MutedText}"/>
+                <TextBlock Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Wb.MutedText}"/>
+            </DockPanel>
         </Border>
     </Grid>
 </Window>

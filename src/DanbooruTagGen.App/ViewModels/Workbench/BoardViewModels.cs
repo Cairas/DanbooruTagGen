@@ -113,6 +113,8 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     public ImageSource? Thumbnail { get; }
     public bool HasImage => Thumbnail is not null;
     public string? ImageName { get; }
+    /// <summary>참고 이미지가 연결된 카드인가(썸네일 파일이 없어도 연결은 있을 수 있다).</summary>
+    public bool HasLink => ImageName is not null;
     public double Percent { get; }
     public string PercentText => IsOn ? $"{Percent:0.#}%" : "꺼짐";
     public string Summary => string.Join(", ", Chips.Take(6).Select(c => c.Meaning.Length > 0 ? c.Meaning : c.Display)) + (Chips.Count > 6 ? " …" : "");
@@ -160,6 +162,15 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
 
     [RelayCommand]
     private void Duplicate() => _owner.DuplicateCard(SlotIndex, GroupIndex);
+
+    [RelayCommand]
+    private Task ReplaceImage() => _owner.ReplaceCardImageAsync(SlotIndex, GroupIndex);
+
+    [RelayCommand]
+    private void DetachImage() => _owner.DetachCardImage(SlotIndex, AltOrdinal, GroupIndex);
+
+    [RelayCommand]
+    private void Reanalyze() => _owner.ReanalyzeCard(SlotIndex, AltOrdinal, GroupIndex);
 
     [RelayCommand]
     private void Delete() => _owner.DeleteCard(SlotIndex, AltOrdinal, GroupIndex);
