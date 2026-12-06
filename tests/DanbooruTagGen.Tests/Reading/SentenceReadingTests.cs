@@ -1,0 +1,186 @@
+using DanbooruTagGen.Core.Workbench.Reading;
+
+namespace DanbooruTagGen.Tests.Reading;
+
+/// <summary>정해 둔 답을 차례로 돌려주고, 받은 질문을 남기는 가짜 모델.</summary>
+internal sealed class ScriptedChat : ILlmChat
+{
+    private readonly Func<ChatAsk, int, ChatReply> _answer;
+    public List<ChatAsk> Asks { get; } = new();
+
+    public ScriptedChat(Func<ChatAsk, int, ChatReply> answer) => _answer = answer;
+
+    public ScriptedChat(params ChatReply[] replies) : this((_, i) => replies[Math.Min(i, replies.Length - 1)]) { }
+
+    public Task<ChatReply> AskAsync(ChatAsk ask, CancellationToken ct)
+    {
+        Asks.Add(ask);
+        return Task.FromResult(_answer(ask, Asks.Count - 1));
+    }
+
+    public static ChatReply Ok(string json) => new(json, "stop");
+}
+
+public class SentenceReadingTests
+{
+    private static string PageJson(string scene, string sceneKo = "장면") =>
+        $$"""{"text":["대사"],"page_type":"sex scene","scene":"{{scene}}","scene_ko":"{{sceneKo}}","story_ko":"줄거리"}""";
+
+    private static PageNote Note(string name, string scene, params string[] text) =>
+        new("id-" + name, name, new ImageReading { Scene = scene, Text = text.ToList() });
+
+    [Fact]
+    public async Task ReadPage_LengthThenOk_Retries()
+    {
+        var chat = new ScriptedChat(new ChatReply(PageJson("cut"), "length"), ScriptedChat.Ok(PageJson("A woman kneels.")));
+        var jpeg = new byte[] { 1, 2, 3 };
+        var r = await new SentenceReading(chat).ReadPageAsync(jpeg, null, CancellationToken.None);
+        Assert.Equal("A woman kneels.", r?.Scene);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.Equal(0.3, chat.Asks[0].Temperature);
+        Assert.Equal(0.6, chat.Asks[1].Temperature);
+        Assert.Same(jpeg, chat.Asks[1].Jpeg);
+        Assert.Equal(ReadingPrompts.System, chat.Asks[0].System);
+        Assert.Equal(1200, chat.Asks[0].MaxTokens);
+        Assert.False(r!.AdultFixed);
+    }
+
+    [Fact]
+    public async Task ReadPage_OkFirst_AsksOnce()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(PageJson("A woman kneels.")));
+        await new SentenceReading(chat).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None);
+        Assert.Single(chat.Asks);
+    }
+
+    [Fact]
+    public async Task ReadPage_BannedTwice_RepairsOrDrops()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(PageJson("a nude girl", "벗은 소녀")));
+        var r = await new SentenceReading(chat).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.Equal("a nude woman", r?.Scene);
+        Assert.Equal("벗은 여자", r?.SceneKo);
+        Assert.True(r!.AdultFixed);
+
+        var young = new ScriptedChat(ScriptedChat.Ok(PageJson("a young woman")));
+        var y = await new SentenceReading(young).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None);
+        Assert.Equal("", y?.Scene);
+        Assert.True(y!.AdultFixed);
+    }
+
+    [Fact]
+    public async Task ReadPage_NeverJson_Null()
+    {
+        var chat = new ScriptedChat(new ChatReply("이 이 이", "length"));
+        Assert.Null(await new SentenceReading(chat).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None));
+        Assert.Equal(2, chat.Asks.Count);
+    }
+
+    [Fact]
+    public async Task Facts_ShortInput_OneAsk()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"woman":"a nurse","story_ko":"요약"}"""));
+        var f = await new SentenceReading(chat).FactsAsync(new[] { Note("1", "s", "hello") }, CancellationToken.None);
+        Assert.Equal("요약", f?.StoryKo);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Null(ask.Jpeg);
+        Assert.Equal(0.2, ask.Temperature);
+        Assert.Contains("[1] hello", ask.User);
+    }
+
+    [Fact]
+    public async Task Facts_LongInput_SummarizesChunksFirst()
+    {
+        var pages = Enumerable.Range(1, 40).Select(i => Note(i.ToString("000"), "s", new string('가', 600))).ToList();
+        int chunks = ReadingNotes.ForFacts(pages, out _).Count;
+        var chat = new ScriptedChat((ask, i) => ask.User.Contains("\"summary\"", StringComparison.Ordinal)
+            ? ScriptedChat.Ok($$"""{"summary":"part {{i}} happens"}""")
+            : ScriptedChat.Ok("""{"woman":"a nurse","story_ko":"요약"}"""));
+        var f = await new SentenceReading(chat).FactsAsync(pages, CancellationToken.None);
+        Assert.NotNull(f);
+        Assert.Equal(chunks + 1, chat.Asks.Count);
+        Assert.All(chat.Asks.Take(chunks), a => Assert.Equal(600, a.MaxTokens));
+        Assert.Contains("part 0 happens", chat.Asks[^1].User);
+        Assert.Contains($"part {chunks - 1} happens", chat.Asks[^1].User);
+        Assert.Equal(1500, chat.Asks[^1].MaxTokens);
+    }
+
+    [Fact]
+    public async Task Facts_BadThenOk_RetriesOnce()
+    {
+        var chat = new ScriptedChat(new ChatReply("{\"woman\": [\"a\", \"a\", \"a", "length"), ScriptedChat.Ok("""{"woman":"a nurse"}"""));
+        var f = await new SentenceReading(chat).FactsAsync(new[] { Note("1", "s", "hello") }, CancellationToken.None);
+        Assert.Equal("a nurse", f?.Values["woman"]);
+        Assert.Equal(2, chat.Asks.Count);
+    }
+
+    [Fact]
+    public async Task Facts_NothingToRead_NullWithoutAsking()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("{}"));
+        Assert.Null(await new SentenceReading(chat).FactsAsync(new[] { Note("1", "") }, CancellationToken.None));
+        Assert.Empty(chat.Asks);
+    }
+
+    [Fact]
+    public async Task Premises_DedupesAndDropsBanned()
+    {
+        var chat = new ScriptedChat(
+            ScriptedChat.Ok("""{"premise_en":"A wife films (herself).","premise_ko":"아내"}"""),
+            ScriptedChat.Ok("""{"premise_en":"a wife films herself","premise_ko":"아내"}"""),
+            ScriptedChat.Ok("""{"premise_en":"A 31-year-old wife films herself","premise_ko":"아내"}"""));
+        var facts = new StoryFacts(new Dictionary<string, string> { ["woman"] = "a wife" }, "", "{\"woman\":\"a wife\"}");
+        var list = await new SentenceReading(chat).PremisesAsync(facts, CancellationToken.None);
+        var only = Assert.Single(list);
+        Assert.Equal("A wife films herself", only.En);
+        Assert.Equal(new[] { 0.3, 0.6, 0.9 }, chat.Asks.Select(a => a.Temperature));
+        Assert.All(chat.Asks, a => Assert.Contains("a wife", a.User));
+    }
+
+    [Fact]
+    public async Task Premises_GirlRepaired()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"premise_en":"A girl films herself","premise_ko":"소녀가 찍는다"}"""));
+        var list = await new SentenceReading(chat).PremisesAsync(new StoryFacts(new Dictionary<string, string>(), "", "{}"), CancellationToken.None);
+        var only = Assert.Single(list);
+        Assert.Equal(new PremiseCandidate("A woman films herself", "여자가 찍는다"), only);
+    }
+
+    [Fact]
+    public async Task Line_NotNude_EmptyEn()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":false,"line":"she talks","line_ko":"말한다"}"""));
+        var l = await new SentenceReading(chat).LineAsync("premise", Note("1", "scene", "hi"), CancellationToken.None);
+        Assert.Equal(new SceneLine(false, "", ""), l);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Contains("premise", ask.User);
+        Assert.Contains("scene", ask.User);
+        Assert.Equal(200, ask.MaxTokens);
+    }
+
+    [Fact]
+    public async Task Line_Nude_CleanedAndGuarded()
+    {
+        var ok = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"(she kneels: smiling).","line_ko":"무릎"}"""));
+        Assert.Equal(new SceneLine(true, "she kneels smiling", "무릎"),
+            await new SentenceReading(ok).LineAsync("p", Note("1", "s"), CancellationToken.None));
+
+        var girl = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a girl kneels","line_ko":"소녀"}"""));
+        Assert.Equal(new SceneLine(true, "a woman kneels", "여자"),
+            await new SentenceReading(girl).LineAsync("p", Note("1", "s"), CancellationToken.None));
+        Assert.Equal(new[] { 0.3, 0.6 }, girl.Asks.Select(a => a.Temperature));
+
+        var young = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a young woman kneels","line_ko":"여자"}"""));
+        Assert.Equal(new SceneLine(true, "", ""), await new SentenceReading(young).LineAsync("p", Note("1", "s"), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Line_RetryCleansUp_UsesSecond()
+    {
+        var chat = new ScriptedChat(
+            ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a young woman kneels","line_ko":"여자"}"""),
+            ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a woman kneels","line_ko":"여자"}"""));
+        Assert.Equal(new SceneLine(true, "a woman kneels", "여자"), await new SentenceReading(chat).LineAsync("p", Note("1", "s"), CancellationToken.None));
+    }
+}
