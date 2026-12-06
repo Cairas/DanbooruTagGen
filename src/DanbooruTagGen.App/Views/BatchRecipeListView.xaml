@@ -69,7 +69,15 @@
                  VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <Grid Margin="0,1">
+                    <!-- 항목 우클릭 → 삭제(확인 창을 거친다). 여러 개 한꺼번에 지우기는 레시피 라이브러리 창에서.
+                         메뉴는 항목 스타일 Setter가 아니라 여기에 둔다 — Setter 안 메뉴의 Click은 연결되지 않는다.
+                         빈 곳에서도 우클릭이 잡히게 배경을 투명으로 칠한다. -->
+                    <Grid Margin="0,1" Background="Transparent">
+                        <Grid.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="삭제…" Click="DeleteRecipe_Click"/>
+                            </ContextMenu>
+                        </Grid.ContextMenu>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="24"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="64"/>
                         </Grid.ColumnDefinitions>

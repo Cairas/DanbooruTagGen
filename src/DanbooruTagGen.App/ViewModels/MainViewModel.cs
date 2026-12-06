@@ -554,6 +554,32 @@ public sealed partial class MainViewModel : ObservableObject
         Generation?.RefreshBatchRecipes();
         RecipeLibrary?.Refresh();
     }
+
+    /// <summary>레시피 하나를 확인 뒤 라이브러리에서 지운다. 일괄 생성 목록 우클릭과 컨셉 작업대 [삭제]가 쓴다.
+    /// 라이브러리 창이 열려 있어도 다시 읽혀 지운 레시피를 되살리지 않는다(<see cref="UpsertRecipe"/>와 같은 이유).
+    /// 지웠으면 true, 취소했거나 이미 없으면 false.</summary>
+    public bool DeleteRecipe(Recipe recipe, System.Windows.Window? owner)
+    {
+        int i = SavedRecipes.FindIndex(r => r.Id == recipe.Id);
+        if (i < 0)
+        {
+            Status = $"레시피 '{recipe.Name}'는 이미 라이브러리에 없습니다.";
+            return false;
+        }
+        var undo = IsBundled(recipe.Id) ? "[도구 ▾ → 지운 제공 팩]에서 되살릴 수 있습니다." : "되돌릴 수 없습니다.";
+        var message = $"레시피 '{recipe.Name}'를 삭제할까요? {undo}";
+        var answer = owner is null
+            ? System.Windows.MessageBox.Show(message, "레시피 삭제", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning)
+            : System.Windows.MessageBox.Show(owner, message, "레시피 삭제", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
+        if (answer != System.Windows.MessageBoxResult.Yes) return false;
+
+        SavedRecipes.RemoveAt(i);
+        SaveRecipeLibrary();
+        Generation?.RefreshBatchRecipes();
+        RecipeLibrary?.Refresh();
+        Status = $"레시피 '{recipe.Name}' 삭제됨";
+        return true;
+    }
     public void SaveHooks() { if (!AppWriteGuard.Frozen) HookStore.Save(Hooks, AppPaths.HooksFile); }
     public void SaveBatchPresets() { if (!AppWriteGuard.Frozen) BatchPresetStore.Save(BatchPresets, AppPaths.BatchPresetsFile); }
 
