@@ -103,10 +103,7 @@ public sealed partial class WorkbenchViewModel
             }
             catch (LlmMemoryException ex)
             {
-                int c = ChoiceDialog.Ask(OwnerWindow, "GPU 메모리 부족",
-                    $"GPU 메모리가 {ex.FreeMb / 1024.0:0.0} GB 비어 있어 부족합니다(필요 약 {ex.NeedMb / 1024.0:0.0} GB). 게임·다른 프로그램을 줄이고 다시 시도하세요.",
-                    cancelIndex: 1, "다시 확인", "취소");
-                if (c != 0) return "GPU 메모리 부족";
+                if (!AskLlmMemoryRetry(OwnerWindow, ex)) return "GPU 메모리 부족";
             }
             catch (LlamaServerException ex)
             {

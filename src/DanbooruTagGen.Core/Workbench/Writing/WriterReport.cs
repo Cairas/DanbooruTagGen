@@ -1,0 +1,56 @@
+namespace DanbooruTagGen.Core.Workbench.Writing;
+
+/// <summary>문장 만들기 창의 상태 줄 문구. 원칙은 조용히 넘기지 않기 — 무엇을 몇 개 왜 뺐는지 한국어로 보인다.</summary>
+public static class WriterReport
+{
+    public static string Batch(WriterBatch batch)
+    {
+        switch (batch.Failure)
+        {
+            case WriterFailure.Refused: return "모델이 이 요청을 거절했습니다 — 표현을 바꿔 보세요.";
+            case WriterFailure.Unreadable: return "답을 읽지 못했습니다(형식) — 다시 해 보세요.";
+        }
+        var drops = Drops(batch);
+        if (batch.Candidates.Count == 0) return "쓸 만한 후보가 없습니다" + (drops.Length > 0 ? " — " + drops : ".");
+        return $"후보 {batch.Candidates.Count}개를 받았습니다." + (drops.Length > 0 ? " " + drops : "");
+    }
+
+    public static string Refine(RefineResult result) => result.Outcome switch
+    {
+        RefineOutcome.Changed => "다듬었습니다. ↶로 이전 문장으로 돌릴 수 있습니다.",
+        RefineOutcome.Unchanged => "바뀐 것이 없습니다 — 지시를 바꿔 보세요.",
+        RefineOutcome.Refused => "모델이 이 지시를 거절했습니다 — 원문을 그대로 둡니다. 표현을 바꿔 보세요.",
+        RefineOutcome.Unreadable => "답을 읽지 못했습니다(형식) — 원문을 그대로 둡니다.",
+        _ => $"다듬은 문장을 뺐습니다({ReasonOf(result.Reason)}) — 원문을 그대로 둡니다.",
+    };
+
+    /// <summary>"5개 중 2개는 거절이라, 1개는 비슷해서 뺐습니다."(많은 까닭부터). 뺀 것이 없으면 빈 문자열.</summary>
+    private static string Drops(WriterBatch batch)
+    {
+        var parts = batch.Dropped.Where(d => d.Value > 0).OrderByDescending(d => d.Value).ThenBy(d => d.Key)
+            .Select(d => $"{d.Value}개는 {Because(d.Key)}").ToList();
+        if (parts.Count == 0) return "";
+        int total = batch.Candidates.Count + batch.Dropped.Values.Sum();
+        return $"{total}개 중 " + string.Join(", ", parts) + " 뺐습니다.";
+    }
+
+    private static string Because(DropReason reason) => reason switch
+    {
+        DropReason.Empty => "비어 있어서",
+        DropReason.Refusal => "거절이라",
+        DropReason.NotEnglish => "영어가 아니라서",
+        DropReason.Banned => "나이 같은 쓸 수 없는 낱말 때문에",
+        DropReason.TooLong => "너무 길어서",
+        _ => "비슷해서",
+    };
+
+    private static string ReasonOf(DropReason? reason) => reason switch
+    {
+        DropReason.Empty => "빈 답",
+        DropReason.Refusal => "거절",
+        DropReason.NotEnglish => "영어가 아닌 글자",
+        DropReason.Banned => "나이 같은 쓸 수 없는 낱말",
+        DropReason.TooLong => $"{WriterFilter.MaxWords}낱말 넘음",
+        _ => "이미 있는 문장과 거의 같음",
+    };
+}

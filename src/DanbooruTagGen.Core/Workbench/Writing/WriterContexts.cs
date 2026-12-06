@@ -1,0 +1,52 @@
+using DanbooruTagGen.Core.Generation;
+using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench.Reading;
+
+namespace DanbooruTagGen.Core.Workbench.Writing;
+
+/// <summary>문장 만들기 때 모델에게 줄 맥락을 레시피에서 모은다. 모델에게는 가중치 없는 글만 보인다(괄호·숫자를 따라 쓰지 않게).</summary>
+public static class WriterContexts
+{
+    /// <summary>원문 하나를 가중치 없는 글로. 판정 전용 조각(implies:)은 뺀다.</summary>
+    public static string TextOf(string raw) =>
+        string.Join(", ", TagKey.Split(raw).Where(f => !f.IsImplied).Select(f => f.Text).Where(t => t.Length > 0));
+
+    public static WriterContext For(Recipe recipe, WriterTarget target)
+    {
+        var premises = Premises(recipe);
+        var (description, content) = target switch
+        {
+            WriteToPremise => ("the premise: one sentence that sets up the whole concept and appears in every prompt", premises),
+            WriteToCard card => ($"the scene card \"{card.Group.Label}\": the sentences describe this one scene of the concept",
+                                 card.Group.Tags.Select(TextOf).ToList()),
+            WriteToNewCard => ("new scene cards: each sentence becomes a new scene of the concept", Array.Empty<string>()),
+            WriteToAxis axis => ($"the variation axis \"{axis.Axis.Label}\": each prompt picks one entry, so every sentence must fit any scene as a small variation",
+                                 axis.Axis.Tags.Select(TextOf).ToList()),
+            WriteToNewAxis => ("a new variation axis: each prompt picks one entry, so every sentence must fit any scene as a small variation", Array.Empty<string>()),
+            _ => throw new ArgumentOutOfRangeException(nameof(target)),
+        };
+        return new WriterContext(recipe.Name, premises, description, content, Sentences(recipe));
+    }
+
+    /// <summary>전제 축의 문장 + 고정 슬롯의 전제(가중치 1.3) 문장.</summary>
+    private static IReadOnlyList<string> Premises(Recipe recipe)
+    {
+        var axis = recipe.Slots.OfType<RandomPoolSlot>()
+            .Where(s => s.Label == SentenceAssembler.PremiseLabel)
+            .SelectMany(s => s.Tags.Where(BundleTags.IsSentence));
+        var fixedOnes = recipe.Slots.OfType<FixedSlot>().SelectMany(s => s.Tags.Where(SentenceInsert.IsPremiseRaw));
+        return axis.Concat(fixedOnes).Select(TextOf).Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>레시피에 든 모든 문장(슬롯 순서대로, 겹친 것은 한 번).</summary>
+    private static IReadOnlyList<string> Sentences(Recipe recipe) =>
+        recipe.Slots.SelectMany(RawsOf).Where(BundleTags.IsSentence).Select(TextOf).Distinct(StringComparer.Ordinal).ToList();
+
+    private static IEnumerable<string> RawsOf(Slot slot) => slot switch
+    {
+        FixedSlot f => f.Tags,
+        RandomPoolSlot r => r.Tags,
+        AlternativeSlot a => a.Groups.SelectMany(g => g.Tags),
+        _ => Array.Empty<string>(),
+    };
+}

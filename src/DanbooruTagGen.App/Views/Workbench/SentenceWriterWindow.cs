@@ -1,0 +1,397 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using DanbooruTagGen.App.Services;
+using DanbooruTagGen.Core.Workbench.Reading;
+using DanbooruTagGen.Core.Workbench.Writing;
+
+namespace DanbooruTagGen.App.Views.Workbench;
+
+/// <summary>넣을 자리 하나(목록에 보일 글 + 자리).</summary>
+public sealed record WriterTargetOption(string Text, WriterTarget Target);
+
+/// <summary>모델 호출 하나의 결과. 실패면 <see cref="Error"/>에 한국어 한 줄 — 창은 받아 둔 후보와 체크를 그대로 둔다.</summary>
+public sealed record WriterCall<T>(T? Value, string? Error) where T : class;
+
+/// <summary>창이 작업대에 맡기는 일. 맥락은 부를 때마다 지금 레시피에서 만든다(넣으면 바뀐다).</summary>
+public interface ISentenceWriterHost
+{
+    IReadOnlyList<WriterTargetOption> Targets();
+    bool IsModelOn { get; }
+    Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, IReadOnlyList<string> shown, CancellationToken ct);
+    Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, CancellationToken ct);
+
+    /// <summary>넣고 상태 문구와 다음에 고를 자리(새 축에 넣었으면 만든 그 축)를 돌려준다.</summary>
+    (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<string> sentences);
+}
+
+/// <summary>말로 문장 만들기(설계: 후보 여러 개 + 한 줄 다듬기). 요청 한 줄 → 후보(영어 + 한국어 뜻) → 덜 맞는 것은 [다듬기],
+/// [더 만들기]로 더 받기 → 체크한 것만 [넣기]. 넣은 뒤에도 창은 열려 있고, 넣은 후보는 목록에서 빠진다.
+/// 모델 쪽 실패는 그 요청만 실패로 끝낸다. 창을 닫으면 하던 요청을 멈춘다(모델은 여는 쪽이 내린다 — <see cref="Pending"/>).</summary>
+public sealed class SentenceWriterWindow : Window
+{
+    private const string ModelOnText = "모델: 켜짐 — 창을 닫으면 모델이 내려갑니다";
+    private const string ModelOffText = "모델: 꺼짐 — [만들기]를 누르면 켭니다(처음엔 수십 초)";
+
+    private readonly ISentenceWriterHost _host;
+    private readonly ComboBox _target = new() { MinWidth = 360, DisplayMemberPath = nameof(WriterTargetOption.Text), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _targetHint = Muted("");
+    private readonly TextBlock _model = new() { Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBox _request = new() { MaxLength = WriterPrompts.MaxRequest, TextWrapping = TextWrapping.Wrap, MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Top };
+    private readonly TextBlock _count = new() { Foreground = Brushes.Gray, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
+    private readonly StackPanel _list = new();
+    private readonly TextBlock _empty = Muted("요청을 쓰고 [만들기]를 누르면 후보가 여기에 나옵니다. 체크한 것만 넣습니다.");
+    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), MinHeight = 18 };
+    private readonly Button _make, _more, _insert, _stop;
+    private readonly List<Row> _rows = new();
+    private CancellationTokenSource? _cts;
+    private bool _busy;
+
+    /// <summary>후보 한 줄. <see cref="Model"/>은 모델이 마지막으로 준 것(뜻을 보이려고), <see cref="Previous"/>는 ↶용.</summary>
+    private sealed class Row(string request, WriterCandidate model)
+    {
+        public string Request { get; } = request;
+        public WriterCandidate Model { get; set; } = model;
+        public Stack<WriterCandidate> Previous { get; } = new();
+        public CheckBox Use { get; } = new() { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 6, 0) };
+        public TextBox En { get; } = new() { TextWrapping = TextWrapping.Wrap, MinHeight = 38 };
+        public TextBlock Ko { get; } = Muted("");
+        public TextBox Instruction { get; } = new() { MinWidth = 200, ToolTip = "예: 카메라를 보게 / 더 노골적으로 / 배경을 숲으로 (한국어로)" };
+        public DockPanel RefineBox { get; } = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0) };
+        public Button Refine { get; } = MakeButton("다듬기");
+        public Button Apply { get; } = MakeButton("고치기");
+        public Button Undo { get; } = MakeButton("↶");
+        public Grid Root { get; } = new() { Margin = new Thickness(0, 0, 0, 10) };
+    }
+
+    public SentenceWriterWindow(ISentenceWriterHost host, WriterTarget? preset)
+    {
+        _host = host;
+        Title = "문장 만들기";
+        Width = 800;
+        Height = 680;
+        MinWidth = 600;
+        MinHeight = 440;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ShowInTaskbar = false;
+
+        _make = MakeButton("만들기", () => Make(keepAll: false));
+        _make.ToolTip = "후보를 새로 받습니다(체크한 후보는 남기고, 체크 안 한 후보는 바꿉니다).";
+        _more = MakeButton("더 만들기", () => Make(keepAll: true));
+        _more.ToolTip = "지금 후보를 모두 두고 같은 요청으로 더 받습니다.";
+        _insert = MakeButton("넣기", Insert);
+        _insert.ToolTip = "체크한 후보를 고른 자리에 넣습니다(한 번에 되돌리기 하나).";
+        _stop = MakeButton("멈추기", () => _cts?.Cancel());
+        _stop.Visibility = Visibility.Collapsed;
+        var close = MakeButton("닫기", Close);
+        close.IsCancel = true;
+
+        var top = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var targetRow = new DockPanel();
+        var targetLabel = new TextBlock { Text = "넣을 자리", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        DockPanel.SetDock(targetLabel, Dock.Left);
+        DockPanel.SetDock(_target, Dock.Left);
+        _model.Margin = new Thickness(12, 0, 0, 0);
+        targetRow.Children.Add(targetLabel);
+        targetRow.Children.Add(_target);
+        targetRow.Children.Add(_model);
+        top.Children.Add(targetRow);
+        top.Children.Add(_targetHint);
+        top.Children.Add(new TextBlock { Text = "요청 — 넣고 싶은 표현이나 장면을 말로 쓰세요(한국어로 써도 됩니다)", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 4) });
+        var requestRow = new Grid();
+        requestRow.ColumnDefinitions.Add(new ColumnDefinition());
+        requestRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var makeBox = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
+        makeBox.Children.Add(_make);
+        makeBox.Children.Add(_count);
+        Grid.SetColumn(makeBox, 1);
+        requestRow.Children.Add(_request);
+        requestRow.Children.Add(makeBox);
+        top.Children.Add(requestRow);
+
+        var bottom = new StackPanel();
+        bottom.Children.Add(_status);
+        var buttons = new DockPanel { Margin = new Thickness(0, 8, 0, 0), LastChildFill = false };
+        var left = new StackPanel { Orientation = Orientation.Horizontal };
+        left.Children.Add(_more);
+        left.Children.Add(_stop);
+        var right = new StackPanel { Orientation = Orientation.Horizontal };
+        right.Children.Add(_insert);
+        right.Children.Add(close);
+        DockPanel.SetDock(left, Dock.Left);
+        DockPanel.SetDock(right, Dock.Right);
+        buttons.Children.Add(left);
+        buttons.Children.Add(right);
+        bottom.Children.Add(buttons);
+
+        _list.Children.Add(_empty);
+        var root = new DockPanel { Margin = new Thickness(14) };
+        DockPanel.SetDock(top, Dock.Top);
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        root.Children.Add(top);
+        root.Children.Add(bottom);
+        root.Children.Add(new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 4, 4, 0) });
+        Content = root;
+
+        _target.SelectionChanged += (_, _) => _targetHint.Text = HintOf((_target.SelectedItem as WriterTargetOption)?.Target);
+        _request.TextChanged += (_, _) => Refresh();
+        _request.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None) return;
+            e.Handled = true;
+            Make(keepAll: false);
+        };
+        Closed += (_, _) => _cts?.Cancel();
+        Loaded += (_, _) => _request.Focus();
+
+        LoadTargets(preset);
+        ShowModel();
+        Refresh();
+    }
+
+    /// <summary>하던 요청이 끝날 때까지(닫은 뒤 모델을 내리기 전에 기다린다). 예외를 내지 않는다.</summary>
+    public Task Pending { get; private set; } = Task.CompletedTask;
+
+    /// <summary>모델을 켜는 동안의 진행 글(ComfyUI 대기 · 모델 올리는 중).</summary>
+    public void ShowModelProgress(string text)
+    {
+        if (_busy) _model.Text = "모델: " + text;
+    }
+
+    private WriterTarget? SelectedTarget => (_target.SelectedItem as WriterTargetOption)?.Target;
+
+    private void LoadTargets(WriterTarget? select)
+    {
+        var options = _host.Targets();
+        _target.ItemsSource = options;
+        _target.SelectedItem = options.FirstOrDefault(o => select is not null && o.Target.Equals(select))
+                               ?? options.FirstOrDefault(o => o.Target is WriteToNewCard)
+                               ?? options.FirstOrDefault();
+    }
+
+    private static string HintOf(WriterTarget? target) => target switch
+    {
+        WriteToPremise => "모든 줄에 들어가는 설정 문장(가중치 1.3). 전제가 하나면 고정 맨 앞, 여럿이면 줄마다 하나씩 나옵니다.",
+        WriteToCard => "이 카드의 맨 앞(이미 있는 문장 뒤)에 넣습니다(가중치 1.7).",
+        WriteToNewCard => "체크한 문장마다 새 장면 카드를 하나씩 만듭니다(문장만, 가중치 1.7).",
+        WriteToAxis => "이 축의 후보로 넣습니다(가중치 1.3) — 줄마다 후보 중 하나가 나옵니다.",
+        WriteToNewAxis => "새 변주 축 \"문장\"을 만들어 후보로 넣습니다(가중치 1.3, 줄마다 하나).",
+        _ => "",
+    };
+
+    private void Make(bool keepAll)
+    {
+        var request = _request.Text.Trim();
+        if (_busy || request.Length == 0 || SelectedTarget is not { } target) return;
+        Run(async ct =>
+        {
+            _status.Text = "후보를 만드는 중…";
+            var shown = _rows.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
+            var call = await _host.CandidatesAsync(request, target, shown, ct);
+            if (call.Value is not { } batch)
+            {
+                _status.Text = call.Error ?? "";
+                return;
+            }
+            if (!keepAll && batch.Candidates.Count > 0)
+                foreach (var row in _rows.Where(r => r.Use.IsChecked != true).ToList()) RemoveRow(row);
+            foreach (var candidate in batch.Candidates) AddRow(request, candidate);
+            _status.Text = WriterReport.Batch(batch);
+        });
+    }
+
+    private void RefineRow(Row row)
+    {
+        var instruction = row.Instruction.Text.Trim();
+        var en = SentenceGuard.Clean(row.En.Text);
+        if (_busy || instruction.Length == 0 || en.Length == 0 || SelectedTarget is not { } target) return;
+        var original = new WriterCandidate(en, en == row.Model.En ? row.Model.Ko : "");
+        Run(async ct =>
+        {
+            _status.Text = "다듬는 중…";
+            var call = await _host.RefineAsync(original, instruction, row.Request, target, ct);
+            if (call.Value is not { } result)
+            {
+                _status.Text = call.Error ?? "";
+                return;
+            }
+            if (result is { Outcome: RefineOutcome.Changed, Candidate: { } changed } && _rows.Contains(row))
+            {
+                row.Previous.Push(original);
+                Show(row, changed);
+                row.RefineBox.Visibility = Visibility.Collapsed;
+            }
+            _status.Text = WriterReport.Refine(result);
+        });
+    }
+
+    private void UndoRow(Row row)
+    {
+        if (_busy || row.Previous.Count == 0) return;
+        Show(row, row.Previous.Pop());
+        Refresh();
+    }
+
+    private void Insert()
+    {
+        if (_busy || SelectedTarget is not { } target) return;
+        var picked = _rows.Where(r => r.Use.IsChecked == true).ToList();
+        // 가중치 문법을 깨는 글자만 뺀다. 사용자가 고르고 고친 문장이라 낱말은 거르지 않는다(문장 분석 확인 창과 같음).
+        var texts = picked.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
+        if (texts.Count == 0)
+        {
+            _status.Text = "넣을 후보를 체크하세요.";
+            return;
+        }
+        var (status, next) = _host.Insert(target, texts);
+        foreach (var row in picked) RemoveRow(row);
+        LoadTargets(next);
+        _status.Text = status;
+    }
+
+    /// <summary>모델 호출 하나. 그동안 버튼을 끄고 [멈추기]를 보인다. 예외는 여기서 다 받는다(이벤트 처리기라 밖으로 새면 앱이 죽는다).</summary>
+    private void Run(Func<CancellationToken, Task> work)
+    {
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        SetBusy(true);
+        Pending = RunCoreAsync(work, cts);
+    }
+
+    private async Task RunCoreAsync(Func<CancellationToken, Task> work, CancellationTokenSource cts)
+    {
+        try
+        {
+            await work(cts.Token);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            _status.Text = "멈췄습니다. 받아 둔 후보는 그대로 있습니다.";
+        }
+        catch (Exception ex)
+        {
+            AppLog.Exception("문장 만들기 오류", ex);
+            WriterLog.Append("error: " + ex);
+            _status.Text = "알 수 없는 오류로 멈췄습니다 — " + ex.Message;
+        }
+        finally
+        {
+            _cts = null;
+            cts.Dispose();
+            SetBusy(false);
+            ShowModel();
+        }
+    }
+
+    private void SetBusy(bool busy)
+    {
+        _busy = busy;
+        _stop.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (busy) _model.Text = _host.IsModelOn ? ModelOnText : "모델: 켜는 중…";
+        Refresh();
+    }
+
+    private void ShowModel() => _model.Text = _host.IsModelOn ? ModelOnText : ModelOffText;
+
+    /// <summary>버튼 켜기·끄기와 글자 수.</summary>
+    private void Refresh()
+    {
+        bool hasRequest = _request.Text.Trim().Length > 0;
+        _make.IsEnabled = !_busy && hasRequest;
+        _more.IsEnabled = !_busy && hasRequest && _rows.Count > 0;
+        _insert.IsEnabled = !_busy && _rows.Count > 0;
+        int length = _request.Text.Length;
+        _count.Text = length >= WriterPrompts.MaxRequest ? $"{length}/{WriterPrompts.MaxRequest} — 여기까지만 씁니다" : $"{length}/{WriterPrompts.MaxRequest}";
+        _count.Foreground = length >= WriterPrompts.MaxRequest ? Brushes.DarkOrange : Brushes.Gray;
+        foreach (var row in _rows)
+        {
+            row.Refine.IsEnabled = !_busy;
+            row.Apply.IsEnabled = !_busy && row.Instruction.Text.Trim().Length > 0;
+            row.Undo.IsEnabled = !_busy && row.Previous.Count > 0;
+            row.Undo.Visibility = row.Previous.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void AddRow(string request, WriterCandidate candidate)
+    {
+        var row = new Row(request, candidate);
+        Show(row, candidate);
+        row.En.TextChanged += (_, _) => ShowMeaning(row);
+        row.Refine.Click += (_, _) =>
+        {
+            row.RefineBox.Visibility = row.RefineBox.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            if (row.RefineBox.Visibility == Visibility.Visible) row.Instruction.Focus();
+        };
+        row.Apply.Click += (_, _) => RefineRow(row);
+        row.Undo.Click += (_, _) => UndoRow(row);
+        row.Undo.ToolTip = "다듬기 전 문장으로";
+        row.Instruction.TextChanged += (_, _) => Refresh();
+        row.Instruction.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            e.Handled = true;
+            RefineRow(row);
+        };
+
+        DockPanel.SetDock(row.Apply, Dock.Right);
+        row.RefineBox.Children.Add(row.Apply);
+        row.RefineBox.Children.Add(row.Instruction);
+
+        var body = new StackPanel();
+        body.Children.Add(row.En);
+        body.Children.Add(row.Ko);
+        body.Children.Add(row.RefineBox);
+        var side = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
+        side.Children.Add(row.Refine);
+        side.Children.Add(row.Undo);
+
+        row.Root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Root.ColumnDefinitions.Add(new ColumnDefinition());
+        row.Root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(body, 1);
+        Grid.SetColumn(side, 2);
+        row.Root.Children.Add(row.Use);
+        row.Root.Children.Add(body);
+        row.Root.Children.Add(side);
+
+        _rows.Add(row);
+        _list.Children.Remove(_empty);
+        _list.Children.Add(row.Root);
+        Refresh();
+    }
+
+    private void RemoveRow(Row row)
+    {
+        _rows.Remove(row);
+        _list.Children.Remove(row.Root);
+        if (_rows.Count == 0 && !_list.Children.Contains(_empty)) _list.Children.Add(_empty);
+        Refresh();
+    }
+
+    private static void Show(Row row, WriterCandidate candidate)
+    {
+        row.Model = candidate;
+        row.En.Text = candidate.En;
+        ShowMeaning(row);
+    }
+
+    /// <summary>뜻 줄. 영어를 손으로 고쳤으면 고치기 전 뜻이라고 밝힌다.</summary>
+    private static void ShowMeaning(Row row)
+    {
+        var ko = row.Model.Ko.Length > 0 ? row.Model.Ko : "(뜻 없음)";
+        row.Ko.Text = SentenceGuard.Clean(row.En.Text) == SentenceGuard.Clean(row.Model.En) ? ko : "고치기 전 뜻: " + ko;
+    }
+
+    private static TextBlock Muted(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, Margin = new Thickness(0, 3, 0, 0) };
+
+    private static Button MakeButton(string text) => new() { Content = text, Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(0, 0, 4, 4), MinWidth = 36 };
+
+    private static Button MakeButton(string text, Action click)
+    {
+        var b = MakeButton(text);
+        b.Margin = new Thickness(4, 0, 0, 0);
+        b.Click += (_, _) => click();
+        return b;
+    }
+}

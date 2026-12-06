@@ -131,7 +131,7 @@ public static class SentenceInsert
         return at < recipe.Slots.Count - 1 ? at : null;
     }
 
-    private static bool IsPremiseRaw(string raw) =>
+    internal static bool IsPremiseRaw(string raw) =>
         BundleTags.IsSentence(raw) && raw.TrimEnd().EndsWith(":" + SentenceAssembler.PremiseWeight.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")", StringComparison.Ordinal);
 
     private static string UniqueLabel(IEnumerable<string> used, string baseLabel, bool numbered)

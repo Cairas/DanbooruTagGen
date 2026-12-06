@@ -1,0 +1,48 @@
+using DanbooruTagGen.Core.Workbench.Writing;
+
+namespace DanbooruTagGen.Tests.Writing;
+
+public class WriterReportTests
+{
+    private static readonly WriterCandidate A = new("A woman smiles at the camera on a bed", "여자가 침대에서 카메라를 보며 웃는다");
+
+    private static WriterBatch Batch(int kept, WriterFailure failure, params (DropReason Reason, int Count)[] drops) =>
+        new(Enumerable.Repeat(A, kept).ToList(), drops.ToDictionary(d => d.Reason, d => d.Count), failure);
+
+    [Fact]
+    public void Batch_WithDrops_SaysHowManyAndWhy() =>
+        Assert.Equal("후보 2개를 받았습니다. 5개 중 2개는 거절이라, 1개는 비슷해서 뺐습니다.",
+            WriterReport.Batch(Batch(2, WriterFailure.None, (DropReason.Similar, 1), (DropReason.Refusal, 2))));
+
+    [Fact]
+    public void Batch_NoDrops_JustCount() =>
+        Assert.Equal("후보 5개를 받았습니다.", WriterReport.Batch(Batch(5, WriterFailure.None)));
+
+    [Fact]
+    public void Batch_Refused() =>
+        Assert.Equal("모델이 이 요청을 거절했습니다 — 표현을 바꿔 보세요.",
+            WriterReport.Batch(Batch(0, WriterFailure.Refused, (DropReason.Refusal, 10))));
+
+    [Fact]
+    public void Batch_Unreadable() =>
+        Assert.Equal("답을 읽지 못했습니다(형식) — 다시 해 보세요.", WriterReport.Batch(Batch(0, WriterFailure.Unreadable)));
+
+    [Fact]
+    public void Batch_AllFiltered_SaysNothingUsable() =>
+        Assert.Equal("쓸 만한 후보가 없습니다 — 5개 중 4개는 비슷해서, 1개는 너무 길어서 뺐습니다.",
+            WriterReport.Batch(Batch(0, WriterFailure.None, (DropReason.Similar, 4), (DropReason.TooLong, 1))));
+
+    [Fact]
+    public void Refine_Unchanged() =>
+        Assert.Equal("바뀐 것이 없습니다 — 지시를 바꿔 보세요.", WriterReport.Refine(new RefineResult(A, RefineOutcome.Unchanged)));
+
+    [Fact]
+    public void Refine_Refused_KeepsOriginal() =>
+        Assert.Equal("모델이 이 지시를 거절했습니다 — 원문을 그대로 둡니다. 표현을 바꿔 보세요.",
+            WriterReport.Refine(new RefineResult(null, RefineOutcome.Refused)));
+
+    [Fact]
+    public void Refine_Dropped_SaysWhy() =>
+        Assert.Equal("다듬은 문장을 뺐습니다(이미 있는 문장과 거의 같음) — 원문을 그대로 둡니다.",
+            WriterReport.Refine(new RefineResult(null, RefineOutcome.Dropped, DropReason.Similar)));
+}
