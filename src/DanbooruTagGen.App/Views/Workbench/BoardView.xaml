@@ -4,6 +4,10 @@
              xmlns:vm="clr-namespace:DanbooruTagGen.App.ViewModels.Workbench"
              xmlns:wb="clr-namespace:DanbooruTagGen.App.Views.Workbench">
     <UserControl.Resources>
+        <DataTemplate DataType="{x:Type vm:VariationTableViewModel}">
+            <wb:VariationTableView/>
+        </DataTemplate>
+
         <!-- ③ 고정 줄 -->
         <DataTemplate x:Key="FixedRowTemplate" DataType="{x:Type vm:FixedRowViewModel}">
             <Border x:Name="Row" Style="{StaticResource Wb.DropZone}" BorderBrush="{DynamicResource Wb.Fixed.Border}">
@@ -129,6 +133,8 @@
 
             <!-- ⑤ 변주 -->
             <DockPanel>
+                <Button DockPanel.Dock="Right" Content="축 가져오기…" Command="{Binding ImportAxisCommand}" Padding="8,1" Margin="4,0,0,0" VerticalAlignment="Center"
+                        ToolTip="다른 레시피의 랜덤 · 장면 슬롯을 골라 이 컨셉에 복사해 넣습니다(원래 레시피는 그대로)."/>
                 <Menu DockPanel.Dock="Right" Background="Transparent" VerticalAlignment="Center">
                     <MenuItem Header="+ 축 추가 ▾" ItemsSource="{Binding AxisGroupChoices}" Click="AddAxisMenu_Click"
                               ToolTip="분류를 골라 빈 축(랜덤 슬롯)을 만듭니다."/>

@@ -34,4 +34,10 @@ public partial class WorkbenchWindow : Window
         if (!Vm.ConfirmDiscard()) e.Cancel = true;
         base.OnClosing(e);
     }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        Vm.StopBackgroundWork();
+        base.OnClosed(e);
+    }
 }

@@ -24,6 +24,9 @@ public sealed partial class WorkbenchViewModel
     private const int ListViewAbove = 8;
 
     private readonly Dictionary<int, bool> _listViewBySlot = new();
+    /// <summary>원문별 칩 표시 정보. 규칙 객체가 바뀌면(규칙 다시 읽기) 비운다. 사전은 작업대가 열려 있는 동안 바뀌지 않는다.</summary>
+    private readonly Dictionary<string, ChipFacts> _chipFacts = new(StringComparer.Ordinal);
+    private ConflictRules? _chipFactsRules;
     private readonly Dictionary<int, bool> _expandedBySlot = new();
     private readonly Dictionary<string, (DateTime Stamp, ImageSource Image)> _thumbCache = new(StringComparer.OrdinalIgnoreCase);
     private (WorkbenchColumn Column, TagLocation? Location, string Raw)? _selected;
@@ -49,6 +52,7 @@ public sealed partial class WorkbenchViewModel
     {
         _listViewBySlot.Clear();
         _expandedBySlot.Clear();
+        _expandedRows.Clear();
         _selected = null;
     }
 
@@ -115,7 +119,9 @@ public sealed partial class WorkbenchViewModel
 
     private ChipViewModel Chip(string raw, WorkbenchColumn column, TagLocation? location, WorkbenchContext ctx, ConflictRules rules, string? reason = null)
     {
-        var chip = new ChipViewModel(this, raw, column, location, reason ?? ReasonFor(raw), ctx.Lookup, rules);
+        if (!ReferenceEquals(_chipFactsRules, rules)) { _chipFacts.Clear(); _chipFactsRules = rules; }
+        if (!_chipFacts.TryGetValue(raw, out var facts)) _chipFacts[raw] = facts = ChipFacts.Of(raw, ctx.Lookup, rules);
+        var chip = new ChipViewModel(this, raw, column, location, reason ?? ReasonFor(raw), facts);
         if (_selected is { } s && s.Raw == raw && s.Column == column && s.Location == location) chip.IsSelected = true;
         return chip;
     }
@@ -431,6 +437,7 @@ public sealed partial class WorkbenchViewModel
     /// <summary>슬롯을 넣거나 지워 인덱스가 밀리면 화면 상태(목록 보기·펼침)도 같이 민다.</summary>
     private void ShiftViewState(int fromIndex, int delta)
     {
+        _expandedRows.Clear();
         foreach (var map in new[] { _listViewBySlot, _expandedBySlot })
         {
             var moved = map.Where(kv => kv.Key >= fromIndex).ToList();
@@ -484,6 +491,7 @@ public sealed partial class WorkbenchViewModel
         var label = slot.Groups[groupIndex].Label;
         slot.Groups.RemoveAt(groupIndex);
         SceneLinks.OnGroupRemoved(Document.Meta, altOrdinal, groupIndex);
+        _expandedRows.Clear();
         StatusText = $"장면 '{label}'을(를) 지웠습니다(Ctrl+Z로 되돌릴 수 있습니다).";
         Commit("장면 지우기");
     }
@@ -534,13 +542,7 @@ public sealed partial class WorkbenchViewModel
     internal void AttachPool(int slotIndex)
     {
         if (Document.Recipe.Slots[slotIndex] is not RandomPoolSlot slot) return;
-        var pool = ListPickerWindow.Pick(OwnerWindow, _main.Pools,
-            p => $"{p.Name}  ·  후보 {p.Candidates.Count}  ·  {string.Join(", ", p.Candidates.Take(5))}", $"'{slot.Label}' 축에 풀 붙이기", "붙이기");
-        if (pool is null) return;
-        if (slot.PoolId == pool.Id || slot.ExtraPoolIds.Contains(pool.Id)) { StatusText = "이미 붙어 있는 풀입니다."; return; }
-        if (string.IsNullOrEmpty(slot.PoolId)) slot.PoolId = pool.Id;
-        else slot.ExtraPoolIds.Add(pool.Id);
-        Commit("풀 붙이기");
+        if (PickPool($"'{slot.Label}' 축에 풀 붙이기", "붙이기") is { } pool) AttachPoolById(slotIndex, pool.Id);
     }
 
     internal void DetachPool(int slotIndex, string poolId)

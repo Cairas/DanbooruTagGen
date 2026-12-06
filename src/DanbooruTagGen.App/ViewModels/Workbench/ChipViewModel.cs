@@ -21,52 +21,62 @@ public interface ITagTarget
     string TargetName { get; }
 }
 
+/// <summary>원문 하나에서 나오는 칩 표시 정보(사전 찾기 · 분류 · 빠른 검사). 편집마다 보드를 통째로 다시 만들어서,
+/// 같은 원문은 작업대가 이걸 기억해 두고 다시 계산하지 않는다(큰 레시피에서 편집 한 번이 느려지던 원인 중 하나).</summary>
+internal sealed record ChipFacts(string Display, int PickWeight, string WeightBadge, Tag? Tag, string Meaning, string? Group, string? Problem)
+{
+    private const int DisplayMaxLength = 48;
+
+    public static ChipFacts Of(string raw, ITagLookup lookup, ConflictRules? rules)
+    {
+        var output = TagKey.OutputText(raw);
+        var display = Shorten((output.Length > 0 ? output : raw).Replace('_', ' '));
+        int weight = TagKey.ParsePickWeight(raw).Weight;
+        var tag = CandidateKeys.Of(raw).Select(lookup.Lookup).FirstOrDefault(t => t is not null);
+        return new ChipFacts(display, weight, weight switch { 1 => "", 0 => "꺼짐", _ => $"×{weight}" },
+            tag, ChipViewModel.ShortMeaning(tag), AxisGroups.GroupOf(raw, lookup), RecipeValidator.QuickCheck(raw, lookup, rules));
+    }
+
+    private static string Shorten(string s) => s.Length <= DisplayMaxLength ? s : s[..DisplayMaxLength] + "…";
+}
+
 /// <summary>태그 칩 하나. 원문(<see cref="Raw"/>)을 그대로 들고 다닌다 — 가중치·접두·implies:가 붙어 있어도 잃지 않게.</summary>
 public sealed partial class ChipViewModel : ObservableObject
 {
-    private const int DisplayMaxLength = 48;
     private readonly WorkbenchViewModel _owner;
+    private readonly ChipFacts _facts;
 
-    public ChipViewModel(WorkbenchViewModel owner, string raw, WorkbenchColumn column, TagLocation? location, string reason,
-        ITagLookup lookup, ConflictRules? rules)
+    internal ChipViewModel(WorkbenchViewModel owner, string raw, WorkbenchColumn column, TagLocation? location, string reason, ChipFacts facts)
     {
         _owner = owner;
+        _facts = facts;
         Raw = raw;
         Column = column;
         Location = location;
         Reason = reason;
-
-        var output = TagKey.OutputText(raw);
-        Display = Shorten((output.Length > 0 ? output : raw).Replace('_', ' '));
-        PickWeight = TagKey.ParsePickWeight(raw).Weight;
-        WeightBadge = PickWeight switch { 1 => "", 0 => "꺼짐", _ => $"×{PickWeight}" };
-        Tag = CandidateKeys.Of(raw).Select(lookup.Lookup).FirstOrDefault(t => t is not null);
-        Meaning = ShortMeaning(Tag);
-        Group = AxisGroups.GroupOf(raw, lookup);
-        Problem = RecipeValidator.QuickCheck(raw, lookup, rules);
-        Tooltip = string.Join("\n", new[]
-        {
-            raw != Display ? "원문: " + raw : null,
-            Tag is { Description.Length: > 0 } t ? t.Description : null,
-            "분류: " + (Group ?? "기타") + (Tag is { } tag ? $" · 빈도 {tag.PostCount:N0}" : ""),
-            "판단: " + reason,
-            Problem,
-        }.Where(l => l is not null));
     }
 
     public string Raw { get; }
     public WorkbenchColumn Column { get; }
     public TagLocation? Location { get; }
     public string Reason { get; }
-    public string Display { get; }
-    public string Meaning { get; }
-    public string? Group { get; }
-    public Tag? Tag { get; }
-    public string? Problem { get; }
+    public string Display => _facts.Display;
+    public string Meaning => _facts.Meaning;
+    public string? Group => _facts.Group;
+    public Tag? Tag => _facts.Tag;
+    public string? Problem => _facts.Problem;
     public bool HasProblem => Problem is not null;
-    public int PickWeight { get; }
-    public string WeightBadge { get; }
-    public string Tooltip { get; }
+    public int PickWeight => _facts.PickWeight;
+    public string WeightBadge => _facts.WeightBadge;
+
+    public string Tooltip => string.Join("\n", new[]
+    {
+        Raw != Display ? "원문: " + Raw : null,
+        Tag is { Description.Length: > 0 } t ? t.Description : null,
+        "분류: " + (Group ?? "기타") + (Tag is { } tag ? $" · 빈도 {tag.PostCount:N0}" : ""),
+        "판단: " + Reason,
+        Problem,
+    }.Where(l => l is not null));
 
     [ObservableProperty] private bool _isSelected;
 
@@ -87,6 +97,4 @@ public sealed partial class ChipViewModel : ObservableObject
         if (alias is not null) return alias;
         return tag.Description.Length <= 12 ? tag.Description : tag.Description[..12] + "…";
     }
-
-    private static string Shorten(string s) => s.Length <= DisplayMaxLength ? s : s[..DisplayMaxLength] + "…";
 }

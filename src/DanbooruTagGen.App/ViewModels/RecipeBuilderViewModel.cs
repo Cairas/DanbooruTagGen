@@ -299,16 +299,24 @@ public sealed partial class RecipeBuilderViewModel : ObservableObject
         var rules = _main.Conflicts;
         if (rules.Count == 0) { ConflictWarning = ""; return; }
 
-        // 슬롯 단위로 넘겨 MaxCount를 반영한다: MaxCount=1인 풀 안의 상호배타 태그(예: 시선
-        // 풀의 looking_up/looking_down)는 하나만 뽑히므로 서로 충돌로 잡히지 않는다.
-        // 라이브러리 배지와 같은 기준(SlotSpec.FromSlots)을 써야 두 화면의 경고가 어긋나지 않는다.
-        var hits = rules.AnalyzeRecipe(Core.Generation.SlotSpec.FromSlots(Slots, _main.Pools.ToDictionary(p => p.Id)));
+        var (text, hits) = ConflictWarningFor(Slots, _main.Pools.ToDictionary(p => p.Id), rules);
         _lastConflictHits = hits;
-        if (hits.Count == 0) { ConflictWarning = ""; return; }
+        ConflictWarning = text;
+    }
 
+    /// <summary>슬롯 구성의 모순 판정과 경고 문구(작업대 미리보기도 같은 판정을 쓴다). 규칙이 비었으면 빈 결과.
+    /// 슬롯 단위로 넘겨 MaxCount를 반영한다: MaxCount=1인 풀 안의 상호배타 태그(예: 시선
+    /// 풀의 looking_up/looking_down)는 하나만 뽑히므로 서로 충돌로 잡히지 않는다.
+    /// 라이브러리 배지와 같은 기준(SlotSpec.FromSlots)을 써야 두 화면의 경고가 어긋나지 않는다.</summary>
+    internal static (string Text, IReadOnlyList<Core.Generation.RecipeConflict> Hits) ConflictWarningFor(
+        IEnumerable<Slot> slots, IReadOnlyDictionary<string, Pool> poolsById, Core.Generation.ConflictRules rules)
+    {
+        if (rules.Count == 0) return ("", Array.Empty<Core.Generation.RecipeConflict>());
+        var hits = rules.AnalyzeRecipe(Core.Generation.SlotSpec.FromSlots(slots, poolsById));
+        if (hits.Count == 0) return ("", hits);
         var parts = hits.Select(h =>
             $"[{(h.Severity == Core.Generation.ConflictSeverity.Definite ? "항상" : "가끔")}] {h.Label}: {string.Join(" + ", h.Tags)}");
-        ConflictWarning = "⚠ 모순 " + string.Join("  /  ", parts);
+        return ("⚠ 모순 " + string.Join("  /  ", parts), hits);
     }
 
     /// <summary>[지표 재기]: 지금 구성(저장 안 된 것 그대로)을 생성 카드 설정·선택 출력 프로필의 토큰 기준으로 한 번 잰다.

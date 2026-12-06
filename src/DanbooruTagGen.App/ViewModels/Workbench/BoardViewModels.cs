@@ -141,6 +141,23 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     [RelayCommand]
     private void DecreaseWeight() => _owner.SetGroupWeight(SlotIndex, GroupIndex, Weight - 1);
 
+    /// <summary>목록 보기에서 이 행의 칩을 펼쳤는가(화면 상태 — 보드를 다시 만들어도 유지).</summary>
+    public bool IsRowExpanded
+    {
+        get => _owner.IsRowExpanded(SlotIndex, GroupIndex);
+        set { _owner.RememberRowExpanded(SlotIndex, GroupIndex, value); OnPropertyChanged(); }
+    }
+
+    [RelayCommand]
+    private void ToggleRow() => IsRowExpanded = !IsRowExpanded;
+
+    /// <summary>목록 보기의 이름 바꾸기(행마다 입력칸을 두면 큰 묶음이 무거워서 창으로 받는다).</summary>
+    [RelayCommand]
+    private void Rename()
+    {
+        if (_owner.AskText("장면 이름 바꾸기", "장면 이름", _label) is { } name) Label = name;
+    }
+
     [RelayCommand]
     private void Duplicate() => _owner.DuplicateCard(SlotIndex, GroupIndex);
 
@@ -204,10 +221,14 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
     /// <summary>랜덤·다양성 표 펼침. 화면 상태라 문서에 기록하지 않는다.</summary>
     [ObservableProperty] private bool _isExpanded;
 
-    partial void OnIsExpandedChanged(bool value) => _owner.RememberExpanded(SlotIndex, value);
+    partial void OnIsExpandedChanged(bool value)
+    {
+        _owner.RememberExpanded(SlotIndex, value);
+        if (value && Table is null) _owner.ShowTable(this);
+    }
 
-    /// <summary>펼친 표(Task 12가 채운다).</summary>
-    public object? Table { get; set; }
+    /// <summary>펼친 표(<see cref="VariationTableViewModel"/>). 접혀 있으면 만들지 않는다.</summary>
+    [ObservableProperty] private object? _table;
 
     public WorkbenchColumn Column => WorkbenchColumn.Variation;
     public TagLocation? Location => new TagLocation(SlotIndex);

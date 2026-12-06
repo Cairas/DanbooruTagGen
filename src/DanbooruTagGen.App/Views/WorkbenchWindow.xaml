@@ -112,9 +112,57 @@
                     </Grid>
                 </ScrollViewer>
                 <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{DynamicResource Wb.PanelBorder}"/>
-                <ContentControl x:Name="PreviewHost" Grid.Row="2">
-                    <TextBlock Text="(미리보기 자리)" Margin="12" Foreground="{DynamicResource Wb.MutedText}"/>
-                </ContentControl>
+                <!-- ⑧ 미리보기: 지금 레시피로 뽑은 몇 줄 · 토큰 · 조합 수 · 모순 · 검증 -->
+                <ScrollViewer x:Name="PreviewHost" Grid.Row="2" DataContext="{Binding Preview}" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="12,10">
+                        <DockPanel Margin="0,0,0,6">
+                            <Button DockPanel.Dock="Right" Content="다시 뽑기" Command="{Binding RerollCommand}" Padding="8,1" ToolTip="같은 레시피로 새로 뽑습니다."/>
+                            <TextBlock Text="미리보기" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock Text="  고치는 중…" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource Wb.MutedText}"
+                                       Visibility="{Binding IsStale, Converter={StaticResource BoolToVis}}"/>
+                        </DockPanel>
+                        <StackPanel Visibility="{Binding HasBackgroundSuggestions, Converter={StaticResource BoolToVis}}" Margin="0,0,0,8">
+                            <TextBlock Text="배경 추천 — 참고 이미지와 겹치는 배경 풀(누르면 '배경' 축으로)" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource Wb.MutedText}"/>
+                            <ItemsControl ItemsSource="{Binding BackgroundSuggestions}" ItemsPanel="{StaticResource Wb.WrapPanel}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Command="{Binding AttachCommand}" ToolTip="{Binding Tooltip}" Margin="0,4,4,0" Padding="8,1"
+                                                Background="{DynamicResource Wb.Pool.Fill}" BorderBrush="{DynamicResource Wb.Pool.Border}">
+                                            <TextBlock Text="{Binding Text, StringFormat=+ {0}}" Foreground="{DynamicResource Wb.Pool.Text}"/>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                        <TextBlock Text="{Binding ErrorText}" TextWrapping="Wrap" Foreground="{DynamicResource Wb.Problem}" Margin="0,0,0,6"
+                                   Visibility="{Binding ErrorText, Converter={StaticResource NonEmptyToVis}}"/>
+                        <ItemsControl ItemsSource="{Binding Lines}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{DynamicResource Wb.PanelBorder}" BorderThickness="0,0,0,1" Padding="0,3">
+                                        <StackPanel>
+                                            <TextBox Text="{Binding Text, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" TextAlignment="Left" BorderThickness="0" Background="Transparent"
+                                                     Padding="0" MinHeight="0" FontSize="11" FontFamily="Consolas, Malgun Gothic" ToolTip="골라서 복사할 수 있습니다."/>
+                                            <TextBlock x:Name="Tokens" Text="{Binding TokenText}" FontSize="10" HorizontalAlignment="Right" Foreground="{DynamicResource Wb.MutedText}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding Over}" Value="True">
+                                            <Setter TargetName="Tokens" Property="Foreground" Value="{DynamicResource Wb.Problem}"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="{Binding TokenText}" Margin="0,6,0,0" FontSize="11"/>
+                        <TextBlock Text="{Binding CombinationText}" FontSize="11" ToolTip="슬롯 가짓수의 곱(이론상 상한)"/>
+                        <TextBlock Text="{Binding ConflictText}" TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0" Foreground="{DynamicResource Wb.Warning}"
+                                   Visibility="{Binding ConflictText, Converter={StaticResource NonEmptyToVis}}"/>
+                        <TextBlock Text="{Binding ValidationText}" FontSize="11" Margin="0,4,0,0"/>
+                        <TextBlock Text="{Binding ValidationDetail}" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Wb.MutedText}"
+                                   Visibility="{Binding ValidationDetail, Converter={StaticResource NonEmptyToVis}}"/>
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
         </Grid>
 

@@ -4,6 +4,15 @@
              xmlns:vm="clr-namespace:DanbooruTagGen.App.ViewModels.Workbench"
              xmlns:wb="clr-namespace:DanbooruTagGen.App.Views.Workbench">
     <UserControl.Resources>
+        <!-- 목록 보기에서 펼친 행의 칩 · 입력칸 -->
+        <DataTemplate x:Key="RowDetailTemplate" DataType="{x:Type vm:SceneCardViewModel}">
+            <StackPanel Margin="26,6,0,2">
+                <ItemsControl ItemsSource="{Binding Chips}" ItemsPanel="{StaticResource Wb.WrapPanel}"/>
+                <wb:TagAutocompleteBox TagDb="{Binding DataContext.TagDb, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       FocusKey="{Binding FocusKey}" wb:WorkbenchBehaviors.AddsToTarget="True" HorizontalAlignment="Left" MinWidth="220"/>
+            </StackPanel>
+        </DataTemplate>
+
         <!-- 장면 카드 하나: 썸네일 · 이름 · 비중 · 칩 · + 태그 -->
         <DataTemplate x:Key="CardTemplate" DataType="{x:Type vm:SceneCardViewModel}">
             <Border x:Name="Card" Width="260" Style="{StaticResource Wb.DropZone}" Margin="0,0,8,8" BorderBrush="{DynamicResource Wb.Scene.Border}">
@@ -47,6 +56,94 @@
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
+        <!-- 묶음 본문: 카드 보기 / 목록 보기. 둘 중 보이는 쪽만 만든다(숨긴 쪽까지 만들면 큰 레시피에서 편집마다 몇 초씩 걸렸다). -->
+        <DataTemplate x:Key="CardsViewTemplate" DataType="{x:Type vm:SceneBundleViewModel}">
+            <ItemsControl ItemsSource="{Binding Cards}" ItemTemplate="{StaticResource CardTemplate}" ItemsPanel="{StaticResource Wb.WrapPanel}"/>
+            <!-- 목록 보기: 카드가 많은 묶음용. 한 행 = 켜기 · 이름 · 태그 요약(뜻) · 비중 ± · 확률 · 복제 · ⋯. 행을 누르면 칩을 펼친다. -->
+        </DataTemplate>
+        <DataTemplate x:Key="ListViewTemplate" DataType="{x:Type vm:SceneBundleViewModel}">
+            <!-- 카드가 수십 개인 묶음이 흔해서, 보이는 행만 만든다(가상화 · 묶음 안에서 따로 스크롤). -->
+            <ItemsControl x:Name="ListHost" ItemsSource="{Binding Cards}"
+                          MaxHeight="420" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
+                <ItemsControl.Template>
+                    <ControlTemplate TargetType="ItemsControl">
+                        <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsPresenter/>
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </ItemsControl.Template>
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="{x:Type vm:SceneCardViewModel}">
+                        <Border x:Name="Row" Style="{StaticResource Wb.DropZone}" Padding="6,3" Margin="0,0,0,3" BorderBrush="{DynamicResource Wb.Scene.Border}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="170"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox Grid.Column="0" IsChecked="{Binding IsOnToggle, Mode=TwoWay}" VerticalAlignment="Center" MinWidth="0" Margin="0,0,4,0"
+                                              ToolTip="켜기/끄기 — 끄면 이 장면은 뽑히지 않습니다(비중 0, 켜면 원래 비중으로)."/>
+                                    <ToggleButton Grid.Column="1" IsChecked="{Binding IsRowExpanded, Mode=TwoWay}" Content="▸" Padding="5,0" Margin="0,0,4,0"
+                                                  ToolTip="태그 펼치기/접기"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Label}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               ToolTip="장면 이름 — 두 번 눌러 바꾸기">
+                                        <TextBlock.InputBindings>
+                                            <MouseBinding MouseAction="LeftDoubleClick" Command="{Binding RenameCommand}"/>
+                                        </TextBlock.InputBindings>
+                                    </TextBlock>
+                                    <TextBlock Grid.Column="3" Text="{Binding Summary}" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource Wb.MutedText}" ToolTip="{Binding Summary}"/>
+                                    <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="−" Command="{Binding DecreaseWeightCommand}" Padding="7,0" ToolTip="비중 줄이기"/>
+                                        <TextBlock Text="{Binding Weight}" MinWidth="22" TextAlignment="Center" VerticalAlignment="Center"/>
+                                        <Button Content="+" Command="{Binding IncreaseWeightCommand}" Padding="7,0" ToolTip="비중 늘리기"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="5" Text="{Binding PercentText}" TextAlignment="Right" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource Wb.Scene.Text}" ToolTip="이 묶음에서 이 장면이 뽑힐 확률(비중 ÷ 켜진 장면 비중 합)"/>
+                                    <StackPanel Grid.Column="6" Orientation="Horizontal" Margin="6,0,0,0">
+                                        <Button Content="복제" Command="{Binding DuplicateCommand}" Padding="6,0" ToolTip="이 장면을 복제해 묶음 끝에 붙입니다."/>
+                                        <Button Content="⋯" Padding="8,0" Margin="4,0,0,0" ToolTip="장면 메뉴" wb:WorkbenchBehaviors.OpensContextMenu="True">
+                                            <Button.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="이름 바꾸기…" Command="{Binding RenameCommand}"/>
+                                                    <MenuItem Header="지우기" Command="{Binding DeleteCommand}"/>
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                                <!-- 펼친 행만 칩·입력칸을 만든다(접힌 행까지 다 만들면 카드가 많은 묶음에서 편집마다 느려진다). -->
+                                <ContentControl Focusable="False">
+                                    <ContentControl.Style>
+                                        <Style TargetType="ContentControl">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsRowExpanded}" Value="True">
+                                                    <Setter Property="Content" Value="{Binding}"/>
+                                                    <Setter Property="ContentTemplate" Value="{StaticResource RowDetailTemplate}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ContentControl.Style>
+                                </ContentControl>
+                            </StackPanel>
+                        </Border>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsOn}" Value="False">
+                                <Setter TargetName="Row" Property="Opacity" Value="0.55"/>
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </DataTemplate>
     </UserControl.Resources>
 
     <Border x:Name="Frame" Background="{DynamicResource Wb.Surface}" BorderBrush="{DynamicResource Wb.Scene.Border}" BorderThickness="1"
@@ -66,13 +163,18 @@
                     <TextBlock Text="{Binding SummaryText}" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"/>
                 </StackPanel>
             </DockPanel>
-            <Grid>
-                <ItemsControl ItemsSource="{Binding Cards}" ItemTemplate="{StaticResource CardTemplate}" ItemsPanel="{StaticResource Wb.WrapPanel}"
-                              Visibility="{Binding IsListView, Converter={StaticResource InverseBoolToVis}}"/>
-                <ContentControl x:Name="ListHost" Visibility="{Binding IsListView, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="(목록 보기 자리)" Foreground="{DynamicResource Wb.MutedText}"/>
-                </ContentControl>
-            </Grid>
+            <ContentControl Content="{Binding}" Focusable="False">
+                <ContentControl.Style>
+                    <Style TargetType="ContentControl">
+                        <Setter Property="ContentTemplate" Value="{StaticResource CardsViewTemplate}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsListView}" Value="True">
+                                <Setter Property="ContentTemplate" Value="{StaticResource ListViewTemplate}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ContentControl.Style>
+            </ContentControl>
         </DockPanel>
     </Border>
     <UserControl.Style>
