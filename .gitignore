@@ -30,6 +30,9 @@ data/anima-phrases.csv
 # 태그 원본 덤프 (앱은 data/*.csv만 읽는다)
 /tags/
 
+# API 키 등 자격 증명
+/secrets/
+
 # 빌드할 때 루트로 복사되는 실행기(src/DanbooruTagGen.Launcher)
 /DanbooruTagGen.exe
 
