@@ -1,0 +1,63 @@
+using System.Text.RegularExpressions;
+
+namespace DanbooruTagGen.Core.Workbench.Reading;
+
+/// <summary>태거 점수를 모델이 잘못 읽지 않을 힌트로 바꾼 것. 사람 수, 여자 쪽 특징, 남자 쪽 특징, 그 밖.</summary>
+public sealed record TagHintGroups(IReadOnlyList<string> People, IReadOnlyList<string> Women, IReadOnlyList<string> Men, IReadOnlyList<string> Other);
+
+/// <summary>태거 결과를 그림 읽기용 힌트로 만든다. 그대로 주면 모델이 <c>1girl</c>을 "소녀"로 읽고(성인 규칙 위반),
+/// 피부색·신체 특징을 엉뚱한 사람에게 붙인다. 그래서 세는 태그는 사람 수로, girl/boy는 woman/man으로 바꾸고,
+/// 어린 쪽·메타·검열 태그는 빼고, 남은 것을 누구 특징인지로 나눈다.</summary>
+public static partial class TagHints
+{
+    private static readonly Dictionary<string, string> Counts = new(StringComparer.Ordinal)
+    {
+        ["1girl"] = "one woman", ["2girls"] = "two women", ["3girls"] = "three women", ["4girls"] = "four women",
+        ["5girls"] = "five women", ["6+girls"] = "six or more women", ["multiple_girls"] = "several women",
+        ["1boy"] = "one man", ["2boys"] = "two men", ["3boys"] = "three men", ["4boys"] = "four men",
+        ["5boys"] = "five men", ["6+boys"] = "six or more men", ["multiple_boys"] = "several men",
+    };
+
+    [GeneratedRegex(@"loli|shota|child|aged_down|kid|_text$|speech_bubble|^comic$|monochrome|greyscale|translat|censor|artist_name|watermark")]
+    private static partial Regex Drop();
+
+    [GeneratedRegex(@"\b(girl|boy)(s?)\b")]
+    private static partial Regex YouthWord();
+
+    [GeneratedRegex(@"\bwom[ae]n\b|breast|pussy|nipple|areola|cleavage|clitor|vagin")]
+    private static partial Regex WomanSide();
+
+    [GeneratedRegex(@"\bmale\b|\bm[ae]n\b|penis|testic|erection")]
+    private static partial Regex ManSide();
+
+    public static TagHintGroups From(AnalyzedImage image, float threshold)
+    {
+        var raw = image.General.Where(kv => kv.Value >= threshold)
+            .OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => kv.Key).ToList();
+        var people = raw.Where(Counts.ContainsKey).Select(t => Counts[t]).ToList();
+        var rest = raw.Where(t => !Counts.ContainsKey(t) && !Drop().IsMatch(t))
+            .Select(t => YouthWord().Replace(t.Replace('_', ' '), m => (m.Groups[1].Value == "girl" ? "wom" : "m") + (m.Groups[2].Value.Length > 0 ? "en" : "an")))
+            .ToList();
+        List<string> women = new(), men = new(), other = new();
+        foreach (var t in rest)
+        {
+            var side = Side(t, rest);
+            (side == 'w' ? women : side == 'm' ? men : other).Add(t);
+        }
+        return new TagHintGroups(people, women, men, other);
+    }
+
+    /// <summary>피부색은 태그만으로는 누구 것인지 모른다 — 남자/여자 쪽 피부색 태그가 한쪽만 있을 때만 그쪽에 붙인다.</summary>
+    private static char Side(string tag, IReadOnlyList<string> all)
+    {
+        if (tag == "dark skin")
+        {
+            bool male = all.Contains("dark-skinned male"), female = all.Contains("dark-skinned female");
+            return male && !female ? 'm' : female && !male ? 'w' : 'o';
+        }
+        if (tag.Contains("female", StringComparison.Ordinal) || WomanSide().IsMatch(tag)) return 'w';
+        if (ManSide().IsMatch(tag)) return 'm';
+        return 'o';
+    }
+}

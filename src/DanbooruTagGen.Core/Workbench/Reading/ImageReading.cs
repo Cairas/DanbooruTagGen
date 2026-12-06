@@ -1,0 +1,23 @@
+namespace DanbooruTagGen.Core.Workbench.Reading;
+
+/// <summary>언어 모델이 그림 한 장(만화 한 쪽·CG 한 장)을 읽은 결과. 작업대 부가 파일에 이미지와 함께 남아
+/// 다시 분석할 때 쪽마다 모델을 다시 돌리지 않게 한다.</summary>
+public sealed class ImageReading
+{
+    /// <summary>그림 속 글(대사·효과음·나레이션). 이야기 추리에만 쓰고 문장에는 넣지 않는다.</summary>
+    public List<string> Text { get; set; } = new();
+
+    /// <summary>"cover" · "story" · "sex" 등 모델이 고른 쪽 종류.</summary>
+    public string PageType { get; set; } = "";
+
+    /// <summary>보이는 장면을 그리는 영어 문장(프롬프트에 들어갈 것).</summary>
+    public string Scene { get; set; } = "";
+
+    public string SceneKo { get; set; } = "";
+
+    /// <summary>이 쪽에서 이야기가 어떻게 흘러가는지 — 전제를 고를 때 사용자에게 보인다.</summary>
+    public string StoryKo { get; set; } = "";
+
+    /// <summary>금지어를 고쳐 넣었다(소녀→여자 등). 다시 읽을 때 참고용.</summary>
+    public bool AdultFixed { get; set; }
+}

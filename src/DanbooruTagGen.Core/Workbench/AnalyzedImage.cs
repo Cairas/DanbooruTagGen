@@ -1,6 +1,8 @@
+using DanbooruTagGen.Core.Workbench.Reading;
+
 namespace DanbooruTagGen.Core.Workbench;
 
-/// <summary>태거가 분석한 참고 이미지 한 장. 원본 이미지는 저장하지 않고(사용자 파일) 점수와 썸네일만 부가 파일에 둔다.
+/// <summary>태거가 분석한 참고 이미지 한 장. 원본 이미지는 복사하지 않고(사용자 파일) 경로·점수·썸네일만 부가 파일에 둔다.
 /// 점수를 남겨 두는 이유: 기준(고정 비율·확신도)을 바꿔 다시 나눌 때 모델을 다시 돌리지 않으려고.</summary>
 public sealed class AnalyzedImage
 {
@@ -11,4 +13,11 @@ public sealed class AnalyzedImage
     public Dictionary<string, float> General { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, float> Character { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, float> Rating { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>분석할 때의 원본 경로. 문장 분석이 원본 해상도로 다시 읽는다(썸네일로는 대사를 못 읽는다).
+    /// 이 기능 전에 분석한 이미지는 비어 있다.</summary>
+    public string? SourcePath { get; set; }
+
+    /// <summary>언어 모델이 이 이미지를 읽은 결과. 아직 안 읽었으면 null.</summary>
+    public ImageReading? Reading { get; set; }
 }
