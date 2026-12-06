@@ -18,6 +18,7 @@ public static class TagJudge
 {
     private const string AppearanceReason = "외모";
     private const string FormatReason = "형식";
+    private const string CensorReason = "검열";
     private const string CharacterReason = "작품·캐릭터 이름";
     private const string NoGroupText = "기타";
 
@@ -26,6 +27,7 @@ public static class TagJudge
         var key = TagKey.KeyOf(tag);
         var group = WorkbenchRules.EyeExpressionKeys.Contains(key) ? WorkbenchRules.ExpressionGroup : AxisGroups.GroupOf(tag, lookup);
         if (FormatTags.IsFormat(key)) return new(TagKind.Excluded, group, FormatReason);
+        if (FormatTags.IsCensor(key)) return new(TagKind.Excluded, group, CensorReason);
         if (group is not null && WorkbenchRules.ExcludedGroups.Contains(group))
             return new(TagKind.Excluded, group, group is "머리" or "눈" ? AppearanceReason : group);
         if (appearanceKeys.Contains(key)) return new(TagKind.Excluded, group, AppearanceReason);

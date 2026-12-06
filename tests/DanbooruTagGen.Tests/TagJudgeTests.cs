@@ -261,6 +261,29 @@ public class TagJudgeTests
     public void IsFormat_ListAndNameShapes(string tag, bool expected) =>
         Assert.Equal(expected, FormatTags.IsFormat(TagKey.KeyOf(tag)));
 
+    /// <summary>사용자 요청(2026-12-06): 모자이크 같은 검열 태그는 그림의 처리 방식이라 뺀다. "uncensored"는 반대 뜻이라 남긴다.</summary>
+    [Theory]
+    [InlineData("censored", true)]
+    [InlineData("mosaic_censoring", true)]
+    [InlineData("bar_censor", true)]
+    [InlineData("heart_censor", true)]
+    [InlineData("convenient_censoring", true)]
+    [InlineData("censored_nipples", true)]
+    [InlineData("identity_censor", true)]
+    [InlineData("uncensored", false)]
+    [InlineData("nude", false)]
+    public void IsCensor_CensorTagsButNotUncensored(string tag, bool expected) =>
+        Assert.Equal(expected, FormatTags.IsCensor(TagKey.KeyOf(tag)));
+
+    [Fact]
+    public void CensorTags_AreExcludedWithReason()
+    {
+        var ps = Judge(new(), Image("a", ("mosaic_censoring", .9f), ("bar_censor", .9f), ("uncensored", .9f)));
+        Assert.Equal("검열 → 제외", One(ps, "mosaic_censoring").Reason);
+        Assert.Equal(WorkbenchColumn.Excluded, One(ps, "bar_censor").Column);
+        Assert.Equal(WorkbenchColumn.Fixed, One(ps, "uncensored").Column);
+    }
+
     [Fact]
     public void FormatTagNames_ExistInTagDictionary()
     {

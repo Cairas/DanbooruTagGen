@@ -75,6 +75,12 @@ public static class FormatTags
 
     private static readonly HashSet<string> Keys = new(Names.Select(TagKey.KeyOf), StringComparer.Ordinal);
 
+    /// <summary>검열 처리(모자이크·막대·하트·김 검열 등). 그림 내용이 아니라 처리 방식이라 뺀다(사용자 요청 2026-12-06).
+    /// 태거 어휘의 검열 태그는 모두 이름에 "censor"가 들어 있다. "uncensored"는 반대 뜻이라 남긴다.
+    /// <paramref name="key"/> = <see cref="TagKey.KeyOf"/>로 만든 판정 키.</summary>
+    public static bool IsCensor(string key) =>
+        key.Contains("censor", StringComparison.Ordinal) && !key.StartsWith("uncensor", StringComparison.Ordinal);
+
     /// <summary><paramref name="key"/> = <see cref="TagKey.KeyOf"/>로 만든 판정 키.</summary>
     public static bool IsFormat(string key) =>
         Keys.Contains(key)
