@@ -90,6 +90,21 @@ public class WriterContextsTests
     }
 
     [Fact]
+    public void Subject_ComesFromFixedTagsAndPremise()
+    {
+        var (recipe, _, card, _) = Build();
+        Assert.Equal("the woman", WriterContexts.For(recipe, new WriteToCard(card), showConcept: false).Subject);
+
+        var men = new Recipe { Name = "x" };
+        var slot = new FixedSlot { Label = "고정" };
+        slot.Tags.Add("1boy");
+        men.Slots.Add(slot);
+        Assert.Equal("the man", WriterContexts.For(men, new WriteToNewAxis(), showConcept: false).Subject);
+
+        Assert.Null(WriterContexts.For(new Recipe { Name = "y" }, new WriteToNewAxis(), showConcept: false).Subject);
+    }
+
+    [Fact]
     public void Premise_AlwaysShowsConcept()
     {
         var (recipe, _, _, _) = Build();

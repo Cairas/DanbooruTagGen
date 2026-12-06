@@ -4,14 +4,17 @@ namespace DanbooruTagGen.Core.Workbench.Writing;
 
 /// <summary>모델에게 줄 맥락. <see cref="Existing"/>은 레시피에 든 모든 문장(가중치 없이) — 겹치는 후보를 거르고, 피하라고 알린다.
 /// <see cref="ShowConcept"/>가 false면 모델에게 컨셉 이름·전제·자리 내용·피할 문장을 보이지 않는다(요청한 표현만 쓰게).
-/// 그래도 <see cref="Existing"/>과 겹치는 후보는 앱이 받은 뒤 거른다.</summary>
+/// 그래도 <see cref="Existing"/>과 겹치는 후보는 앱이 받은 뒤 거른다. <see cref="Subject"/>는 주인공("the woman")—
+/// 컨셉을 숨겨도 이것만은 알린다(실측: 숨기자 주인공을 남자로 썼다).</summary>
 public sealed record WriterContext(string RecipeName, IReadOnlyList<string> Premises, string TargetDescription,
-    IReadOnlyList<string> TargetContent, IReadOnlyList<string> Existing, bool ShowConcept = true);
+    IReadOnlyList<string> TargetContent, IReadOnlyList<string> Existing, bool ShowConcept = true, string? Subject = null);
 
 public enum WriterFailure { None, Refused, Unreadable }
 
-/// <summary>후보 한 묶음. 하나도 못 남겼을 때만 <see cref="Failure"/>가 None이 아닐 수 있다. <see cref="Dropped"/>는 뺀 까닭별 개수.</summary>
-public sealed record WriterBatch(IReadOnlyList<WriterCandidate> Candidates, IReadOnlyDictionary<DropReason, int> Dropped, WriterFailure Failure);
+/// <summary>후보 한 묶음. 하나도 못 남겼을 때만 <see cref="Failure"/>가 None이 아닐 수 있다. <see cref="Dropped"/>는 뺀 까닭별 개수.
+/// <see cref="Understood"/>는 모델이 요청을 어떻게 읽었는지(영어 한 줄) — 창에 보여 오해를 바로 알아채게 한다.</summary>
+public sealed record WriterBatch(IReadOnlyList<WriterCandidate> Candidates, IReadOnlyDictionary<DropReason, int> Dropped, WriterFailure Failure,
+    string? Understood = null);
 
 public enum RefineOutcome { Changed, Unchanged, Refused, Unreadable, Dropped }
 
@@ -36,6 +39,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
         string? system = null;
         double temp = BatchTemp;
         bool formatRetried = false, refusalRetried = false, toppedUp = false;
+        string? understood = null;
 
         for (int calls = 0; calls < MaxCalls && kept.Count < BatchSize; calls++)
         {
@@ -43,6 +47,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
             var avoid = ctx.Existing.Concat(shown).Concat(kept.Select(k => k.En)).ToList();
             var reply = await AskAsync(system, WriterPrompts.Batch(request, ctx, avoid, want), temp, BatchTokens, WriterPrompts.BatchSchema(want), ct);
 
+            understood ??= WriterParser.Understood(reply.Content);
             var items = WriterParser.Candidates(reply.Content);
             if (items is null || items.Count == 0)
             {
@@ -80,7 +85,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
             toppedUp = true;
             temp = BatchTemp;
         }
-        return new WriterBatch(kept, dropped, kept.Count > 0 ? WriterFailure.None : failure);
+        return new WriterBatch(kept, dropped, kept.Count > 0 ? WriterFailure.None : failure, understood);
     }
 
     /// <summary>한 줄 지시로 후보 하나를 다시 쓴다. 원문 그대로 돌아오면 그 사실을 알리고 조금 더 뜨겁게 한 번 더 묻는다(실측: 8B가 베끼곤 했다).</summary>

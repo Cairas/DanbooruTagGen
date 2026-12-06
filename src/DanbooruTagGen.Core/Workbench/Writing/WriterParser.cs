@@ -27,6 +27,15 @@ public static partial class WriterParser
         return items.EnumerateArray().Select(Item).Where(c => c is not null).Select(c => c!).ToList();
     }
 
+    /// <summary>후보 답 맨 앞의 "understood"(모델이 읽은 요청, 영어 한 줄). 없거나 못 읽으면 null.</summary>
+    public static string? Understood(string content)
+    {
+        using var doc = Parse(content);
+        if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+        return doc.RootElement.TryGetProperty("understood", out var u) && u.ValueKind == JsonValueKind.String
+               && u.GetString() is { } text && text.Trim().Length > 0 ? text.Trim() : null;
+    }
+
     /// <summary>다듬기 답 하나: <c>{en, ko}</c> 또는 목록의 첫 후보. 영어가 없으면 null.</summary>
     public static WriterCandidate? Single(string content)
     {

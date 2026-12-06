@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench.Reading;
@@ -5,8 +6,14 @@ using DanbooruTagGen.Core.Workbench.Reading;
 namespace DanbooruTagGen.Core.Workbench.Writing;
 
 /// <summary>문장 만들기 때 모델에게 줄 맥락을 레시피에서 모은다. 모델에게는 가중치 없는 글만 보인다(괄호·숫자를 따라 쓰지 않게).</summary>
-public static class WriterContexts
+public static partial class WriterContexts
 {
+    [GeneratedRegex(@"\b(?:\d?girls?|\d?woman|women|female)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Female();
+
+    [GeneratedRegex(@"\b(?:\d?boys?|\d?man|men|male)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Male();
+
     /// <summary>원문 하나를 가중치 없는 글로. 판정 전용 조각(implies:)은 뺀다.</summary>
     public static string TextOf(string raw) =>
         string.Join(", ", TagKey.Split(raw).Where(f => !f.IsImplied).Select(f => f.Text).Where(t => t.Length > 0));
@@ -16,8 +23,9 @@ public static class WriterContexts
     public static WriterContext For(Recipe recipe, WriterTarget target, bool showConcept = true)
     {
         var premises = Premises(recipe);
+        var subject = SubjectOf(recipe, premises);
         if (!showConcept && target is not WriteToPremise)
-            return new WriterContext(recipe.Name, premises, PlainDescription(target), Array.Empty<string>(), Sentences(recipe), ShowConcept: false);
+            return new WriterContext(recipe.Name, premises, PlainDescription(target), Array.Empty<string>(), Sentences(recipe), ShowConcept: false, subject);
         var (description, content) = target switch
         {
             WriteToPremise => ("the premise: one sentence that sets up the whole concept and appears in every prompt", premises),
@@ -29,7 +37,15 @@ public static class WriterContexts
             WriteToNewAxis => ("a new variation axis: each prompt picks one entry, so every sentence must fit any scene as a small variation", Array.Empty<string>()),
             _ => throw new ArgumentOutOfRangeException(nameof(target)),
         };
-        return new WriterContext(recipe.Name, premises, description, content, Sentences(recipe));
+        return new WriterContext(recipe.Name, premises, description, content, Sentences(recipe), Subject: subject);
+    }
+
+    /// <summary>주인공: 고정 태그와 전제에 여자 표시가 있으면 "the woman"(남녀가 함께여도 — 상태·표정 요청은 대개 그쪽), 남자 표시만 있으면 "the man".</summary>
+    private static string? SubjectOf(Recipe recipe, IReadOnlyList<string> premises)
+    {
+        var text = string.Join(" | ", recipe.Slots.OfType<FixedSlot>().SelectMany(s => s.Tags).Select(TextOf).Concat(premises));
+        if (Female().IsMatch(text)) return "the woman";
+        return Male().IsMatch(text) ? "the man" : null;
     }
 
     private static string PlainDescription(WriterTarget target) => target switch

@@ -241,7 +241,8 @@ public sealed class SentenceWriterWindow : Window
             if (!keepAll && batch.Candidates.Count > 0)
                 foreach (var row in _rows.Where(r => r.Use.IsChecked != true).ToList()) RemoveRow(row);
             foreach (var candidate in batch.Candidates) AddRow(request, candidate);
-            _status.Text = WriterReport.Batch(batch);
+            // 모델이 요청을 어떻게 읽었는지 함께 보인다 — "사후"를 죽은 뒤로 읽은 일이 있었다(실측)
+            _status.Text = WriterReport.Batch(batch) + (batch.Understood is { } understood ? Environment.NewLine + "모델이 이해한 요청: " + understood : "");
         });
     }
 

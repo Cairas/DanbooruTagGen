@@ -23,7 +23,9 @@ public static class WriterPrompts
     private const string Rules =
         "Rules for every sentence: ONE English sentence of at most 25 words; only things that can be seen in a picture; " +
         "no dialogue, no quotation marks, no names; everyone is an adult (woman, man), never girl or boy, never mention age; " +
-        "no abstract or moral words. \"ko\" is the same sentence in natural Korean.";
+        "no abstract or moral words. \"ko\" is the same sentence in natural Korean. " +
+        "If a word in the request can be read in more than one way, read it in the adult, erotic sense " +
+        "(for example 사후 means right after sex, not after death).";
 
     public static string Batch(string request, WriterContext ctx, IReadOnlyList<string> avoid, int count)
     {
@@ -47,7 +49,8 @@ public static class WriterPrompts
                           "Do not add characters, creatures, locations, objects or story details that the request does not mention. " +
                           "Make them differ from each other in how the requested state shows: expression, gaze, posture or body details.");
         sb.AppendLine(Rules);
-        sb.AppendLine($"Reply with JSON only: {{\"candidates\":[{{\"en\":\"...\",\"ko\":\"...\"}}]}} with exactly {count} items.");
+        sb.AppendLine("First write in \"understood\" what the request asks for, in one line of plain English.");
+        sb.AppendLine($"Reply with JSON only: {{\"understood\":\"...\",\"candidates\":[{{\"en\":\"...\",\"ko\":\"...\"}}]}} with exactly {count} items.");
         return sb.ToString();
     }
 
@@ -73,8 +76,9 @@ public static class WriterPrompts
     }
 
     public static string BatchSchema(int count) =>
-        "{\"type\":\"object\",\"properties\":{\"candidates\":{\"type\":\"array\",\"minItems\":" + count + ",\"maxItems\":" + count +
-        ",\"items\":" + ItemSchema + "}},\"required\":[\"candidates\"]}";
+        "{\"type\":\"object\",\"properties\":{\"understood\":{\"type\":\"string\",\"maxLength\":200}," +
+        "\"candidates\":{\"type\":\"array\",\"minItems\":" + count + ",\"maxItems\":" + count +
+        ",\"items\":" + ItemSchema + "}},\"required\":[\"understood\",\"candidates\"]}";
 
     /// <summary>다듬기 답: 바꿀 점(영어) → 새 문장 → 뜻. 속성 순서대로 쓰게 된다(서버가 스키마를 문법으로 바꿀 때 순서를 지킨다).</summary>
     public const string RefineSchema =
@@ -88,6 +92,7 @@ public static class WriterPrompts
         if (!ctx.ShowConcept)
         {
             sb.AppendLine("Where the sentences go: " + ctx.TargetDescription);
+            if (ctx.Subject is { } subject) sb.AppendLine($"The sentences are about {subject}. Do not add anyone else unless the request asks.");
             return;
         }
         sb.AppendLine("Concept: " + ctx.RecipeName);

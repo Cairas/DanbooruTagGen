@@ -54,4 +54,13 @@ public class WriterParserTests
         var items = WriterParser.Candidates("""{"candidates":[{"en":"A","ko":"가"},{"en":"B","ko":"나"},{"en":"C wa""")!;
         Assert.Equal(new[] { "A", "B" }, items.Select(i => i.En));
     }
+
+    [Fact]
+    public void Understood_ReadsTopLevelReading()
+    {
+        Assert.Equal("right after sex, a dazed look",
+            WriterParser.Understood("{\"understood\":\"right after sex, a dazed look\",\"candidates\":[{\"en\":\"A\",\"ko\":\"가\"}]}"));
+        Assert.Null(WriterParser.Understood("{\"candidates\":[]}"));
+        Assert.Null(WriterParser.Understood("garbage"));
+    }
 }

@@ -144,7 +144,30 @@ public class SentenceWriterTests
     // 사용자 시험: "사후의 멍한 표정"만 원해도 컨셉 낱말(용·동굴·결정)이 섞였다 — 모델은 보이는 낱말을 가져다 쓴다.
     // 컨셉을 섞지 않을 때는 컨셉 이름·전제·자리 내용·피할 문장을 아예 보이지 않는다(겹침은 앱이 받은 뒤 거른다).
     private static WriterContext Plain(params string[] existing) =>
-        new("용의 신부", new[] { "A woman who married a dragon" }, "an extra sentence for one scene", new[] { "crystal cave" }, existing, ShowConcept: false);
+        new("용의 신부", new[] { "A woman who married a dragon" }, "an extra sentence for one scene", new[] { "crystal cave" }, existing,
+            ShowConcept: false, Subject: "the woman");
+
+    // 실측: 컨셉을 빼자 "사후"를 죽은 뒤로 읽고, 땀 장면의 주인공을 남자로 썼다 — 주인공과 성인물 쪽 읽기는 알려 준다
+    [Fact]
+    public async Task Batch_ConceptOff_NamesSubjectAndAdultReading()
+    {
+        var chat = new ScriptedChat(Reply(Five));
+        await Run(chat, Plain(), "사후에 멍한 표정");
+        var user = chat.Asks[0].User;
+        Assert.Contains("the woman", user);
+        Assert.Contains("after sex", user);
+    }
+
+    [Fact]
+    public async Task Batch_KeepsTheModelsReadingOfTheRequest()
+    {
+        var reply = ScriptedChat.Ok("{\"understood\":\"right after sex, a dazed look\",\"candidates\":[" + string.Join(",", Five.Select(Item)) + "]}");
+        var chat = new ScriptedChat(reply);
+        var batch = await Run(chat);
+        Assert.Equal("right after sex, a dazed look", batch.Understood);
+        var schema = chat.Asks[0].JsonSchema!;
+        Assert.True(schema.IndexOf("\"understood\"", StringComparison.Ordinal) is >= 0 and var u && u < schema.IndexOf("\"candidates\"", StringComparison.Ordinal));
+    }
 
     [Fact]
     public async Task Batch_ConceptOff_PromptHasOnlyTheRequest()
