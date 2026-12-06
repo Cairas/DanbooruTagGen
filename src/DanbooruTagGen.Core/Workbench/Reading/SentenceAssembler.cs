@@ -75,7 +75,7 @@ public static class SentenceAssembler
     }
 
     /// <summary>줄마다 전제 하나를 뽑는 칸. 이미 있으면(이름으로) 그것을, 없으면 첫 고정 슬롯 바로 앞에 만든다 — 프롬프트 맨 앞에 오게.</summary>
-    private static RandomPoolSlot PremiseSlot(Recipe recipe)
+    internal static RandomPoolSlot PremiseSlot(Recipe recipe)
     {
         if (recipe.Slots.OfType<RandomPoolSlot>().FirstOrDefault(s => s.Label == PremiseLabel) is { } existing) return existing;
         var slot = new RandomPoolSlot { Label = PremiseLabel, MinCount = 1, MaxCount = 1, ChancePercent = 100 };
@@ -84,7 +84,7 @@ public static class SentenceAssembler
         return slot;
     }
 
-    private static FixedSlot FirstFixed(Recipe recipe)
+    internal static FixedSlot FirstFixed(Recipe recipe)
     {
         if (recipe.Slots.OfType<FixedSlot>().FirstOrDefault() is { } existing) return existing;
         var slot = new FixedSlot { Label = FixedLabel };
