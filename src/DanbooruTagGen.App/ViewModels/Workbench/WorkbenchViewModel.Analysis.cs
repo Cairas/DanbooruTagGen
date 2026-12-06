@@ -34,9 +34,13 @@ public sealed partial class WorkbenchViewModel
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
+    [NotifyPropertyChangedFor(nameof(CanReadSentences))]
     private bool _isAnalyzing;
 
     public bool IsIdle => !IsAnalyzing;
+
+    /// <summary>[문장 분석]을 누를 수 있을 때: 분석 중이 아니고 이미지가 있다.</summary>
+    public bool CanReadSentences => IsIdle && HasImages;
 
     [ObservableProperty] private double _analysisProgress;
     [ObservableProperty] private string _analysisText = "";
@@ -80,6 +84,7 @@ public sealed partial class WorkbenchViewModel
     private void RefreshAnalysisState()
     {
         OnPropertyChanged(nameof(HasImages));
+        OnPropertyChanged(nameof(CanReadSentences));
         OnPropertyChanged(nameof(OrphanCount));
         OnPropertyChanged(nameof(HasOrphans));
         OnPropertyChanged(nameof(OrphanText));

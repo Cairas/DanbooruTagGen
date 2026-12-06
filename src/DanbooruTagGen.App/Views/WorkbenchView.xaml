@@ -56,6 +56,8 @@
                 <Border Width="1" Margin="6,2" Background="{DynamicResource Wb.PanelBorder}"/>
                 <Button Content="+ 이미지로 장면 추가" Command="{Binding AddImagesCommand}" IsEnabled="{Binding IsIdle}" Margin="0,0,4,0" Padding="8,2"
                         ToolTip="참고 이미지(한 장 또는 여러 장)를 분석해 장면 카드로 더합니다. 창에 이미지 파일을 끌어 놓아도 됩니다."/>
+                <Button Content="문장 분석" Command="{Binding ReadSentencesCommand}" IsEnabled="{Binding CanReadSentences}" Margin="0,0,4,0" Padding="8,2"
+                        ToolTip="그림과 대사를 읽어 전제 문장과 장면 문장을 만듭니다(로컬 언어 모델, 30장에 5분 안팎)."/>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
                             Visibility="{Binding IsAnalyzing, Converter={StaticResource BoolToVis}}">
                     <ProgressBar Width="120" Height="10" Minimum="0" Maximum="1" Value="{Binding AnalysisProgress, Mode=OneWay}" VerticalAlignment="Center"/>
