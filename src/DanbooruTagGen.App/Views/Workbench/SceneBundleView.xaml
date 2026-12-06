@@ -104,7 +104,7 @@
                                         </TextBlock.InputBindings>
                                     </TextBlock>
                                     <TextBlock Grid.Column="3" Text="{Binding Summary}" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                               Foreground="{DynamicResource Wb.MutedText}" ToolTip="{Binding Summary}"/>
+                                               Foreground="{DynamicResource Wb.MutedText}" ToolTip="{Binding SummaryTooltip}"/>
                                     <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Content="−" Command="{Binding DecreaseWeightCommand}" Padding="7,0" ToolTip="비중 줄이기"/>
                                         <TextBlock Text="{Binding Weight}" MinWidth="22" TextAlignment="Center" VerticalAlignment="Center"/>

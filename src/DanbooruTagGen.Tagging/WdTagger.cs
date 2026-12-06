@@ -3,17 +3,20 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 
 namespace DanbooruTagGen.Tagging;
 
-/// <summary>WD 태거 실행. 세션을 한 번 만들어 재사용한다(로드에 수 초, 메모리 1~2 GB).
+/// <summary>WD 태거 실행. 세션 하나로 여러 장을 차례로 분석한다(로드에 수 초, 메모리 1~2 GB — GPU면 VRAM).
+/// 다 쓰면 Dispose로 세션과 옵션을 함께 내려놓는다.
 /// 세션 하나를 여러 스레드가 동시에 부르지 않는다는 전제로 만든다 — 호출하는 쪽(App의 TaggerService)이 이미지를 차례로 넘긴다.</summary>
 public sealed class WdTagger : IDisposable
 {
     private readonly InferenceSession _session;
+    private readonly SessionOptions _options;
     private readonly IReadOnlyList<TagLabel> _labels;
     private readonly string _inputName;
 
-    private WdTagger(InferenceSession session, IReadOnlyList<TagLabel> labels, string provider)
+    private WdTagger(InferenceSession session, SessionOptions options, IReadOnlyList<TagLabel> labels, string provider)
     {
         _session = session;
+        _options = options;
         _labels = labels;
         ExecutionProvider = provider;
         var input = session.InputMetadata.First();
@@ -40,24 +43,37 @@ public sealed class WdTagger : IDisposable
 
         if (preferGpu)
         {
-            try
+            SessionOptions? gpuOptions = new SessionOptions();
+            try { gpuOptions.AppendExecutionProvider_DML(0); }
+            catch (Exception ex) when (IsGpuUnavailable(ex)) { gpuOptions.Dispose(); gpuOptions = null; }
+            if (gpuOptions is not null)
             {
-                var gpuOptions = new SessionOptions();
-                gpuOptions.AppendExecutionProvider_DML(0);
-                return Create(new InferenceSession(modelPath, gpuOptions), labels, "DirectML");
+                // Create가 실패하면 옵션까지 내려놓는다. GPU를 못 쓰면 아래에서 CPU로.
+                try { return Create(modelPath, gpuOptions, labels, "DirectML"); }
+                catch (Exception ex) when (IsGpuUnavailable(ex)) { }
             }
-            catch (OnnxRuntimeException) { /* GPU를 못 쓰면 아래에서 CPU로 */ }
-            catch (EntryPointNotFoundException) { }
-            catch (DllNotFoundException) { }
         }
-        return Create(new InferenceSession(modelPath, new SessionOptions()), labels, "CPU");
+        return Create(modelPath, new SessionOptions(), labels, "CPU");
     }
 
-    private static WdTagger Create(InferenceSession session, IReadOnlyList<TagLabel> labels, string provider)
+    private static WdTagger Create(string modelPath, SessionOptions options, IReadOnlyList<TagLabel> labels, string provider)
     {
-        try { return new WdTagger(session, labels, provider); }
-        catch { session.Dispose(); throw; }
+        InferenceSession? session = null;
+        try
+        {
+            session = new InferenceSession(modelPath, options);
+            return new WdTagger(session, options, labels, provider);
+        }
+        catch
+        {
+            session?.Dispose();
+            options.Dispose();
+            throw;
+        }
     }
+
+    private static bool IsGpuUnavailable(Exception ex) =>
+        ex is OnnxRuntimeException or EntryPointNotFoundException or DllNotFoundException;
 
     /// <summary>이미지 한 장을 태깅한다. 출력이 이미 확률(시그모이드 포함)이라 그대로 쓴다(공식 Space와 같음).</summary>
     public ImageTagScores Tag(PixelBuffer image)
@@ -69,5 +85,9 @@ public sealed class WdTagger : IDisposable
         return ImageTagScores.FromProbabilities(_labels, output, TaggerModel.StoredScoreFloor);
     }
 
-    public void Dispose() => _session.Dispose();
+    public void Dispose()
+    {
+        _session.Dispose();
+        _options.Dispose();
+    }
 }

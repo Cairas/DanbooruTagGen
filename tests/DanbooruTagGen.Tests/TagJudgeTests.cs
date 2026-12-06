@@ -101,19 +101,42 @@ public class TagJudgeTests
         }
     }
 
+    /// <summary>사용자 결정(2026-12-06): 외모 중 머리·눈만 뺀다. 체형·가슴·피부·문신 같은 몸 특징은 빈도대로 고정이나 장면에 남는다.</summary>
     [Fact]
-    public void HairEyesAndAppearancePoolTags_AreExcludedAsAppearance()
+    public void HairEyesAndHairstylePoolTags_AreExcluded_BodyTagsGoByFrequency()
     {
-        var appearance = new HashSet<string> { "large_breasts" };
-        var ps = TagJudge.Judge(new[] { Image("a", ("long_hair", .9f), ("blue_eyes", .9f), ("large_breasts", .9f)) },
-            new(), Lookup(), appearance, WorkbenchRules.MangaKeys);
-        Assert.All(ps, p =>
+        var keys = TagJudge.AppearanceKeys(AppearancePools());
+        var ps = TagJudge.Judge(new[] { Image("a", ("long_hair", .9f), ("blue_eyes", .9f), ("ponytail", .9f), ("large_breasts", .9f), ("tattoo", .9f)) },
+            new(), Lookup(), keys, WorkbenchRules.MangaKeys);
+        foreach (var tag in new[] { "long_hair", "blue_eyes", "ponytail" })
         {
-            Assert.Equal(WorkbenchColumn.Excluded, p.Column);
-            Assert.Equal("외모 → 제외", p.Reason);
-        });
-        Assert.Equal(3, ps.Count);
+            Assert.Equal(WorkbenchColumn.Excluded, One(ps, tag).Column);
+            Assert.Equal("외모 → 제외", One(ps, tag).Reason);
+        }
+        Assert.Equal(WorkbenchColumn.Fixed, One(ps, "large_breasts").Column);
+        Assert.Equal(WorkbenchColumn.Fixed, One(ps, "tattoo").Column);
     }
+
+    [Fact]
+    public void BodyTagInOneOfTwoImages_GoesToThatScene()
+    {
+        var keys = TagJudge.AppearanceKeys(AppearancePools());
+        var a = Image("a", ("maid", .9f), ("dark_skin", .9f));
+        var b = Image("b", ("maid", .9f));
+        var ps = TagJudge.Judge(new[] { a, b }, new(), Lookup(), keys, WorkbenchRules.MangaKeys);
+        var dark = One(ps, "dark_skin");
+        Assert.Equal(WorkbenchColumn.Scene, dark.Column);
+        Assert.Equal(new[] { a.Id }, dark.ImageIds);
+    }
+
+    /// <summary>작업대가 외모 판단에 쓰는 실제 풀 이름들(후보는 시험용 일부).</summary>
+    private static Pool[] AppearancePools() =>
+    [
+        new Pool { Name = "[축] 헤어스타일", Candidates = { "ponytail", "long_hair" } },
+        new Pool { Name = "[축] 신체 특징", Candidates = { "tattoo", "dark_skin" } },
+        new Pool { Name = "[축🔞] 가슴 크기", Candidates = { "large_breasts" } },
+        new Pool { Name = "[축🔞] 몸매", Candidates = { "curvy" } },
+    ];
 
     [Fact]
     public void MangaFormatTags_AreExcluded()
@@ -198,5 +221,12 @@ public class TagJudgeTests
         Assert.Contains("ponytail", keys);
         Assert.Contains("twintails", keys);
         Assert.DoesNotContain("beach", keys);
+    }
+
+    [Fact]
+    public void AppearanceKeys_IgnoreBodyPools()
+    {
+        var keys = TagJudge.AppearanceKeys(AppearancePools());
+        Assert.Equal(new HashSet<string> { "ponytail", "long_hair" }, keys);
     }
 }

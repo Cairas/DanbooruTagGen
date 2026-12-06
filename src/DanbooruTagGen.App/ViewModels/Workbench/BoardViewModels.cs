@@ -117,7 +117,14 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     public bool HasLink => ImageName is not null;
     public double Percent { get; }
     public string PercentText => IsOn ? $"{Percent:0.#}%" : "꺼짐";
-    public string Summary => string.Join(", ", Chips.Take(6).Select(c => c.Meaning.Length > 0 ? c.Meaning : c.Display)) + (Chips.Count > 6 ? " …" : "");
+    /// <summary>목록 보기 한 줄 요약: 태그 수와 앞의 6개. 나머지는 "외 N개"로 — 접힌 것을 빠진 것으로 오해하지 않게.</summary>
+    public string Summary => Chips.Count == 0
+        ? "태그 없음"
+        : $"태그 {Chips.Count}개 · " + string.Join(", ", Chips.Take(6).Select(c => c.Meaning.Length > 0 ? c.Meaning : c.Display))
+          + (Chips.Count > 6 ? $" 외 {Chips.Count - 6}개" : "");
+
+    /// <summary>요약에 올리면 보이는 전체 태그.</summary>
+    public string SummaryTooltip => Chips.Count == 0 ? "태그 없음" : string.Join(", ", Chips.Select(c => c.Display));
 
     public string Label
     {

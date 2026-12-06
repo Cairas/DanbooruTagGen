@@ -14,8 +14,9 @@ public static class WorkbenchRules
 
     public const string ExpressionGroup = "표정";
 
-    /// <summary>외모 축 풀. 여기 후보는 머리·눈과 같은 이유(캐릭터 생김새)로 제외한다.</summary>
-    public static readonly IReadOnlyList<string> AppearancePoolNames = ["[축] 헤어스타일", "[축] 신체 특징", "[축🔞] 가슴 크기", "[축🔞] 몸매"];
+    /// <summary>머리 모양 축 풀. 사전에 "머리" 그룹이 없는 머리 모양 태그도 머리·눈과 같은 이유(캐릭터 생김새)로 뺀다.
+    /// 체형·가슴·피부·문신 같은 몸 특징 풀은 넣지 않는다 — 장면의 일부로 보고 빈도대로 고정·장면에 둔다(사용자 결정 2026-12-06).</summary>
+    public static readonly IReadOnlyList<string> AppearancePoolNames = ["[축] 헤어스타일"];
 
     /// <summary>만화 형식 태그. 참고 이미지가 만화여도 결과는 한 장짜리 그림이므로 뺀다.
     /// 전부 data/danbooru.csv에 있음을 확인했다(2026-12-06, 메타·일반 분류). speech_bubble 등은 ko-categories에 그룹이 없어

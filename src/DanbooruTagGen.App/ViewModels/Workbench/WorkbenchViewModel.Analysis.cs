@@ -31,8 +31,6 @@ public sealed partial class WorkbenchViewModel
     private bool _draftsEnabled;
     private bool _draftOffered;
     private bool _closed;
-    /// <summary>작업대 탭이 지금 보이는가. 안 보이면 분석 세션(메모리 1~2 GB, GPU 메모리 포함)을 내려놓는다.</summary>
-    private bool _isActive;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
@@ -197,7 +195,8 @@ public sealed partial class WorkbenchViewModel
             IsAnalyzing = false;
             AnalysisText = "";
             AnalysisProgress = 0;
-            if (!_isActive) _tagger.ReleaseSession();   // 분석 중에 다른 탭으로 갔으면 끝난 뒤에 내려놓는다
+            // 분석은 가끔 짧게 쓰므로 끝나면 바로 내려놓는다 — 세션이 VRAM(GPU 메모리) 1~2 GB를 계속 차지하지 않게.
+            _tagger.ReleaseSession();
         }
         if (_closed) { DiscardResults(recipeId, images); return null; }
         if (modelProblem is not null)
@@ -354,13 +353,6 @@ public sealed partial class WorkbenchViewModel
         if (_draftOffered) return;
         _draftOffered = true;
         OfferDraftRestore();
-    }
-
-    /// <summary>메인 창 탭이 바뀔 때. 작업대를 떠나면(분석 중이 아니면) 분석 세션을 내려놓는다 — 다시 분석할 때 몇 초 걸려 다시 읽는다.</summary>
-    internal void SetActive(bool active)
-    {
-        _isActive = active;
-        if (!active && !IsAnalyzing) _tagger.ReleaseSession();
     }
 
     /// <summary>처음 한 번: 지난번에 저장하지 않은 작업대 내용이 있으면 복원할지 묻는다.</summary>

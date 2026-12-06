@@ -68,7 +68,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     /// <summary>메인 창 탭 머리글. 저장 안 된 변경이 있으면 •를 붙인다(다른 탭에 있어도 보이게).</summary>
     public string TabHeader => Document.ChangeCount > 0 ? "  컨셉 작업대 •  " : "  컨셉 작업대  ";
 
-    /// <summary>판단·조립에 쓰는 바깥 정보. 풀 목록은 작업 중에도 바뀔 수 있어 쓸 때마다 만든다(외모 풀은 넷뿐이라 싸다).</summary>
+    /// <summary>판단·조립에 쓰는 바깥 정보. 풀 목록은 작업 중에도 바뀔 수 있어 쓸 때마다 만든다(머리 모양 풀 하나라 싸다).</summary>
     internal WorkbenchContext Context => new(
         (Core.Generation.ITagLookup?)_main.TagInfo ?? EmptyLookup.Instance,
         TagJudge.AppearanceKeys(_main.Pools),

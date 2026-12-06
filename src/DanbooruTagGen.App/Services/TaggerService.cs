@@ -6,8 +6,9 @@ using Microsoft.ML.OnnxRuntime;
 
 namespace DanbooruTagGen.App.Services;
 
-/// <summary>작업대의 태그 분석. 모델 받기·지정, 세션은 처음 분석할 때 한 번 만들어 재사용(로드에 수 초, 메모리 1~2 GB),
-/// 작업대 창을 닫으면 내려놓는다. 이미지는 한 번에 하나씩 분석한다(세션을 여러 스레드가 같이 부르지 않게).</summary>
+/// <summary>작업대의 태그 분석. 모델 받기·지정. 세션(로드에 수 초, 메모리·VRAM 1~2 GB)은 분석할 때 읽고,
+/// 한 번의 분석(여러 장)이 끝나면 작업대가 <see cref="ReleaseSession"/>으로 바로 내려놓는다.
+/// 이미지는 한 번에 하나씩 분석한다(세션을 여러 스레드가 같이 부르지 않게).</summary>
 public sealed class TaggerService : IDisposable
 {
     private readonly string _modelsDir;
@@ -95,7 +96,7 @@ public sealed class TaggerService : IDisposable
         finally { _gate.Release(); }
     }
 
-    /// <summary>분석 세션을 내려놓는다(분석 중이면 끝난 뒤). 다음 분석 때 다시 읽는다. 작업대 탭을 떠날 때 쓴다.</summary>
+    /// <summary>분석 세션을 내려놓는다(분석 중이면 끝난 뒤). 다음 분석 때 다시 읽는다.</summary>
     public void ReleaseSession()
     {
         if (_disposed || _tagger is null) return;
