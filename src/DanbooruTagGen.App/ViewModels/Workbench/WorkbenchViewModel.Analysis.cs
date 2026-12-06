@@ -29,7 +29,10 @@ public sealed partial class WorkbenchViewModel
     private DispatcherTimer? _draftTimer;
     /// <summary>지난 임시 저장본을 복원할지 물은 뒤에만 임시 저장을 시작한다(묻기 전에 덮어쓰면 복원할 것이 사라진다).</summary>
     private bool _draftsEnabled;
+    private bool _draftOffered;
     private bool _closed;
+    /// <summary>작업대 탭이 지금 보이는가. 안 보이면 분석 세션(메모리 1~2 GB, GPU 메모리 포함)을 내려놓는다.</summary>
+    private bool _isActive;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
@@ -194,6 +197,7 @@ public sealed partial class WorkbenchViewModel
             IsAnalyzing = false;
             AnalysisText = "";
             AnalysisProgress = 0;
+            if (!_isActive) _tagger.ReleaseSession();   // 분석 중에 다른 탭으로 갔으면 끝난 뒤에 내려놓는다
         }
         if (_closed) { DiscardResults(recipeId, images); return null; }
         if (modelProblem is not null)
@@ -344,8 +348,23 @@ public sealed partial class WorkbenchViewModel
 
     // ───────────── 임시 저장 ─────────────
 
-    /// <summary>창이 뜬 뒤 한 번: 지난번에 저장하지 않은 작업대 내용이 있으면 복원할지 묻는다.</summary>
-    internal void OfferDraftRestore()
+    /// <summary>화면이 붙을 때마다(탭을 오갈 때마다) 불린다. 처음 한 번만 임시 저장본 복원을 묻는다.</summary>
+    internal void OnViewShown()
+    {
+        if (_draftOffered) return;
+        _draftOffered = true;
+        OfferDraftRestore();
+    }
+
+    /// <summary>메인 창 탭이 바뀔 때. 작업대를 떠나면(분석 중이 아니면) 분석 세션을 내려놓는다 — 다시 분석할 때 몇 초 걸려 다시 읽는다.</summary>
+    internal void SetActive(bool active)
+    {
+        _isActive = active;
+        if (!active && !IsAnalyzing) _tagger.ReleaseSession();
+    }
+
+    /// <summary>처음 한 번: 지난번에 저장하지 않은 작업대 내용이 있으면 복원할지 묻는다.</summary>
+    private void OfferDraftRestore()
     {
         WorkbenchDraft? draft = null;
         try { draft = WorkbenchStore.LoadDraft(AppPaths.WorkbenchDir); }
@@ -402,13 +421,15 @@ public sealed partial class WorkbenchViewModel
         return true;
     }
 
-    /// <summary>창이 닫힌 뒤: 분석을 멈추고, 남길 변경이 없으면 임시 저장도 지운다(버리기를 골랐으면 이미 지웠다).</summary>
-    internal void OnWindowClosed()
+    /// <summary>앱을 닫을 때(메인 창이 닫힌 뒤): 분석을 멈추고, 남길 변경이 없으면 임시 저장도 지운다(버리기를 골랐으면 이미 지웠다).
+    /// 백업 복원으로 다시 시작하는 중이면 파일은 건드리지 않는다(방금 되돌린 것을 지우지 않게).</summary>
+    internal void Shutdown()
     {
         _closed = true;
         _analysisCts?.Cancel();
         StopBackgroundWork();
         _draftTimer?.Stop();
+        if (AppWriteGuard.Frozen) return;
         if (Document.ChangeCount == 0) DeleteDraft();
         ReleaseLeftovers(Document.Recipe.Id);
     }

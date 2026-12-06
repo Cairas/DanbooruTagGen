@@ -11,7 +11,7 @@ using DanbooruTagGen.Core.Workbench;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
 
-/// <summary>컨셉 작업대 창. 레시피의 깊은 복사본(<see cref="WorkbenchDocument"/>)을 고치고, 편집마다 문서에 기록한 뒤 화면을 다시 만든다.
+/// <summary>컨셉 작업대(메인 창의 한 탭). 레시피의 깊은 복사본(<see cref="WorkbenchDocument"/>)을 고치고, 편집마다 문서에 기록한 뒤 화면을 다시 만든다.
 /// 화면(보드·표·미리보기)의 자식 VM은 문서에서 매번 새로 만든다 — 되돌리기가 레시피 인스턴스를 통째로 바꾸므로 그쪽이 단순하고 틀릴 일이 없다.</summary>
 public sealed partial class WorkbenchViewModel : ObservableObject
 {
@@ -28,8 +28,14 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         Rebuild();
     }
 
-    /// <summary>대화 상자의 주인 창(창 코드비하인드가 넣는다).</summary>
-    public Window? OwnerWindow { get; set; }
+    private Window? _ownerWindow;
+
+    /// <summary>대화 상자의 주인 창(화면이 붙을 때 넣는다). 화면이 아직 없으면 메인 창.</summary>
+    public Window? OwnerWindow
+    {
+        get => _ownerWindow ?? Application.Current?.MainWindow;
+        set => _ownerWindow = value;
+    }
 
     public WorkbenchDocument Document { get; private set; }
 
@@ -40,6 +46,12 @@ public sealed partial class WorkbenchViewModel : ObservableObject
 
     [ObservableProperty] private string _changeText = "";
     [ObservableProperty] private string _statusText = "";
+
+    /// <summary>작업 결과 문장은 메인 창 상태 표시줄에 낸다(작업대는 탭이라 따로 상태 줄이 없다).</summary>
+    partial void OnStatusTextChanged(string value)
+    {
+        if (value.Length > 0) _main.Status = value;
+    }
 
     public string RecipeName
     {
@@ -53,7 +65,8 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         }
     }
 
-    public string WindowTitle => $"컨셉 작업대 — {Document.Recipe.Name}";
+    /// <summary>메인 창 탭 머리글. 저장 안 된 변경이 있으면 •를 붙인다(다른 탭에 있어도 보이게).</summary>
+    public string TabHeader => Document.ChangeCount > 0 ? "  컨셉 작업대 •  " : "  컨셉 작업대  ";
 
     /// <summary>판단·조립에 쓰는 바깥 정보. 풀 목록은 작업 중에도 바뀔 수 있어 쓸 때마다 만든다(외모 풀은 넷뿐이라 싸다).</summary>
     internal WorkbenchContext Context => new(
@@ -81,7 +94,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         Rebuild();
         ChangeText = Document.ChangeCount > 0 ? $"· 저장 안 된 변경 {Document.ChangeCount}" : "";
         OnPropertyChanged(nameof(RecipeName));
-        OnPropertyChanged(nameof(WindowTitle));
+        OnPropertyChanged(nameof(TabHeader));
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
     }

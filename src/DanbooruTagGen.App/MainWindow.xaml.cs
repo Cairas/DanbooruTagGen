@@ -5,7 +5,7 @@ namespace DanbooruTagGen.App;
 
 public partial class MainWindow : Window
 {
-    /// <summary>Ctrl+F: 지금 탭의 검색칸으로(일괄 생성 = 레시피 검색, 레시피 편집 = 태그 검색).</summary>
+    /// <summary>Ctrl+F: 지금 탭의 검색칸으로(일괄 생성 = 레시피 검색, 레시피 편집 = 태그 검색, 작업대에는 없음).</summary>
     private void FocusTagSearch()
     {
         var name = DataContext is ViewModels.MainViewModel { SelectedTabIndex: 0 } ? "BatchSearchBox" : "SearchBox";
@@ -61,6 +61,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Closing += OnClosing;
+        Closed += (_, _) => (DataContext as ViewModels.MainViewModel)?.ShutdownWorkbench();
         // DataContext는 App이 Show 전에 넣는다 — 그때 저장해 둔 창 위치·칸 너비를 되살리면 화면이 튀지 않는다.
         DataContextChanged += (_, _) => RestoreLayout();
         InputBindings.Add(new System.Windows.Input.KeyBinding(
@@ -74,7 +75,16 @@ public partial class MainWindow : Window
     /// 잊어도 작업이 사라지지 않게 하는 안전망(Pool은 애초에 명시적 저장만 지원해 별도).
     /// RecipeBuilder/Generation은 태그 CSV 로드가 끝난 뒤에야 생성되므로, 초기화 도중 닫으면
     /// 아직 null일 수 있어 확인한다. 저장 실패로 종료 자체가 막히면 안 되므로 IOException만 삼킨다.</summary>
-    private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e) => SaveOnClose();
+    private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        // 컨셉 작업대에 저장 안 된 변경이 있으면 먼저 묻는다(취소하면 닫지 않는다). 백업 복원 뒤 다시 시작하는 중이면 묻지 않는다.
+        if (!Services.AppWriteGuard.Frozen && DataContext is ViewModels.MainViewModel vm && !vm.ConfirmCloseWorkbench())
+        {
+            e.Cancel = true;
+            return;
+        }
+        SaveOnClose();
+    }
 
     /// <summary>닫을 때의 자동 저장. 백업 복원은 되돌리기 전에 이걸 먼저 불러 "지금 상태"를 디스크에 맞춘 뒤 스냅샷을 뜬다.
     /// 복원 후 재시작 중(쓰기 동결)이면 아무것도 안 한다 — 되돌린 파일을 메모리의 옛 상태로 덮어쓰면 안 된다.</summary>

@@ -28,8 +28,6 @@
                         ToolTip="생성할 때만 레시피에 끼워 넣는 사용자 정의 슬롯을 설정합니다(레시피 자체는 안 바뀝니다)."/>
                 <Button Content="컨셉 빌더" Command="{Binding OpenConceptWizardCommand}" Margin="4,2"
                         ToolTip="테마 키워드로 관련 태그를 모아 컨셉 레시피를 자동 조립합니다."/>
-                <Button Content="컨셉 작업대" Command="{Binding OpenWorkbenchCommand}" Margin="4,2"
-                        ToolTip="참고 이미지를 분석해 고정·장면·변주로 나눈 컨셉을 만들거나, 기존 레시피를 열어 고칩니다(별도 창)."/>
                 <Separator/>
                 <Button Content="⟳ 프리셋 갱신" Command="{Binding SyncBundledPresetsCommand}" Margin="4,2"
                         ToolTip="제공 축 풀·컨셉 팩을 최신 내용으로 갱신합니다. 바뀔 레시피를 먼저 보여 주고 확인받습니다."/>
@@ -55,14 +53,26 @@
             </ToolBar>
         </ToolBarTray>
 
-        <!-- 본문: 탭(왼쪽·가운데) + 두 탭 공통 생성 카드(오른쪽). 생성 대상은 지금 탭이 정한다. -->
+        <!-- 본문: 탭(왼쪽·가운데) + 일괄·편집 탭 공통 생성 카드(오른쪽). 생성 대상은 지금 탭이 정한다.
+             컨셉 작업대 탭(2)에서는 생성 카드를 숨기고 탭이 창 폭을 다 쓴다(작업대에 미리보기가 따로 있다). -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MinWidth="420"/>
                 <ColumnDefinition Width="5"/>
                 <ColumnDefinition x:Name="RightColumn" Width="400" MinWidth="320"/>
             </Grid.ColumnDefinitions>
-            <TabControl Grid.Column="0" Margin="6,6,0,6" SelectedIndex="{Binding SelectedTabIndex}">
+            <TabControl x:Name="MainTabs" Grid.Column="0" SelectedIndex="{Binding SelectedTabIndex}">
+                <TabControl.Style>
+                    <Style TargetType="TabControl">
+                        <Setter Property="Margin" Value="6,6,0,6"/>
+                        <Style.Triggers>
+                            <Trigger Property="SelectedIndex" Value="2">
+                                <Setter Property="Grid.ColumnSpan" Value="3"/>
+                                <Setter Property="Margin" Value="6"/>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </TabControl.Style>
                 <TabItem Header="  일괄 생성  ">
                     <views:BatchRecipeListView DataContext="{Binding Generation}"/>
                 </TabItem>
@@ -78,9 +88,33 @@
                         <ContentControl Grid.Column="2" Content="{Binding RecipeBuilder}"/>
                     </Grid>
                 </TabItem>
+                <TabItem x:Name="WorkbenchTab" Header="{Binding Workbench.TabHeader, FallbackValue='  컨셉 작업대  ', TargetNullValue='  컨셉 작업대  '}"
+                         ToolTip="참고 이미지를 분석해 고정·장면·변주로 나눈 컨셉을 만들거나, 기존 레시피를 열어 고칩니다. (Ctrl+Z 되돌리기 · Ctrl+S 저장 · F5 미리보기 다시 뽑기)">
+                    <views:WorkbenchView DataContext="{Binding Workbench}"/>
+                </TabItem>
             </TabControl>
-            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext"/>
-            <ContentControl Grid.Column="2" Content="{Binding Generation}"/>
+            <GridSplitter x:Name="GenerationSplitter" Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext">
+                <GridSplitter.Style>
+                    <Style TargetType="GridSplitter">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding SelectedIndex, ElementName=MainTabs}" Value="2">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </GridSplitter.Style>
+            </GridSplitter>
+            <ContentControl x:Name="GenerationHost" Grid.Column="2" Content="{Binding Generation}">
+                <ContentControl.Style>
+                    <Style TargetType="ContentControl">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding SelectedIndex, ElementName=MainTabs}" Value="2">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ContentControl.Style>
+            </ContentControl>
         </Grid>
 
         <!-- 상태 표시줄: 상태 문장 한 줄 + 번들 읽기 실패(빨강, 고칠 때까지)만. -->

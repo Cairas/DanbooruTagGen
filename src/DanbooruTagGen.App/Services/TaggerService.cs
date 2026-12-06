@@ -14,6 +14,7 @@ public sealed class TaggerService : IDisposable
     private readonly Settings _settings;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private WdTagger? _tagger;
+    private string? _lastExecutionProvider;
     private bool _disposed;
 
     public TaggerService(string modelsDir, Settings settings)
@@ -29,8 +30,8 @@ public sealed class TaggerService : IDisposable
 
     public bool ModelReady => File.Exists(ModelPath) && File.Exists(LabelsPath);
 
-    /// <summary>"DirectML" 또는 "CPU". 아직 세션을 만들지 않았으면 null.</summary>
-    public string? ExecutionProvider => _tagger?.ExecutionProvider;
+    /// <summary>"DirectML" 또는 "CPU"(세션을 내려놓은 뒤에도 마지막 값). 아직 한 번도 분석하지 않았으면 null.</summary>
+    public string? ExecutionProvider => _tagger?.ExecutionProvider ?? _lastExecutionProvider;
 
     /// <summary>라벨(작음)을 먼저, 모델을 다음에 받는다. 진행률은 모델 기준(0~1).</summary>
     public async Task DownloadModelAsync(IProgress<double> progress, CancellationToken ct)
@@ -70,6 +71,7 @@ public sealed class TaggerService : IDisposable
                 try
                 {
                     _tagger ??= WdTagger.Load(ModelPath, LabelsPath, preferGpu: true);
+                    _lastExecutionProvider = _tagger.ExecutionProvider;
                     scores = _tagger.Tag(pixels);
                 }
                 catch (Exception ex) when (ex is OnnxRuntimeException or InvalidDataException or IOException or UnauthorizedAccessException)
@@ -91,6 +93,13 @@ public sealed class TaggerService : IDisposable
             }, ct);
         }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>분석 세션을 내려놓는다(분석 중이면 끝난 뒤). 다음 분석 때 다시 읽는다. 작업대 탭을 떠날 때 쓴다.</summary>
+    public void ReleaseSession()
+    {
+        if (_disposed || _tagger is null) return;
+        _ = ResetSessionAsync();
     }
 
     /// <summary>모델 파일이 바뀌었으면 세션을 다시 만들게 내려놓는다(분석 중이면 끝난 뒤).</summary>

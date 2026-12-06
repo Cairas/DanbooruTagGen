@@ -19,12 +19,16 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>마지막 번들 프리셋 읽기가 실패했으면 그 이유(성공하면 지운다). 상태 메시지와 달리 고칠 때까지 남는다.</summary>
     [ObservableProperty] private string _presetLoadError = "";
 
-    /// <summary>메인 창 탭: 0 = 일괄 생성(기본), 1 = 레시피 편집. 생성 카드의 대상이 탭을 따라간다(일괄 = 체크한 레시피, 편집 = 빌더 구성).</summary>
+    /// <summary>메인 창 탭: 0 = 일괄 생성(기본), 1 = 레시피 편집, 2 = 컨셉 작업대. 생성 카드의 대상이 탭을 따라간다
+    /// (일괄 = 체크한 레시피, 편집 = 빌더 구성). 작업대 탭에서는 생성 카드를 숨긴다(작업대에 미리보기가 따로 있다).</summary>
     [ObservableProperty] private int _selectedTabIndex;
+
+    public const int WorkbenchTabIndex = 2;
 
     partial void OnSelectedTabIndexChanged(int value)
     {
         if (Generation is { } g) g.IsMultiRecipeMode = value == 0;
+        Workbench?.SetActive(value == WorkbenchTabIndex);
     }
 
     /// <summary>레시피 편집 탭으로(불러오기·컨셉 빌더 보내기 뒤).</summary>
@@ -97,6 +101,8 @@ public sealed partial class MainViewModel : ObservableObject
     public PoolLibraryViewModel PoolLibrary { get; private set; } = default!;
     public RecipeLibraryViewModel RecipeLibrary { get; private set; } = default!;
     public HookLibraryViewModel HookLibrary { get; private set; } = default!;
+    /// <summary>컨셉 작업대 탭. 태그 데이터를 다 읽은 뒤에 만든다(그 전엔 null).</summary>
+    public ViewModels.Workbench.WorkbenchViewModel? Workbench { get; private set; }
 
     public MainViewModel()
     {
@@ -320,6 +326,9 @@ public sealed partial class MainViewModel : ObservableObject
         Generation = new GenerationViewModel(this);
         // Generation 뒤에 만든다 — 훅 창이 생성 옵션(자동 정렬)을 읽어 경고를 띄운다.
         HookLibrary = new HookLibraryViewModel(this);
+        // 작업대는 미리보기에 Generation을 쓰므로 맨 뒤. 분석 세션은 처음 분석할 때 읽는다.
+        Workbench ??= new ViewModels.Workbench.WorkbenchViewModel(this, new TaggerService(AppPaths.ModelsDir, Settings));
+        OnPropertyChanged(nameof(Workbench));
         OnPropertyChanged(nameof(TagSearch));
         OnPropertyChanged(nameof(PoolLibrary));
         OnPropertyChanged(nameof(RecipeBuilder));
@@ -793,39 +802,34 @@ public sealed partial class MainViewModel : ObservableObject
         if (height > 100) win.Height = height;
     }
 
-    private Views.WorkbenchWindow? _workbenchWindow;
-
-    [RelayCommand]
-    private void OpenWorkbench() => ShowWorkbench(null);
-
-    /// <summary>컨셉 작업대(별도 창, 하나만). 이미 열려 있으면 앞으로 가져오고, 레시피를 주면 그걸 연다
-    /// (저장 안 된 변경이 있으면 작업대가 먼저 묻는다). 메인 창을 막지 않는다.</summary>
+    /// <summary>컨셉 작업대 탭으로 간다. 레시피를 주면 그걸 연다(저장 안 된 변경이 있으면 작업대가 먼저 묻는다).
+    /// 레시피 라이브러리 창에서 부르므로 메인 창을 앞으로 가져온다.</summary>
     public void ShowWorkbench(Recipe? recipe)
     {
-        if (TagDb == null)
+        if (Workbench is not { } workbench)
         {
             Status = "태그 데이터 로드가 끝난 뒤에 사용할 수 있습니다.";
             return;
         }
-        if (_workbenchWindow is { } open)
-        {
-            if (open.WindowState == System.Windows.WindowState.Minimized) open.WindowState = System.Windows.WindowState.Normal;
-            open.Activate();
-            if (recipe != null) ((ViewModels.Workbench.WorkbenchViewModel)open.DataContext).RequestOpen(recipe);
-            return;
-        }
+        SelectedTabIndex = WorkbenchTabIndex;
+        System.Windows.Application.Current.MainWindow?.Activate();
+        if (recipe != null) workbench.RequestOpen(recipe);
+    }
 
-        var tagger = new TaggerService(AppPaths.ModelsDir, Settings);
-        var vm = new ViewModels.Workbench.WorkbenchViewModel(this, tagger);
-        var win = new Views.WorkbenchWindow(vm) { Owner = System.Windows.Application.Current.MainWindow };
-        _workbenchWindow = win;
-        win.Closed += (_, _) =>
-        {
-            _workbenchWindow = null;
-            tagger.Dispose();
-        };
-        win.Show();
-        if (recipe != null) vm.RequestOpen(recipe);
+    /// <summary>앱을 닫기 전: 작업대에 저장 안 된 변경이 있으면 그 탭을 보여 주고 [저장 / 버리기 / 취소]를 묻는다. 닫아도 되면 true.</summary>
+    public bool ConfirmCloseWorkbench()
+    {
+        if (Workbench is not { } workbench || workbench.Document.ChangeCount == 0) return true;
+        SelectedTabIndex = WorkbenchTabIndex;
+        return workbench.ConfirmDiscard();
+    }
+
+    /// <summary>앱을 닫은 뒤: 작업대 정리와 분석 세션 해제.</summary>
+    public void ShutdownWorkbench()
+    {
+        if (Workbench is not { } workbench) return;
+        workbench.Shutdown();
+        workbench.Tagger.Dispose();
     }
 
     /// <summary>컨셉 빌더 위저드. 자기완결형 만들기 흐름이라 모달로 띄운다
