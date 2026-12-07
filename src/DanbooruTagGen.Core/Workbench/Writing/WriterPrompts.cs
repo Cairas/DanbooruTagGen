@@ -71,7 +71,11 @@ public static class WriterPrompts
         sb.AppendLine();
         sb.AppendLine("Write one sentence for each direction below. Each sentence must follow its own direction and be clearly different from the others.");
         if (ctx.Scene is { Count: > 0 })
-            sb.AppendLine("Each sentence describes the whole scene in one sentence, changing only what its direction says. Keep everything in the scene true.");
+            // 실측(2026-12-08): "장면 전체를 한 문장으로"만 주면 구도·주변 방향에서 장면이 빠진 조각("Close-up, low angle…")이 나왔다.
+            // 장면 문장을 고쳐 쓰는 일로 못박는다.
+            sb.AppendLine("Each answer rewrites the scene sentence: keep who is there, what they are doing and where, " +
+                          "and change only what its direction says. Every answer must still show the whole scene in one full sentence " +
+                          "and keep everything in the scene true.");
         sb.AppendLine(ctx.ShowConcept
             ? "Use the concept to stay consistent, but do not add characters, creatures or objects that the request or the direction does not call for."
             : "Do not add characters, creatures, objects or story details that the request or the direction does not call for.");
