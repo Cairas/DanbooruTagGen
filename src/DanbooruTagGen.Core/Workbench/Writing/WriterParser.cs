@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace DanbooruTagGen.Core.Workbench.Writing;
 
 /// <summary>문장 만들기 후보 하나. <see cref="Ko"/>는 보기용 한국어 뜻(없으면 빈 문자열).</summary>
-public sealed record WriterCandidate(string En, string Ko);
+public sealed record WriterCandidate(string En, string Ko, string? Direction = null);
 
 /// <summary>모델 답에서 후보를 읽는다. 스키마가 먹으면 깔끔하지만, 서버가 스키마를 못 받거나 다른 모델을 쓰면 군더더기가 붙는다:
 /// 생각 블록(<c>&lt;think&gt;</c>)과 앞뒤 말을 건너뛰고, 필드 이름이 달라도(sentence · text …) 문자열만 와도 받아 준다.
@@ -36,6 +36,18 @@ public static partial class WriterParser
                && u.GetString() is { } text && text.Trim().Length > 0 ? text.Trim() : null;
     }
 
+    /// <summary>퍼뜨리기 답: 방향 키마다 <c>{en, ko}</c>. 방향 순서대로 돌려주고, 칸이 없거나 영어가 없는 방향은 빈 후보로 둔다
+    /// (필터가 "빈 것"으로 세어 어느 방향이 빠졌는지 보인다). 읽을 수 없으면 null.</summary>
+    public static IReadOnlyList<WriterCandidate>? Spread(string content, IReadOnlyList<WriterDirection> directions)
+    {
+        using var doc = Parse(content);
+        if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+        var root = doc.RootElement;
+        return directions.Select(d =>
+                root.TryGetProperty(d.Key, out var e) && Item(e) is { } c ? c with { Direction = d.Label } : new WriterCandidate("", "", d.Label))
+            .ToList();
+    }
+
     /// <summary>다듬기 답 하나: <c>{en, ko}</c> 또는 목록의 첫 후보. 영어가 없으면 null.</summary>
     public static WriterCandidate? Single(string content)
     {
@@ -65,7 +77,7 @@ public static partial class WriterParser
         int start = text.IndexOf(open), end = text.LastIndexOf(close);
         if (start < 0 || end <= start) return null;
         var span = text[start..(end + 1)];
-        return TryParse(span) ?? (open == '{' ? TryParse(span + "]}") : TryParse(span + "]"));
+        return TryParse(span) ?? (open == '{' ? TryParse(span + "]}") ?? TryParse(span + "}") : TryParse(span + "]"));
     }
 
     private static JsonDocument? TryParse(string json)

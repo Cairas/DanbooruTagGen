@@ -54,6 +54,32 @@ public static class WriterPrompts
         return sb.ToString();
     }
 
+    /// <summary>퍼뜨리기: 방향마다 한 문장. 답의 칸이 방향 키라 스키마가 방향을 빠뜨리지 못하게 한다.</summary>
+    public static string Spread(string request, WriterContext ctx, IReadOnlyList<string> avoid, IReadOnlyList<WriterDirection> directions)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("You write sentences for an image-generation prompt (adult artwork).");
+        AppendContext(sb, ctx);
+        if (ctx.ShowConcept)
+        {
+            sb.AppendLine("Sentences that already exist - do not repeat or paraphrase them:");
+            AppendList(sb, avoid.TakeLast(MaxAvoid).ToList(), "(none)");
+        }
+        sb.AppendLine("The user's request (it may be in Korean): " + Cap(request));
+        sb.AppendLine();
+        sb.AppendLine("Write one sentence for each direction below. Each sentence must follow its own direction and be clearly different from the others.");
+        sb.AppendLine(ctx.ShowConcept
+            ? "Use the concept to stay consistent, but do not add characters, creatures or objects that the request or the direction does not call for."
+            : "Do not add characters, creatures, objects or story details that the request or the direction does not call for.");
+        sb.AppendLine("Directions:");
+        foreach (var d in directions) sb.AppendLine($"- \"{d.Key}\": {d.Instruction}");
+        sb.AppendLine(Rules);
+        sb.AppendLine("First write in \"understood\" what the request asks for, in one line of plain English.");
+        sb.AppendLine("Reply with JSON only: {\"understood\":\"...\"" +
+                      string.Concat(directions.Select(d => $",\"{d.Key}\":{{\"en\":\"...\",\"ko\":\"...\"}}")) + "}");
+        return sb.ToString();
+    }
+
     /// <summary>다듬기. 실측(2026-12-07): 원문을 앞에 두고 "나머지는 그대로"로 끝내면 8B가 원문을 그대로 돌려줬다.
     /// 그래서 바꿀 점을 먼저 영어로 적게 하고(스키마에서 change가 en보다 앞), 원문과 달라야 한다고 못박는다.
     /// <paramref name="repeated"/>: 지난 답이 원문 그대로였다 — 다시 물을 때 그 사실을 알린다.</summary>
@@ -79,6 +105,12 @@ public static class WriterPrompts
         "{\"type\":\"object\",\"properties\":{\"understood\":{\"type\":\"string\",\"maxLength\":200}," +
         "\"candidates\":{\"type\":\"array\",\"minItems\":" + count + ",\"maxItems\":" + count +
         ",\"items\":" + ItemSchema + "}},\"required\":[\"understood\",\"candidates\"]}";
+
+    /// <summary>퍼뜨리기 답: understood 다음 방향 키마다 후보 하나, 모두 필수(방향 순서대로 쓰게 된다).</summary>
+    public static string SpreadSchema(IReadOnlyList<WriterDirection> directions) =>
+        "{\"type\":\"object\",\"properties\":{\"understood\":{\"type\":\"string\",\"maxLength\":200}" +
+        string.Concat(directions.Select(d => $",\"{d.Key}\":{ItemSchema}")) +
+        "},\"required\":[\"understood\"" + string.Concat(directions.Select(d => $",\"{d.Key}\"")) + "]}";
 
     /// <summary>다듬기 답: 바꿀 점(영어) → 새 문장 → 뜻. 속성 순서대로 쓰게 된다(서버가 스키마를 문법으로 바꿀 때 순서를 지킨다).</summary>
     public const string RefineSchema =

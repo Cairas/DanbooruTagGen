@@ -40,7 +40,7 @@ public static partial class WriterFilter
         if (against.Any(a => Overlap(repaired, a) >= SimilarAt)) return (null, DropReason.Similar);
 
         var ko = SentenceGuard.Repair(SentenceGuard.Clean(raw.Ko ?? "")) ?? "";
-        return (new WriterCandidate(repaired, ReadingParser.HasHangul(ko) ? ko : ""), null);
+        return (new WriterCandidate(repaired, ReadingParser.HasHangul(ko) ? ko : "", raw.Direction), null);
     }
 
     /// <summary>낱말 겹침(자카드): 소문자, 문장부호와 흔한 짧은 말을 뺀 낱말 집합끼리. 둘 중 하나가 비면 0.</summary>
