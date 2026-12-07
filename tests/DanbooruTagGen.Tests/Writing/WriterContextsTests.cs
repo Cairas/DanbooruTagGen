@@ -137,4 +137,37 @@ public class WriterContextsTests
         Assert.Contains("smile", prompt);
         Assert.Same(WriterDirections.Moment, WriterDirections.For(new SpreadCard(bundle, card)));
     }
+
+    private const string SceneVariety = "differ from each other in pose, place";
+    private const string PremiseBan = "do not describe a pose";
+
+    [Fact]
+    public void Batch_Premise_LeavesPoseAndPlaceToScenes()
+    {
+        var (recipe, _, _, _) = Build();
+        var ctx = WriterContexts.For(recipe, new WriteToPremise());
+        Assert.True(ctx.IsPremise);
+        var prompt = WriterPrompts.Batch("x", ctx, Array.Empty<string>(), 5);
+        Assert.Contains(PremiseBan, prompt);
+        Assert.DoesNotContain(SceneVariety, prompt);
+    }
+
+    [Fact]
+    public void Batch_NewCard_StillVariesPoseAndPlace()
+    {
+        var (recipe, bundle, _, _) = Build();
+        var ctx = WriterContexts.For(recipe, new WriteToNewCard(bundle));
+        Assert.False(ctx.IsPremise);
+        var prompt = WriterPrompts.Batch("x", ctx, Array.Empty<string>(), 5);
+        Assert.Contains(SceneVariety, prompt);
+        Assert.DoesNotContain(PremiseBan, prompt);
+    }
+
+    [Fact]
+    public void Refine_Premise_LeavesPoseAndPlaceToScenes()
+    {
+        var (recipe, _, _, _) = Build();
+        var ctx = WriterContexts.For(recipe, new WriteToPremise());
+        Assert.Contains(PremiseBan, WriterPrompts.Refine(new WriterCandidate("A woman lies on a bed in a cave", "동굴 침대"), "더 짧게", "x", ctx));
+    }
 }

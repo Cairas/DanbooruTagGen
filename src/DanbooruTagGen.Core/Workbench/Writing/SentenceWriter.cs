@@ -5,10 +5,10 @@ namespace DanbooruTagGen.Core.Workbench.Writing;
 /// <summary>모델에게 줄 맥락. <see cref="Existing"/>은 레시피에 든 모든 문장(가중치 없이) — 겹치는 후보를 거르고, 피하라고 알린다.
 /// <see cref="ShowConcept"/>가 false면 모델에게 컨셉 이름·전제·자리 내용·피할 문장을 보이지 않는다(요청한 표현만 쓰게).
 /// 그래도 <see cref="Existing"/>과 겹치는 후보는 앱이 받은 뒤 거른다. <see cref="Subject"/>는 주인공("the woman")—
-/// 컨셉을 숨겨도 이것만은 알린다(실측: 숨기자 주인공을 남자로 썼다).</summary>
+/// 컨셉을 숨겨도 이것만은 알린다(실측: 숨기자 주인공을 남자로 썼다). <see cref="IsPremise"/>: 전제를 쓴다 — 자세 · 장소는 장면에 맡기는 지시를 쓴다.</summary>
 public sealed record WriterContext(string RecipeName, IReadOnlyList<string> Premises, string TargetDescription,
     IReadOnlyList<string> TargetContent, IReadOnlyList<string> Existing, bool ShowConcept = true, string? Subject = null,
-    IReadOnlyList<string>? Scene = null);
+    IReadOnlyList<string>? Scene = null, bool IsPremise = false);
 
 public enum WriterFailure { None, Refused, Unreadable }
 

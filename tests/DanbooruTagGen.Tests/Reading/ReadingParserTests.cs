@@ -90,4 +90,12 @@ public class ReadingParserTests
         Assert.DoesNotContain("tagger", ReadingPrompts.Page(null));
         Assert.Contains("descriptions", ReadingPrompts.Facts("[1] a", true));
     }
+
+    [Fact]
+    public void PremisePrompt_LeavesOutPoseAndPlace()
+    {
+        var prompt = ReadingPrompts.Premise("{}");
+        Assert.DoesNotContain("the setting", prompt);
+        Assert.Contains("do not describe a pose", prompt);
+    }
 }

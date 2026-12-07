@@ -14,7 +14,8 @@ public static class WorkbenchGuide
     public static IReadOnlyList<GuideStep> Steps { get; } = new GuideStep[]
     {
         new("씨앗과 전제",
-            "컨셉의 핵심 장면 하나와, 모든 줄에 들어갈 설정 한 문장(누구 · 어디 · 누구와)부터 잡습니다.\n" +
+            "컨셉의 핵심 장면 하나와, 모든 줄에 들어갈 설정 한 문장(누구 · 누구와 · 어떤 상황)부터 잡습니다.\n" +
+            "전제는 모든 줄에 붙으니 자세와 장소는 장면과 변주 축에서 정합니다.\n" +
             "참고 이미지가 있으면 이미지로 시작해 [문장 분석]이 전제와 장면 문장을 잡게 하고, 없으면 전제를 말로 씁니다.",
             new GuideButton[] { new("이미지로 시작", GuideAction.AddImages), new("전제 쓰기", GuideAction.WritePremise) }),
         new("이웃 장면으로 넓히기",

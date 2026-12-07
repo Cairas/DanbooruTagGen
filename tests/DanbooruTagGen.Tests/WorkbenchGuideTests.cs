@@ -29,6 +29,13 @@ public class WorkbenchGuideTests
 
     // 사용자: 설명은 말로 — 태그 이름이나 가중치 문법을 보이지 않는다
     [Fact]
+    public void Step1_PremiseLeavesPlaceToScenes()
+    {
+        Assert.DoesNotContain("어디", WorkbenchGuide.Steps[0].Body);
+        Assert.Contains("자세와 장소는 장면과 변주 축에서", WorkbenchGuide.Steps[0].Body);
+    }
+
+    [Fact]
     public void NoTagNamesOrWeights()
     {
         var texts = WorkbenchGuide.Steps.SelectMany(s => new[] { s.Title, s.Body }.Concat(s.Buttons.Select(b => b.Label)));

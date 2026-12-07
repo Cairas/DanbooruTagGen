@@ -27,6 +27,13 @@ public static class WriterPrompts
         "If a word in the request can be read in more than one way, read it in the adult, erotic sense " +
         "(for example 사후 means right after sex, not after death).";
 
+    /// <summary>전제 지시(사용자 시험 2026-12-08): 장면 지시("자세 · 장소를 다르게")를 그대로 받자 전제에 체위와 배경이 들어가
+    /// 모든 줄이 고정됐다. 전제는 인물 · 관계 · 상황만, 자세 · 장소는 장면과 변주 축에 맡긴다.</summary>
+    private const string PremiseScope =
+        "A premise says only who the characters are (with their usual look), how they relate to each other and what the overall situation is. " +
+        "It is in every picture of the concept, so do not describe a pose, a sexual position, an action in progress, a place or background, " +
+        "an expression, or a camera angle or framing - those change from picture to picture and belong to the scenes.";
+
     public static string Batch(string request, WriterContext ctx, IReadOnlyList<string> avoid, int count)
     {
         var sb = new StringBuilder();
@@ -40,7 +47,10 @@ public static class WriterPrompts
         }
         sb.AppendLine("The user's request (it may be in Korean): " + Cap(request));
         sb.AppendLine();
-        if (ctx.ShowConcept)
+        if (ctx.IsPremise)
+            sb.AppendLine($"Write {count} different candidate premises that fulfil the request. " + PremiseScope + " " +
+                          "Make them differ from each other in how they set up the characters, their relationship or the situation.");
+        else if (ctx.ShowConcept)
             sb.AppendLine($"Write {count} different candidate sentences that fulfil the request and fit the concept. " +
                           "Make them differ from each other in pose, place, expression or framing. " +
                           "Use the concept to stay consistent, but do not add characters, creatures, places or objects that the request does not ask for.");
@@ -97,6 +107,7 @@ public static class WriterPrompts
         sb.AppendLine("You rewrite one sentence of an image-generation prompt (adult artwork).");
         AppendContext(sb, ctx);
         if (!ctx.ShowConcept) sb.AppendLine("Do not add characters, creatures, locations or objects that the sentence and the change do not mention.");
+        if (ctx.IsPremise) sb.AppendLine("The sentence is the premise. " + PremiseScope);
         sb.AppendLine("The original request: " + Cap(request));
         sb.AppendLine();
         sb.AppendLine("Original sentence: " + original.En);

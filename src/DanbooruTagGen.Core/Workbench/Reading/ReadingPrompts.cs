@@ -79,7 +79,7 @@ public static class ReadingPrompts
 
         Reply with JSON only:
         {
-         "premise_en": "ONE English sentence (max 40 words) for an image generator. It must hold for every sex picture of this story: who the woman is, her usual look in a few words (body decoration, accessories, what she wears or does not wear), the setting, who her partners are, and how the pictures are framed (who is filming, watching or receiving them). Leave out single episodes. No names, no dialogue, no quotation marks, no age or words about age.",
+         "premise_en": "ONE English sentence (max 40 words) for an image generator. It must hold for every sex picture of this story: who the woman is, her usual look in a few words (body decoration, accessories, what she wears or does not wear), who her partners are, and how the pictures reach the viewer (who is filming, watching or receiving them - not the camera angle). The place, pose and sexual position change from picture to picture, so do not describe a pose, a sexual position, a place or background, an expression, or a camera angle. Leave out single episodes. No names, no dialogue, no quotation marks, no age or words about age.",
          "premise_ko": "the same sentence in Korean"
         }
         """;

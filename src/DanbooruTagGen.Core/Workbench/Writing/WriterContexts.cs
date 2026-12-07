@@ -39,7 +39,8 @@ public static partial class WriterContexts
             SpreadCard s => ($"variations of the scene card \"{s.Card.Label}\": each sentence becomes a separate copy of this same moment", Array.Empty<string>()),
             _ => throw new ArgumentOutOfRangeException(nameof(target)),
         };
-        return new WriterContext(recipe.Name, premises, description, content, Sentences(recipe), Subject: subject, Scene: scene);
+        return new WriterContext(recipe.Name, premises, description, content, Sentences(recipe), Subject: subject, Scene: scene,
+            IsPremise: target is WriteToPremise);
     }
 
     /// <summary>주인공: 고정 태그와 전제에 여자 표시가 있으면 "the woman"(남녀가 함께여도 — 상태·표정 요청은 대개 그쪽), 남자 표시만 있으면 "the man".</summary>
