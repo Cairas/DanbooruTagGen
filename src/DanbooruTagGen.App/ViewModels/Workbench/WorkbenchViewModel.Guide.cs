@@ -59,6 +59,9 @@ public sealed partial class WorkbenchViewModel
             case GuideAction.Reroll:
                 Preview.RerollCommand.Execute(null);
                 break;
+            case GuideAction.CheckVariety:
+                OpenVarietyCheck();
+                break;
         }
     }
 

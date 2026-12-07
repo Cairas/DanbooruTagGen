@@ -1,7 +1,7 @@
 namespace DanbooruTagGen.Core.Workbench;
 
 /// <summary>가이드 창의 [해 보기]가 부르는 작업대 기능.</summary>
-public enum GuideAction { AddImages, WritePremise, WriteNeighbors, SpreadFirstCard, WriteAxis, Reroll }
+public enum GuideAction { AddImages, WritePremise, WriteNeighbors, SpreadFirstCard, WriteAxis, Reroll, CheckVariety }
 
 public sealed record GuideButton(string Label, GuideAction Action);
 
@@ -41,7 +41,8 @@ public static class WorkbenchGuide
             "대사 · 이름 · 나이는 넣지 않습니다.",
             Array.Empty<GuideButton>()),
         new("확인",
-            "오른쪽 아래 미리보기를 몇 번 다시 뽑아 봅니다. 비슷한 줄이 많으면 2~4단계로 돌아가 넓히거나 두껍게 합니다.",
-            new GuideButton[] { new("다시 뽑기", GuideAction.Reroll) }),
+            "오른쪽 아래 미리보기를 몇 번 다시 뽑아 보고, [다양성 점검]으로 장면 비율 · 문장 조합 · 비슷한 문장을 잽니다. " +
+            "모자란 곳은 2~4단계로 돌아가 넓히거나 두껍게 합니다.",
+            new GuideButton[] { new("다시 뽑기", GuideAction.Reroll), new("다양성 점검", GuideAction.CheckVariety) }),
     };
 }

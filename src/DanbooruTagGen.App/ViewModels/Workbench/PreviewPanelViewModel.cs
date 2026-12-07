@@ -45,4 +45,8 @@ public sealed partial class PreviewPanelViewModel : ObservableObject
     /// <summary>[다시 뽑기]: 같은 레시피로 새 시드.</summary>
     [RelayCommand]
     private void Reroll() => _owner.RefreshPreview();
+
+    /// <summary>[다양성 점검]: 천 줄을 뽑아 장면 비율 · 문장 조합 · 비슷한 문장을 재는 보고서 창.</summary>
+    [RelayCommand]
+    private void CheckVariety() => _owner.OpenVarietyCheck();
 }

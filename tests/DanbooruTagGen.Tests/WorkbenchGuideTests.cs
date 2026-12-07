@@ -23,6 +23,10 @@ public class WorkbenchGuideTests
         Assert.Empty(WorkbenchGuide.Steps[5].Buttons);
     }
 
+    [Fact]
+    public void Step7_HasVarietyCheck() =>
+        Assert.Contains(WorkbenchGuide.Steps[6].Buttons, b => b.Action == GuideAction.CheckVariety && b.Label == "다양성 점검");
+
     // 사용자: 설명은 말로 — 태그 이름이나 가중치 문법을 보이지 않는다
     [Fact]
     public void NoTagNamesOrWeights()

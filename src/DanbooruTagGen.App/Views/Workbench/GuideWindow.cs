@@ -24,7 +24,7 @@ public sealed class GuideWindow : Window
         MinHeight = 300;
         ShowInTaskbar = false;
         Owner = owner;
-        PlaceBeside(owner);
+        PlaceBeside(this, owner);
 
         var steps = new StackPanel { Margin = new Thickness(14, 12, 14, 4) };
         steps.Children.Add(new TextBlock
@@ -95,15 +95,16 @@ public sealed class GuideWindow : Window
         }
     }
 
-    /// <summary>작업대를 덜 가리게 주인 창의 오른쪽 위에 둔다(최대화·다른 모니터에서도 화면 좌표로). 못 재면 가운데.</summary>
-    private void PlaceBeside(Window? owner)
+    /// <summary>작업대를 덜 가리게 주인 창의 오른쪽 위에 둔다(최대화·다른 모니터에서도 화면 좌표로). 못 재면 가운데.
+    /// <paramref name="shift"/>만큼 왼쪽 아래로 비켜 둔다(가이드 창과 겹쳐 뜨지 않게).</summary>
+    internal static void PlaceBeside(Window window, Window? owner, double shift = 0)
     {
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
         if (owner is null || PresentationSource.FromVisual(owner)?.CompositionTarget is not { } target) return;
         var topLeft = target.TransformFromDevice.Transform(owner.PointToScreen(new Point(0, 0)));
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        Left = Math.Max(topLeft.X, topLeft.X + owner.ActualWidth - Width - 28);
-        Top = topLeft.Y + 70;
-        Height = Math.Max(MinHeight, Math.Min(Height, owner.ActualHeight - 110));
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = Math.Max(topLeft.X, topLeft.X + owner.ActualWidth - window.Width - 28 - shift);
+        window.Top = topLeft.Y + 70 + shift;
+        window.Height = Math.Max(window.MinHeight, Math.Min(window.Height, owner.ActualHeight - 110 - shift));
     }
 }

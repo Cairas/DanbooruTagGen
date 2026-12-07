@@ -149,6 +149,8 @@
                     <StackPanel Margin="12,10">
                         <DockPanel Margin="0,0,0,6">
                             <Button DockPanel.Dock="Right" Content="다시 뽑기" Command="{Binding RerollCommand}" Padding="8,1" ToolTip="같은 레시피로 새로 뽑습니다."/>
+                            <Button DockPanel.Dock="Right" Content="다양성 점검" Command="{Binding CheckVarietyCommand}" Padding="8,1" Margin="0,0,4,0"
+                                    ToolTip="1,000줄을 뽑아 장면 비율 · 문장 조합 · 비슷한 문장을 잽니다."/>
                             <TextBlock Text="미리보기" FontWeight="Bold" VerticalAlignment="Center"/>
                             <TextBlock Text="  고치는 중…" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource Wb.MutedText}"
                                        Visibility="{Binding IsStale, Converter={StaticResource BoolToVis}}"/>
