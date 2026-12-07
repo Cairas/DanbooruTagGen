@@ -312,6 +312,10 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     [RelayCommand]
     private Task WriteSentences() => _owner.WriteSentencesForCard(SlotIndex, GroupIndex);
 
+    /// <summary>같은 순간을 여러 방향으로 바꾼 형제 카드를 만든다.</summary>
+    [RelayCommand]
+    private Task SpreadScene() => _owner.SpreadCardScene(SlotIndex, GroupIndex);
+
     [RelayCommand]
     private void Delete() => _owner.DeleteCard(SlotIndex, AltOrdinal, GroupIndex);
 }

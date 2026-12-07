@@ -29,6 +29,12 @@ public sealed partial class WorkbenchViewModel
             ? OpenWriterAsync(new WriteToCard(bundle.Groups[groupIndex]))
             : Task.CompletedTask;
 
+    /// <summary>장면 카드 ⋯ 메뉴 "이 장면 넓히기…": 같은 순간의 형제 카드를 만든다.</summary>
+    internal Task SpreadCardScene(int slotIndex, int groupIndex) =>
+        Document.Recipe.Slots.ElementAtOrDefault(slotIndex) is AlternativeSlot bundle && groupIndex >= 0 && groupIndex < bundle.Groups.Count
+            ? OpenWriterAsync(new SpreadCard(bundle, bundle.Groups[groupIndex]))
+            : Task.CompletedTask;
+
     /// <summary>변주 축의 [+ 문장…]에서: 그 축이 넣을 자리(전제 축이면 전제).</summary>
     internal Task WriteSentencesForAxis(int slotIndex) =>
         Document.Recipe.Slots.ElementAtOrDefault(slotIndex) is RandomPoolSlot axis
@@ -73,6 +79,8 @@ public sealed partial class WorkbenchViewModel
             options.Add(new($"새 장면 카드 — {name}", new WriteToNewCard(bundle)));
             foreach (var card in bundle.Groups)
                 options.Add(new($"장면 카드 — {name} › {NameOr(card.Label, "(이름 없음)")}", new WriteToCard(card)));
+            foreach (var card in bundle.Groups)
+                options.Add(new($"장면 넓히기 — {name} › {NameOr(card.Label, "(이름 없음)")}", new SpreadCard(bundle, card)));
         }
         foreach (var axis in Document.Recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.Label != SentenceAssembler.PremiseLabel))
             options.Add(new($"변주 축 — {NameOr(axis.Label, "(이름 없음)")}", new WriteToAxis(axis)));
@@ -124,7 +132,7 @@ public sealed partial class WorkbenchViewModel
 
     /// <summary>체크한 문장을 넣는다(되돌리기 한 번). 새 축에 넣었으면 다음 자리는 만든 그 축.
     /// 상태 줄에 자리 이름을 밝힌다 — 새 장면 카드는 묶음 맨 끝에 붙어 못 찾기 쉬웠다(사용자 시험).</summary>
-    private (string Status, WriterTarget Next) InsertWritten(WriterTarget target, IReadOnlyList<string> sentences, double weight)
+    private (string Status, WriterTarget Next) InsertWritten(WriterTarget target, IReadOnlyList<Written> sentences, double weight)
     {
         var before = Document.Recipe.Slots.ToList();
         var place = PlaceOf(target);
@@ -137,6 +145,11 @@ public sealed partial class WorkbenchViewModel
             return ($"{place}에 이미 있는 문장이라 넣은 것이 없습니다.", target);
         }
         if (result.ShiftedFrom is { } at) ShiftViewState(at, +1);
+        if (target is SpreadCard moved)
+        {
+            int slot = Document.Recipe.Slots.IndexOf(moved.Bundle);
+            _expandedRows.RemoveWhere(r => r.Slot == slot);   // 형제 카드가 끼어 카드 번호가 밀렸다
+        }
         Commit("문장 만들기");
 
         var next = target is WriteToNewAxis && Document.Recipe.Slots.OfType<RandomPoolSlot>().FirstOrDefault(s => !before.Contains(s)) is { } created
@@ -147,6 +160,10 @@ public sealed partial class WorkbenchViewModel
         WriterLog.Append($"insert {result.Placed} into {place} at {strength}" + (skipped > 0 ? $" ({skipped} already there)" : ""));
         var status = $"{place}에 문장 {result.Placed}개를 넣었습니다(세기 {strength})" + (skipped > 0 ? $" — {skipped}개는 이미 있어 건너뜀" : "") +
                      ". 창을 닫은 뒤 Ctrl+Z 한 번으로 되돌립니다.";
+        // 형제 카드만큼 그 장면이 자주 나온다 — 자동으로 맞추지 않고 알린다(설계 판단 2)
+        if (target is SpreadCard spread)
+            status += $" '{SentenceInsert.BaseLabel(spread.Card.Label)}' 장면이 이제 카드 {SentenceInsert.FamilyOf(spread.Bundle, spread.Card).Count}장입니다 — " +
+                      "다른 장면보다 그만큼 자주 나옵니다. 비중(−/+)으로 맞출 수 있습니다.";
         StatusText = status;
         return (status, next);
     }
@@ -158,6 +175,7 @@ public sealed partial class WorkbenchViewModel
         WriteToCard card => $"'{BundleNameOf(card.Group)} › {NameOr(card.Group.Label, "(이름 없음)")}' 카드",
         WriteToNewCard bundle => $"'{NameOr(bundle.Bundle.Label, "장면 묶음")}' 묶음 맨 끝의 새 카드",
         WriteToAxis axis => $"'변주 › {NameOr(axis.Axis.Label, "(이름 없음)")}' 축",
+        SpreadCard spread => $"'{NameOr(spread.Bundle.Label, "장면 묶음")} › {NameOr(spread.Card.Label, "(이름 없음)")}' 바로 뒤의 형제 카드",
         _ => "새 변주 축",
     };
 
@@ -177,11 +195,19 @@ public sealed partial class WorkbenchViewModel
 
         public IReadOnlyList<WriterTargetOption> Targets() => owner.WriterTargets();
 
-        public Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, IReadOnlyList<string> shown, CancellationToken ct)
+        public async Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread,
+            IReadOnlyList<string> shown, CancellationToken ct)
         {
             var ctx = WriterContexts.For(owner.Document.Recipe, target, showConcept);
-            WriterLog.Append($"request {owner.PlaceOf(target)} concept={(ctx.ShowConcept ? "on" : "off")}: {request}");
-            return owner.CallWriterAsync(session, (writer, token) => writer.CandidatesAsync(request, ctx, shown, token), ct);
+            var directions = spread ? WriterDirections.For(target) : null;
+            WriterLog.Append($"request {owner.PlaceOf(target)} concept={(ctx.ShowConcept ? "on" : "off")} spread={(directions is null ? "off" : "on")}: {request}");
+            if (directions is null)
+                return await owner.CallWriterAsync(session, (writer, token) => writer.CandidatesAsync(request, ctx, shown, token), ct);
+            var call = await owner.CallWriterAsync(session, (writer, token) => writer.SpreadAsync(request, ctx, shown, directions, token), ct);
+            if (call.Value is { } batch)
+                WriterLog.Append("spread kept: " + string.Join(", ", batch.Candidates.Select(c => c.Direction)) +
+                                 "; dropped: " + string.Join(", ", (batch.DroppedDirections ?? Array.Empty<DroppedDirection>()).Select(d => $"{d.Label}({d.Reason})")));
+            return call;
         }
 
         public Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct)
@@ -191,7 +217,7 @@ public sealed partial class WorkbenchViewModel
             return owner.CallWriterAsync(session, (writer, token) => writer.RefineAsync(original, instruction, request, ctx, token), ct);
         }
 
-        public (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<string> sentences, double weight) =>
+        public (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight) =>
             owner.InsertWritten(target, sentences, weight);
     }
 }

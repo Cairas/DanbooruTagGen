@@ -36,6 +36,7 @@
                                     <MenuItem Header="지우기" Command="{Binding DeleteCommand}"/>
                                     <Separator/>
                                     <MenuItem Header="문장 만들기…" Command="{Binding WriteSentencesCommand}" ToolTip="말로 요청해 이 장면에 넣을 문장을 만듭니다(로컬 언어 모델)."/>
+                                    <MenuItem Header="이 장면 넓히기…" Command="{Binding SpreadSceneCommand}" ToolTip="같은 순간을 여러 방향(표정·몸의 반응·자세·구도·주변)으로 바꾼 형제 카드를 만듭니다(로컬 언어 모델)."/>
                                     <Separator/>
                                     <MenuItem Header="이미지 바꾸기…" Command="{Binding ReplaceImageCommand}" ToolTip="새 참고 이미지를 분석해 이 장면에 잇습니다(예전 이미지가 넣은 태그는 걷습니다)."/>
                                     <MenuItem Header="이미지 떼기" Command="{Binding DetachImageCommand}" IsEnabled="{Binding HasLink}" ToolTip="연결만 끊습니다(태그는 그대로)."/>
@@ -137,6 +138,7 @@
                                                     <MenuItem Header="지우기" Command="{Binding DeleteCommand}"/>
                                                     <Separator/>
                                                     <MenuItem Header="문장 만들기…" Command="{Binding WriteSentencesCommand}" ToolTip="말로 요청해 이 장면에 넣을 문장을 만듭니다(로컬 언어 모델)."/>
+                                                    <MenuItem Header="이 장면 넓히기…" Command="{Binding SpreadSceneCommand}" ToolTip="같은 순간을 여러 방향(표정·몸의 반응·자세·구도·주변)으로 바꾼 형제 카드를 만듭니다(로컬 언어 모델)."/>
                                                     <Separator/>
                                                     <MenuItem Header="이미지 바꾸기…" Command="{Binding ReplaceImageCommand}" ToolTip="새 참고 이미지를 분석해 이 장면에 잇습니다(예전 이미지가 넣은 태그는 걷습니다)."/>
                                                     <MenuItem Header="이미지 떼기" Command="{Binding DetachImageCommand}" IsEnabled="{Binding HasLink}" ToolTip="연결만 끊습니다(태그는 그대로)."/>

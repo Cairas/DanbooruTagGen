@@ -20,11 +20,11 @@ public interface ISentenceWriterHost
     IReadOnlyList<WriterTargetOption> Targets();
     bool IsModelOn { get; }
     /// <summary><paramref name="showConcept"/>가 false면 모델에게 컨셉을 보이지 않는다(요청한 표현만 쓰게).</summary>
-    Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, IReadOnlyList<string> shown, CancellationToken ct);
+    Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread, IReadOnlyList<string> shown, CancellationToken ct);
     Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct);
 
     /// <summary>넣고 상태 문구와 다음에 고를 자리(새 축에 넣었으면 만든 그 축)를 돌려준다.</summary>
-    (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<string> sentences, double weight);
+    (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight);
 }
 
 /// <summary>말로 문장 만들기(설계: 후보 여러 개 + 한 줄 다듬기). 요청 한 줄 → 후보(영어 + 한국어 뜻) → 덜 맞는 것은 [다듬기],
@@ -44,6 +44,11 @@ public sealed class SentenceWriterWindow : Window
         ToolTip = "끄면 모델에게 요청만 보여 줍니다 — 상태·표정 같은 표현에 컨셉의 인물·장소·물건이 섞이지 않습니다." + Environment.NewLine +
                   "켜면 컨셉 이름·전제·넣을 자리의 내용도 보여 줍니다(\"이 컨셉에 맞는 장면\" 같은 요청에). 전제는 늘 켜집니다." };
     private readonly TextBlock _conceptHint = Muted("");
+    private readonly CheckBox _spread = new() { Content = "여러 방향으로", Margin = new Thickness(0, 6, 16, 0),
+        ToolTip = "방향마다 하나씩 받습니다. 새 장면 카드: " + string.Join(" · ", WriterDirections.Neighbors.Select(d => d.Label)) +
+                  ". 변주 축 · 장면 넓히기: " + string.Join(" · ", WriterDirections.Moment.Select(d => d.Label)) + ". 끄면 한 방향으로 5개." };
+    /// <summary>사용자가 고른 퍼뜨리기 상태(창이 열린 동안 기억, 처음엔 켬). 잠긴 자리에서는 건드리지 않는다.</summary>
+    private bool _spreadChoice = true;
     private const string StrengthTip = "세기: 넣은 문장이 그림에 얼마나 세게 먹히나(강조 가중치). 기본은 장면 1.7, 변주 축 1.3입니다." + "\n" +
                                        "자주도(랜덤 풀에서 얼마나 자주 뽑히나)와는 다릅니다. 넣은 뒤에도 문장 칩의 −/+로 고칠 수 있습니다.";
     private readonly ComboBox _strength = new() { Width = 64, VerticalAlignment = VerticalAlignment.Center, ItemStringFormat = "0.0", ToolTip = StrengthTip };
@@ -66,6 +71,8 @@ public sealed class SentenceWriterWindow : Window
     private sealed class Row(string request, WriterCandidate model)
     {
         public string Request { get; } = request;
+        /// <summary>퍼뜨리기 꼬리표(다듬어도 그대로).</summary>
+        public string? Direction { get; } = model.Direction;
         public WriterCandidate Model { get; set; } = model;
         public Stack<WriterCandidate> Previous { get; } = new();
         public CheckBox Use { get; } = new() { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 6, 0) };
@@ -123,7 +130,10 @@ public sealed class SentenceWriterWindow : Window
         requestRow.Children.Add(_request);
         requestRow.Children.Add(makeBox);
         top.Children.Add(requestRow);
-        top.Children.Add(_concept);
+        var options = new StackPanel { Orientation = Orientation.Horizontal };
+        options.Children.Add(_spread);
+        options.Children.Add(_concept);
+        top.Children.Add(options);
         top.Children.Add(_conceptHint);
 
         var bottom = new StackPanel();
@@ -157,12 +167,16 @@ public sealed class SentenceWriterWindow : Window
         {
             _targetHint.Text = HintOf(SelectedTarget);
             ShowConceptChoice();
+            ShowSpreadChoice();
             ShowStrength();
+            Refresh();
         };
+        _spread.Checked += (_, _) => { if (_spread.IsEnabled) _spreadChoice = true; };
+        _spread.Unchecked += (_, _) => { if (_spread.IsEnabled) _spreadChoice = false; };
         _strength.ItemsSource = SentenceStrength.Choices;
         _strength.SelectionChanged += (_, _) =>
         {
-            if (_strength.IsEnabled && _strength.SelectedItem is double w && SelectedTarget is { } t) _strengthByScene[IsScene(t)] = w;
+            if (_strength.IsEnabled && _strength.SelectedItem is double w && SelectedTarget is { } t and not SpreadCard) _strengthByScene[IsScene(t)] = w;
         };
         _concept.Checked += (_, _) => OnConceptChanged();
         _concept.Unchecked += (_, _) => OnConceptChanged();
@@ -216,17 +230,30 @@ public sealed class SentenceWriterWindow : Window
         ShowConceptHint();
     }
 
-    private static bool IsScene(WriterTarget target) => target is WriteToCard or WriteToNewCard;
+    private static bool IsScene(WriterTarget target) => target is WriteToCard or WriteToNewCard or SpreadCard;
+
+    private bool Spread => _spread.IsChecked == true;
+
+    /// <summary>퍼뜨리기: 장면 넓히기는 늘 켬(잠금), 방향 목록이 없는 자리(전제 · 카드에 더하기)는 끔(잠금), 나머지는 고른 대로.</summary>
+    private void ShowSpreadChoice()
+    {
+        var target = SelectedTarget;
+        bool locked = target is SpreadCard || target is null || WriterDirections.For(target) is null;
+        _spread.IsEnabled = false;   // 아래 IsChecked 바꾸기를 사용자 선택으로 기억하지 않게
+        _spread.IsChecked = target is SpreadCard || (!locked && _spreadChoice);
+        _spread.IsEnabled = !locked;
+    }
 
     /// <summary>세기: 전제는 1.3으로 잠근다(고정 슬롯의 전제를 그 값으로 알아본다). 다른 자리는 고른 값, 없으면 자리 기본값.</summary>
     private void ShowStrength()
     {
         if (SelectedTarget is not { } target) return;
         bool premise = target is WriteToPremise;
+        // 장면 넓히기는 원래 카드의 세기에서 시작한다(기억값을 쓰지 않는다)
         double value = premise ? SentenceInsert.AxisWeight
-            : _strengthByScene.TryGetValue(IsScene(target), out var chosen) ? chosen : SentenceStrength.DefaultFor(target);
+            : target is not SpreadCard && _strengthByScene.TryGetValue(IsScene(target), out var chosen) ? chosen : SentenceStrength.DefaultFor(target);
         _strength.IsEnabled = false;   // 아래 SelectedItem 바꾸기를 사용자 선택으로 기억하지 않게
-        _strength.SelectedItem = SentenceStrength.Choices.FirstOrDefault(c => c == value, SentenceStrength.DefaultFor(target));
+        _strength.SelectedItem = SentenceStrength.Choices.OrderBy(c => Math.Abs(c - value)).First();   // 목록에 없는 세기는 가장 가까운 값으로
         _strength.IsEnabled = !premise;
     }
 
@@ -250,7 +277,9 @@ public sealed class SentenceWriterWindow : Window
     {
         WriteToPremise => "모든 줄에 들어가는 설정 문장(세기 1.3 고정). 전제가 하나면 고정 맨 앞, 여럿이면 줄마다 하나씩 나옵니다.",
         WriteToCard => "이 카드의 맨 앞(이미 있는 문장 뒤)에 넣습니다.",
-        WriteToNewCard => "체크한 문장마다 새 장면 카드를 하나씩 만듭니다(문장만).",
+        WriteToNewCard => "체크한 문장마다 새 장면 카드를 하나씩 만듭니다(문장만). 여러 방향으로를 켜면 카드 이름은 \"요청 앞부분 · 방향\"입니다.",
+        SpreadCard => "같은 순간을 방향마다 바꾼 문장을 이 카드 바로 뒤의 형제 카드(\"이름 · 2\")로 넣습니다. 카드의 태그는 그대로 복사합니다. " +
+                      "요청은 비워도 됩니다(넓힐 쪽을 적으면 그쪽으로).",
         WriteToAxis => "이 축의 후보로 넣습니다 — 줄마다 후보 중 하나가 나옵니다.",
         WriteToNewAxis => "랜덤 풀(새 변주 축)로 넣습니다 — 줄마다 그중 하나가 어느 장면에든 붙습니다. " +
                           "축 이름은 요청 앞부분이고, 같은 요청으로 다시 넣으면 그 축에 더합니다.",
@@ -260,12 +289,13 @@ public sealed class SentenceWriterWindow : Window
     private void Make(bool keepAll)
     {
         var request = _request.Text.Trim();
-        if (_busy || request.Length == 0 || SelectedTarget is not { } target) return;
+        if (_busy || SelectedTarget is not { } target || (request.Length == 0 && target is not SpreadCard)) return;
+        bool spread = Spread;
         Run(async ct =>
         {
             _status.Text = "후보를 만드는 중…";
             var shown = _rows.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
-            var call = await _host.CandidatesAsync(request, target, ShowConcept, shown, ct);
+            var call = await _host.CandidatesAsync(request, target, ShowConcept, spread, shown, ct);
             if (call.Value is not { } batch)
             {
                 _status.Text = call.Error ?? "";
@@ -295,7 +325,7 @@ public sealed class SentenceWriterWindow : Window
                 _status.Text = call.Error ?? "";
                 return;
             }
-            if (result is { Outcome: RefineOutcome.Changed, Candidate: { } changed } && _rows.Contains(row))
+            if (result is { Outcome: RefineOutcome.Changed, Candidate: { } changed } && _rows.Contains(row))   // 꼬리표는 Row가 들고 있다
             {
                 row.Previous.Push(original);
                 Show(row, changed);
@@ -317,7 +347,7 @@ public sealed class SentenceWriterWindow : Window
         if (_busy || SelectedTarget is not { } target) return;
         var picked = _rows.Where(r => r.Use.IsChecked == true).ToList();
         // 가중치 문법을 깨는 글자만 뺀다. 사용자가 고르고 고친 문장이라 낱말은 거르지 않는다(문장 분석 확인 창과 같음).
-        var texts = picked.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
+        var texts = picked.Select(r => new Written(SentenceGuard.Clean(r.En.Text), r.Direction)).Where(w => w.Text.Length > 0).ToList();
         if (texts.Count == 0)
         {
             WriterLog.Append($"insert skipped: {(picked.Count == 0 ? "nothing checked" : "checked rows are blank")}");
@@ -326,7 +356,11 @@ public sealed class SentenceWriterWindow : Window
         }
         // 새 변주 축: 요청으로 이름을 짓고, 같은 요청으로 이미 만든 축이 있으면 그 축에 더한다
         string request = picked[0].Request;
+        var chosen = target;
         bool toNewAxis = target is WriteToNewAxis;
+        // 이웃 장면: 카드 이름을 "요청 앞부분 · 방향"으로
+        if (target is WriteToNewCard newCard && texts.Any(w => w.Direction is not null))
+            target = newCard with { Label = SentenceInsert.AxisLabelOf(request) };
         if (toNewAxis)
             target = _axisByRequest.TryGetValue(request, out var made) && _host.Targets().Any(o => o.Target.Equals(made))
                 ? made
@@ -338,7 +372,7 @@ public sealed class SentenceWriterWindow : Window
             if (next is WriteToAxis) _axisByRequest[request] = next;
             LoadTargets(new WriteToNewAxis());   // 다음 요청도 제 축을 갖게 "새 변주 축"을 그대로 둔다
         }
-        else LoadTargets(next);
+        else LoadTargets(chosen is WriteToNewCard ? chosen : next);
         _status.Text = status;
     }
 
@@ -389,7 +423,7 @@ public sealed class SentenceWriterWindow : Window
     /// <summary>버튼 켜기·끄기와 글자 수.</summary>
     private void Refresh()
     {
-        bool hasRequest = _request.Text.Trim().Length > 0;
+        bool hasRequest = _request.Text.Trim().Length > 0 || SelectedTarget is SpreadCard;   // 장면 넓히기는 요청 없이도
         _make.IsEnabled = !_busy && hasRequest;
         _more.IsEnabled = !_busy && hasRequest && _rows.Count > 0;
         // 체크한 개수를 버튼에 보인다 — 체크 없이 눌러 아무것도 안 들어간 것을 놓치기 쉬웠다(사용자 시험)
@@ -477,7 +511,8 @@ public sealed class SentenceWriterWindow : Window
     private static void ShowMeaning(Row row)
     {
         var ko = row.Model.Ko.Length > 0 ? row.Model.Ko : "(뜻 없음)";
-        row.Ko.Text = SentenceGuard.Clean(row.En.Text) == SentenceGuard.Clean(row.Model.En) ? ko : "고치기 전 뜻: " + ko;
+        var tag = row.Direction is { } d ? $"[{d}] " : "";
+        row.Ko.Text = tag + (SentenceGuard.Clean(row.En.Text) == SentenceGuard.Clean(row.Model.En) ? ko : "고치기 전 뜻: " + ko);
     }
 
     private static TextBlock Muted(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, Margin = new Thickness(0, 3, 0, 0) };
