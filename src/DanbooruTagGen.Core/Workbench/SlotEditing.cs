@@ -48,6 +48,55 @@ public static class CountPresets
     };
 }
 
+/// <summary>변주 축 줄의 고르는 칸 두 개(설계 2026-12-08): 한 줄에 몇 개 · 발동 %. 지금 값이 목록 밖이면 그 글자도 목록에 넣어
+/// 칸이 비지 않게 하고, 맨 끝의 <see cref="Custom"/>은 직접 입력 창을 연다.</summary>
+public static class AxisRowChoices
+{
+    public const string Custom = "직접…";
+
+    private static readonly CountPreset[] Presets = [CountPreset.One, CountPreset.OneToTwo, CountPreset.Two, CountPreset.Sometimes];
+    private static readonly int[] Chances = [100, 75, 50, 25];
+
+    public static string CountText(int min, int max) => (min, max) switch
+    {
+        (0, 1) => "가끔(0~1)",
+        _ when min == max => $"{min}개",
+        _ => $"{min}~{max}개",
+    };
+
+    public static IReadOnlyList<string> CountChoices(int min, int max)
+    {
+        var list = Presets.Select(p => { var (lo, hi) = CountPresets.Range(p); return CountText(lo, hi); }).ToList();
+        if (CountPresets.Of(min, max) == CountPreset.Custom) list.Add(CountText(min, max));
+        list.Add(Custom);
+        return list;
+    }
+
+    /// <summary>프리셋 글자만 범위로 읽는다. 직접 값 글자와 <see cref="Custom"/>은 null.</summary>
+    public static (int Min, int Max)? CountRange(string choice)
+    {
+        foreach (var preset in Presets)
+        {
+            var (min, max) = CountPresets.Range(preset);
+            if (CountText(min, max) == choice) return (min, max);
+        }
+        return null;
+    }
+
+    public static string ChanceText(int percent) => $"{percent}%";
+
+    public static IReadOnlyList<string> ChanceChoices(int percent)
+    {
+        var list = Chances.Select(ChanceText).ToList();
+        if (!Chances.Contains(percent)) list.Add(ChanceText(percent));
+        list.Add(Custom);
+        return list;
+    }
+
+    public static int? ChanceOf(string choice) =>
+        choice.EndsWith('%') && int.TryParse(choice[..^1], out var n) ? n : null;
+}
+
 /// <summary>공용 풀을 이 레시피 전용 사본으로 바꾼다. 공용 풀은 여러 레시피가 같이 쓰므로 작업대가 절대 고치지 않는다 —
 /// 후보를 끄거나 자주도를 바꾸려 하면 먼저 이걸 부른다.</summary>
 public static class LocalCopy

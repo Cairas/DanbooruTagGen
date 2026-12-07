@@ -44,6 +44,43 @@ public class WorkbenchEditingTests
         Assert.Throws<ArgumentOutOfRangeException>(() => CountPresets.Range(CountPreset.Custom));
     }
 
+    [Theory]
+    [InlineData(1, 1, "1개")]
+    [InlineData(1, 2, "1~2개")]
+    [InlineData(2, 2, "2개")]
+    [InlineData(0, 1, "가끔(0~1)")]
+    [InlineData(3, 3, "3개")]
+    [InlineData(0, 3, "0~3개")]
+    public void AxisRowChoices_CountText(int min, int max, string expected) => Assert.Equal(expected, AxisRowChoices.CountText(min, max));
+
+    [Fact]
+    public void AxisRowChoices_CountChoices_ShowCurrentCustomValue()
+    {
+        Assert.Equal(["1개", "1~2개", "2개", "가끔(0~1)", AxisRowChoices.Custom], AxisRowChoices.CountChoices(1, 1));
+        Assert.Equal(["0~3개", AxisRowChoices.Custom], AxisRowChoices.CountChoices(0, 3).TakeLast(2));
+        Assert.Equal(6, AxisRowChoices.CountChoices(0, 3).Count);
+    }
+
+    [Fact]
+    public void AxisRowChoices_CountRange_OnlyPresets()
+    {
+        Assert.Equal((1, 2), AxisRowChoices.CountRange("1~2개"));
+        Assert.Equal((0, 1), AxisRowChoices.CountRange("가끔(0~1)"));
+        Assert.Null(AxisRowChoices.CountRange("0~3개"));
+        Assert.Null(AxisRowChoices.CountRange(AxisRowChoices.Custom));
+    }
+
+    [Fact]
+    public void AxisRowChoices_Chance()
+    {
+        Assert.Equal("40%", AxisRowChoices.ChanceText(40));
+        Assert.Equal(["100%", "75%", "50%", "25%", AxisRowChoices.Custom], AxisRowChoices.ChanceChoices(100));
+        Assert.Contains("40%", AxisRowChoices.ChanceChoices(40));
+        Assert.Equal(25, AxisRowChoices.ChanceOf("25%"));
+        Assert.Equal(40, AxisRowChoices.ChanceOf("40%"));
+        Assert.Null(AxisRowChoices.ChanceOf(AxisRowChoices.Custom));
+    }
+
     [Fact]
     public void LocalCopy_CandidatesIdenticalToGenerator()
     {
