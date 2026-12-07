@@ -13,16 +13,20 @@ namespace DanbooruTagGen.App.ViewModels;
 /// <summary>여러 레시피 일괄 생성 모드에서 체크할 수 있는 레시피 한 항목.</summary>
 public sealed partial class SelectableRecipeItem : ObservableObject
 {
-    public SelectableRecipeItem(Recipe recipe)
+    private readonly Func<Recipe, bool> _isAdult;
+
+    public SelectableRecipeItem(Recipe recipe, Func<Recipe, bool> isAdult)
     {
         Recipe = recipe;
+        _isAdult = isAdult;
         SearchBlob = BuildSearchBlob(recipe);
     }
     public Recipe Recipe { get; }
     public string Name => Recipe.Name;
-    /// <summary>NSFW 레시피는 이름이 🔞로 시작한다(전 팩이 지키는 규칙). 카테고리 문자열은
-    /// "감금·강제·논콘"/"최대강도"처럼 제각각이라 판정 기준으로 쓰기 어렵다.</summary>
-    public bool IsNsfw => Recipe.Name.StartsWith("🔞", StringComparison.Ordinal);
+    /// <summary>성인 레시피인지: 이름 앞 🔞(전 팩이 지키는 규칙) 또는 태그 내용 — 레시피 라이브러리와 같은 판정.
+    /// 카테고리 문자열은 "감금·강제·논콘"/"최대강도"처럼 제각각이라 판정 기준으로 쓰기 어렵다.
+    /// 이름을 바꾸거나 태그 사전이 늦게 읽혀도 따라가게 볼 때마다 판정한다.</summary>
+    public bool IsNsfw => _isAdult(Recipe);
     /// <summary>"프리뷰" 라벨이 붙은 포즈 레퍼런스 샷(전신 누드 스탠딩 등)인지. "🔞 전체"/
     /// "SFW 전체" 일괄 선택 버튼 둘 다에서 제외하는 용도 — 매번 수동으로 체크 해제해야
     /// 하는 게 번거롭다는 피드백으로 추가했다. SFW로 잘못 편입되면 안 되므로 IsNsfw 자체를
@@ -518,7 +522,7 @@ public sealed partial class GenerationViewModel : ObservableObject
     /// <summary>체크 상태가 바뀔 때마다 개수 표시를 갱신해야 해서, 항목 생성을 한 곳으로 모았다.</summary>
     private SelectableRecipeItem CreateBatchItem(Recipe recipe)
     {
-        var item = new SelectableRecipeItem(recipe);
+        var item = new SelectableRecipeItem(recipe, r => AdultMark.IsAdult(r, _main.TagInfo, _main.Pools));
         if (_main.Settings.BatchLineCounts.TryGetValue(recipe.Id, out var saved)) item.LineCountText = saved.ToString();
         item.PropertyChanged += (_, e) =>
         {

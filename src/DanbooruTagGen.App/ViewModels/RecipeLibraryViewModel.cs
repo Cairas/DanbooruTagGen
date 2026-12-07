@@ -561,7 +561,7 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
             case SortRecentlyUsed:
                 return r => -(_main.Settings.RecipeLastUsed.TryGetValue(r.Id, out var t) ? t.Ticks : 0);
             case SortByName:
-                return r => r.Name.StartsWith("🔞", StringComparison.Ordinal) ? r.Name[2..].TrimStart() : r.Name;
+                return r => AdultMark.Remove(r.Name);
             default:
                 return _ => 0;
         }
@@ -948,28 +948,9 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
         return false;
     }
 
-    /// <summary>레시피 성인 여부를 이름이 아니라 내용물로 판정한다: 슬롯의 인라인 태그나
-    /// 참조하는 풀 후보 중 하나라도 ko-nsfw 출처(IsNsfw)면 성인. 사용자가 만든 레시피에도
-    /// 이름 규칙 없이 그대로 통한다.</summary>
-    private bool IsNsfwRecipe(Recipe recipe)
-    {
-        foreach (var slot in recipe.Slots)
-        {
-            IEnumerable<string> tags = slot switch
-            {
-                FixedSlot f => f.Tags,
-                RandomPoolSlot rp => rp.Tags,
-                AlternativeSlot alt => alt.Groups.SelectMany(g => g.Tags),
-                _ => Array.Empty<string>(),
-            };
-            if (tags.Any(t => _main.TagInfo?.Lookup(t)?.IsNsfw == true)) return true;
-
-            foreach (var pool in ResolveSlotPools(slot))
-                if (pool.Candidates.Any(t => _main.TagInfo?.Lookup(t)?.IsNsfw == true))
-                    return true;
-        }
-        return false;
-    }
+    /// <summary>레시피 성인 여부: 이름 앞 🔞 또는 내용물(슬롯 태그 · 참조 풀 후보의 성인 태그).
+    /// 일괄 생성 목록과 같은 판정(<see cref="AdultMark.IsAdult"/>) — 문장으로 만든 컨셉은 🔞 표시로 가린다.</summary>
+    private bool IsNsfwRecipe(Recipe recipe) => AdultMark.IsAdult(recipe, _main.TagInfo, _main.Pools);
 
     /// <summary>JSON 왕복으로 완전히 독립된 복사본을 만든다. 슬롯은 참조 타입이라, 복사 없이
     /// 그대로 넣으면 나중에 빌더에서 편집할 때 라이브러리에 저장된 것까지 같이 바뀌어 버린다.</summary>

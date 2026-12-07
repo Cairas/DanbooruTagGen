@@ -37,6 +37,8 @@
                     <TextBlock Text="이름" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource Wb.MutedText}"/>
                     <TextBox Text="{Binding RecipeName, UpdateSourceTrigger=LostFocus}" MinWidth="280" FontSize="16" Padding="4,1"
                              ToolTip="레시피 이름. 칸을 벗어나면 바뀝니다."/>
+                    <ToggleButton Content="🔞" IsChecked="{Binding HasAdultMark}" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center"
+                                  ToolTip="성인 레시피 표시 — 이름 앞에 🔞를 붙이거나 뗍니다. 레시피 라이브러리와 일괄 생성의 성인 보기가 이 표시와 태그 내용으로 가립니다."/>
                     <TextBlock Text="{Binding ChangeText}" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Wb.Warning}"/>
                     <TextBlock Text="{Binding DeviceText}" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource Wb.MutedText}"/>
                 </StackPanel>

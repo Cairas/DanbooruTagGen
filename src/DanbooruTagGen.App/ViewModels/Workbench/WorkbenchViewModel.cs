@@ -68,6 +68,21 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         }
     }
 
+    /// <summary>[🔞] 버튼: 이름 앞의 🔞 표시(라이브러리 · 일괄 생성의 성인 보기가 이것과 태그 내용으로 가린다).
+    /// 떼면 이름이 비는 경우(이름이 🔞뿐)는 바꾸지 않고 버튼만 원래대로 돌린다.</summary>
+    public bool HasAdultMark
+    {
+        get => AdultMark.HasMark(Document.Recipe.Name);
+        set
+        {
+            var current = Document.Recipe.Name;
+            var name = value ? AdultMark.Add(current) : AdultMark.Remove(current);
+            if (name.Length == 0 || name == current) { OnPropertyChanged(); return; }
+            Document.Recipe.Name = name;
+            Commit(value ? "🔞 표시 붙이기" : "🔞 표시 떼기");
+        }
+    }
+
     /// <summary>메인 창 탭 머리글. 저장 안 된 변경이 있으면 •를 붙인다(다른 탭에 있어도 보이게).</summary>
     public string TabHeader => Document.ChangeCount > 0 ? "  컨셉 작업대 •  " : "  컨셉 작업대  ";
 
@@ -96,6 +111,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         Rebuild();
         ChangeText = Document.ChangeCount > 0 ? $"· 저장 안 된 변경 {Document.ChangeCount}" : "";
         OnPropertyChanged(nameof(RecipeName));
+        OnPropertyChanged(nameof(HasAdultMark));
         OnPropertyChanged(nameof(TabHeader));
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
