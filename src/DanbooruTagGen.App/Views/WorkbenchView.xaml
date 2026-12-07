@@ -60,6 +60,8 @@
                         ToolTip="그림과 대사를 읽어 전제 문장과 장면 문장을 만듭니다(로컬 언어 모델, 30장에 7분 안팎)."/>
                 <Button Content="문장 만들기…" Command="{Binding WriteSentencesCommand}" IsEnabled="{Binding IsIdle}" Margin="0,0,4,0" Padding="8,2"
                         ToolTip="말로 요청하면 로컬 언어 모델이 문장 후보를 만듭니다. 고른 것만 전제·장면 카드·변주 축에 넣습니다."/>
+                <Button Content="가이드" Command="{Binding ShowGuideCommand}" Margin="0,0,4,0" Padding="8,2"
+                        ToolTip="초안부터 다양성까지 — 단계별 안내와 바로 해 보기"/>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
                             Visibility="{Binding IsAnalyzing, Converter={StaticResource BoolToVis}}">
                     <ProgressBar Width="120" Height="10" Minimum="0" Maximum="1" Value="{Binding AnalysisProgress, Mode=OneWay}" VerticalAlignment="Center"/>
