@@ -1,4 +1,5 @@
 using System.Windows.Media;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.Core.Models;
@@ -357,8 +358,35 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
     public IReadOnlyList<PoolChipViewModel> Pools { get; }
     public string? LocalCopyOrigin { get; }
     public string LocalCopyText => LocalCopyOrigin is null ? "" : $"「{LocalCopyOrigin}」에서 만든 전용 사본";
-    public string CountText => _slot.MinCount == _slot.MaxCount ? $"한 줄 {_slot.MinCount}개" : $"한 줄 {_slot.MinCount}~{_slot.MaxCount}개";
-    public string ChanceText => _slot.ChancePercent == 100 ? "" : $"· 발동 {_slot.ChancePercent}%";
+    /// <summary>한 줄에 몇 개: 프리셋은 바로 바꾸고, [직접…]은 칸을 되돌린 뒤 입력 창을 연다(선택이 바뀌는 도중에 모달을 띄우지 않게 한 박자 늦게).</summary>
+    public IReadOnlyList<string> CountChoices => AxisRowChoices.CountChoices(_slot.MinCount, _slot.MaxCount);
+
+    public string CountChoice
+    {
+        get => AxisRowChoices.CountText(_slot.MinCount, _slot.MaxCount);
+        set
+        {
+            if (AxisRowChoices.CountRange(value ?? "") is var (min, max)) { _owner.SetAxisCount(SlotIndex, min, max); return; }
+            if (value != AxisRowChoices.Custom) return;
+            OnPropertyChanged();
+            Dispatcher.CurrentDispatcher.BeginInvoke(() => { _owner.PromptAxisCount(SlotIndex); OnPropertyChanged(nameof(CountChoice)); });
+        }
+    }
+
+    /// <summary>발동 %: 이 축이 한 줄에 들어갈 확률. [직접…]은 개수 칸과 같은 방식.</summary>
+    public IReadOnlyList<string> ChanceChoices => AxisRowChoices.ChanceChoices(_slot.ChancePercent);
+
+    public string ChanceChoice
+    {
+        get => AxisRowChoices.ChanceText(_slot.ChancePercent);
+        set
+        {
+            if (AxisRowChoices.ChanceOf(value ?? "") is { } percent) { _owner.SetAxisChance(SlotIndex, percent); return; }
+            if (value != AxisRowChoices.Custom) return;
+            OnPropertyChanged();
+            Dispatcher.CurrentDispatcher.BeginInvoke(() => { _owner.PromptAxisChance(SlotIndex); OnPropertyChanged(nameof(ChanceChoice)); });
+        }
+    }
     public string? GapWarning => WorkbenchWarnings.GapWarning(_slot, AxisGroup);
 
     /// <summary>켜진 장면 카드에 이미 있거나 카드 태그와 모순인 후보들의 한 줄 요약(칩마다 ⚠). 없으면 null.</summary>

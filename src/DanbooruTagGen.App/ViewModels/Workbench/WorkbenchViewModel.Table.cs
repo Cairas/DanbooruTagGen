@@ -177,7 +177,7 @@ public sealed partial class WorkbenchViewModel
     /// <summary>[⋯ 직접]: "1~3"이나 "2" 같은 글로 개수 범위를 넣는다.</summary>
     internal void PromptAxisCount(int slotIndex)
     {
-        if (Document.Recipe.Slots[slotIndex] is not RandomPoolSlot slot) return;
+        if (slotIndex >= Document.Recipe.Slots.Count || Document.Recipe.Slots[slotIndex] is not RandomPoolSlot slot) return;
         var text = NamePromptWindow.Ask("한 줄에 몇 개", "한 줄에 뽑을 개수(예: 2 또는 0~3)", $"{slot.MinCount}~{slot.MaxCount}", OwnerWindow);
         if (text is null) return;
         var parts = text.Split('~', '-');
@@ -188,6 +188,20 @@ public sealed partial class WorkbenchViewModel
             return;
         }
         SetAxisCount(slotIndex, min, max);
+    }
+
+    /// <summary>발동 칸의 [직접…]: 0~100 사이 숫자로 발동 확률을 넣는다.</summary>
+    internal void PromptAxisChance(int slotIndex)
+    {
+        if (slotIndex >= Document.Recipe.Slots.Count || Document.Recipe.Slots[slotIndex] is not RandomPoolSlot slot) return;
+        var text = NamePromptWindow.Ask("발동 확률", "이 축이 한 줄에 들어갈 확률(0~100)", slot.ChancePercent.ToString(), OwnerWindow);
+        if (text is null) return;
+        if (!int.TryParse(text.Trim().TrimEnd('%'), out var percent) || percent is < 0 or > 100)
+        {
+            StatusText = "발동 확률은 0~100 사이 숫자로 넣어 주세요.";
+            return;
+        }
+        SetAxisChance(slotIndex, percent);
     }
 
     internal void SetAxisChance(int slotIndex, int percent)

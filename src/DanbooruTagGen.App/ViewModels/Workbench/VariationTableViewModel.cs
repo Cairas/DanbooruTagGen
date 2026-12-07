@@ -56,9 +56,6 @@ public sealed partial class CandidateRowViewModel : ObservableObject
     private void DecreaseWeight() => _table.SetWeight(this, Math.Max(0, Weight - 1));
 }
 
-/// <summary>개수 버튼 하나(1개 · 1~2개 · 2개 · 가끔).</summary>
-public sealed record CountOptionViewModel(string Text, CountPreset Preset, bool IsCurrent, IRelayCommand<CountPreset> Command);
-
 /// <summary>추천 풀 하나(누르면 이 축에 붙인다).</summary>
 public sealed partial class PoolSuggestionViewModel(VariationTableViewModel table, PoolSuggestion suggestion)
 {
@@ -80,15 +77,6 @@ public sealed partial class VariationTableViewModel
         SlotIndex = slotIndex;
         Slot = slot;
         LocalCopyBanner = localCopyBanner;
-        var current = CountPresets.Of(slot.MinCount, slot.MaxCount);
-        CountOptions = new[]
-        {
-            new CountOptionViewModel("1개", CountPreset.One, current == CountPreset.One, SetCountCommand),
-            new CountOptionViewModel("1~2개", CountPreset.OneToTwo, current == CountPreset.OneToTwo, SetCountCommand),
-            new CountOptionViewModel("2개", CountPreset.Two, current == CountPreset.Two, SetCountCommand),
-            new CountOptionViewModel("가끔(0~1)", CountPreset.Sometimes, current == CountPreset.Sometimes, SetCountCommand),
-        };
-        IsCustomCount = current == CountPreset.Custom;
     }
 
     public int SlotIndex { get; }
@@ -97,22 +85,6 @@ public sealed partial class VariationTableViewModel
     public IReadOnlyList<CandidateRowViewModel> Rows { get; internal set; } = Array.Empty<CandidateRowViewModel>();
     public bool HasRows => Rows.Count > 0;
     public string RowsHeader => Rows.Count == 0 ? "후보가 없습니다." : $"후보 {Rows.Count}개 · 켜진 것 {Rows.Count(r => r.IsOn)}개";
-
-    public IReadOnlyList<CountOptionViewModel> CountOptions { get; }
-    public bool IsCustomCount { get; }
-    public string CustomCountText => $"직접: {Slot.MinCount}~{Slot.MaxCount}개";
-
-    /// <summary>발동 확률 고르기. 목록 밖의 값은 직접 쳐서 넣는다(0~100).</summary>
-    public IReadOnlyList<string> ChanceChoices { get; } = new[] { "100", "75", "50", "25" };
-
-    public string ChanceText
-    {
-        get => Slot.ChancePercent.ToString();
-        set
-        {
-            if (int.TryParse((value ?? "").Trim().TrimEnd('%'), out var n)) _owner.SetAxisChance(SlotIndex, Math.Clamp(n, 0, 100));
-        }
-    }
 
     /// <summary>공용 풀 후보를 처음 고친 직후에만 보이는 안내(되돌리기 = Ctrl+Z와 같은 일).</summary>
     public string? LocalCopyBanner { get; }
@@ -132,16 +104,6 @@ public sealed partial class VariationTableViewModel
     {
         foreach (var row in Rows) row.Percent = percentByRaw.TryGetValue(row.Raw, out var p) ? p : 0;
     }
-
-    [RelayCommand]
-    private void SetCount(CountPreset preset)
-    {
-        var (min, max) = CountPresets.Range(preset);
-        _owner.SetAxisCount(SlotIndex, min, max);
-    }
-
-    [RelayCommand]
-    private void EditCustomCount() => _owner.PromptAxisCount(SlotIndex);
 
     [RelayCommand]
     private void ReplacePool() => _owner.ReplacePool(SlotIndex);

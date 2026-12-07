@@ -678,6 +678,16 @@ public sealed partial class WorkbenchViewModel
         Commit("축 더하기");
     }
 
+    /// <summary>[+ 축 추가 ▾ › 풀로 만들기…]: 고른 풀 하나가 붙은 축(이름 = 풀 이름, 1개, 100%, 접힌 채). 고르기를 그만두면 아무것도 안 생긴다.</summary>
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private void AddAxisFromPool()
+    {
+        if (PickPool("풀로 축 만들기", "만들기") is not { } pool) return;
+        var name = string.IsNullOrWhiteSpace(pool.Name) ? "풀" : pool.Name.Trim();
+        Document.Recipe.Slots.Add(new RandomPoolSlot { Label = UniqueSlotLabel(name), PoolId = pool.Id, MinCount = 1, MaxCount = 1, ChancePercent = 100 });
+        Commit("풀로 축 더하기");
+    }
+
     // ───────────── 태그 모아 보기 ─────────────
 
     /// <summary>묶음의 모든 카드에서 그 태그를 뺀다. 분석이 넣은 것이었으면 다시 나누기 때 되살아나지 않게 고정 표시한다(칩 지우기와 같은 규칙).</summary>

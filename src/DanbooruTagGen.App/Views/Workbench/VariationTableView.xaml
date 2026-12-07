@@ -2,28 +2,10 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:DanbooruTagGen.App.ViewModels.Workbench">
-    <!-- 변주 축의 랜덤 · 다양성 표: 개수 · 발동 · 풀 바꾸기 · 굴려 보기 / 후보마다 켜기 · 자주도 · 출처 · 확률 / 추천 -->
+    <!-- 변주 축의 랜덤 · 다양성 표: 풀 바꾸기 · 굴려 보기 / 후보마다 켜기 · 자주도 · 출처 · 확률 / 추천. 개수 · 발동은 축 줄에 있다. -->
     <Border Background="{DynamicResource Wb.Canvas}" BorderBrush="{DynamicResource Wb.Variation.Border}" BorderThickness="1" CornerRadius="4" Padding="8,6">
         <StackPanel>
             <WrapPanel Margin="0,0,0,6">
-                <TextBlock Text="한 줄에" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                <ItemsControl ItemsSource="{Binding CountOptions}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate DataType="{x:Type vm:CountOptionViewModel}">
-                            <ToggleButton Content="{Binding Text}" IsChecked="{Binding IsCurrent, Mode=OneWay}" Command="{Binding Command}" CommandParameter="{Binding Preset}"
-                                          Padding="8,1" Margin="0,0,4,0"/>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <ToggleButton Content="{Binding CustomCountText}" IsChecked="{Binding IsCustomCount, Mode=OneWay}" Command="{Binding EditCustomCountCommand}"
-                              Padding="8,1" Margin="0,0,12,0" ToolTip="최소~최대를 직접 넣습니다(예: 0~3)."/>
-                <TextBlock Text="발동" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                <ComboBox ItemsSource="{Binding ChanceChoices}" Text="{Binding ChanceText, UpdateSourceTrigger=LostFocus}" IsEditable="True" Width="76"
-                          ToolTip="이 축이 한 줄에 들어갈 확률(%) — 목록 밖의 값은 직접 쳐서 넣고 칸을 벗어나면 바뀝니다."/>
-                <TextBlock Text="%" VerticalAlignment="Center" Margin="2,0,12,0"/>
                 <Button Content="풀 바꾸기…" Command="{Binding ReplacePoolCommand}" Padding="8,1" Margin="0,0,4,0"
                         ToolTip="붙은 풀을 모두 떼고 고른 풀 하나로 바꿉니다(직접 넣은 태그는 그대로)."/>
                 <Button Content="🎲 이 축만 굴려 보기" Command="{Binding RollThisAxisCommand}" Padding="8,1"
