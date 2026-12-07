@@ -12,9 +12,13 @@ public sealed record WriterContext(string RecipeName, IReadOnlyList<string> Prem
 public enum WriterFailure { None, Refused, Unreadable }
 
 /// <summary>후보 한 묶음. 하나도 못 남겼을 때만 <see cref="Failure"/>가 None이 아닐 수 있다. <see cref="Dropped"/>는 뺀 까닭별 개수.
-/// <see cref="Understood"/>는 모델이 요청을 어떻게 읽었는지(영어 한 줄) — 창에 보여 오해를 바로 알아채게 한다.</summary>
+/// <see cref="Understood"/>는 모델이 요청을 어떻게 읽었는지(영어 한 줄) — 창에 보여 오해를 바로 알아채게 한다.
+/// <see cref="DroppedDirections"/>: 퍼뜨리기에서 빠진 방향(마지막으로 읽은 답 기준) — 보고가 방향 이름으로 말한다.</summary>
 public sealed record WriterBatch(IReadOnlyList<WriterCandidate> Candidates, IReadOnlyDictionary<DropReason, int> Dropped, WriterFailure Failure,
-    string? Understood = null);
+    string? Understood = null, IReadOnlyList<DroppedDirection>? DroppedDirections = null);
+
+/// <summary>퍼뜨리기에서 빠진 방향 하나와 그 까닭.</summary>
+public sealed record DroppedDirection(string Label, DropReason Reason);
 
 public enum RefineOutcome { Changed, Unchanged, Refused, Unreadable, Dropped }
 
@@ -30,6 +34,8 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
     private const double BatchTemp = 0.8, BatchFormatRetryTemp = 0.4, BatchRefusalRetryTemp = 1.0;
     private const double RefineTemp = 0.4, RefineFormatRetryTemp = 0.2, RefineRefusalRetryTemp = 0.8, RefineUnchangedRetryTemp = 0.8;
     private const int BatchTokens = 900, RefineTokens = 200;
+    /// <summary>퍼뜨리기 답 한도: 6방향 × (영어 + 한국어)라 묶음 답보다 길다.</summary>
+    public const int SpreadTokens = 1500;
 
     public async Task<WriterBatch> CandidatesAsync(string request, WriterContext ctx, IReadOnlyList<string> shown, CancellationToken ct)
     {
@@ -86,6 +92,61 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
             temp = BatchTemp;
         }
         return new WriterBatch(kept, dropped, kept.Count > 0 ? WriterFailure.None : failure, understood);
+    }
+
+    /// <summary>방향마다 하나씩 받는다(설계 2026-12-08). 채워 넣기 호출은 없다 — 빠진 방향은 이름과 까닭으로 보고한다.
+    /// 형식 오류와 "읽은 방향 전부 거절"은 묶음과 같은 규칙으로 한 번씩 다시 묻는다.</summary>
+    public async Task<WriterBatch> SpreadAsync(string request, WriterContext ctx, IReadOnlyList<string> shown,
+        IReadOnlyList<WriterDirection> directions, CancellationToken ct)
+    {
+        var dropped = new Dictionary<DropReason, int>();
+        var failure = WriterFailure.None;
+        string? system = null;
+        double temp = BatchTemp;
+        bool formatRetried = false, refusalRetried = false;
+        string? understood = null;
+        var avoid = ctx.Existing.Concat(shown).ToList();
+
+        for (int calls = 0; calls < MaxCalls; calls++)
+        {
+            var reply = await AskAsync(system, WriterPrompts.Spread(request, ctx, avoid, directions), temp, SpreadTokens,
+                WriterPrompts.SpreadSchema(directions), ct);
+            understood ??= WriterParser.Understood(reply.Content);
+            var items = WriterParser.Spread(reply.Content, directions);
+            if (items is null || items.All(i => i.En.Trim().Length == 0))
+            {
+                failure = WriterFailure.Unreadable;
+                Log("unreadable");
+                if (formatRetried) break;
+                formatRetried = true;
+                temp = BatchFormatRetryTemp;
+                continue;
+            }
+
+            var kept = new List<WriterCandidate>();
+            var lost = new List<DroppedDirection>();
+            foreach (var item in items)
+            {
+                var (ok, reason) = WriterFilter.Check(item, avoid.Concat(kept.Select(k => k.En)).ToList());
+                if (ok is not null) { kept.Add(ok); continue; }
+                dropped[reason!.Value] = dropped.GetValueOrDefault(reason.Value) + 1;
+                lost.Add(new DroppedDirection(item.Direction ?? "", reason.Value));
+                Log($"drop {item.Direction} {reason}: {item.En}");
+            }
+
+            var answered = lost.Where(l => l.Reason != DropReason.Empty).ToList();
+            if (kept.Count == 0 && answered.Count > 0 && answered.All(l => l.Reason == DropReason.Refusal))
+            {
+                failure = WriterFailure.Refused;
+                if (refusalRetried) break;
+                refusalRetried = true;
+                system = WriterPrompts.System;
+                temp = BatchRefusalRetryTemp;
+                continue;
+            }
+            return new WriterBatch(kept, dropped, WriterFailure.None, understood, lost);
+        }
+        return new WriterBatch(Array.Empty<WriterCandidate>(), dropped, failure, understood, Array.Empty<DroppedDirection>());
     }
 
     /// <summary>한 줄 지시로 후보 하나를 다시 쓴다. 원문 그대로 돌아오면 그 사실을 알리고 조금 더 뜨겁게 한 번 더 묻는다(실측: 8B가 베끼곤 했다).</summary>

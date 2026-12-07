@@ -15,6 +15,18 @@ public class WriterReportTests
             WriterReport.Batch(Batch(2, WriterFailure.None, (DropReason.Similar, 1), (DropReason.Refusal, 2))));
 
     [Fact]
+    public void Report_NamesDroppedDirections() =>
+        Assert.Equal("후보 3개를 받았습니다. 직전 · 다른 장소는 비슷해서, 직후는 거절이라 뺐습니다.",
+            WriterReport.Batch(Batch(3, WriterFailure.None, (DropReason.Similar, 2), (DropReason.Refusal, 1)) with
+            {
+                DroppedDirections = new[]
+                {
+                    new DroppedDirection("직전", DropReason.Similar), new DroppedDirection("직후", DropReason.Refusal),
+                    new DroppedDirection("다른 장소", DropReason.Similar),
+                },
+            }));
+
+    [Fact]
     public void Batch_NoDrops_JustCount() =>
         Assert.Equal("후보 5개를 받았습니다.", WriterReport.Batch(Batch(5, WriterFailure.None)));
 

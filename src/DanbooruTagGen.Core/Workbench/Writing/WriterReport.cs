@@ -27,11 +27,22 @@ public static class WriterReport
     /// <summary>"5개 중 2개는 거절이라, 1개는 비슷해서 뺐습니다."(많은 까닭부터). 뺀 것이 없으면 빈 문자열.</summary>
     private static string Drops(WriterBatch batch)
     {
+        if (batch.DroppedDirections is { Count: > 0 } lost)
+            return string.Join(", ", lost.GroupBy(l => l.Reason).OrderByDescending(g => g.Count()).ThenBy(g => g.Key)
+                       .Select(g => Topic(string.Join(" · ", g.Select(l => l.Label))) + " " + Because(g.Key))) + " 뺐습니다.";
         var parts = batch.Dropped.Where(d => d.Value > 0).OrderByDescending(d => d.Value).ThenBy(d => d.Key)
             .Select(d => $"{d.Value}개는 {Because(d.Key)}").ToList();
         if (parts.Count == 0) return "";
         int total = batch.Candidates.Count + batch.Dropped.Values.Sum();
         return $"{total}개 중 " + string.Join(", ", parts) + " 뺐습니다.";
+    }
+
+    /// <summary>"직후는" · "표정·시선은" — 끝 글자에 받침이 있으면 "은".</summary>
+    private static string Topic(string words)
+    {
+        char last = words.Length > 0 ? words[^1] : ' ';
+        bool batchim = last is >= '가' and <= '힣' && (last - '가') % 28 != 0;
+        return words + (batchim ? "은" : "는");
     }
 
     private static string Because(DropReason reason) => reason switch

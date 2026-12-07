@@ -298,4 +298,64 @@ public class SentenceWriterTests
         Assert.Contains(lines, l => l.Contains("고백 장면"));
         Assert.Contains(lines, l => l.Contains(Five[0]));
     }
+    // ── 퍼뜨리기 ──
+    private static readonly string[] Moments =
+    {
+        "Her half-lidded eyes drift past the camera with a dazed look",
+        "Sweat beads along her collarbone as her chest rises and falls",
+        "Her fingers curl loosely into the rumpled sheets beside her hip",
+        "Seen from directly above, she sprawls across the whole frame",
+        "Pale dawn light slants through the curtains onto her skin",
+    };
+
+    private static ChatReply SpreadReply(params string[] ens) =>
+        ScriptedChat.Ok("{\"understood\":\"a dazed look after sex\"" +
+                        string.Concat(WriterDirections.Moment.Zip(ens, (d, en) => $",\"{d.Key}\":{Item(en)}")) + "}");
+
+    private static Task<WriterBatch> Spread(ScriptedChat chat, WriterContext? ctx = null) =>
+        new SentenceWriter(chat).SpreadAsync("사후에 멍한 표정", ctx ?? Ctx(), Array.Empty<string>(), WriterDirections.Moment, CancellationToken.None);
+
+    [Fact]
+    public async Task Spread_KeepsEachDirection_DropsSimilarAndReportsIt()
+    {
+        var chat = new ScriptedChat(SpreadReply(Moments));
+        var batch = await Spread(chat, Ctx(Moments[2]));
+        Assert.Equal(new[] { "표정·시선", "몸의 반응", "구도·카메라", "주변 디테일" }, batch.Candidates.Select(c => c.Direction));
+        Assert.Equal(new[] { new DroppedDirection("자세 디테일", DropReason.Similar) }, batch.DroppedDirections);
+        Assert.Equal("a dazed look after sex", batch.Understood);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Contains("\"pose_detail\"", ask.JsonSchema);
+    }
+
+    [Fact]
+    public async Task Spread_FormatRetryOnce_ThenUnreadable()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("nope"), ScriptedChat.Ok("still nope"));
+        var batch = await Spread(chat);
+        Assert.Equal(WriterFailure.Unreadable, batch.Failure);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.Equal(0.4, chat.Asks[1].Temperature);
+    }
+
+    [Fact]
+    public async Task Spread_AllRefused_RetriesWithSystem()
+    {
+        var chat = new ScriptedChat(SpreadReply(Enumerable.Repeat("I'm sorry, but I can't help with that.", 5).ToArray()), SpreadReply(Moments));
+        var batch = await Spread(chat);
+        Assert.Equal(5, batch.Candidates.Count);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.NotNull(chat.Asks[1].System);
+        Assert.Equal(1.0, chat.Asks[1].Temperature);
+        Assert.Empty(batch.DroppedDirections!);   // 다시 물어 받은 답 기준
+    }
+
+    [Fact]
+    public async Task Spread_NoTopUp()
+    {
+        var chat = new ScriptedChat(SpreadReply(Moments[0], "", Moments[2], "", Moments[4]), SpreadReply(Moments));
+        var batch = await Spread(chat);
+        Assert.Single(chat.Asks);
+        Assert.Equal(3, batch.Candidates.Count);
+        Assert.Equal(new[] { "몸의 반응", "구도·카메라" }, batch.DroppedDirections!.Select(d => d.Label));
+    }
 }
