@@ -31,7 +31,7 @@ public static class WriterDirections
     public static IReadOnlyList<WriterDirection>? For(WriterTarget target) => target switch
     {
         WriteToNewCard => Neighbors,
-        WriteToAxis or WriteToNewAxis => Moment,
+        WriteToAxis or WriteToNewAxis or SpreadCard => Moment,
         _ => null,
     };
 }

@@ -7,7 +7,8 @@ namespace DanbooruTagGen.Core.Workbench.Writing;
 /// 그래도 <see cref="Existing"/>과 겹치는 후보는 앱이 받은 뒤 거른다. <see cref="Subject"/>는 주인공("the woman")—
 /// 컨셉을 숨겨도 이것만은 알린다(실측: 숨기자 주인공을 남자로 썼다).</summary>
 public sealed record WriterContext(string RecipeName, IReadOnlyList<string> Premises, string TargetDescription,
-    IReadOnlyList<string> TargetContent, IReadOnlyList<string> Existing, bool ShowConcept = true, string? Subject = null);
+    IReadOnlyList<string> TargetContent, IReadOnlyList<string> Existing, bool ShowConcept = true, string? Subject = null,
+    IReadOnlyList<string>? Scene = null);
 
 public enum WriterFailure { None, Refused, Unreadable }
 

@@ -211,4 +211,74 @@ public class SentenceInsertTests
         SentenceInsert.Apply(recipe, new WorkbenchMeta(), new WriteToCard(card), new[] { "A woman (smiling): looks at the camera on a bed" });
         Assert.Equal(new[] { "(A woman smiling looks at the camera on a bed:1.7)" }, card.Tags);
     }
+
+    // ── 장면 넓히기(형제 카드) · 이웃 장면 카드 이름 ──
+    private static (Recipe Recipe, AlternativeSlot Bundle) Cards(params (string Label, int Weight, string[] Tags)[] cards)
+    {
+        var recipe = new Recipe();
+        var bundle = new AlternativeSlot { Label = "장면" };
+        foreach (var (label, weight, tags) in cards)
+        {
+            var g = new AlternativeGroup { Label = label, Weight = weight };
+            foreach (var t in tags) g.Tags.Add(t);
+            bundle.Groups.Add(g);
+        }
+        recipe.Slots.Add(bundle);
+        return (recipe, bundle);
+    }
+
+    [Fact]
+    public void SpreadCard_SiblingsAfterCard_CopyTagsWeightAndLabel()
+    {
+        var (recipe, bundle) = Cards(("침대", 2, new[] { W(S1, "1.5"), "kneeling" }), ("욕실", 1, new[] { "bathtub" }));
+        var result = SentenceInsert.Apply(recipe, new WorkbenchMeta(), new SpreadCard(bundle, bundle.Groups[0]),
+            new[] { new Written(S2, "표정·시선"), new Written(P1, "구도·카메라") }, weight: 1.5);
+        Assert.Equal(2, result.Placed);
+        Assert.Equal(new[] { "침대", "침대 · 2", "침대 · 3", "욕실" }, bundle.Groups.Select(g => g.Label));
+        Assert.Equal(new[] { W(S2, "1.5"), "kneeling" }, bundle.Groups[1].Tags);
+        Assert.Equal(new[] { W(P1, "1.5"), "kneeling" }, bundle.Groups[2].Tags);
+        Assert.All(bundle.Groups.Skip(1).Take(2), g => Assert.Equal(2, g.Weight));
+        Assert.Equal(3, SentenceInsert.FamilyOf(bundle, bundle.Groups[0]).Count);
+    }
+
+    [Fact]
+    public void SpreadCard_FromSibling_CountsFromBaseAfterExistingSiblings()
+    {
+        var (recipe, bundle) = Cards(("침대", 1, new[] { W(S1, "1.7") }), ("침대 · 2", 1, new[] { W(S2, "1.7") }),
+            ("침대 · 3", 1, new[] { W(P2, "1.7") }), ("욕실", 1, new[] { "bathtub" }));
+        SentenceInsert.Apply(recipe, new WorkbenchMeta(), new SpreadCard(bundle, bundle.Groups[2]), new[] { new Written(P1, "표정·시선") });
+        Assert.Equal(new[] { "침대", "침대 · 2", "침대 · 3", "침대 · 4", "욕실" }, bundle.Groups.Select(g => g.Label));
+    }
+
+    [Fact]
+    public void SpreadCard_ShiftsLinksOfLaterCards()
+    {
+        var (recipe, bundle) = Cards(("침대", 1, new[] { W(S1, "1.7") }), ("욕실", 1, new[] { "bathtub" }), ("창가", 0, new[] { "window" }));
+        var meta = new WorkbenchMeta();
+        meta.SceneLinks.Add(new SceneLink(0, 0, "침대", "img-a"));
+        meta.SceneLinks.Add(new SceneLink(0, 1, "욕실", "img-b"));
+        meta.DisabledGroupWeights[SceneGroups.Key(0, 2)] = 3;
+        SentenceInsert.Apply(recipe, meta, new SpreadCard(bundle, bundle.Groups[0]), new[] { new Written(S2, "표정·시선") });
+        Assert.Equal(new[] { 0, 2 }, meta.SceneLinks.Select(l => l.GroupIndex));
+        Assert.Equal(3, meta.DisabledGroupWeights[SceneGroups.Key(0, 3)]);
+        Assert.False(meta.DisabledGroupWeights.ContainsKey(SceneGroups.Key(0, 2)));
+    }
+
+    [Fact]
+    public void SpreadCard_SkipsSentenceAlreadyInBundle()
+    {
+        var (recipe, bundle) = Cards(("침대", 1, new[] { W(S1, "1.7") }), ("욕실", 1, new[] { W(S2, "1.3") }));
+        var result = SentenceInsert.Apply(recipe, new WorkbenchMeta(), new SpreadCard(bundle, bundle.Groups[0]), new[] { new Written(S2, "표정·시선") });
+        Assert.Equal(0, result.Placed);
+        Assert.Equal(2, bundle.Groups.Count);
+    }
+
+    [Fact]
+    public void NewCard_NamedByRequestAndDirection()
+    {
+        var (recipe, bundle, _) = WithCard("smile");
+        SentenceInsert.Apply(recipe, new WorkbenchMeta(), new WriteToNewCard(bundle, "사후 멍함"),
+            new[] { new Written(S1, "직후"), new Written(S2, "직후") });
+        Assert.Equal(new[] { "c1", "사후 멍함 · 직후", "사후 멍함 · 직후 2" }, bundle.Groups.Select(g => g.Label));
+    }
 }

@@ -7,7 +7,13 @@ namespace DanbooruTagGen.Core.Workbench.Writing;
 public abstract record WriterTarget;
 public sealed record WriteToPremise : WriterTarget;
 public sealed record WriteToCard(AlternativeGroup Group) : WriterTarget;
-public sealed record WriteToNewCard(AlternativeSlot Bundle) : WriterTarget;
+/// <summary>새 장면 카드. <see cref="Label"/>이 있고 문장에 방향이 붙어 있으면 카드 이름은 "라벨 · 방향"(이웃 장면).</summary>
+public sealed record WriteToNewCard(AlternativeSlot Bundle, string? Label = null) : WriterTarget;
+/// <summary>장면 넓히기: 같은 순간의 변형을 그 카드 바로 뒤 형제 카드("침대 · 2")로 넣는다.</summary>
+public sealed record SpreadCard(AlternativeSlot Bundle, AlternativeGroup Card) : WriterTarget;
+
+/// <summary>넣을 문장 하나와 그 방향(퍼뜨리기 꼬리표, 없으면 null).</summary>
+public sealed record Written(string Text, string? Direction = null);
 public sealed record WriteToAxis(RandomPoolSlot Axis) : WriterTarget;
 /// <summary>새 변주 축(랜덤 풀 — 줄마다 하나). <see cref="Label"/>이 없거나 쓸 수 없으면 "문장".</summary>
 public sealed record WriteToNewAxis(string? Label = null) : WriterTarget;
@@ -25,15 +31,21 @@ public static class SentenceInsert
     public const string NewCardLabel = "문장 장면";
 
     /// <param name="weight">세기. 없으면 자리 기본값(<see cref="SentenceStrength.DefaultFor"/>). 전제는 늘 1.3 — 고정 슬롯의 전제를 그 값으로 알아본다.</param>
-    public static InsertResult Apply(Recipe recipe, WorkbenchMeta meta, WriterTarget target, IReadOnlyList<string> sentences, double? weight = null)
+    public static InsertResult Apply(Recipe recipe, WorkbenchMeta meta, WriterTarget target, IReadOnlyList<string> sentences, double? weight = null) =>
+        Apply(recipe, meta, target, sentences.Select(s => new Written(s)).ToList(), weight);
+
+    public static InsertResult Apply(Recipe recipe, WorkbenchMeta meta, WriterTarget target, IReadOnlyList<Written> sentences, double? weight = null)
     {
-        var texts = sentences.Select(SentenceGuard.Clean).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).ToList();
-        if (texts.Count == 0) return new InsertResult(0, null);
+        var items = sentences.Select(s => s with { Text = SentenceGuard.Clean(s.Text) }).Where(s => s.Text.Length > 0)
+            .DistinctBy(s => s.Text, StringComparer.Ordinal).ToList();
+        if (items.Count == 0) return new InsertResult(0, null);
+        var texts = items.Select(s => s.Text).ToList();
         double w = weight ?? SentenceStrength.DefaultFor(target);
         var (placed, shifted) = target switch
         {
             WriteToCard card => (IntoCard(card.Group, texts, w), (int?)null),
-            WriteToNewCard bundle => (IntoNewCards(bundle.Bundle, texts, w), null),
+            WriteToNewCard bundle => (IntoNewCards(bundle.Bundle, bundle.Label, items, w), null),
+            SpreadCard spread => (IntoSiblings(recipe, meta, spread, texts, w), null),
             WriteToAxis axis => (Append(axis.Axis.Tags, texts, w), null),
             WriteToNewAxis newAxis => (Append(NewAxis(recipe, newAxis.Label).Tags, texts, w), null),
             WriteToPremise => IntoPremise(recipe, texts),
@@ -59,20 +71,78 @@ public static class SentenceInsert
         return placed;
     }
 
-    /// <summary>문장마다 카드 하나(문장만, 비중 1). 끝에 붙인다 — 중간에 넣으면 뒤 카드의 이미지 연결 번호가 밀린다.</summary>
-    private static List<string> IntoNewCards(AlternativeSlot bundle, List<string> texts, double weight)
+    /// <summary>문장마다 카드 하나(문장만, 비중 1). 끝에 붙인다 — 중간에 넣으면 뒤 카드의 이미지 연결 번호가 밀린다.
+    /// 이웃 장면(라벨 + 방향)이면 이름은 "라벨 · 방향", 아니면 "문장 장면 N".</summary>
+    private static List<string> IntoNewCards(AlternativeSlot bundle, string? label, List<Written> items, double weight)
     {
         var placed = new List<string>();
-        foreach (var text in texts)
+        foreach (var (text, direction) in items)
         {
             if (bundle.Groups.Any(g => Holds(g.Tags, text))) continue;
             var raw = SentenceAssembler.Weighted(text, weight);
-            var card = new AlternativeGroup { Label = UniqueLabel(bundle.Groups.Select(g => g.Label), NewCardLabel, numbered: true), Weight = 1 };
+            var used = bundle.Groups.Select(g => g.Label);
+            var name = label is { Length: > 0 } && direction is { Length: > 0 }
+                ? UniqueLabel(used, $"{label}{FamilySeparator}{direction}", numbered: false)
+                : UniqueLabel(used, NewCardLabel, numbered: true);
+            var card = new AlternativeGroup { Label = name, Weight = 1 };
             card.Tags.Add(raw);
             bundle.Groups.Add(card);
             placed.Add(raw);
         }
         return placed;
+    }
+
+    private const string FamilySeparator = " · ";
+
+    /// <summary>형제 카드: 원래 카드(와 이미 있는 형제들) 바로 뒤에, 문장 하나 + 원래 카드의 태그(문장 아닌 것), 비중은 원래 카드와 같게.
+    /// 이름은 바탕 이름 + " · N". 하나 끼울 때마다 뒤 카드들의 이미지 연결·꺼 둔 비중 번호를 민다.</summary>
+    private static List<string> IntoSiblings(Recipe recipe, WorkbenchMeta meta, SpreadCard spread, List<string> texts, double weight)
+    {
+        var (bundle, card) = (spread.Bundle, spread.Card);
+        int altOrdinal = recipe.Slots.OfType<AlternativeSlot>().ToList().IndexOf(bundle);
+        var baseLabel = BaseLabel(card.Label);
+        int at = bundle.Groups.IndexOf(card) + 1;
+        if (at == 0) return new List<string>();
+        while (at < bundle.Groups.Count && BaseLabel(bundle.Groups[at].Label) == baseLabel) at++;
+        var tags = card.Tags.Where(t => !BundleTags.IsSentence(t)).ToList();
+
+        var placed = new List<string>();
+        foreach (var text in texts)
+        {
+            if (bundle.Groups.Any(g => Holds(g.Tags, text))) continue;
+            var raw = SentenceAssembler.Weighted(text, weight);
+            var sibling = new AlternativeGroup { Label = NextSibling(bundle, baseLabel), Weight = card.Weight };
+            sibling.Tags.Add(raw);
+            foreach (var t in tags) sibling.Tags.Add(t);
+            bundle.Groups.Insert(at, sibling);
+            if (altOrdinal >= 0) SceneLinks.OnGroupInserted(meta, altOrdinal, at);
+            at++;
+            placed.Add(raw);
+        }
+        return placed;
+    }
+
+    /// <summary>같은 장면의 카드들(바탕 이름이 같은 원래 카드와 형제들).</summary>
+    public static IReadOnlyList<AlternativeGroup> FamilyOf(AlternativeSlot bundle, AlternativeGroup card)
+    {
+        var baseLabel = BaseLabel(card.Label);
+        return bundle.Groups.Where(g => BaseLabel(g.Label) == baseLabel).ToList();
+    }
+
+    /// <summary>"침대 · 3" → "침대". 끝이 " · 숫자"가 아니면 그대로.</summary>
+    public static string BaseLabel(string label)
+    {
+        label ??= "";
+        int at = label.LastIndexOf(FamilySeparator, StringComparison.Ordinal);
+        return at > 0 && label.Length > at + FamilySeparator.Length && label[(at + FamilySeparator.Length)..].All(char.IsAsciiDigit)
+            ? label[..at] : label;
+    }
+
+    private static string NextSibling(AlternativeSlot bundle, string baseLabel)
+    {
+        var used = bundle.Groups.Select(g => g.Label).ToHashSet(StringComparer.Ordinal);
+        for (int n = 2; ; n++)
+            if (!used.Contains($"{baseLabel}{FamilySeparator}{n}")) return $"{baseLabel}{FamilySeparator}{n}";
     }
 
     private static List<string> Append(IList<string> tags, List<string> texts, double weight)

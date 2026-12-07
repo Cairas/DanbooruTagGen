@@ -39,6 +39,15 @@ public static class SceneLinks
             a != altOrdinal ? (a, g) : g == groupIndex ? null : g > groupIndex ? (a, g - 1) : (a, g));
     }
 
+    /// <summary>카드를 <paramref name="groupIndex"/> 자리에 끼운 뒤: 그 자리부터 뒤 카드들의 연결·꺼 둔 비중 번호를 하나씩 민다.</summary>
+    public static void OnGroupInserted(WorkbenchMeta meta, int altOrdinal, int groupIndex)
+    {
+        meta.SceneLinks = meta.SceneLinks
+            .Select(l => l.AltOrdinal == altOrdinal && l.GroupIndex >= groupIndex ? l with { GroupIndex = l.GroupIndex + 1 } : l)
+            .ToList();
+        meta.DisabledGroupWeights = Rekey(meta.DisabledGroupWeights, (a, g) => a == altOrdinal && g >= groupIndex ? (a, g + 1) : (a, g));
+    }
+
     /// <summary>장면 묶음(대안 슬롯)을 지운 뒤: 그 묶음의 연결은 버리고, 뒤 묶음들의 순번을 하나씩 당긴다.</summary>
     public static void OnBundleRemoved(WorkbenchMeta meta, int altOrdinal)
     {

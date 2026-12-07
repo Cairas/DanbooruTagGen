@@ -121,4 +121,20 @@ public class WriterContextsTests
         Assert.NotEqual(WriterContexts.For(recipe, new WriteToNewCard(bundle)).TargetDescription,
                         WriterContexts.For(recipe, new WriteToNewAxis()).TargetDescription);
     }
+
+    // 장면 넓히기는 카드가 씨앗이다 — 컨셉 섞기를 꺼도 카드 내용은 보인다
+    [Fact]
+    public void Context_SpreadCard_ShowsSceneEvenWithConceptOff()
+    {
+        var (recipe, bundle, card, _) = Build();
+        var ctx = WriterContexts.For(recipe, new SpreadCard(bundle, card), showConcept: false);
+        Assert.False(ctx.ShowConcept);
+        Assert.Equal(new[] { Scene, "smile" }, ctx.Scene);
+        var prompt = WriterPrompts.Spread("", ctx, Array.Empty<string>(), WriterDirections.Moment);
+        Assert.DoesNotContain("용의 신부", prompt);
+        Assert.DoesNotContain(Premise, prompt);
+        Assert.Contains(Scene, prompt);
+        Assert.Contains("smile", prompt);
+        Assert.Same(WriterDirections.Moment, WriterDirections.For(new SpreadCard(bundle, card)));
+    }
 }

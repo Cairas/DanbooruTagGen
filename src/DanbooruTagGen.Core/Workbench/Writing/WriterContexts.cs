@@ -24,8 +24,9 @@ public static partial class WriterContexts
     {
         var premises = Premises(recipe);
         var subject = SubjectOf(recipe, premises);
+        var scene = target is SpreadCard spread ? spread.Card.Tags.Select(TextOf).Where(t => t.Length > 0).ToList() : null;
         if (!showConcept && target is not WriteToPremise)
-            return new WriterContext(recipe.Name, premises, PlainDescription(target), Array.Empty<string>(), Sentences(recipe), ShowConcept: false, subject);
+            return new WriterContext(recipe.Name, premises, PlainDescription(target), Array.Empty<string>(), Sentences(recipe), ShowConcept: false, subject, scene);
         var (description, content) = target switch
         {
             WriteToPremise => ("the premise: one sentence that sets up the whole concept and appears in every prompt", premises),
@@ -35,9 +36,10 @@ public static partial class WriterContexts
             WriteToAxis axis => ($"the variation axis \"{axis.Axis.Label}\": each prompt picks one entry, so every sentence must fit any scene as a small variation",
                                  axis.Axis.Tags.Select(TextOf).ToList()),
             WriteToNewAxis => ("a new variation axis: each prompt picks one entry, so every sentence must fit any scene as a small variation", Array.Empty<string>()),
+            SpreadCard s => ($"variations of the scene card \"{s.Card.Label}\": each sentence becomes a separate copy of this same moment", Array.Empty<string>()),
             _ => throw new ArgumentOutOfRangeException(nameof(target)),
         };
-        return new WriterContext(recipe.Name, premises, description, content, Sentences(recipe), Subject: subject);
+        return new WriterContext(recipe.Name, premises, description, content, Sentences(recipe), Subject: subject, Scene: scene);
     }
 
     /// <summary>주인공: 고정 태그와 전제에 여자 표시가 있으면 "the woman"(남녀가 함께여도 — 상태·표정 요청은 대개 그쪽), 남자 표시만 있으면 "the man".</summary>
@@ -52,6 +54,7 @@ public static partial class WriterContexts
     {
         WriteToCard => "an extra sentence added to one scene; it must read well on its own",
         WriteToNewCard => "each sentence becomes a scene of its own",
+        SpreadCard => "variations of one scene: each sentence becomes a separate copy of this same moment",
         _ => "each prompt picks one entry and adds it to any scene, so every sentence must work on its own as a small variation",
     };
 

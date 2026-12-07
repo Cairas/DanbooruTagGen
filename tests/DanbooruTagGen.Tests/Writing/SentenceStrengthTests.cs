@@ -58,4 +58,15 @@ public class SentenceStrengthTests
         Assert.Equal(1.3, SentenceStrength.DefaultFor(new WriteToNewAxis()));
         Assert.Equal(1.3, SentenceStrength.DefaultFor(new WriteToPremise()));
     }
+
+    [Fact]
+    public void DefaultFor_SpreadCard_UsesCardStrength()
+    {
+        var bundle = new AlternativeSlot { Label = "장면" };
+        var card = new AlternativeGroup { Label = "침대" };
+        card.Tags.Add("kneeling");
+        card.Tags.Add("(" + S + ":1.5)");
+        Assert.Equal(1.5, SentenceStrength.DefaultFor(new SpreadCard(bundle, card)));
+        Assert.Equal(1.7, SentenceStrength.DefaultFor(new SpreadCard(bundle, new AlternativeGroup { Label = "빈" })));
+    }
 }

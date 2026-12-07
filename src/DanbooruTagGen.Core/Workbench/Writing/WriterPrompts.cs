@@ -65,9 +65,13 @@ public static class WriterPrompts
             sb.AppendLine("Sentences that already exist - do not repeat or paraphrase them:");
             AppendList(sb, avoid.TakeLast(MaxAvoid).ToList(), "(none)");
         }
-        sb.AppendLine("The user's request (it may be in Korean): " + Cap(request));
+        sb.AppendLine(Cap(request).Length > 0
+            ? "The user's request (it may be in Korean): " + Cap(request)
+            : "The user's request: (none - just vary the scene)");
         sb.AppendLine();
         sb.AppendLine("Write one sentence for each direction below. Each sentence must follow its own direction and be clearly different from the others.");
+        if (ctx.Scene is { Count: > 0 })
+            sb.AppendLine("Each sentence describes the whole scene in one sentence, changing only what its direction says. Keep everything in the scene true.");
         sb.AppendLine(ctx.ShowConcept
             ? "Use the concept to stay consistent, but do not add characters, creatures or objects that the request or the direction does not call for."
             : "Do not add characters, creatures, objects or story details that the request or the direction does not call for.");
@@ -125,13 +129,27 @@ public static class WriterPrompts
         {
             sb.AppendLine("Where the sentences go: " + ctx.TargetDescription);
             if (ctx.Subject is { } subject) sb.AppendLine($"The sentences are about {subject}. Do not add anyone else unless the request asks.");
+            AppendScene(sb, ctx);
             return;
         }
         sb.AppendLine("Concept: " + ctx.RecipeName);
         sb.AppendLine("Premise (already in every prompt, do not repeat it): " + (ctx.Premises.Count == 0 ? "(none)" : string.Join(" / ", ctx.Premises)));
         sb.AppendLine("Where the sentences go: " + ctx.TargetDescription);
+        if (ctx.Scene is { Count: > 0 })
+        {
+            AppendScene(sb, ctx);
+            return;
+        }
         sb.AppendLine("What is already there:");
         AppendList(sb, ctx.TargetContent.Take(MaxContent).ToList(), "(nothing yet)");
+    }
+
+    /// <summary>장면 넓히기의 씨앗 카드(문장과 태그). 컨셉 섞기와 상관없이 보인다.</summary>
+    private static void AppendScene(StringBuilder sb, WriterContext ctx)
+    {
+        if (ctx.Scene is not { Count: > 0 } scene) return;
+        sb.AppendLine("The scene to vary - everything in it must stay true:");
+        AppendList(sb, scene.Take(MaxContent).ToList(), "(empty)");
     }
 
     private static void AppendList(StringBuilder sb, IReadOnlyList<string> items, string empty)

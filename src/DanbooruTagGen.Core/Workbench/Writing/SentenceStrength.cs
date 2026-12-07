@@ -17,9 +17,14 @@ public static class SentenceStrength
     /// <summary>문장 만들기 창의 고르기 목록.</summary>
     public static IReadOnlyList<double> Choices { get; } = new[] { 1.0, 1.2, 1.3, 1.5, 1.7 };
 
-    /// <summary>자리마다 기본 세기: 장면 1.7, 변주 축·전제 1.3.</summary>
-    public static double DefaultFor(WriterTarget target) =>
-        target is WriteToCard or WriteToNewCard ? SentenceAssembler.SceneWeight : SentenceInsert.AxisWeight;
+    /// <summary>자리마다 기본 세기: 장면 1.7, 변주 축·전제 1.3, 장면 넓히기는 원래 카드의 세기.</summary>
+    public static double DefaultFor(WriterTarget target) => target switch
+    {
+        // 장면 넓히기: 형제 카드는 원래 카드 첫 문장의 세기를 따른다
+        SpreadCard spread => spread.Card.Tags.Where(BundleTags.IsSentence).Select(Of).FirstOrDefault() ?? SentenceAssembler.SceneWeight,
+        WriteToCard or WriteToNewCard => SentenceAssembler.SceneWeight,
+        _ => SentenceInsert.AxisWeight,
+    };
 
     public static string Format(double weight) => weight.ToString("0.##", CultureInfo.InvariantCulture);
 
