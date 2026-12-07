@@ -14,7 +14,7 @@ public class WriterSpreadTests
     public void SpreadSchema_RequiresEveryDirectionInOrder()
     {
         using var doc = JsonDocument.Parse(WriterPrompts.SpreadSchema(WriterDirections.Neighbors));
-        var required = doc.RootElement.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ToList();
+        var required = doc.RootElement.GetProperty("required").EnumerateArray().Select(e => e.GetString()!).ToList();
         Assert.Equal(new[] { "understood", "same", "before", "after", "place", "pose", "reaction" }, required);
         var props = doc.RootElement.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToList();
         Assert.Equal(required, props);   // 서버는 속성 순서대로 쓰게 한다
