@@ -114,7 +114,21 @@
                     <DataTemplate>
                         <Border Background="{DynamicResource Wb.Warning.Fill}" BorderBrush="{DynamicResource Wb.Warning}" BorderThickness="1"
                                 CornerRadius="4" Padding="8,4" Margin="0,0,0,4">
-                            <TextBlock Text="{Binding StringFormat=⚠ {0}}" Foreground="{DynamicResource Wb.Warning}" TextWrapping="Wrap"/>
+                            <DockPanel>
+                                <!-- 다양성 안내의 고치기 버튼(분석 중에는 끔) -->
+                                <ItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Fixes}" VerticalAlignment="Center">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Content="{Binding Label}" Command="{Binding Command}" Padding="8,1" Margin="8,0,0,0"
+                                                    IsEnabled="{Binding DataContext.IsIdle, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="{Binding Text, StringFormat=⚠ {0}}" Foreground="{DynamicResource Wb.Warning}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                            </DockPanel>
                         </Border>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

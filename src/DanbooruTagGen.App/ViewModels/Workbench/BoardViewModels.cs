@@ -422,3 +422,9 @@ public sealed class ExcludedTrayViewModel(IReadOnlyList<ExcludedGroupViewModel> 
 
 /// <summary>옮기기 메뉴 항목.</summary>
 public sealed record MoveTargetOption(string Text, ITagTarget Target);
+
+/// <summary>경고 줄 항목의 고치기 버튼(다양성 안내 — 가이드와 같은 기능을 연다).</summary>
+public sealed record FixButtonViewModel(string Label, IAsyncRelayCommand Command);
+
+/// <summary>보드 경고 줄 한 항목. 기존 경고는 버튼 없이, 다양성 안내는 고치기 버튼과 함께.</summary>
+public sealed record BoardWarningViewModel(string Text, IReadOnlyList<FixButtonViewModel> Fixes);

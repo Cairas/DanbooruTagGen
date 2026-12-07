@@ -42,7 +42,7 @@ public sealed partial class WorkbenchViewModel
     public IReadOnlyList<SceneBundleViewModel> SceneBundles { get; private set; } = Array.Empty<SceneBundleViewModel>();
     public IReadOnlyList<VariationAxisRowViewModel> Axes { get; private set; } = Array.Empty<VariationAxisRowViewModel>();
     public ExcludedTrayViewModel Excluded { get; private set; } = new(Array.Empty<ExcludedGroupViewModel>());
-    public IReadOnlyList<string> Warnings { get; private set; } = Array.Empty<string>();
+    public IReadOnlyList<BoardWarningViewModel> Warnings { get; private set; } = Array.Empty<BoardWarningViewModel>();
     public bool HasWarnings => Warnings.Count > 0;
     public bool HasNoSceneBundle => SceneBundles.Count == 0;
     public bool HasNoAxis => Axes.Count == 0;
@@ -316,17 +316,20 @@ public sealed partial class WorkbenchViewModel
         }
     }
 
-    private IReadOnlyList<string> BuildWarnings(WorkbenchContext ctx)
+    private IReadOnlyList<BoardWarningViewModel> BuildWarnings(WorkbenchContext ctx)
     {
-        var list = new List<string>();
+        var list = new List<BoardWarningViewModel>();
+        var none = Array.Empty<FixButtonViewModel>();
         var recipe = Document.Recipe;
         if (WorkbenchWarnings.FixedBandTooLarge(recipe))
         {
             int n = recipe.Slots.OfType<FixedSlot>().Where(s => s.IsEnabled).Sum(s => s.Tags.Count);
-            list.Add($"고정 태그가 {n}개입니다 — {WorkbenchRules.FixedBandWarnAbove}개를 넘으면 장면·행위가 묻힐 수 있습니다.");
+            list.Add(new($"고정 태그가 {n}개입니다 — {WorkbenchRules.FixedBandWarnAbove}개를 넘으면 장면·행위가 묻힐 수 있습니다.", none));
         }
         if (WorkbenchWarnings.ExpressionOverlap(recipe, ctx))
-            list.Add("장면 카드에 표정이 있는데 켜진 표정 축도 있습니다 — 한 줄에 표정이 겹쳐 얼굴이 뭉개질 수 있습니다.");
+            list.Add(new("장면 카드에 표정이 있는데 켜진 표정 축도 있습니다 — 한 줄에 표정이 겹쳐 얼굴이 뭉개질 수 있습니다.", none));
+        // 다양성 안내(설계 2026-12-08): 레시피 모양만 보고, 고치기 버튼과 함께
+        foreach (var hint in VarietyCheck.Hints(recipe)) list.Add(new(hint.Text, FixButtons(hint)));
         return list;
     }
 
