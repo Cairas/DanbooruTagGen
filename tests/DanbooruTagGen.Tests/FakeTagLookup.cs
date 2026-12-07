@@ -21,5 +21,12 @@ internal sealed class FakeTagLookup : ITagLookup
         return this;
     }
 
+    /// <summary>성인 태그(ko-nsfw 출처) 하나.</summary>
+    public FakeTagLookup AddNsfw(string name)
+    {
+        _map[name] = new Tag(name, TagCategory.General, 100, Array.Empty<string>(), IsNsfw: true);
+        return this;
+    }
+
     public Tag? Lookup(string tagName) => _map.TryGetValue(tagName, out var t) ? t : null;
 }
