@@ -1,4 +1,5 @@
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
 
@@ -102,6 +103,76 @@ public class VarietyCheckTests
         Assert.Contains("'숨결'", more.Text);
         Assert.Contains("2개", more.Text);
         Assert.DoesNotContain(hints, h => h.Fixes.Contains(VarietyFix.NewAxis));
+    }
+
+    // ───── 실측 보고서 ─────
+
+    private static readonly IReadOnlyDictionary<string, Pool> NoPools = new Dictionary<string, Pool>();
+
+    private static VarietyReport Measure(Recipe recipe) =>
+        VarietyCheck.Measure(recipe, NoPools, new GenerationOptions { Seed = 7 }, null, null);
+
+    [Fact]
+    public void Overlap_NearSameSentence()
+    {
+        Assert.True(VarietyCheck.Overlap(Bed, Bed.Replace("wide eyes", "teary eyes")) >= VarietyCheck.SimilarAt);
+        Assert.True(VarietyCheck.Overlap(Bed, Cave) < 0.2);
+    }
+
+    [Fact]
+    public void SimilarPairs_SkipsSiblings()
+    {
+        var near = Bed.Replace("wide eyes", "teary eyes");
+        var siblingsOnly = RecipeOf(Bundle("장면", Card("침대", 1, $"({Bed}:1.7)"), Card("침대 · 2", 1, $"({near}:1.7)"), Card("동굴", 1, $"({Cave}:1.7)")));
+        Assert.Empty(VarietyCheck.SimilarPairs(siblingsOnly));
+
+        var otherScene = RecipeOf(Bundle("장면", Card("침대", 1, $"({Bed}:1.7)"), Card("소파", 1, $"({near}:1.7)"), Card("동굴", 1, $"({Cave}:1.7)")));
+        var pair = Assert.Single(VarietyCheck.SimilarPairs(otherScene));
+        Assert.Contains("침대", pair.WhereA + pair.WhereB);
+        Assert.Contains("소파", pair.WhereA + pair.WhereB);
+        Assert.DoesNotContain(":1.7", pair.TextA + pair.TextB);
+    }
+
+    [Fact]
+    public void Measure_SceneShares()
+    {
+        var report = Measure(RecipeOf(Bundle("장면", Card("침대", 1, "bed"), Card("침대 · 2", 1, "bed, pillow"), Card("동굴", 2, "cave"))));
+        Assert.Equal(VarietyCheck.SampleLines, report.Lines);
+        Assert.Equal(new[] { "침대", "동굴" }.OrderBy(x => x), report.Scenes.Select(s => s.Scene).OrderBy(x => x));   // 형제는 한 줄
+        Assert.All(report.Scenes, s => Assert.InRange(s.Percent, 40, 60));
+        Assert.All(report.Scenes, s => Assert.Equal("장면", s.Bundle));
+    }
+
+    [Fact]
+    public void Measure_FewSentenceCombos_GivesHint()
+    {
+        var report = Measure(RecipeOf(Bundle("장면", Card("침대", 1, $"({Bed}:1.7)")),
+            Axis("숨결", "(her breath comes out in slow white clouds in the cold air:1.3)", "(she breathes hard with her lips slightly parted and flushed:1.3)")));
+        Assert.True(report.HasSentences);
+        Assert.InRange(report.SentenceCombos, 1.5, 2.5);
+        Assert.NotNull(report.ComboHint);
+        Assert.Equal(new[] { VarietyFix.SpreadFirstCard, VarietyFix.NewAxis }, report.ComboHint!.Fixes);
+        Assert.Contains("30줄", report.ComboHint.Text);
+    }
+
+    [Fact]
+    public void Measure_ManyCombos_NoHint()
+    {
+        var places = new[] { "cave", "river", "forest", "tower", "beach", "cliff", "garden", "temple", "market", "library" };
+        var actions = new[] { "sleeps", "reads", "dances", "sings" };
+        var cards = places.SelectMany(p => actions.Select(a => Card($"{p} {a}", 1, $"(The woman {a} quietly alone near the old {p} under the evening sky:1.7)"))).ToArray();
+        var report = Measure(RecipeOf(Bundle("장면", cards)));
+        Assert.True(report.SentenceCombos >= VarietyCheck.TestPackLines);
+        Assert.Null(report.ComboHint);
+    }
+
+    [Fact]
+    public void Measure_TagOnly_NoSentenceStats()
+    {
+        var report = Measure(RecipeOf(Bundle("장면", Card("침대", 1, "bed"), Card("동굴", 1, "cave"))));
+        Assert.False(report.HasSentences);
+        Assert.Null(report.ComboHint);
+        Assert.Empty(report.Similar);
     }
 
     // 사용자: 설명은 말로 — 태그 이름이나 가중치 문법을 보이지 않는다
