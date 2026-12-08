@@ -35,6 +35,24 @@ public class WorkbenchGuideTests
         Assert.Contains("자세와 장소는 장면과 변주 축에서", WorkbenchGuide.Steps[0].Body);
     }
 
+    // 문장 만들기 창은 후보를 눌러 고른다(2026-12-09) — 체크칸 안내가 남으면 안 된다
+    [Fact]
+    public void Steps_SayPickNotCheck() =>
+        Assert.All(WorkbenchGuide.Steps, s => Assert.DoesNotContain("체크", s.Body));
+
+    // 체위 축은 상대가 나와야 하고, 장면 카드의 자세와 부딪힌다
+    [Fact]
+    public void Step4_PoseAxisKeepsConceptAndLeavesCardsWithoutPose()
+    {
+        Assert.Contains("체위", WorkbenchGuide.Steps[3].Body);
+        Assert.Contains("장면 카드에는 자세를 적지 않습니다", WorkbenchGuide.Steps[3].Body);
+    }
+
+    // 요청의 폭이 후보의 폭이다(창이 요청 밖으로 나가지 않게 바뀜)
+    [Fact]
+    public void Step6_RequestWidthDecidesVariety() =>
+        Assert.Contains("넓게 쓰면", WorkbenchGuide.Steps[5].Body);
+
     [Fact]
     public void NoTagNamesOrWeights()
     {

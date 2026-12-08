@@ -69,7 +69,7 @@ public sealed class SentenceWriterWindow : Window
     private readonly Dictionary<string, WriterTarget> _axisByRequest = new(StringComparer.Ordinal);
     private readonly TextBlock _count = new() { Foreground = Brushes.Gray, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
     private readonly StackPanel _list = new();
-    private readonly TextBlock _empty = Muted("요청을 쓰고 [만들기]를 누르면 후보가 여기에 나옵니다. 후보를 눌러 고른 것만 넣습니다.");
+    private readonly TextBlock _empty = Muted("요청을 쓰고 [만들기]를 누르면 후보가 여기에 나옵니다. 후보를 누르거나 Ctrl+번호로 고른 것만 넣습니다.");
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), MinHeight = 18 };
     private readonly Button _make, _more, _insert, _stop, _selectAll, _selectNone;
     private readonly List<Row> _rows = new();
@@ -111,8 +111,9 @@ public sealed class SentenceWriterWindow : Window
         _more = MakeButton("더 만들기", () => Make(keepAll: true));
         _more.ToolTip = "지금 후보를 모두 두고 같은 요청으로 더 받습니다.";
         _insert = MakeButton("넣기", Insert);
-        _insert.ToolTip = "고른 후보를 넣을 자리에 넣습니다(한 번에 되돌리기 하나). 고른 것이 없으면 누를 수 없습니다.";
+        _insert.ToolTip = "(Ctrl+Enter) 고른 후보를 넣을 자리에 넣습니다(한 번에 되돌리기 하나). 고른 것이 없으면 누를 수 없습니다.";
         _selectAll = MakeButton("모두 선택", () => SetAllPicked(true));
+        _selectAll.ToolTip = "(Ctrl+A — 글 칸 밖에서) 후보를 모두 고릅니다.";
         _selectNone = MakeButton("모두 해제", () => SetAllPicked(false));
         _stop = MakeButton("멈추기", () => _cts?.Cancel());
         _stop.Visibility = Visibility.Collapsed;
@@ -204,6 +205,7 @@ public sealed class SentenceWriterWindow : Window
             e.Handled = true;
             Make(keepAll: false);
         };
+        PreviewKeyDown += OnShortcut;
         Closed += (_, _) => _cts?.Cancel();
         Loaded += (_, _) => _request.Focus();
 
@@ -563,9 +565,43 @@ public sealed class SentenceWriterWindow : Window
         row.Root.Children.Add(side);
 
         _rows.Add(row);
+        Renumber();
         _list.Children.Remove(_empty);
         _list.Children.Add(row.Root);
         Refresh();
+    }
+
+    /// <summary>앞의 아홉 후보에 Ctrl+번호용 번호를 붙인다(넣거나 지운 뒤에도 위에서부터 1번).</summary>
+    private void Renumber()
+    {
+        for (int i = 0; i < _rows.Count; i++) _rows[i].Use.Content = i < 9 ? (i + 1).ToString() : null;
+    }
+
+    /// <summary>단축키(사용자 승인 2026-12-09): Ctrl+1~9 = 그 번호 후보 고르기/풀기, Ctrl+Enter = 넣기, Ctrl+A = 모두 선택(글 칸 밖에서만 —
+    /// 글 칸 안에서는 글 전체 선택). Ctrl과 함께라 요청 칸에 글을 쓰던 중에도 된다.</summary>
+    private void OnShortcut(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.Control) return;
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;   // 다듬기 칸의 Enter(고치기)로 새지 않게
+            Insert();
+            return;
+        }
+        int n = e.Key is >= Key.D1 and <= Key.D9 ? e.Key - Key.D1 + 1
+              : e.Key is >= Key.NumPad1 and <= Key.NumPad9 ? e.Key - Key.NumPad1 + 1
+              : 0;
+        if (n > 0)
+        {
+            e.Handled = true;
+            if (n <= _rows.Count) _rows[n - 1].Use.IsChecked = _rows[n - 1].Use.IsChecked != true;
+            return;
+        }
+        if (e.Key == Key.A && Keyboard.FocusedElement is not TextBoxBase && _selectAll.IsEnabled)
+        {
+            e.Handled = true;
+            SetAllPicked(true);
+        }
     }
 
     private void ShowPicked(Row row)
@@ -597,6 +633,7 @@ public sealed class SentenceWriterWindow : Window
     private void RemoveRow(Row row)
     {
         _rows.Remove(row);
+        Renumber();
         _list.Children.Remove(row.Root);
         if (_rows.Count == 0 && !_list.Children.Contains(_empty)) _list.Children.Add(_empty);
         Refresh();

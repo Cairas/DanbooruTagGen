@@ -47,19 +47,26 @@
                             <Button Content="+ 문장…" Command="{Binding WriteSentencesCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="말로 요청해 이 축의 후보 문장을 만듭니다(로컬 언어 모델)."/>
                             <Button Content="축 지우기" Command="{Binding DeleteCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="이 축을 지웁니다(Ctrl+Z로 되돌리기)."/>
                         </StackPanel>
-                        <StackPanel Orientation="Horizontal">
-                            <CheckBox IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="축 켜기/끄기"/>
-                            <TextBox Text="{Binding Label, UpdateSourceTrigger=LostFocus}" MinWidth="110" FontWeight="SemiBold"
-                                     Foreground="{DynamicResource Wb.Variation.Text}" ToolTip="축 이름(슬롯 라벨)"/>
-                            <TextBlock Text="{Binding AxisGroupText}" Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"/>
-                            <TextBlock Text="한 줄" Margin="10,0,4,0" VerticalAlignment="Center"/>
-                            <ComboBox ItemsSource="{Binding CountChoices}" SelectedItem="{Binding CountChoice}" MinWidth="84" VerticalAlignment="Center"
-                                      ToolTip="한 줄에 이 축에서 몇 개를 뽑을지. [직접…]으로 0~3 같은 범위를 넣습니다."/>
-                            <TextBlock Text="발동" Margin="10,0,4,0" VerticalAlignment="Center"/>
-                            <ComboBox ItemsSource="{Binding ChanceChoices}" SelectedItem="{Binding ChanceChoice}" MinWidth="64" VerticalAlignment="Center"
-                                      ToolTip="이 축이 한 줄에 들어갈 확률. [직접…]으로 0~100 사이 값을 넣습니다."/>
-                            <TextBlock Text="{Binding LocalCopyText}" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource Wb.Pool.Text}"/>
-                        </StackPanel>
+                        <!-- 좁은 창에서는 한 줄 · 발동이 다음 줄로 내려간다(잘리지 않게). 이름표와 고르기 칸은 같이 움직인다. -->
+                        <WrapPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                <CheckBox IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="축 켜기/끄기"/>
+                                <TextBox Text="{Binding Label, UpdateSourceTrigger=LostFocus}" MinWidth="110" FontWeight="SemiBold"
+                                         Foreground="{DynamicResource Wb.Variation.Text}" ToolTip="축 이름(슬롯 라벨)"/>
+                                <TextBlock Text="{Binding AxisGroupText}" Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                <TextBlock Text="한 줄" Margin="10,0,4,0" VerticalAlignment="Center"/>
+                                <ComboBox ItemsSource="{Binding CountChoices}" SelectedItem="{Binding CountChoice}" MinWidth="84" VerticalAlignment="Center"
+                                          ToolTip="한 줄에 이 축에서 몇 개를 뽑을지. [직접…]으로 0~3 같은 범위를 넣습니다."/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                <TextBlock Text="발동" Margin="10,0,4,0" VerticalAlignment="Center"/>
+                                <ComboBox ItemsSource="{Binding ChanceChoices}" SelectedItem="{Binding ChanceChoice}" MinWidth="64" VerticalAlignment="Center"
+                                          ToolTip="이 축이 한 줄에 들어갈 확률. [직접…]으로 0~100 사이 값을 넣습니다."/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding LocalCopyText}" Margin="10,0,0,2" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource Wb.Pool.Text}"/>
+                        </WrapPanel>
                     </DockPanel>
                     <TextBlock Text="{Binding GapWarning, StringFormat=⚠ {0}}" Foreground="{DynamicResource Wb.Warning}" Margin="0,0,0,4"
                                Visibility="{Binding GapWarning, Converter={StaticResource NonEmptyToVis}}"/>
