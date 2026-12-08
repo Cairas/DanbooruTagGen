@@ -54,6 +54,10 @@ public class WorkbenchGuideTests
         Assert.Contains("넓게 쓰면", WorkbenchGuide.Steps[5].Body);
 
     [Fact]
+    public void Step4_PointsToSavingAxisAsPool() =>
+        Assert.Contains("[풀로 저장…]", WorkbenchGuide.Steps[3].Body);
+
+    [Fact]
     public void Step7_PointsToClashCheck() =>
         Assert.Contains("어긋난 조합 찾기", WorkbenchGuide.Steps[6].Body);
 

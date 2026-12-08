@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.ViewModels.Workbench;
 using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Workbench;
@@ -114,6 +115,12 @@ public sealed class VarietyWindow : Window
         catch (Exception ex) when (ex is GenerationValidationException or InvalidOperationException)
         {
             _clashStatus.Text = $"확인할 수 없습니다 — {ex.Message}";
+        }
+        catch (Exception ex)
+        {
+            // 클릭 처리기(async void) 밖으로 새면 앱이 죽는다 — 까닭만 보이고 기록한다
+            AppLog.Exception("어긋난 조합 찾기 오류", ex);
+            _clashStatus.Text = "알 수 없는 오류로 멈췄습니다 — " + ex.Message;
         }
         finally
         {
