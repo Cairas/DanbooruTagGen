@@ -5,10 +5,18 @@ namespace DanbooruTagGen.Core.Workbench.Writing;
 /// <summary>모델에게 줄 맥락. <see cref="Existing"/>은 레시피에 든 모든 문장(가중치 없이) — 겹치는 후보를 거르고, 피하라고 알린다.
 /// <see cref="ShowConcept"/>가 false면 모델에게 컨셉 이름·전제·자리 내용·피할 문장을 보이지 않는다(요청한 표현만 쓰게).
 /// 그래도 <see cref="Existing"/>과 겹치는 후보는 앱이 받은 뒤 거른다. <see cref="Subject"/>는 주인공("the woman")—
-/// 컨셉을 숨겨도 이것만은 알린다(실측: 숨기자 주인공을 남자로 썼다). <see cref="IsPremise"/>: 전제를 쓴다 — 자세 · 장소는 장면에 맡기는 지시를 쓴다.</summary>
+/// 컨셉을 숨겨도 이것만은 알린다(실측: 숨기자 주인공을 남자로 썼다). <see cref="Focus"/>: 후보끼리 무엇으로 다르게 할지(<see cref="WriterFocus"/>).</summary>
 public sealed record WriterContext(string RecipeName, IReadOnlyList<string> Premises, string TargetDescription,
     IReadOnlyList<string> TargetContent, IReadOnlyList<string> Existing, bool ShowConcept = true, string? Subject = null,
-    IReadOnlyList<string>? Scene = null, bool IsPremise = false);
+    IReadOnlyList<string>? Scene = null, WriterFocus Focus = WriterFocus.Request)
+{
+    /// <summary>전제를 쓴다 — 자세 · 장소는 장면에 맡기는 지시를 쓴다.</summary>
+    public bool IsPremise => Focus == WriterFocus.Premise;
+}
+
+/// <summary>후보끼리 다르게 할 범위(설계 2026-12-09). Request: 요청한 것 안에서만(변주 축 · 카드에 더하기),
+/// Scenes: 요청이 열어 둔 부분에서(새 장면 카드), Premise: 인물 · 관계 · 상황(전제).</summary>
+public enum WriterFocus { Request, Scenes, Premise }
 
 public enum WriterFailure { None, Refused, Unreadable }
 
@@ -30,16 +38,22 @@ public sealed record RefineResult(WriterCandidate? Candidate, RefineOutcome Outc
 /// 모든 질문·답·뺀 까닭은 <paramref name="log"/>로 내보낸다(앱이 파일에 적는다).</summary>
 public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
 {
-    public const int BatchSize = 5;
+    /// <summary>후보 개수(창의 개수 칸, 설계 2026-12-09). 답 한도는 개수에 맞춰 늘린다(<see cref="TokensFor"/>).</summary>
+    public const int DefaultCount = 5;
+    public const int MaxCount = 20;
     private const int MaxCalls = 3;
     private const double BatchTemp = 0.8, BatchFormatRetryTemp = 0.4, BatchRefusalRetryTemp = 1.0;
     private const double RefineTemp = 0.4, RefineFormatRetryTemp = 0.2, RefineRefusalRetryTemp = 0.8, RefineUnchangedRetryTemp = 0.8;
-    private const int BatchTokens = 900, RefineTokens = 200;
+    private const int BatchTokens = 900, TokensPerCandidate = 180, RefineTokens = 200;
     /// <summary>퍼뜨리기 답 한도: 6방향 × (영어 + 한국어)라 묶음 답보다 길다.</summary>
     public const int SpreadTokens = 1500;
 
-    public async Task<WriterBatch> CandidatesAsync(string request, WriterContext ctx, IReadOnlyList<string> shown, CancellationToken ct)
+    private static int TokensFor(int count) => Math.Max(BatchTokens, TokensPerCandidate * count);
+
+    public async Task<WriterBatch> CandidatesAsync(string request, WriterContext ctx, IReadOnlyList<string> shown, CancellationToken ct,
+        int count = DefaultCount)
     {
+        int size = Math.Clamp(count, 1, MaxCount);
         var kept = new List<WriterCandidate>();
         var dropped = new Dictionary<DropReason, int>();
         var failure = WriterFailure.None;
@@ -48,11 +62,11 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
         bool formatRetried = false, refusalRetried = false, toppedUp = false;
         string? understood = null;
 
-        for (int calls = 0; calls < MaxCalls && kept.Count < BatchSize; calls++)
+        for (int calls = 0; calls < MaxCalls && kept.Count < size; calls++)
         {
-            int want = BatchSize - kept.Count;
+            int want = size - kept.Count;
             var avoid = ctx.Existing.Concat(shown).Concat(kept.Select(k => k.En)).ToList();
-            var reply = await AskAsync(system, WriterPrompts.Batch(request, ctx, avoid, want), temp, BatchTokens, WriterPrompts.BatchSchema(want), ct);
+            var reply = await AskAsync(system, WriterPrompts.Batch(request, ctx, avoid, want), temp, TokensFor(want), WriterPrompts.BatchSchema(want), ct);
 
             understood ??= WriterParser.Understood(reply.Content);
             var items = WriterParser.Candidates(reply.Content);
@@ -69,7 +83,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
             int refusals = 0;
             foreach (var item in items)
             {
-                if (kept.Count >= BatchSize) break;
+                if (kept.Count >= size) break;
                 var (ok, reason) = WriterFilter.Check(item, ctx.Existing.Concat(shown).Concat(kept.Select(k => k.En)).ToList());
                 if (ok is not null) { kept.Add(ok); continue; }
                 dropped[reason!.Value] = dropped.GetValueOrDefault(reason.Value) + 1;
@@ -88,7 +102,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
             }
 
             failure = WriterFailure.None;
-            if (kept.Count >= BatchSize || toppedUp) break;
+            if (kept.Count >= size || toppedUp) break;
             toppedUp = true;
             temp = BatchTemp;
         }

@@ -25,8 +25,14 @@ public static partial class WriterContexts
         var premises = Premises(recipe);
         var subject = SubjectOf(recipe, premises);
         var scene = target is SpreadCard spread ? spread.Card.Tags.Select(TextOf).Where(t => t.Length > 0).ToList() : null;
+        var focus = target switch
+        {
+            WriteToPremise => WriterFocus.Premise,
+            WriteToNewCard => WriterFocus.Scenes,
+            _ => WriterFocus.Request,
+        };
         if (!showConcept && target is not WriteToPremise)
-            return new WriterContext(recipe.Name, premises, PlainDescription(target), Array.Empty<string>(), Sentences(recipe), ShowConcept: false, subject, scene);
+            return new WriterContext(recipe.Name, premises, PlainDescription(target), Array.Empty<string>(), Sentences(recipe), ShowConcept: false, subject, scene, focus);
         var (description, content) = target switch
         {
             WriteToPremise => ("the premise: one sentence that sets up the whole concept and appears in every prompt", premises),
@@ -39,8 +45,7 @@ public static partial class WriterContexts
             SpreadCard s => ($"variations of the scene card \"{s.Card.Label}\": each sentence becomes a separate copy of this same moment", Array.Empty<string>()),
             _ => throw new ArgumentOutOfRangeException(nameof(target)),
         };
-        return new WriterContext(recipe.Name, premises, description, content, Sentences(recipe), Subject: subject, Scene: scene,
-            IsPremise: target is WriteToPremise);
+        return new WriterContext(recipe.Name, premises, description, content, Sentences(recipe), Subject: subject, Scene: scene, Focus: focus);
     }
 
     /// <summary>주인공: 고정 태그와 전제에 여자 표시가 있으면 "the woman"(남녀가 함께여도 — 상태·표정 요청은 대개 그쪽), 남자 표시만 있으면 "the man".</summary>

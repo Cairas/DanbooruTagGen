@@ -138,7 +138,7 @@ public class WriterContextsTests
         Assert.Same(WriterDirections.Moment, WriterDirections.For(new SpreadCard(bundle, card)));
     }
 
-    private const string SceneVariety = "differ from each other in pose, place";
+    private const string SceneVariety = "only in what the request leaves open";
     private const string PremiseBan = "do not describe a pose";
 
     [Fact]
@@ -169,5 +169,37 @@ public class WriterContextsTests
         var (recipe, _, _, _) = Build();
         var ctx = WriterContexts.For(recipe, new WriteToPremise());
         Assert.Contains(PremiseBan, WriterPrompts.Refine(new WriterCandidate("A woman lies on a bed in a cave", "동굴 침대"), "더 짧게", "x", ctx));
+    }
+
+    private const string RequestVariety = "only inside the request";
+
+    [Fact]
+    public void Focus_ByTarget()
+    {
+        var (recipe, bundle, card, axis) = Build();
+        Assert.Equal(WriterFocus.Premise, WriterContexts.For(recipe, new WriteToPremise()).Focus);
+        Assert.Equal(WriterFocus.Scenes, WriterContexts.For(recipe, new WriteToNewCard(bundle)).Focus);
+        Assert.Equal(WriterFocus.Request, WriterContexts.For(recipe, new WriteToCard(card)).Focus);
+        Assert.Equal(WriterFocus.Request, WriterContexts.For(recipe, new WriteToAxis(axis)).Focus);
+        Assert.Equal(WriterFocus.Request, WriterContexts.For(recipe, new WriteToNewAxis()).Focus);
+        Assert.Equal(WriterFocus.Request, WriterContexts.For(recipe, new WriteToNewAxis(), showConcept: false).Focus);
+    }
+
+    [Fact]
+    public void Batch_Axis_VariesOnlyInsideRequest()
+    {
+        var (recipe, _, _, _) = Build();
+        var prompt = WriterPrompts.Batch("x", WriterContexts.For(recipe, new WriteToNewAxis()), Array.Empty<string>(), 5);
+        Assert.Contains(RequestVariety, prompt);
+        Assert.DoesNotContain("pose, place, expression or framing", prompt);
+    }
+
+    [Fact]
+    public void Batch_AxisConceptOff_VariesOnlyInsideRequest()
+    {
+        var (recipe, _, _, _) = Build();
+        var prompt = WriterPrompts.Batch("x", WriterContexts.For(recipe, new WriteToNewAxis(), showConcept: false), Array.Empty<string>(), 5);
+        Assert.Contains(RequestVariety, prompt);
+        Assert.DoesNotContain("expression, gaze, posture or body details", prompt);
     }
 }

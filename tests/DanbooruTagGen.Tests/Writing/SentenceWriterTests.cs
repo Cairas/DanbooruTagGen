@@ -358,4 +358,40 @@ public class SentenceWriterTests
         Assert.Equal(3, batch.Candidates.Count);
         Assert.Equal(new[] { "몸의 반응", "구도·카메라" }, batch.DroppedDirections!.Select(d => d.Label));
     }
+
+    // ── 개수(설계 2026-12-09) ──
+    private static readonly string[] Eight = Five.Concat(new[]
+    {
+        "A woman sits on a balcony railing at dusk",
+        "A woman floats on her back in a quiet lake",
+        "A woman curls up in an armchair by a rainy window",
+    }).ToArray();
+
+    [Fact]
+    public async Task Batch_AsksForTheChosenCount()
+    {
+        var chat = new ScriptedChat(Reply(Eight));
+        var batch = await new SentenceWriter(chat).CandidatesAsync("x", Ctx(), Array.Empty<string>(), CancellationToken.None, count: 8);
+        Assert.Equal(8, batch.Candidates.Count);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Contains("\"minItems\":8", ask.JsonSchema);
+        Assert.True(ask.MaxTokens >= 180 * 8);
+    }
+
+    [Fact]
+    public async Task Batch_CountIsClampedToTwenty()
+    {
+        var chat = new ScriptedChat(Reply(Five));
+        await new SentenceWriter(chat).CandidatesAsync("x", Ctx(), Array.Empty<string>(), CancellationToken.None, count: 50);
+        Assert.Contains("\"minItems\":" + SentenceWriter.MaxCount, chat.Asks[0].JsonSchema);
+    }
+
+    // 실측(2026-12-09): "후배위"를 누운 자세로 읽었다 — 요청에 든 체위 낱말은 뜻을 붙여 보낸다
+    [Fact]
+    public async Task Batch_ExplainsPositionWordsInTheRequest()
+    {
+        var chat = new ScriptedChat(Reply(Five));
+        await Run(chat, Plain(), "후배위 체위");
+        Assert.Contains("from behind", chat.Asks[0].User);
+    }
 }

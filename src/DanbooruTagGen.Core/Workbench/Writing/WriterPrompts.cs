@@ -34,6 +34,30 @@ public static class WriterPrompts
         "It is in every picture of the concept, so do not describe a pose, a sexual position, an action in progress, a place or background, " +
         "an expression, or a camera angle or framing - those change from picture to picture and belong to the scenes.";
 
+    /// <summary>변주 축 · 카드에 더하기(사용자 시험 · 실측 2026-12-09): "자세 · 장소 · 표정 · 구도를 다르게"를 받자 표정 요청에 자세가 끼어
+    /// 요청한 표현이 묽어졌다. 요청한 것만 중심에 두고 그 안에서만 다르게.</summary>
+    private const string RequestScope =
+        "Every sentence must show what the request asks for as its main point. " +
+        "Make them differ from each other only inside the request: a different nuance, intensity or detail of the requested thing. " +
+        "Do not add poses, locations, clothing, camera angles or other kinds of content that the request does not ask for.";
+
+    /// <summary>새 장면 카드: 요청한 것은 다 지키고, 요청이 열어 둔 부분에서 다르게.</summary>
+    private const string SceneScope =
+        "Every sentence must keep everything the request asks for. " +
+        "Make them differ from each other only in what the request leaves open: pose, place, expression or framing.";
+
+    private const string ConceptOnAdds = "Use the concept to stay consistent, but do not add characters, creatures, places or objects that the request does not ask for.";
+    private const string ConceptOffAdds = "Do not add characters, creatures, locations, objects or story details that the request does not mention.";
+
+    /// <summary>요청 줄과, 요청에 든 체위 · 표현 낱말의 뜻(<see cref="WriterGlossary"/>).</summary>
+    private static void AppendRequest(StringBuilder sb, string request)
+    {
+        sb.AppendLine("The user's request (it may be in Korean): " + Cap(request));
+        var words = WriterGlossary.For(Cap(request));
+        if (words.Count > 0)
+            sb.AppendLine("Meaning of words in the request: " + string.Join("; ", words.Select(w => $"{w.Word} = {w.Meaning}")));
+    }
+
     public static string Batch(string request, WriterContext ctx, IReadOnlyList<string> avoid, int count)
     {
         var sb = new StringBuilder();
@@ -45,19 +69,17 @@ public static class WriterPrompts
             sb.AppendLine("Sentences that already exist - do not repeat or paraphrase them:");
             AppendList(sb, avoid.TakeLast(MaxAvoid).ToList(), "(none)");
         }
-        sb.AppendLine("The user's request (it may be in Korean): " + Cap(request));
+        AppendRequest(sb, request);
         sb.AppendLine();
-        if (ctx.IsPremise)
-            sb.AppendLine($"Write {count} different candidate premises that fulfil the request. " + PremiseScope + " " +
-                          "Make them differ from each other in how they set up the characters, their relationship or the situation.");
-        else if (ctx.ShowConcept)
-            sb.AppendLine($"Write {count} different candidate sentences that fulfil the request and fit the concept. " +
-                          "Make them differ from each other in pose, place, expression or framing. " +
-                          "Use the concept to stay consistent, but do not add characters, creatures, places or objects that the request does not ask for.");
-        else
-            sb.AppendLine($"Write {count} different candidate sentences that describe only what the request asks for. " +
-                          "Do not add characters, creatures, locations, objects or story details that the request does not mention. " +
-                          "Make them differ from each other in how the requested state shows: expression, gaze, posture or body details.");
+        sb.AppendLine(ctx.Focus switch
+        {
+            WriterFocus.Premise => $"Write {count} different candidate premises that fulfil the request. " + PremiseScope + " " +
+                                   "Make them differ from each other in how they set up the characters, their relationship or the situation.",
+            WriterFocus.Scenes => $"Write {count} different candidate sentences that fulfil the request" + (ctx.ShowConcept ? " and fit the concept. " : ". ") +
+                                  SceneScope + " " + (ctx.ShowConcept ? ConceptOnAdds : ConceptOffAdds),
+            _ => $"Write {count} different candidate sentences. " + RequestScope + " " +
+                 (ctx.ShowConcept ? "Use the concept only to stay consistent." : ConceptOffAdds),
+        });
         sb.AppendLine(Rules);
         sb.AppendLine("First write in \"understood\" what the request asks for, in one line of plain English.");
         sb.AppendLine($"Reply with JSON only: {{\"understood\":\"...\",\"candidates\":[{{\"en\":\"...\",\"ko\":\"...\"}}]}} with exactly {count} items.");
@@ -75,9 +97,8 @@ public static class WriterPrompts
             sb.AppendLine("Sentences that already exist - do not repeat or paraphrase them:");
             AppendList(sb, avoid.TakeLast(MaxAvoid).ToList(), "(none)");
         }
-        sb.AppendLine(Cap(request).Length > 0
-            ? "The user's request (it may be in Korean): " + Cap(request)
-            : "The user's request: (none - just vary the scene)");
+        if (Cap(request).Length > 0) AppendRequest(sb, request);
+        else sb.AppendLine("The user's request: (none - just vary the scene)");
         sb.AppendLine();
         sb.AppendLine("Write one sentence for each direction below. Each sentence must follow its own direction and be clearly different from the others.");
         if (ctx.Scene is { Count: > 0 })
@@ -112,6 +133,9 @@ public static class WriterPrompts
         sb.AppendLine();
         sb.AppendLine("Original sentence: " + original.En);
         sb.AppendLine("Requested change (it may be in Korean): " + Cap(instruction));
+        var words = WriterGlossary.For(Cap(request) + " " + Cap(instruction));
+        if (words.Count > 0)
+            sb.AppendLine("Meaning of words: " + string.Join("; ", words.Select(w => $"{w.Word} = {w.Meaning}")));
         if (repeated) sb.AppendLine("Your last answer repeated the original sentence unchanged. This time you must apply the change.");
         sb.AppendLine("First write the requested change in plain English in \"change\". Then write the new sentence in \"en\": " +
                       "apply the change fully and keep the other parts of the original. The new sentence must be different from the original.");
