@@ -44,6 +44,8 @@
                             <ToggleButton Content="표 펼치기" IsChecked="{Binding IsExpanded}" Padding="8,1" Margin="4,0,0,0"
                                           ToolTip="후보마다 켜기·자주도·확률을 보는 표를 펼칩니다."/>
                             <Button Content="+ 풀" Command="{Binding AttachPoolCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="공용 풀을 이 축에 붙입니다(여러 개를 이어 붙일 수 있습니다)."/>
+                            <Button Content="풀로 저장…" Command="{Binding SaveAsPoolCommand}" Padding="8,1" Margin="4,0,0,0"
+                                    ToolTip="이 축의 후보를 새 공용 풀로 저장합니다(축은 그대로). 다른 컨셉에서 [+ 축 추가 ▾ › 풀로 만들기…]로 다시 씁니다."/>
                             <Button Content="+ 문장…" Command="{Binding WriteSentencesCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="말로 요청해 이 축의 후보 문장을 만듭니다(로컬 언어 모델)."/>
                             <Button Content="축 지우기" Command="{Binding DeleteCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="이 축을 지웁니다(Ctrl+Z로 되돌리기)."/>
                         </StackPanel>

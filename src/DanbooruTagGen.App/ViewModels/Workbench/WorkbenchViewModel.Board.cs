@@ -755,6 +755,26 @@ public sealed partial class WorkbenchViewModel
         if (PickPool($"'{slot.Label}' 축에 풀 붙이기", "붙이기") is { } pool) AttachPoolById(slotIndex, pool.Id);
     }
 
+    /// <summary>축 줄 [풀로 저장…]: 이 축의 자기 후보를 새 공용 풀로 저장한다(축은 그대로, 되돌리기 대상 아님 — 풀 라이브러리에서 지운다).
+    /// 이름은 물어보고(기본 = 축 이름), 이미 있는 이름이면 번호를 붙인다.</summary>
+    internal void SaveAxisAsPool(int slotIndex)
+    {
+        if (slotIndex >= Document.Recipe.Slots.Count || Document.Recipe.Slots[slotIndex] is not RandomPoolSlot slot) return;
+        if (slot.Tags.Count == 0)
+        {
+            StatusText = $"'{slot.Label}' 축에는 저장할 자기 후보가 없습니다(붙은 풀은 이미 공용 풀입니다).";
+            return;
+        }
+        var name = DanbooruTagGen.App.Views.NamePromptWindow.Ask("풀로 저장", "새 공용 풀 이름", slot.Label, OwnerWindow);
+        if (name is null || AxisToPool.Make(slot, name, _main.Pools) is not { } pool) return;
+        _main.Pools.Add(pool);
+        _main.PoolLibrary.AddExistingPool(pool);   // 라이브러리 창 목록(검색 필터 포함)과 맞춘다
+        _main.SavePools();
+        _main.RecipeBuilder?.RefreshPools();
+        _recommender = null;                       // 추천이 새 풀도 보게
+        StatusText = $"공용 풀 '{pool.Name}'(후보 {pool.Candidates.Count}개)로 저장했습니다 — 다른 컨셉에서 [+ 축 추가 ▾ › 풀로 만들기…]로 씁니다.";
+    }
+
     internal void DetachPool(int slotIndex, string poolId)
     {
         if (Document.Recipe.Slots[slotIndex] is not RandomPoolSlot slot) return;

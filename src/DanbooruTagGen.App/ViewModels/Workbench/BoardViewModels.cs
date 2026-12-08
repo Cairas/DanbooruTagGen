@@ -425,6 +425,10 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
     [RelayCommand]
     private void AttachPool() => _owner.AttachPool(SlotIndex);
 
+    /// <summary>이 축의 후보를 공용 풀로 저장한다(축은 그대로).</summary>
+    [RelayCommand]
+    private void SaveAsPool() => _owner.SaveAxisAsPool(SlotIndex);
+
     /// <summary>말로 요청해 이 축의 후보 문장을 만든다.</summary>
     [RelayCommand]
     private Task WriteSentences() => _owner.WriteSentencesForAxis(SlotIndex);
