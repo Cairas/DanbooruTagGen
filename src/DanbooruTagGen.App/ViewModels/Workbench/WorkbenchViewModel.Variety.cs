@@ -1,5 +1,6 @@
 using System.Windows;
 using CommunityToolkit.Mvvm.Input;
+using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench;
@@ -36,6 +37,27 @@ public sealed partial class WorkbenchViewModel
         var conflicts = _main.Conflicts;
         var tagInfo = _main.TagInfo;
         return Task.Run(() => VarietyCheck.Measure(recipe, pools, options, conflicts, tagInfo, ct: ct), ct);
+    }
+
+    /// <summary>[어긋난 조합 찾기]: 지금 구성의 복사본으로 줄을 골라(백그라운드) 로컬 언어 모델에게 묻는다.
+    /// <c>Stopped</c>가 있으면 끝까지 못 한 까닭. 생성 검증 실패는 그대로 올린다(창이 보인다).</summary>
+    internal async Task<(CoherenceResult? Result, int Sampled, string? Stopped)> CheckCoherenceAsync(IProgress<string> status, CancellationToken ct)
+    {
+        if (IsAnalyzing) return (null, 0, "분석 중에는 할 수 없습니다. 끝난 뒤에 하세요.");
+        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) return (null, 0, "언어 모델이 준비되지 않았습니다.");
+        var recipe = WorkbenchDocument.Clone(Document.Recipe);
+        var pools = _main.Pools.ToDictionary(x => x.Id);
+        var options = _main.Generation?.SnapshotOptions() ?? new GenerationOptions();
+        var conflicts = _main.Conflicts;
+        var tagInfo = _main.TagInfo;
+        status.Report("줄을 뽑는 중…");
+        var lines = await Task.Run(() => CoherenceCheck.Sample(recipe, pools, options, conflicts, tagInfo, ct: ct), ct);
+        if (lines.Count == 0) return (new CoherenceResult(Array.Empty<Clash>(), 0, 0), 0, null);
+        WriterLog.Append($"coherence recipe={recipe.Name} lines={lines.Count}");
+        CoherenceResult? result = null;
+        var stopped = await RunLlmAsync(LlmPhase.Text,
+            async chat => result = await CoherenceCheck.CheckAsync(chat, lines, status, ct, s => WriterLog.Append("coherence " + s)), status, ct);
+        return (result, lines.Count, stopped);
     }
 
     /// <summary>안내의 고치기 버튼들. 누르면 가이드와 같은 기능을 연다.</summary>

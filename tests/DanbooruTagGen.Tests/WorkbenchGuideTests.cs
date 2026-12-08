@@ -54,6 +54,10 @@ public class WorkbenchGuideTests
         Assert.Contains("넓게 쓰면", WorkbenchGuide.Steps[5].Body);
 
     [Fact]
+    public void Step7_PointsToClashCheck() =>
+        Assert.Contains("어긋난 조합 찾기", WorkbenchGuide.Steps[6].Body);
+
+    [Fact]
     public void NoTagNamesOrWeights()
     {
         var texts = WorkbenchGuide.Steps.SelectMany(s => new[] { s.Title, s.Body }.Concat(s.Buttons.Select(b => b.Label)));

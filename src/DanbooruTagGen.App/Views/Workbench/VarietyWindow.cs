@@ -17,6 +17,13 @@ public sealed class VarietyWindow : Window
     private readonly Button _again = new() { Content = "다시 재기", Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(0, 0, 6, 0) };
     private CancellationTokenSource? _cts;
 
+    // 어긋난 조합 찾기(언어 모델) — 다시 재기와 따로 돈다. 결과는 직전 확인 그대로 남는다.
+    private readonly Button _findClashes = new() { Content = FindText, Padding = new Thickness(12, 3, 12, 3), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 4) };
+    private readonly TextBlock _clashStatus = Line("", muted: true);
+    private readonly StackPanel _clashBox = new();
+    private CancellationTokenSource? _clashCts;
+    private const string FindText = "어긋난 조합 찾기";
+
     public VarietyWindow(WorkbenchViewModel vm, Window? owner)
     {
         _vm = vm;
@@ -42,11 +49,22 @@ public sealed class VarietyWindow : Window
         DockPanel.SetDock(buttons, Dock.Bottom);
         root.Children.Add(_status);
         root.Children.Add(buttons);
-        root.Children.Add(new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        _findClashes.ToolTip = "장면 카드와 변주 축 문장이 한 그림에서 부딪히는 조합(누운 장면 + 뒤에서 받는 체위 같은 것)을 로컬 언어 모델로 찾습니다. 모델을 켜는 시간까지 1~2분.";
+        _findClashes.Click += async (_, _) => await FindClashesAsync();
+        var clashPanel = new StackPanel { Margin = new Thickness(14, 0, 14, 8) };
+        clashPanel.Children.Add(Header("어긋난 조합"));
+        clashPanel.Children.Add(Line("모순 규칙은 태그 이름만 봐서 문장끼리 부딪히는 것은 못 잡습니다. 지금 구성으로 줄을 뽑아 언어 모델에게 묻습니다.", muted: true));
+        clashPanel.Children.Add(_findClashes);
+        clashPanel.Children.Add(_clashStatus);
+        clashPanel.Children.Add(_clashBox);
+        var scroll = new StackPanel();
+        scroll.Children.Add(_body);
+        scroll.Children.Add(clashPanel);
+        root.Children.Add(new ScrollViewer { Content = scroll, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Content = root;
 
         Loaded += async (_, _) => await MeasureAsync();
-        Closed += (_, _) => _cts?.Cancel();
+        Closed += (_, _) => { _cts?.Cancel(); _clashCts?.Cancel(); };
     }
 
     /// <summary>지금 레시피로 다시 잰다(하던 것은 멈춘다). 재는 동안 [다시 재기]는 꺼진다.</summary>
@@ -77,6 +95,53 @@ public sealed class VarietyWindow : Window
         {
             if (_cts == cts) _again.IsEnabled = true;
         }
+    }
+
+    /// <summary>[어긋난 조합 찾기] — 도는 중에 다시 누르면 멈춘다.</summary>
+    private async Task FindClashesAsync()
+    {
+        if (_clashCts is { } running) { running.Cancel(); return; }
+        var cts = _clashCts = new CancellationTokenSource();
+        _findClashes.Content = "멈추기";
+        _clashBox.Children.Clear();
+        var status = new Progress<string>(s => _clashStatus.Text = s);
+        try
+        {
+            var (result, sampled, stopped) = await _vm.CheckCoherenceAsync(status, cts.Token);
+            ShowClashes(result, sampled, stopped);
+        }
+        catch (OperationCanceledException) { _clashStatus.Text = "멈췄습니다."; }
+        catch (Exception ex) when (ex is GenerationValidationException or InvalidOperationException)
+        {
+            _clashStatus.Text = $"확인할 수 없습니다 — {ex.Message}";
+        }
+        finally
+        {
+            _clashCts = null;
+            _findClashes.Content = FindText;
+            cts.Dispose();
+        }
+    }
+
+    private void ShowClashes(CoherenceResult? result, int sampled, string? stopped)
+    {
+        _clashBox.Children.Clear();
+        if (result is null) { _clashStatus.Text = $"확인하지 못했습니다 — {stopped ?? "결과 없음"}"; return; }
+        if (sampled == 0) { _clashStatus.Text = "물어볼 조합이 없습니다(조각이 둘 이상인 줄이 없음)."; return; }
+        var unread = result.Unread > 0 ? $" 답을 읽지 못한 것 {result.Unread}개는 빠졌습니다." : "";
+        if (result.Clashes.Count == 0)
+        {
+            _clashStatus.Text = $"{result.Checked}줄을 확인했고 어긋난 조합을 찾지 못했습니다.{unread}";
+            return;
+        }
+        _clashStatus.Text = $"{result.Checked}줄을 확인해 {result.Clashes.Count}가지를 찾았습니다.{unread} 언어 모델의 판단이라 틀릴 수 있습니다.";
+        foreach (var clash in result.Clashes)
+        {
+            _clashBox.Children.Add(Line($"⚠ {clash.A.Where}  ↔  {clash.B.Where} — {clash.Why} ({clash.Lines}줄)", bold: true));
+            _clashBox.Children.Add(Line("   " + clash.A.Text, muted: true));
+            _clashBox.Children.Add(Line("   " + clash.B.Text, muted: true));
+        }
+        _clashBox.Children.Add(Line("고칠 때: 한쪽 문장을 바꾸거나, 체위처럼 겹치는 내용은 장면 카드와 변주 축 중 한곳에만 둡니다.", muted: true));
     }
 
     private void ShowReport(VarietyReport report)
@@ -132,8 +197,9 @@ public sealed class VarietyWindow : Window
         _body.Children.Add(row);
     }
 
-    private void Section(string title) =>
-        _body.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.Bold, FontSize = 14, Margin = new Thickness(0, 12, 0, 4) });
+    private void Section(string title) => _body.Children.Add(Header(title));
+
+    private static TextBlock Header(string title) => new() { Text = title, FontWeight = FontWeights.Bold, FontSize = 14, Margin = new Thickness(0, 12, 0, 4) };
 
     private static TextBlock Line(string text, bool bold = false, bool muted = false) => new()
     {
