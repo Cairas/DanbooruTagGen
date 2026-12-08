@@ -378,6 +378,44 @@ public class SentenceWriterTests
         Assert.True(ask.MaxTokens >= 180 * 8);
     }
 
+    // [다른 말로]: 피할 낱말을 질문에 넣는다
+    [Fact]
+    public async Task Batch_AsksToAvoidBannedWords()
+    {
+        var chat = new ScriptedChat(Reply(Five));
+        await new SentenceWriter(chat).CandidatesAsync("x", Ctx(), Array.Empty<string>(), CancellationToken.None, banned: new[] { "surrender", "rapture" });
+        Assert.Contains("Never use these words in any form: surrender (surrenders, surrendering, surrendered), rapture", chat.Asks[0].User);
+    }
+
+    // 실측: 질문에 넣기만 해서는 다섯 중 넷이 또 surrender를 썼다 — 받은 뒤 거른다
+    [Fact]
+    public async Task Batch_DropsCandidatesUsingBannedWords()
+    {
+        var ens = new[] { "She surrenders to bliss", "Her gaze softens into calm", "A quiet sigh escapes her", "Surrendering, she trembles", "Her brow relaxes slowly" };
+        var chat = new ScriptedChat(Reply(ens));
+        var batch = await new SentenceWriter(chat).CandidatesAsync("x", Ctx(), Array.Empty<string>(), CancellationToken.None, banned: new[] { "surrender" });
+        Assert.DoesNotContain(batch.Candidates, c => c.En.Contains("urrender", StringComparison.OrdinalIgnoreCase));
+        Assert.True(batch.Dropped[DropReason.Avoided] >= 2);
+    }
+
+    [Fact]
+    public async Task Batch_WithoutBannedWords_SaysNothingAboutThem()
+    {
+        var chat = new ScriptedChat(Reply(Five));
+        await new SentenceWriter(chat).CandidatesAsync("x", Ctx(), Array.Empty<string>(), CancellationToken.None);
+        Assert.DoesNotContain("Never use these words", chat.Asks[0].User);
+    }
+
+    // 묶음 답의 되풀이 낱말을 함께 돌려준다 — 이해한 요청과 전제에 든 낱말은 빼고
+    [Fact]
+    public async Task Batch_ReportsRepeatedWords()
+    {
+        var ens = new[] { "A dragon nuzzles her in velvet dusk", "Velvet shadows wrap the dragon", "She hums under velvet skies", "A dragon purrs", "Quiet night" };
+        var chat = new ScriptedChat(ScriptedChat.Ok("{\"understood\":\"a calm night\",\"candidates\":[" + string.Join(",", ens.Select(Item)) + "]}"));
+        var batch = await new SentenceWriter(chat).CandidatesAsync("x", Ctx(), Array.Empty<string>(), CancellationToken.None);
+        Assert.Equal(new[] { new WriterRepeat("velvet", Asked: false) }, batch.Repeats);   // dragon은 전제에 있어 아예 빠진다
+    }
+
     [Fact]
     public async Task Batch_CountIsClampedToTwenty()
     {

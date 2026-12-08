@@ -21,7 +21,8 @@ public interface ISentenceWriterHost
     IReadOnlyList<WriterTargetOption> Targets();
     bool IsModelOn { get; }
     /// <summary><paramref name="showConcept"/>가 false면 모델에게 컨셉을 보이지 않는다(요청한 표현만 쓰게).</summary>
-    Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread, IReadOnlyList<string> shown, int count, CancellationToken ct);
+    Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread, IReadOnlyList<string> shown, int count,
+        IReadOnlyList<string> banned, CancellationToken ct);
     Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct);
 
     /// <summary>넣고 상태 문구와 다음에 고를 자리(새 축에 넣었으면 만든 그 축)를 돌려준다.</summary>
@@ -58,6 +59,14 @@ public sealed class SentenceWriterWindow : Window
         ToolTip = "여러 방향으로를 켜면 방향마다 하나씩 받습니다. 끄면 개수를 고를 수 있습니다." };
     private bool _countUpdating;
     private static readonly Brush PickedBrush = Frozen(Color.FromRgb(0xE3, 0xF2, 0xFD));
+    /// <summary>[다른 말로](사용자 승인 2026-12-09): 묶음 후보 대부분에 되풀이된 낱말을 체크칸으로 보이고, 누르면 체크한 낱말을 피해 다시 받는다.
+    /// 요청한 뜻에 든 것 같은 낱말은 처음엔 체크를 꺼 둔다. 피할 낱말은 같은 요청 · 같은 자리 동안 쌓이고, 요청이나 자리가 바뀌면 비운다.</summary>
+    private readonly WrapPanel _repeatWords = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly DockPanel _repeatBar = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly List<CheckBox> _repeatChecks = new();
+    private readonly List<string> _banned = new();
+    private string? _bannedRequest;
+    private WriterTarget? _bannedTarget;
     private const string StrengthTip = "세기: 넣은 문장이 그림에 얼마나 세게 먹히나(강조 가중치). 기본은 장면 1.7, 변주 축 1.3입니다." + "\n" +
                                        "자주도(랜덤 풀에서 얼마나 자주 뽑히나)와는 다릅니다. 넣은 뒤에도 문장 칩의 −/+로 고칠 수 있습니다.";
     private readonly ComboBox _strength = new() { Width = 64, VerticalAlignment = VerticalAlignment.Center, ItemStringFormat = "0.0", ToolTip = StrengthTip };
@@ -71,7 +80,7 @@ public sealed class SentenceWriterWindow : Window
     private readonly StackPanel _list = new();
     private readonly TextBlock _empty = Muted("요청을 쓰고 [만들기]를 누르면 후보가 여기에 나옵니다. 후보를 누르거나 Ctrl+번호로 고른 것만 넣습니다.");
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), MinHeight = 18 };
-    private readonly Button _make, _more, _insert, _stop, _selectAll, _selectNone;
+    private readonly Button _make, _more, _insert, _stop, _selectAll, _selectNone, _otherWords;
     private readonly List<Row> _rows = new();
     private CancellationTokenSource? _cts;
     private bool _busy;
@@ -115,6 +124,8 @@ public sealed class SentenceWriterWindow : Window
         _selectAll = MakeButton("모두 선택", () => SetAllPicked(true));
         _selectAll.ToolTip = "(Ctrl+A — 글 칸 밖에서) 후보를 모두 고릅니다.";
         _selectNone = MakeButton("모두 해제", () => SetAllPicked(false));
+        _otherWords = MakeButton("다른 말로", () => Make(keepAll: false, otherWords: true));
+        _otherWords.ToolTip = "체크한 낱말을 쓰지 말라고 하고 다시 받습니다(고른 후보는 남깁니다). 그 낱말을 쓴 후보는 받은 뒤 거릅니다. 같은 요청 동안 피할 낱말이 쌓입니다.";
         _stop = MakeButton("멈추기", () => _cts?.Cancel());
         _stop.Visibility = Visibility.Collapsed;
         var close = MakeButton("닫기", Close);
@@ -152,6 +163,10 @@ public sealed class SentenceWriterWindow : Window
 
         var bottom = new StackPanel();
         bottom.Children.Add(_status);
+        DockPanel.SetDock(_otherWords, Dock.Right);
+        _repeatBar.Children.Add(_otherWords);
+        _repeatBar.Children.Add(_repeatWords);
+        bottom.Children.Add(_repeatBar);
         var buttons = new DockPanel { Margin = new Thickness(0, 8, 0, 0), LastChildFill = false };
         var left = new StackPanel { Orientation = Orientation.Horizontal };
         left.Children.Add(_more);
@@ -354,17 +369,27 @@ public sealed class SentenceWriterWindow : Window
         _ => "",
     };
 
-    private void Make(bool keepAll)
+    private void Make(bool keepAll, bool otherWords = false)
     {
         var request = _request.Text.Trim();
         if (_busy || SelectedTarget is not { } target || (request.Length == 0 && target is not SpreadCard)) return;
         bool spread = Spread;
         int count = s_count;
+        if (request != _bannedRequest || !Equals(target, _bannedTarget))
+        {
+            _banned.Clear();
+            (_bannedRequest, _bannedTarget) = (request, target);
+        }
+        if (otherWords)
+            foreach (var word in _repeatChecks.Where(c => c.IsChecked == true).Select(c => (string)c.Tag)
+                         .Where(w => !_banned.Contains(w, StringComparer.OrdinalIgnoreCase)).ToList())
+                _banned.Add(word);
+        IReadOnlyList<string> banned = spread ? Array.Empty<string>() : _banned.ToList();   // 퍼뜨리기는 방향마다 달라 되풀이를 따지지 않는다
         Run(async ct =>
         {
             _status.Text = "후보를 만드는 중…";
             var shown = _rows.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
-            var call = await _host.CandidatesAsync(request, target, ShowConcept, spread, shown, count, ct);
+            var call = await _host.CandidatesAsync(request, target, ShowConcept, spread, shown, count, banned, ct);
             if (call.Value is not { } batch)
             {
                 _status.Text = call.Error ?? "";
@@ -375,7 +400,42 @@ public sealed class SentenceWriterWindow : Window
             foreach (var candidate in batch.Candidates) AddRow(request, candidate);
             // 모델이 요청을 어떻게 읽었는지 함께 보인다 — "사후"를 죽은 뒤로 읽은 일이 있었다(실측)
             _status.Text = WriterReport.Batch(batch) + (batch.Understood is { } understood ? Environment.NewLine + "모델이 이해한 요청: " + understood : "");
+            ShowRepeats(spread ? Array.Empty<WriterRepeat>() : batch.Repeats, banned);
         });
+    }
+
+    private void ShowRepeats(IReadOnlyList<WriterRepeat> repeats, IReadOnlyList<string> banned)
+    {
+        _repeatWords.Children.Clear();
+        _repeatChecks.Clear();
+        if (repeats.Count > 0)
+        {
+            _repeatWords.Children.Add(new TextBlock
+            {
+                Text = "후보 대부분에 되풀이된 낱말(체크한 것을 피합니다):", Foreground = Brushes.SaddleBrown,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
+            });
+            foreach (var repeat in repeats)
+            {
+                var box = new CheckBox
+                {
+                    Content = repeat.Word, Tag = repeat.Word, IsChecked = !repeat.Asked,
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0),
+                    ToolTip = repeat.Asked
+                        ? "요청한 뜻에 든 낱말 같아 체크를 꺼 두었습니다. 그래도 피하려면 체크하세요."
+                        : "요청에 없는 낱말입니다. [다른 말로]를 누르면 이 낱말을 피해 다시 받습니다.",
+                };
+                box.Checked += (_, _) => Refresh();
+                box.Unchecked += (_, _) => Refresh();
+                _repeatChecks.Add(box);
+                _repeatWords.Children.Add(box);
+            }
+        }
+        if (banned.Count > 0)
+            _repeatWords.Children.Add(new TextBlock { Text = "피하는 낱말: " + string.Join(" · ", banned), Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center });
+        _repeatBar.Visibility = _repeatWords.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _otherWords.Visibility = repeats.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Refresh();
     }
 
     private void RefineRow(Row row)
@@ -501,6 +561,7 @@ public sealed class SentenceWriterWindow : Window
         _insert.IsEnabled = !_busy && picked > 0;
         _selectAll.IsEnabled = !_busy && _rows.Count > 0 && picked < _rows.Count;
         _selectNone.IsEnabled = !_busy && picked > 0;
+        _otherWords.IsEnabled = !_busy && _repeatChecks.Any(c => c.IsChecked == true);
         int length = _request.Text.Length;
         _count.Text = length >= WriterPrompts.MaxRequest ? $"{length}/{WriterPrompts.MaxRequest} — 여기까지만 씁니다" : $"{length}/{WriterPrompts.MaxRequest}";
         _count.Foreground = length >= WriterPrompts.MaxRequest ? Brushes.DarkOrange : Brushes.Gray;

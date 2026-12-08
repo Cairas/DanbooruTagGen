@@ -52,6 +52,7 @@ public static class WriterReport
         DropReason.NotEnglish => "영어가 아니라서",
         DropReason.Banned => "나이 같은 쓸 수 없는 낱말 때문에",
         DropReason.TooLong => "너무 길어서",
+        DropReason.Avoided => "피할 낱말을 써서",
         _ => "비슷해서",
     };
 
@@ -62,6 +63,7 @@ public static class WriterReport
         DropReason.NotEnglish => "영어가 아닌 글자",
         DropReason.Banned => "나이 같은 쓸 수 없는 낱말",
         DropReason.TooLong => $"{WriterFilter.MaxWords}낱말 넘음",
+        DropReason.Avoided => "피할 낱말을 씀",
         _ => "이미 있는 문장과 거의 같음",
     };
 }

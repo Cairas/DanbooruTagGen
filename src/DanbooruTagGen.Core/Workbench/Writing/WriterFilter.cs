@@ -4,7 +4,8 @@ using DanbooruTagGen.Core.Workbench.Reading;
 namespace DanbooruTagGen.Core.Workbench.Writing;
 
 /// <summary>후보를 뺀 까닭. 창의 상태 줄과 기록에 그대로 보인다.</summary>
-public enum DropReason { Empty, Refusal, NotEnglish, Banned, TooLong, Similar }
+/// <summary><see cref="Avoided"/>: [다른 말로]로 피하라고 한 낱말을 쓴 후보(<see cref="WriterRepeats.Uses"/>).</summary>
+public enum DropReason { Empty, Refusal, NotEnglish, Banned, TooLong, Similar, Avoided }
 
 /// <summary>모델이 준 후보를 레시피에 넣어도 되는지 본다. 순서: 다듬기(괄호·따옴표 제거) → 빈 것 → 거절 → 영어가 아닌 글자
 /// → 금지어(고치거나 뺌) → 30낱말 초과 → 이미 있는 문장과 거의 같음. 한국어 뜻은 보기용이라 한글이 없으면 비우기만 한다.</summary>

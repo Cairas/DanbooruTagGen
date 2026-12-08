@@ -58,7 +58,7 @@ public static class WriterPrompts
             sb.AppendLine("Meaning of words in the request: " + string.Join("; ", words.Select(w => $"{w.Word} = {w.Meaning}")));
     }
 
-    public static string Batch(string request, WriterContext ctx, IReadOnlyList<string> avoid, int count)
+    public static string Batch(string request, WriterContext ctx, IReadOnlyList<string> avoid, int count, IReadOnlyList<string>? banned = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("You write sentences for an image-generation prompt (adult artwork).");
@@ -70,6 +70,8 @@ public static class WriterPrompts
             AppendList(sb, avoid.TakeLast(MaxAvoid).ToList(), "(none)");
         }
         AppendRequest(sb, request);
+        if (banned is { Count: > 0 })
+            sb.AppendLine("Never use these words in any form: " + string.Join(", ", banned.Select(FormsText)) + ". Find other words for the same idea.");
         sb.AppendLine();
         sb.AppendLine(ctx.Focus switch
         {
@@ -142,6 +144,12 @@ public static class WriterPrompts
         sb.AppendLine(Rules);
         sb.AppendLine("Reply with JSON only: {\"change\":\"...\",\"en\":\"...\",\"ko\":\"...\"}");
         return sb.ToString();
+    }
+
+    private static string FormsText(string word)
+    {
+        var forms = WriterRepeats.FormsOf(word);
+        return forms.Count > 1 ? $"{forms[0]} ({string.Join(", ", forms.Skip(1))})" : forms[0];
     }
 
     public static string BatchSchema(int count) =>

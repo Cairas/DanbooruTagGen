@@ -10,6 +10,10 @@ public class WriterReportTests
         new(Enumerable.Repeat(A, kept).ToList(), drops.ToDictionary(d => d.Reason, d => d.Count), failure);
 
     [Fact]
+    public void Batch_AvoidedWords_SaysSo() =>
+        Assert.Contains("2개는 피할 낱말을 써서", WriterReport.Batch(Batch(3, WriterFailure.None, (DropReason.Avoided, 2))));
+
+    [Fact]
     public void Batch_WithDrops_SaysHowManyAndWhy() =>
         Assert.Equal("후보 2개를 받았습니다. 5개 중 2개는 거절이라, 1개는 비슷해서 뺐습니다.",
             WriterReport.Batch(Batch(2, WriterFailure.None, (DropReason.Similar, 1), (DropReason.Refusal, 2))));

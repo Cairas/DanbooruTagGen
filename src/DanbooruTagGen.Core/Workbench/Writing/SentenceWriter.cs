@@ -22,9 +22,13 @@ public enum WriterFailure { None, Refused, Unreadable }
 
 /// <summary>후보 한 묶음. 하나도 못 남겼을 때만 <see cref="Failure"/>가 None이 아닐 수 있다. <see cref="Dropped"/>는 뺀 까닭별 개수.
 /// <see cref="Understood"/>는 모델이 요청을 어떻게 읽었는지(영어 한 줄) — 창에 보여 오해를 바로 알아채게 한다.
-/// <see cref="DroppedDirections"/>: 퍼뜨리기에서 빠진 방향(마지막으로 읽은 답 기준) — 보고가 방향 이름으로 말한다.</summary>
+/// <see cref="DroppedDirections"/>: 퍼뜨리기에서 빠진 방향(마지막으로 읽은 답 기준) — 보고가 방향 이름으로 말한다.
+/// <see cref="Repeats"/>: 묶음 후보 대부분에 되풀이된 낱말(<see cref="WriterRepeats"/>) — 창이 [다른 말로]를 보인다.</summary>
 public sealed record WriterBatch(IReadOnlyList<WriterCandidate> Candidates, IReadOnlyDictionary<DropReason, int> Dropped, WriterFailure Failure,
-    string? Understood = null, IReadOnlyList<DroppedDirection>? DroppedDirections = null);
+    string? Understood = null, IReadOnlyList<DroppedDirection>? DroppedDirections = null)
+{
+    public IReadOnlyList<WriterRepeat> Repeats { get; init; } = Array.Empty<WriterRepeat>();
+}
 
 /// <summary>퍼뜨리기에서 빠진 방향 하나와 그 까닭.</summary>
 public sealed record DroppedDirection(string Label, DropReason Reason);
@@ -50,8 +54,9 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
 
     private static int TokensFor(int count) => Math.Max(BatchTokens, TokensPerCandidate * count);
 
+    /// <param name="banned">[다른 말로]: 쓰지 말라고 할 낱말(앞 묶음에서 되풀이된 것).</param>
     public async Task<WriterBatch> CandidatesAsync(string request, WriterContext ctx, IReadOnlyList<string> shown, CancellationToken ct,
-        int count = DefaultCount)
+        int count = DefaultCount, IReadOnlyList<string>? banned = null)
     {
         int size = Math.Clamp(count, 1, MaxCount);
         var kept = new List<WriterCandidate>();
@@ -66,7 +71,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
         {
             int want = size - kept.Count;
             var avoid = ctx.Existing.Concat(shown).Concat(kept.Select(k => k.En)).ToList();
-            var reply = await AskAsync(system, WriterPrompts.Batch(request, ctx, avoid, want), temp, TokensFor(want), WriterPrompts.BatchSchema(want), ct);
+            var reply = await AskAsync(system, WriterPrompts.Batch(request, ctx, avoid, want, banned), temp, TokensFor(want), WriterPrompts.BatchSchema(want), ct);
 
             understood ??= WriterParser.Understood(reply.Content);
             var items = WriterParser.Candidates(reply.Content);
@@ -85,6 +90,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
             {
                 if (kept.Count >= size) break;
                 var (ok, reason) = WriterFilter.Check(item, ctx.Existing.Concat(shown).Concat(kept.Select(k => k.En)).ToList());
+                if (ok is not null && banned is { Count: > 0 } && WriterRepeats.Uses(ok.En, banned)) (ok, reason) = (null, DropReason.Avoided);
                 if (ok is not null) { kept.Add(ok); continue; }
                 dropped[reason!.Value] = dropped.GetValueOrDefault(reason.Value) + 1;
                 if (reason == DropReason.Refusal) refusals++;
@@ -106,7 +112,13 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
             toppedUp = true;
             temp = BatchTemp;
         }
-        return new WriterBatch(kept, dropped, kept.Count > 0 ? WriterFailure.None : failure, understood);
+        // 이해한 요청 · 요청의 낱말은 표시만, 전제 · 주인공 낱말은 아예 뺀다
+        var asked = new[] { understood, request };
+        var context = ctx.Premises.Append(ctx.Subject);
+        return new WriterBatch(kept, dropped, kept.Count > 0 ? WriterFailure.None : failure, understood)
+        {
+            Repeats = WriterRepeats.Find(kept.Select(k => k.En).ToList(), asked, banned, context),
+        };
     }
 
     /// <summary>방향마다 하나씩 받는다(설계 2026-12-08). 채워 넣기 호출은 없다 — 빠진 방향은 이름과 까닭으로 보고한다.
