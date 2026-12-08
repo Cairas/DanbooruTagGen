@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using DanbooruTagGen.App.Services;
@@ -20,7 +21,7 @@ public interface ISentenceWriterHost
     IReadOnlyList<WriterTargetOption> Targets();
     bool IsModelOn { get; }
     /// <summary><paramref name="showConcept"/>가 false면 모델에게 컨셉을 보이지 않는다(요청한 표현만 쓰게).</summary>
-    Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread, IReadOnlyList<string> shown, CancellationToken ct);
+    Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread, IReadOnlyList<string> shown, int count, CancellationToken ct);
     Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct);
 
     /// <summary>넣고 상태 문구와 다음에 고를 자리(새 축에 넣었으면 만든 그 축)를 돌려준다.</summary>
@@ -46,9 +47,17 @@ public sealed class SentenceWriterWindow : Window
     private readonly TextBlock _conceptHint = Muted("");
     private readonly CheckBox _spread = new() { Content = "여러 방향으로", Margin = new Thickness(0, 6, 16, 0),
         ToolTip = "방향마다 하나씩 받습니다. 새 장면 카드: " + string.Join(" · ", WriterDirections.Neighbors.Select(d => d.Label)) +
-                  ". 변주 축 · 장면 넓히기: " + string.Join(" · ", WriterDirections.Moment.Select(d => d.Label)) + ". 끄면 한 방향으로 5개." };
-    /// <summary>사용자가 고른 퍼뜨리기 상태(창이 열린 동안 기억, 처음엔 켬). 잠긴 자리에서는 건드리지 않는다.</summary>
-    private bool _spreadChoice = true;
+                  ". 변주 축 · 장면 넓히기: " + string.Join(" · ", WriterDirections.Moment.Select(d => d.Label)) + ". 끄면 한 방향으로 고른 개수만큼." };
+    /// <summary>사용자가 고른 퍼뜨리기 상태(창이 열린 동안, 자리 종류마다 기억 — 키 = 새 장면 카드인가). 처음엔 새 장면 카드만 켬:
+    /// 변주 축에서 켜 두면 표정 요청에도 자세 · 카메라 · 주변이 하나씩 끼었다(사용자 시험 2026-12-09). 잠긴 자리에서는 건드리지 않는다.</summary>
+    private readonly Dictionary<bool, bool> _spreadChoice = new() { [true] = true, [false] = false };
+    /// <summary>후보 개수(앱을 켜 둔 동안 기억, 설계 2026-12-09).</summary>
+    private static int s_count = SentenceWriter.DefaultCount;
+    private readonly ComboBox _countBox = new() { Margin = new Thickness(4, 4, 0, 0), ToolTip = "한 번에 받을 후보 개수. [직접…]으로 1~20 사이를 넣습니다." };
+    private readonly TextBlock _spreadCount = new() { Foreground = Brushes.Gray, Margin = new Thickness(4, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center,
+        ToolTip = "여러 방향으로를 켜면 방향마다 하나씩 받습니다. 끄면 개수를 고를 수 있습니다." };
+    private bool _countUpdating;
+    private static readonly Brush PickedBrush = Frozen(Color.FromRgb(0xE3, 0xF2, 0xFD));
     private const string StrengthTip = "세기: 넣은 문장이 그림에 얼마나 세게 먹히나(강조 가중치). 기본은 장면 1.7, 변주 축 1.3입니다." + "\n" +
                                        "자주도(랜덤 풀에서 얼마나 자주 뽑히나)와는 다릅니다. 넣은 뒤에도 문장 칩의 −/+로 고칠 수 있습니다.";
     private readonly ComboBox _strength = new() { Width = 64, VerticalAlignment = VerticalAlignment.Center, ItemStringFormat = "0.0", ToolTip = StrengthTip };
@@ -60,9 +69,9 @@ public sealed class SentenceWriterWindow : Window
     private readonly Dictionary<string, WriterTarget> _axisByRequest = new(StringComparer.Ordinal);
     private readonly TextBlock _count = new() { Foreground = Brushes.Gray, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
     private readonly StackPanel _list = new();
-    private readonly TextBlock _empty = Muted("요청을 쓰고 [만들기]를 누르면 후보가 여기에 나옵니다. 체크한 것만 넣습니다.");
+    private readonly TextBlock _empty = Muted("요청을 쓰고 [만들기]를 누르면 후보가 여기에 나옵니다. 후보를 눌러 고른 것만 넣습니다.");
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), MinHeight = 18 };
-    private readonly Button _make, _more, _insert, _stop;
+    private readonly Button _make, _more, _insert, _stop, _selectAll, _selectNone;
     private readonly List<Row> _rows = new();
     private CancellationTokenSource? _cts;
     private bool _busy;
@@ -98,11 +107,13 @@ public sealed class SentenceWriterWindow : Window
         ShowInTaskbar = false;
 
         _make = MakeButton("만들기", () => Make(keepAll: false));
-        _make.ToolTip = "후보를 새로 받습니다(체크한 후보는 남기고, 체크 안 한 후보는 바꿉니다).";
+        _make.ToolTip = "후보를 새로 받습니다(고른 후보는 남기고, 안 고른 후보는 바꿉니다).";
         _more = MakeButton("더 만들기", () => Make(keepAll: true));
         _more.ToolTip = "지금 후보를 모두 두고 같은 요청으로 더 받습니다.";
         _insert = MakeButton("넣기", Insert);
-        _insert.ToolTip = "체크한 후보를 고른 자리에 넣습니다(한 번에 되돌리기 하나). 체크한 것이 없으면 누를 수 없습니다.";
+        _insert.ToolTip = "고른 후보를 넣을 자리에 넣습니다(한 번에 되돌리기 하나). 고른 것이 없으면 누를 수 없습니다.";
+        _selectAll = MakeButton("모두 선택", () => SetAllPicked(true));
+        _selectNone = MakeButton("모두 해제", () => SetAllPicked(false));
         _stop = MakeButton("멈추기", () => _cts?.Cancel());
         _stop.Visibility = Visibility.Collapsed;
         var close = MakeButton("닫기", Close);
@@ -125,6 +136,8 @@ public sealed class SentenceWriterWindow : Window
         requestRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var makeBox = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
         makeBox.Children.Add(_make);
+        makeBox.Children.Add(_countBox);
+        makeBox.Children.Add(_spreadCount);
         makeBox.Children.Add(_count);
         Grid.SetColumn(makeBox, 1);
         requestRow.Children.Add(_request);
@@ -142,6 +155,8 @@ public sealed class SentenceWriterWindow : Window
         var left = new StackPanel { Orientation = Orientation.Horizontal };
         left.Children.Add(_more);
         left.Children.Add(_stop);
+        left.Children.Add(_selectAll);
+        left.Children.Add(_selectNone);
         var right = new StackPanel { Orientation = Orientation.Horizontal };
         right.Children.Add(new TextBlock { Text = "세기", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), ToolTip = StrengthTip });
         _strength.Margin = new Thickness(0, 0, 8, 0);
@@ -171,8 +186,10 @@ public sealed class SentenceWriterWindow : Window
             ShowStrength();
             Refresh();
         };
-        _spread.Checked += (_, _) => { if (_spread.IsEnabled) _spreadChoice = true; };
-        _spread.Unchecked += (_, _) => { if (_spread.IsEnabled) _spreadChoice = false; };
+        _spread.Checked += (_, _) => OnSpreadChanged();
+        _spread.Unchecked += (_, _) => OnSpreadChanged();
+        _countBox.SelectionChanged += (_, _) => OnCountChosen();
+        ShowCountChoices();
         _strength.ItemsSource = SentenceStrength.Choices;
         _strength.SelectionChanged += (_, _) =>
         {
@@ -234,14 +251,63 @@ public sealed class SentenceWriterWindow : Window
 
     private bool Spread => _spread.IsChecked == true;
 
-    /// <summary>퍼뜨리기: 장면 넓히기는 늘 켬(잠금), 방향 목록이 없는 자리(전제 · 카드에 더하기)는 끔(잠금), 나머지는 고른 대로.</summary>
+    /// <summary>퍼뜨리기: 장면 넓히기는 늘 켬(잠금), 방향 목록이 없는 자리(전제 · 카드에 더하기)는 끔(잠금), 나머지는 자리 종류마다 고른 대로.</summary>
     private void ShowSpreadChoice()
     {
         var target = SelectedTarget;
         bool locked = target is SpreadCard || target is null || WriterDirections.For(target) is null;
         _spread.IsEnabled = false;   // 아래 IsChecked 바꾸기를 사용자 선택으로 기억하지 않게
-        _spread.IsChecked = target is SpreadCard || (!locked && _spreadChoice);
+        _spread.IsChecked = target is SpreadCard || (!locked && _spreadChoice[target is WriteToNewCard]);
         _spread.IsEnabled = !locked;
+        ShowCountOrDirections();
+    }
+
+    private void OnSpreadChanged()
+    {
+        if (_spread.IsEnabled && SelectedTarget is { } target) _spreadChoice[target is WriteToNewCard] = Spread;
+        ShowCountOrDirections();
+    }
+
+    /// <summary>여러 방향으로가 켜져 있으면 방향마다 하나라 개수 칸 대신 "방향 N개"를 보인다.</summary>
+    private void ShowCountOrDirections()
+    {
+        var directions = Spread && SelectedTarget is { } target ? WriterDirections.For(target) : null;
+        _countBox.Visibility = directions is null ? Visibility.Visible : Visibility.Collapsed;
+        _spreadCount.Visibility = directions is null ? Visibility.Collapsed : Visibility.Visible;
+        _spreadCount.Text = directions is null ? "" : $"방향 {directions.Count}개";
+    }
+
+    /// <summary>개수 칸을 지금 개수로 다시 채운다(목록 밖 값도 보이게).</summary>
+    private void ShowCountChoices()
+    {
+        _countUpdating = true;
+        _countBox.ItemsSource = WriterCountChoices.Choices(s_count);
+        _countBox.SelectedItem = WriterCountChoices.Text(s_count);
+        _countUpdating = false;
+    }
+
+    /// <summary>개수를 골랐을 때. [직접…]은 선택이 바뀌는 도중에 모달을 띄우지 않게 한 박자 늦게 입력 창을 연다.</summary>
+    private void OnCountChosen()
+    {
+        if (_countUpdating || _countBox.SelectedItem is not string choice) return;
+        if (WriterCountChoices.Of(choice) is { } n)
+        {
+            s_count = n;
+            ShowCountChoices();
+            return;
+        }
+        ShowCountChoices();
+        Dispatcher.BeginInvoke(() =>
+        {
+            var text = NamePromptWindow.Ask("후보 개수", $"한 번에 받을 후보 개수(1~{SentenceWriter.MaxCount})", s_count.ToString(), this);
+            if (text is null) return;
+            if (WriterCountChoices.Parse(text) is { } custom)
+            {
+                s_count = custom;
+                ShowCountChoices();
+            }
+            else _status.Text = $"개수는 1~{SentenceWriter.MaxCount} 사이 숫자로 넣어 주세요.";
+        });
     }
 
     /// <summary>세기: 전제는 1.3으로 잠근다(고정 슬롯의 전제를 그 값으로 알아본다). 다른 자리는 고른 값, 없으면 자리 기본값.</summary>
@@ -291,11 +357,12 @@ public sealed class SentenceWriterWindow : Window
         var request = _request.Text.Trim();
         if (_busy || SelectedTarget is not { } target || (request.Length == 0 && target is not SpreadCard)) return;
         bool spread = Spread;
+        int count = s_count;
         Run(async ct =>
         {
             _status.Text = "후보를 만드는 중…";
             var shown = _rows.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
-            var call = await _host.CandidatesAsync(request, target, ShowConcept, spread, shown, ct);
+            var call = await _host.CandidatesAsync(request, target, ShowConcept, spread, shown, count, ct);
             if (call.Value is not { } batch)
             {
                 _status.Text = call.Error ?? "";
@@ -351,7 +418,7 @@ public sealed class SentenceWriterWindow : Window
         if (texts.Count == 0)
         {
             WriterLog.Append($"insert skipped: {(picked.Count == 0 ? "nothing checked" : "checked rows are blank")}");
-            _status.Text = picked.Count == 0 ? "넣을 후보를 체크하세요." : "체크한 후보의 영어 칸이 비어 있습니다.";
+            _status.Text = picked.Count == 0 ? "넣을 후보를 고르세요(후보를 누르면 골라집니다)." : "고른 후보의 영어 칸이 비어 있습니다.";
             return;
         }
         // 새 변주 축: 요청으로 이름을 짓고, 같은 요청으로 이미 만든 축이 있으면 그 축에 더한다
@@ -430,6 +497,8 @@ public sealed class SentenceWriterWindow : Window
         int picked = _rows.Count(r => r.Use.IsChecked == true);
         _insert.Content = picked > 0 ? $"넣기 ({picked}개)" : "넣기";
         _insert.IsEnabled = !_busy && picked > 0;
+        _selectAll.IsEnabled = !_busy && _rows.Count > 0 && picked < _rows.Count;
+        _selectNone.IsEnabled = !_busy && picked > 0;
         int length = _request.Text.Length;
         _count.Text = length >= WriterPrompts.MaxRequest ? $"{length}/{WriterPrompts.MaxRequest} — 여기까지만 씁니다" : $"{length}/{WriterPrompts.MaxRequest}";
         _count.Foreground = length >= WriterPrompts.MaxRequest ? Brushes.DarkOrange : Brushes.Gray;
@@ -447,8 +516,15 @@ public sealed class SentenceWriterWindow : Window
         var row = new Row(request, candidate);
         Show(row, candidate);
         row.En.TextChanged += (_, _) => ShowMeaning(row);
-        row.Use.Checked += (_, _) => Refresh();
-        row.Use.Unchecked += (_, _) => Refresh();
+        row.Use.Checked += (_, _) => ShowPicked(row);
+        row.Use.Unchecked += (_, _) => ShowPicked(row);
+        // 후보 칸 어디를 눌러도 고르기/풀기(설계 2026-12-09) — 영어 칸 · 다듬기 칸(고치기용)과 버튼 · 체크칸(제 할 일)은 빼고
+        row.Root.Background = Brushes.Transparent;
+        row.Root.MouseLeftButtonUp += (_, e) =>
+        {
+            if (IsInsideControl(e.OriginalSource)) return;
+            row.Use.IsChecked = row.Use.IsChecked != true;
+        };
         row.Refine.Click += (_, _) =>
         {
             row.RefineBox.Visibility = row.RefineBox.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
@@ -490,6 +566,32 @@ public sealed class SentenceWriterWindow : Window
         _list.Children.Remove(_empty);
         _list.Children.Add(row.Root);
         Refresh();
+    }
+
+    private void ShowPicked(Row row)
+    {
+        row.Root.Background = row.Use.IsChecked == true ? PickedBrush : Brushes.Transparent;
+        Refresh();
+    }
+
+    private void SetAllPicked(bool picked)
+    {
+        foreach (var row in _rows) row.Use.IsChecked = picked;
+    }
+
+    /// <summary>눌린 곳이 글 칸 · 버튼(체크칸 포함) 안인가 — 그런 곳은 고르기를 바꾸지 않는다.</summary>
+    private static bool IsInsideControl(object source)
+    {
+        for (var d = source as DependencyObject; d is not null; d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            if (d is TextBoxBase or ButtonBase) return true;
+        return false;
+    }
+
+    private static Brush Frozen(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
 
     private void RemoveRow(Row row)

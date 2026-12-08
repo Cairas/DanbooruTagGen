@@ -196,13 +196,13 @@ public sealed partial class WorkbenchViewModel
         public IReadOnlyList<WriterTargetOption> Targets() => owner.WriterTargets();
 
         public async Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread,
-            IReadOnlyList<string> shown, CancellationToken ct)
+            IReadOnlyList<string> shown, int count, CancellationToken ct)
         {
             var ctx = WriterContexts.For(owner.Document.Recipe, target, showConcept);
             var directions = spread ? WriterDirections.For(target) : null;
-            WriterLog.Append($"request {owner.PlaceOf(target)} concept={(ctx.ShowConcept ? "on" : "off")} spread={(directions is null ? "off" : "on")}: {request}");
+            WriterLog.Append($"request {owner.PlaceOf(target)} concept={(ctx.ShowConcept ? "on" : "off")} spread={(directions is null ? "off" : "on")} count={count}: {request}");
             if (directions is null)
-                return await owner.CallWriterAsync(session, (writer, token) => writer.CandidatesAsync(request, ctx, shown, token), ct);
+                return await owner.CallWriterAsync(session, (writer, token) => writer.CandidatesAsync(request, ctx, shown, token, count), ct);
             var call = await owner.CallWriterAsync(session, (writer, token) => writer.SpreadAsync(request, ctx, shown, directions, token), ct);
             if (call.Value is { } batch)
                 WriterLog.Append("spread kept: " + string.Join(", ", batch.Candidates.Select(c => c.Direction)) +
