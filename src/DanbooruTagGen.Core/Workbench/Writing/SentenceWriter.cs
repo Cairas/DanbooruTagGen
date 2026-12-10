@@ -1,3 +1,5 @@
+using System.Globalization;
+using DanbooruTagGen.Core.Meaning;
 using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.Core.Workbench.Writing;
@@ -39,8 +41,9 @@ public sealed record RefineResult(WriterCandidate? Candidate, RefineOutcome Outc
 
 /// <summary>말로 문장 만들기(설계: 후보 여러 개 + 한 줄 다듬기). 한 묶음은 모델을 최대 세 번 부른다:
 /// 처음 → (못 읽으면 차게 한 번 / 다 거절이면 성인 도구 지시를 붙여 한 번) → 걸러져 모자라면 한 번 채우기.
-/// 모든 질문·답·뺀 까닭은 <paramref name="log"/>로 내보낸다(앱이 파일에 적는다).</summary>
-public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
+/// 모든 질문·답·뺀 까닭은 <paramref name="log"/>로 내보낸다(앱이 파일에 적는다).
+/// <paramref name="meaning"/>이 있으면 남은 후보 중 이미 있는 문장 · 다른 후보와 뜻이 거의 같은 것에 표시를 단다(<see cref="WriterMeaning"/>, 빼지 않음).</summary>
+public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IMeaning? meaning = null)
 {
     /// <summary>후보 개수(창의 개수 칸, 설계 2026-12-09). 답 한도는 개수에 맞춰 늘린다(<see cref="TokensFor"/>).</summary>
     public const int DefaultCount = 5;
@@ -115,6 +118,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
         // 이해한 요청 · 요청의 낱말은 표시만, 전제 · 주인공 낱말은 아예 뺀다
         var asked = new[] { understood, request };
         var context = ctx.Premises.Append(ctx.Subject);
+        kept = await MarkAsync(kept, ctx.Existing, shown, ct);
         return new WriterBatch(kept, dropped, kept.Count > 0 ? WriterFailure.None : failure, understood)
         {
             Repeats = WriterRepeats.Find(kept.Select(k => k.En).ToList(), asked, banned, context),
@@ -171,6 +175,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
                 temp = BatchRefusalRetryTemp;
                 continue;
             }
+            kept = await MarkAsync(kept, ctx.Existing, shown, ct);
             return new WriterBatch(kept, dropped, WriterFailure.None, understood, lost);
         }
         return new WriterBatch(Array.Empty<WriterCandidate>(), dropped, failure, understood, Array.Empty<DroppedDirection>());
@@ -213,7 +218,8 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
                 Log($"drop {reason}: {candidate.En}");
                 return new RefineResult(null, RefineOutcome.Dropped, reason);
             }
-            if (!string.Equals(ok.En, originalEn, StringComparison.OrdinalIgnoreCase)) return new RefineResult(ok, RefineOutcome.Changed);
+            if (!string.Equals(ok.En, originalEn, StringComparison.OrdinalIgnoreCase))
+                return new RefineResult((await MarkAsync(new List<WriterCandidate> { ok }, against, Array.Empty<string>(), ct))[0], RefineOutcome.Changed);
 
             unchanged = new RefineResult(ok, RefineOutcome.Unchanged);
             Log("unchanged");
@@ -235,6 +241,23 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
 
     private const double SynonymsTemp = 0.2;
     private const int SynonymsTokens = 400;
+
+    /// <summary>뜻이 거의 같은 후보에 <see cref="WriterCandidate.Close"/>를 단다. 뜻 비교가 없거나 못 쓰면 그대로 돌려준다.</summary>
+    private async Task<List<WriterCandidate>> MarkAsync(List<WriterCandidate> kept, IReadOnlyList<string> existing, IReadOnlyList<string> shown,
+        CancellationToken ct)
+    {
+        if (meaning is null || kept.Count == 0) return kept;
+        var close = await WriterMeaning.CloseAsync(meaning, kept.Select(k => k.En).ToList(), existing, shown, ct).ConfigureAwait(false);
+        if (close is null) { Log("meaning unavailable"); return kept; }
+        var marked = new List<WriterCandidate>(kept.Count);
+        for (int i = 0; i < kept.Count; i++)
+        {
+            if (close[i] is not { } c) { marked.Add(kept[i]); continue; }
+            Log($"close {c.Score.ToString("0.00", CultureInfo.InvariantCulture)} {(c.Existing ? "recipe" : "candidate")}: {kept[i].En} ~ {c.Sentence}");
+            marked.Add(kept[i] with { Close = c });
+        }
+        return marked;
+    }
 
     private async Task<ChatReply> AskAsync(string? system, string prompt, double temp, int tokens, string schema, CancellationToken ct)
     {

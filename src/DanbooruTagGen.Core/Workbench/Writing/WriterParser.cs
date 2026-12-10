@@ -3,8 +3,12 @@ using System.Text.RegularExpressions;
 
 namespace DanbooruTagGen.Core.Workbench.Writing;
 
-/// <summary>문장 만들기 후보 하나. <see cref="Ko"/>는 보기용 한국어 뜻(없으면 빈 문자열).</summary>
-public sealed record WriterCandidate(string En, string Ko, string? Direction = null);
+/// <summary>문장 만들기 후보 하나. <see cref="Ko"/>는 보기용 한국어 뜻(없으면 빈 문자열).
+/// <see cref="Close"/>: 이미 있는 문장이나 다른 후보와 뜻이 거의 같으면 그 문장(<see cref="WriterMeaning"/>) — 창이 표시만 한다.</summary>
+public sealed record WriterCandidate(string En, string Ko, string? Direction = null)
+{
+    public WriterClose? Close { get; init; }
+}
 
 /// <summary>모델 답에서 후보를 읽는다. 스키마가 먹으면 깔끔하지만, 서버가 스키마를 못 받거나 다른 모델을 쓰면 군더더기가 붙는다:
 /// 생각 블록(<c>&lt;think&gt;</c>)과 앞뒤 말을 건너뛰고, 필드 이름이 달라도(sentence · text …) 문자열만 와도 받아 준다.

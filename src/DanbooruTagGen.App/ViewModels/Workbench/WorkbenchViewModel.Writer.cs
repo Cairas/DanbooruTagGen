@@ -2,7 +2,9 @@ using System.Net.Http;
 using System.Windows;
 using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
+using DanbooruTagGen.App.Views;
 using DanbooruTagGen.App.Views.Workbench;
+using DanbooruTagGen.Core.Meaning;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
@@ -19,6 +21,9 @@ public sealed partial class WorkbenchViewModel
 
     /// <summary>창이 열려 있는 동안 대화 상자의 주인(메모리 부족·복구 창이 문장 만들기 창 위에 뜨게).</summary>
     private Window? _writerWindow;
+
+    /// <summary>창이 열려 있는 동안 쓰는 뜻 비교(없거나 받지 않았으면 null — 뜻이 같은 후보 표시만 빠진다).</summary>
+    private IMeaning? _writerMeaning;
 
     [RelayCommand]
     private Task WriteSentences() => OpenWriterAsync(null);
@@ -46,12 +51,17 @@ public sealed partial class WorkbenchViewModel
         if (IsAnalyzing) { StatusText = "분석 중에는 문장 만들기를 열 수 없습니다. 끝난 뒤에 하세요."; return; }
         if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) { StatusText = "언어 모델이 준비되지 않아 문장 만들기를 열지 않았습니다."; return; }
 
+        var meaning = _main.Meaning is { } m && MeaningSetupDialog.OfferOnce(OwnerWindow, m, "문장 만들기의 '뜻이 거의 같은 후보' 표시") ? m : null;
+
         SentenceWriterWindow? window = null;
         var status = new Progress<string>(s => window?.ShowModelProgress(s));
         var session = new WarmSession((work, ct) => _llm.RunAsync(LlmPhase.Text, work, status, ct), WriterRequestLimit);
-        WriterLog.Append($"open recipe={Document.Recipe.Name}");
+        var warm = new CancellationTokenSource();
+        WriterLog.Append($"open recipe={Document.Recipe.Name} meaning={(meaning is null ? "off" : "on")}");
         try
         {
+            _writerMeaning = meaning;
+            if (meaning is not null) _ = PrewarmMeaningAsync(meaning, WriterContexts.For(Document.Recipe, new WriteToNewAxis()).Existing, warm.Token);
             window = new SentenceWriterWindow(new WriterHost(this, session), preset) { Owner = OwnerWindow };
             _writerWindow = window;
             window.ShowDialog();
@@ -59,10 +69,20 @@ public sealed partial class WorkbenchViewModel
         }
         finally
         {
+            warm.Cancel();
+            _writerMeaning = null;
             _writerWindow = null;
             await session.DisposeAsync();
             WriterLog.Append("close");
         }
+    }
+
+    /// <summary>레시피 문장의 뜻을 미리 물어 둔다(CPU, 앱이 기억) — 첫 후보 묶음이 이것을 기다리지 않게.</summary>
+    private static async Task PrewarmMeaningAsync(IMeaning meaning, IReadOnlyList<string> sentences, CancellationToken ct)
+    {
+        if (sentences.Count == 0) return;
+        try { await meaning.EmbedAsync(sentences, MeaningKind.Compare, ct); }
+        catch (OperationCanceledException) { /* 창을 닫았다 */ }
     }
 
     /// <summary>넣을 자리 목록: 새 변주 축(기본) / 전제 / 묶음마다 새 장면 카드와 각 카드 / 전제 축을 뺀 변주 축.</summary>
@@ -98,7 +118,7 @@ public sealed partial class WorkbenchViewModel
         {
             try
             {
-                var value = await session.UseAsync((chat, token) => work(new SentenceWriter(chat, WriterLog.Append), token), ct);
+                var value = await session.UseAsync((chat, token) => work(new SentenceWriter(chat, WriterLog.Append, _writerMeaning), token), ct);
                 return new WriterCall<T>(value, null);
             }
             catch (LlmMemoryException ex)

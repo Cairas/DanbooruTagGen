@@ -101,6 +101,9 @@ public sealed class SentenceWriterWindow : Window
         public CheckBox Use { get; } = new() { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 6, 0) };
         public TextBox En { get; } = new() { TextWrapping = TextWrapping.Wrap, MinHeight = 38 };
         public TextBlock Ko { get; } = Muted("");
+        /// <summary>뜻이 거의 같은 문장이 있다는 표시(<see cref="WriterCandidate.Close"/>). 없으면 접는다.</summary>
+        public TextBlock CloseNote { get; } = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SaddleBrown, FontSize = 11,
+            Margin = new Thickness(0, 3, 0, 0), Visibility = Visibility.Collapsed };
         public TextBox Instruction { get; } = new() { MinWidth = 200, ToolTip = "예: 카메라를 보게 / 더 노골적으로 / 배경을 숲으로 (한국어로)" };
         public DockPanel RefineBox { get; } = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0) };
         public Button Refine { get; } = MakeButton("다듬기");
@@ -484,7 +487,7 @@ public sealed class SentenceWriterWindow : Window
             }
             if (result is { Outcome: RefineOutcome.Changed, Candidate: { } changed } && _rows.Contains(row))   // 꼬리표는 Row가 들고 있다
             {
-                row.Previous.Push(original);
+                row.Previous.Push(en == row.Model.En ? row.Model : original);   // 그대로였으면 표시(뜻이 같은 문장)도 함께 되돌린다
                 Show(row, changed);
                 row.RefineBox.Visibility = Visibility.Collapsed;
             }
@@ -644,6 +647,7 @@ public sealed class SentenceWriterWindow : Window
         var body = new StackPanel();
         body.Children.Add(row.En);
         body.Children.Add(row.Ko);
+        body.Children.Add(row.CloseNote);
         body.Children.Add(row.RefineBox);
         var side = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
         side.Children.Add(row.Refine);
@@ -740,13 +744,20 @@ public sealed class SentenceWriterWindow : Window
         ShowMeaning(row);
     }
 
-    /// <summary>뜻 줄. 영어를 손으로 고쳤으면 고치기 전 뜻이라고 밝힌다.</summary>
+    /// <summary>뜻 줄. 영어를 손으로 고쳤으면 고치기 전 뜻이라고 밝히고, 뜻이 같은 문장 표시는 접는다(고친 글에는 맞지 않을 수 있다).</summary>
     private static void ShowMeaning(Row row)
     {
         var ko = row.Model.Ko.Length > 0 ? row.Model.Ko : "(뜻 없음)";
         var tag = row.Direction is { } d ? $"[{d}] " : "";
-        row.Ko.Text = tag + (SentenceGuard.Clean(row.En.Text) == SentenceGuard.Clean(row.Model.En) ? ko : "고치기 전 뜻: " + ko);
+        bool asGiven = SentenceGuard.Clean(row.En.Text) == SentenceGuard.Clean(row.Model.En);
+        row.Ko.Text = tag + (asGiven ? ko : "고치기 전 뜻: " + ko);
+        var close = asGiven ? row.Model.Close : null;
+        row.CloseNote.Text = close is null ? "" : CloseText(close);
+        row.CloseNote.Visibility = close is null ? Visibility.Collapsed : Visibility.Visible;
     }
+
+    private static string CloseText(WriterClose close) =>
+        $"{(close.Existing ? "레시피에 이미 있는 문장과" : "다른 후보와")} 뜻이 거의 같음({close.Score:0.00}): \u201C{close.Sentence}\u201D — 자세·장소가 다르면 괜찮습니다";
 
     private static TextBlock Muted(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, Margin = new Thickness(0, 3, 0, 0) };
 

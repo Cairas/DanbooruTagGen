@@ -50,6 +50,16 @@ public sealed class MeaningSetupDialog : Window
         Closing += (_, e) => { if (_cts is not null) { e.Cancel = true; _cts.Cancel(); } };
     }
 
+    /// <summary>있으면 true. 없으면 앱을 켠 뒤 처음 한 번만 묻는다(설계: 뜻 기능을 처음 쓸 때 한 번) — 거절하면 이번 실행 동안
+    /// 다시 묻지 않고 false(그 기능은 예전처럼). 사용자가 직접 누른 [받기]는 <see cref="EnsureReady"/>로 늘 묻는다.</summary>
+    public static bool OfferOnce(Window? owner, MeaningService meaning, string purpose)
+    {
+        if (meaning.IsReady) return true;
+        if (meaning.Offered) return false;
+        meaning.Offered = true;
+        return EnsureReady(owner, meaning, purpose);
+    }
+
     /// <summary>준비됐으면(이미 있었거나 받았으면) true. <paramref name="purpose"/>: 무엇에 쓰는지("한국어 뜻 검색" 등).</summary>
     public static bool EnsureReady(Window? owner, MeaningService meaning, string purpose)
     {

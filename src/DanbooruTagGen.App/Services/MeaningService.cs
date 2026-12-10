@@ -41,6 +41,9 @@ public sealed class MeaningService : IMeaning, IDisposable
     /// <summary>모델 파일과 서버 실행 파일(언어 모델 것)이 다 있다.</summary>
     public bool IsReady => MeaningInstaller.IsInstalled(_modelsDir) && _llm.ServerReady;
 
+    /// <summary>이번 실행에서 받기를 이미 물었다(<see cref="Views.MeaningSetupDialog.OfferOnce"/>).</summary>
+    public bool Offered { get; set; }
+
     /// <summary>서버 실행 파일도 받아야 한다(언어 모델을 받지 않았다).</summary>
     public bool NeedsServer => !_llm.ServerReady;
 
