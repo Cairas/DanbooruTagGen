@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- 저장소 폴더를 열자마자 실행할 수 있게 하는 작은 실행기. 앱을 폴더로 내보내지 않는 까닭: 앱은 exe 옆 data를 읽고,
-       저장소 경로도 bin\Release\net9.0-windows 위치에서 거슬러 올라가 찾는다(AppPaths).
+       저장소 경로도 bin\Release\net10.0-windows 위치에서 거슬러 올라가 찾는다(AppPaths).
        net48인 까닭: 윈도우에 들어 있어 런타임 파일 없이 exe 하나로 끝난다. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>

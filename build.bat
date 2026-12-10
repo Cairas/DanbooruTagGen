@@ -8,4 +8,4 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-start "" "src\DanbooruTagGen.App\bin\Release\net9.0-windows\DanbooruTagGen.App.exe"
+start "" "src\DanbooruTagGen.App\bin\Release\net10.0-windows\DanbooruTagGen.App.exe"

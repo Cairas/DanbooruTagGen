@@ -16,14 +16,14 @@ public sealed class TestRepo : IDisposable
     public string AppData => Path.Combine(Root, "앱 데이터");
     public string Home => Path.Combine(AppData, "mcp");
     public string Data => Path.Combine(Repo, "data");
-    public string Output => Path.Combine(Repo, "src", "DanbooruTagGen.App", "bin", "Release", "net9.0-windows", "data");
+    public string Output => Path.Combine(Repo, "src", "DanbooruTagGen.App", "bin", "Release", "net10.0-windows", "data");
     public McpPaths Paths { get; }
 
     public TestRepo()
     {
         Directory.CreateDirectory(Path.Combine(Data, "presets", "recipes"));
         Directory.CreateDirectory(Home);
-        Directory.CreateDirectory(Path.Combine(Repo, "src", "DanbooruTagGen.App", "bin", "Verify", "net9.0-windows", "data"));
+        Directory.CreateDirectory(Path.Combine(Repo, "src", "DanbooruTagGen.App", "bin", "Verify", "net10.0-windows", "data"));
         Write(Path.Combine(Data, "danbooru.csv"), Tags);
         Write(Path.Combine(Data, "ko-categories.csv"), KoTags);
         Write(Path.Combine(Data, "conflicts.csv"), Conflicts);

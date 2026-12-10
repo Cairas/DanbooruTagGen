@@ -10,8 +10,8 @@ public class WriteGateTests
     [InlineData("repo", @"data\presets\recipes\a.json")]
     [InlineData("repo", @"data\presets\pools.json")]
     [InlineData("repo", @"data\conflicts.csv")]
-    [InlineData("repo", @"src\DanbooruTagGen.App\bin\Release\net9.0-windows\data\presets\recipes\a.json")]
-    [InlineData("repo", @"src\DanbooruTagGen.App\bin\Release\net9.0-windows\data\conflicts.csv")]
+    [InlineData("repo", @"src\DanbooruTagGen.App\bin\Release\net10.0-windows\data\presets\recipes\a.json")]
+    [InlineData("repo", @"src\DanbooruTagGen.App\bin\Release\net10.0-windows\data\conflicts.csv")]
     public void Allows(string root, string relative)
     {
         using var t = new TestRepo();
@@ -29,8 +29,8 @@ public class WriteGateTests
     [InlineData("repo", @".gitignore")]
     [InlineData("repo", @"data\presets\..\requires.csv")]
     [InlineData("repo", @"data\presets2\a.json")]
-    [InlineData("repo", @"src\DanbooruTagGen.App\bin\Release\net9.0-windows\data\requires.csv")]
-    [InlineData("repo", @"src\DanbooruTagGen.App\bin\Verify\net9.0-windows\data\presets\recipes\a.json")]
+    [InlineData("repo", @"src\DanbooruTagGen.App\bin\Release\net10.0-windows\data\requires.csv")]
+    [InlineData("repo", @"src\DanbooruTagGen.App\bin\Verify\net10.0-windows\data\presets\recipes\a.json")]
     [InlineData("app", "recipes.json")]
     [InlineData("app", "settings.json")]
     [InlineData("app", @"mcp2\a.json")]

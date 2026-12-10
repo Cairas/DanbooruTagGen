@@ -63,7 +63,7 @@ public static class AppPaths
     {
         var exeDir = Path.GetDirectoryName(Environment.ProcessPath);
         if (exeDir is null) return null;
-        // net9.0-windows -> Release/Debug -> bin -> DanbooruTagGen.App -> src -> repo root
+        // net10.0-windows -> Release/Debug -> bin -> DanbooruTagGen.App -> src -> repo root
         var repoRoot = Directory.GetParent(exeDir)?.Parent?.Parent?.Parent?.Parent?.FullName;
         return repoRoot != null && Directory.Exists(Path.Combine(repoRoot, "data", "presets", "recipes")) ? repoRoot : null;
     }

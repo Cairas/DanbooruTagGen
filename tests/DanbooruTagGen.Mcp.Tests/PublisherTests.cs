@@ -10,7 +10,7 @@ public class PublisherTests
 
     private static string Second(TestRepo t)
     {
-        var dir = Path.Combine(t.Repo, "src", "DanbooruTagGen.App", "bin", "Debug", "net9.0-windows", "data");
+        var dir = Path.Combine(t.Repo, "src", "DanbooruTagGen.App", "bin", "Debug", "net10.0-windows", "data");
         TestRepo.Write(Path.Combine(dir, "presets", "pools.json"), File.ReadAllText(t.Paths.PoolsFile));
         return dir;
     }
