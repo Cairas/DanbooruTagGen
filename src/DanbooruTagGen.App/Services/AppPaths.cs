@@ -131,5 +131,9 @@ public static class AppPaths
     public static string ModelsDir { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DanbooruTagGen", "models");
 
+    /// <summary>뜻 비교 색인(태그 약 3만 개의 뜻 벡터, 약 30MB). 다시 만들 수 있는 것이라 모델처럼 LocalAppData에 둔다.</summary>
+    public static string MeaningDir { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DanbooruTagGen", "embeddings");
+
     public static void EnsureAppDataDir() => Directory.CreateDirectory(AppDataDir);
 }

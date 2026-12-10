@@ -69,26 +69,46 @@ public sealed class LlmService : IDisposable
 
     /// <summary>서버를 켜고 <paramref name="work"/>를 시킨 뒤 끈다. 메모리가 모자라면 <see cref="LlmMemoryException"/>,
     /// 서버가 켜지지 않으면 <see cref="LlamaServerException"/>. 취소하면 요청을 끊고 서버를 끈다.</summary>
-    public async Task<T> RunAsync<T>(LlmPhase phase, Func<ILlmChat, Task<T>> work, IProgress<string> status, CancellationToken ct)
-    {
-        await _gate.WaitAsync(ct);
-        try
+    public Task<T> RunAsync<T>(LlmPhase phase, Func<ILlmChat, Task<T>> work, IProgress<string> status, CancellationToken ct) =>
+        RunOnGpuAsync(phase == LlmPhase.Pages ? LlmModel.PageNeedMb : LlmModel.TextNeedMb, async token =>
         {
-            int need = phase == LlmPhase.Pages ? LlmModel.PageNeedMb : LlmModel.TextNeedMb;
-            int? free = await MakeRoomAsync(need, status, ct);   // nvidia-smi가 없으면 null — 확인 없이 켜 본다
-            if (free is { } f && f < need) throw new LlmMemoryException(f, need);
-
             status.Report("모델 올리는 중");
             var options = new LlamaServerOptions(ServerPath, ModelPath,
                 phase == LlmPhase.Pages ? ProjectorPath : null,
                 phase == LlmPhase.Pages ? LlmModel.PageContextSize : LlmModel.TextContextSize,
                 TextOnly: phase == LlmPhase.Text,
                 Path.Combine(AppPaths.LogsDir, "llama-server.log"));
-            await using var server = await LlamaServer.StartAsync(options, HealthTimeout, ct);
+            await using var server = await LlamaServer.StartAsync(options, HealthTimeout, token);
             return await work(new LlmClient(_http, server.BaseUri));
+        }, status, ct);
+
+    /// <summary>GPU를 쓰는 일 하나(언어 모델 · 뜻 비교 색인)를 다른 GPU 일과 겹치지 않게 시킨다: 차례를 기다리고 →
+    /// ComfyUI 규칙대로 자리를 만들고 → <paramref name="needMb"/>만큼 비었는지 확인한 뒤 <paramref name="work"/>.
+    /// 모자라면 <see cref="LlmMemoryException"/>.</summary>
+    public async Task<T> RunOnGpuAsync<T>(int needMb, Func<CancellationToken, Task<T>> work, IProgress<string> status, CancellationToken ct)
+    {
+        if (!_gate.Wait(0))
+        {
+            status.Report("다른 모델 작업(문장 만들기 창 등)이 끝나길 기다리는 중");
+            await _gate.WaitAsync(ct);
+        }
+        try
+        {
+            int? free = await MakeRoomAsync(needMb, status, ct);   // nvidia-smi가 없으면 null — 확인 없이 켜 본다
+            if (free is { } f && f < needMb) throw new LlmMemoryException(f, needMb);
+            return await work(ct);
         }
         finally { _gate.Release(); }
     }
+
+    /// <summary>서버 실행 파일이 있는가(뜻 비교 모델도 이것으로 띄운다).</summary>
+    public bool ServerReady => File.Exists(ServerPath);
+
+    /// <summary>서버 실행 파일만 받는다. 가진 파일을 지정해 쓰는 중이면 받지 않는다(그 경로를 고쳐야 한다).</summary>
+    public Task DownloadServerAsync(IProgress<double> progress, CancellationToken ct) =>
+        UsesOwnFiles
+            ? throw new InvalidOperationException("지정한 언어 모델 서버 파일이 없습니다: " + ServerPath + " — 문장 분석 모델 설정에서 다시 지정하세요.")
+            : LlmInstaller.InstallServerAsync(DownloadFolder, progress, ct);
 
     /// <summary>사용자 규칙: ComfyUI가 생성 중이면 대기열이 빌 때까지 기다리고, 쉬고 있으면 올려 둔 모델만 내린다. 꺼져 있으면 그냥 지나간다.
     /// 내리게 한 뒤에는 필요한 만큼 빌 때까지만 기다린다(이미 비어 있으면 바로). 반환: 빈 GPU 메모리(MB), 모르면 null.</summary>

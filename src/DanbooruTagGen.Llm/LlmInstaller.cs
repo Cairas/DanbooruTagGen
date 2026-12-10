@@ -19,17 +19,27 @@ public static class LlmInstaller
     public static string ModelPath(string folder) => Path.Combine(folder, LlmModel.ModelFileName);
     public static string ProjectorPath(string folder) => Path.Combine(folder, LlmModel.ProjectorFileName);
 
+    public static bool IsServerInstalled(string folder) =>
+        File.Exists(ServerPath(folder)) && File.Exists(Path.Combine(folder, LlmModel.ServerFolder, CudartMarker));
+
+    /// <summary>서버 실행 파일과 CUDA 런타임만 받는다(뜻 비교 모델만 쓰려는데 언어 모델을 받지 않았을 때). 진행률 0~1.</summary>
+    public static Task InstallServerAsync(string folder, IProgress<double>? progress, CancellationToken ct) =>
+        InstallAsync(folder, progress, ct, serverOnly: true);
+
     public static bool IsInstalled(string folder) =>
         File.Exists(ServerPath(folder)) && File.Exists(Path.Combine(folder, LlmModel.ServerFolder, CudartMarker))
         && File.Exists(ModelPath(folder)) && File.Exists(ProjectorPath(folder));
 
     /// <summary>진행률은 받을 양 기준(0~1).</summary>
-    public static async Task InstallAsync(string folder, IProgress<double>? progress, CancellationToken ct)
+    public static Task InstallAsync(string folder, IProgress<double>? progress, CancellationToken ct) =>
+        InstallAsync(folder, progress, ct, serverOnly: false);
+
+    private static async Task InstallAsync(string folder, IProgress<double>? progress, CancellationToken ct, bool serverOnly)
     {
         using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };   // 수 GB — 기본 100초 제한이면 끊긴다
         var downloader = new ModelDownloader(http);
         var serverDir = Path.Combine(folder, LlmModel.ServerFolder);
-        double total = Steps.Sum(s => s.Weight), done = 0;
+        double total = Steps.Take(serverOnly ? 2 : Steps.Length).Sum(s => s.Weight), done = 0;
 
         IProgress<double> Part(double weight)
         {
@@ -59,6 +69,7 @@ public static class LlmInstaller
         Directory.CreateDirectory(serverDir);
         await Zip(LlmModel.ServerZipUrl, LlmModel.ServerExe, Steps[0].Weight).ConfigureAwait(false);
         await Zip(LlmModel.CudartZipUrl, CudartMarker, Steps[1].Weight).ConfigureAwait(false);
+        if (serverOnly) { progress?.Report(1); return; }
         await DownloadFile(LlmModel.FileUrl(LlmModel.ModelFileName), ModelPath(folder), Steps[2].Weight).ConfigureAwait(false);
         await DownloadFile(LlmModel.FileUrl(LlmModel.ProjectorFileName), ProjectorPath(folder), Steps[3].Weight).ConfigureAwait(false);
         progress?.Report(1);

@@ -105,6 +105,12 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>컨셉 작업대 탭. 태그 데이터를 다 읽은 뒤에 만든다(그 전엔 null).</summary>
     public ViewModels.Workbench.WorkbenchViewModel? Workbench { get; private set; }
 
+    /// <summary>문장 분석 언어 모델(작업대)과 뜻 비교 모델(작업대 · 태그 검색 · 풀 검색)이 함께 쓴다 — GPU 차례(문지기)가 하나여야 해서.</summary>
+    private LlmService? _llm;
+
+    /// <summary>뜻 비교 모델(설계 2026-12-11). 앱 전체에 하나.</summary>
+    public MeaningService? Meaning { get; private set; }
+
     public MainViewModel()
     {
         AppPaths.EnsureAppDataDir();
@@ -320,6 +326,8 @@ public sealed partial class MainViewModel : ObservableObject
         TagInfo = db;
         TagDb = db;
 
+        _llm ??= new LlmService(AppPaths.ModelsDir, Settings);
+        Meaning ??= new MeaningService(AppPaths.ModelsDir, _llm);
         TagSearch = new TagSearchViewModel(db, Settings);
         PoolLibrary = new PoolLibraryViewModel(this);
         RecipeBuilder = new RecipeBuilderViewModel(this);
@@ -328,8 +336,7 @@ public sealed partial class MainViewModel : ObservableObject
         // Generation 뒤에 만든다 — 훅 창이 생성 옵션(자동 정렬)을 읽어 경고를 띄운다.
         HookLibrary = new HookLibraryViewModel(this);
         // 작업대는 미리보기에 Generation을 쓰므로 맨 뒤. 분석 세션은 처음 분석할 때 읽는다.
-        Workbench ??= new ViewModels.Workbench.WorkbenchViewModel(this, new TaggerService(AppPaths.ModelsDir, Settings),
-            new LlmService(AppPaths.ModelsDir, Settings));
+        Workbench ??= new ViewModels.Workbench.WorkbenchViewModel(this, new TaggerService(AppPaths.ModelsDir, Settings), _llm);
         OnPropertyChanged(nameof(Workbench));
         OnPropertyChanged(nameof(TagSearch));
         OnPropertyChanged(nameof(PoolLibrary));
@@ -857,6 +864,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>앱을 닫은 뒤: 작업대 정리와 분석 세션 해제. 문장 분석 서버는 Shutdown의 취소로 꺼진다(못 끄면 작업 개체가 앱과 같이 끈다).</summary>
     public void ShutdownWorkbench()
     {
+        Meaning?.Dispose();
         if (Workbench is not { } workbench) return;
         workbench.Shutdown();
         workbench.Tagger.Dispose();
