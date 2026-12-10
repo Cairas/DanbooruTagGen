@@ -11,7 +11,7 @@ namespace DanbooruTagGen.Launcher
         private const string Title = "DanbooruTagGen";
         private const string PrintTargetOption = "--print-target";
         private const string TargetRelativePath = @"src\DanbooruTagGen.App\bin\Release\net10.0-windows\DanbooruTagGen.App.exe";
-        private const string MissingTargetMessage = "실행할 빌드가 없습니다. 폴더의 build.bat을 먼저 실행하세요.\n\n";
+        private const string MissingTargetMessage = "실행할 빌드가 없습니다. 폴더의 Build.cmd를 먼저 실행하세요.\n\n";
 
         [STAThread]
         private static int Main(string[] args)

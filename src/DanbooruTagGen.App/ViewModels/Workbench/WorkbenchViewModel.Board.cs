@@ -1,9 +1,11 @@
 using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Generation;
+using DanbooruTagGen.Core.Logging;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
@@ -77,8 +79,31 @@ public sealed partial class WorkbenchViewModel
     internal double ScrollOf(int slotIndex, string part) => _scrollBySlot.TryGetValue((slotIndex, part), out var v) ? v : 0;
     internal void RememberScroll(int slotIndex, string part, double offset) => _scrollBySlot[(slotIndex, part)] = offset;
 
+    /// <summary>보드 다시 그리기가 이보다 오래 걸리면(뷰모델 + 화면 배치) 프로그램 로그에 남긴다 — 장면이 많은 컨셉에서 버벅이는지 보려고.</summary>
+    private const long SlowRebuildMs = 300;
+
+    /// <summary>앱이 켜져 있는 동안 가장 느렸던 다시 그리기만 남긴다(고칠 때마다 다시 그리므로).</summary>
+    private static readonly SlowRecord SlowRebuilds = new(SlowRebuildMs);
+
     /// <summary>문서에서 보드·오른쪽 패널 VM을 다시 만든다.</summary>
     public void Rebuild()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        RebuildBoard();
+        long buildMs = watch.ElapsedMilliseconds;
+        // 뷰모델만 재면 화면 배치(대부분의 시간)가 빠진다. 화면 스레드가 한가해질 때까지 잰다.
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
+        {
+            long totalMs = watch.ElapsedMilliseconds;
+            if (!SlowRebuilds.IsNewWorst(totalMs)) return;
+            int cards = SceneBundles.Sum(b => b.Cards.Count);
+            int chips = FixedRows.Sum(r => r.Chips.Count) + SceneBundles.Sum(b => b.Cards.Sum(c => c.Chips.Count)) + Axes.Sum(a => a.Chips.Count);
+            AppLog.Program("작업대 다시 그리기가 느림",
+                $"{totalMs} ms(뷰모델 {buildMs} ms + 화면 배치) · 장면 묶음 {SceneBundles.Count}개 · 카드 {cards}장 · 축 {Axes.Count}개 · 태그 {chips}개");
+        });
+    }
+
+    private void RebuildBoard()
     {
         var recipe = Document.Recipe;
         var meta = Document.Meta;
