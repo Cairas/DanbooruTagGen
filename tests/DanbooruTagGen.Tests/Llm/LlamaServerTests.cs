@@ -33,7 +33,7 @@ public sealed class LlamaServerTests : IDisposable
     {
         var args = LlamaServer.BuildArguments(new LlamaServerOptions("s.exe", "m.gguf", "p.gguf", 16384, TextOnly: true, "log.txt"), 5124);
         Assert.DoesNotContain("--mmproj", args);
-        Assert.Contains("-c 16384 -fa on -ctk q8_0 -ctv q8_0", args);
+        Assert.Contains("-c 16384 -fa on -ctk q8_0 -ctv q8_0 -np 4 -kvu", args);
     }
 
     [Fact]

@@ -7,8 +7,9 @@ using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.Core.Workbench;
 
-/// <summary>한 줄을 이루는 조각: 어디서 왔나(<c>묶음 › 카드</c>, <c>축 이름 축</c>, <c>고정</c>)와 가중치 없는 글.</summary>
-public sealed record LinePart(string Where, string Text);
+/// <summary>한 줄을 이루는 조각: 어디서 왔나(<c>묶음 › 카드</c>, <c>축 이름 축</c>, <c>고정</c>)와 가중치 없는 글.
+/// <paramref name="Slot"/> · <paramref name="Card"/>: 뽑은 레시피 안 자리(슬롯 순번, 장면 묶음이면 카드 순번 — 아니면 -1). 결과에서 그 자리로 간다.</summary>
+public sealed record LinePart(string Where, string Text, int Slot = -1, int Card = -1);
 
 /// <summary>모순을 물어볼 한 줄(조각들, 고정 조각 포함).</summary>
 public sealed record SampledLine(IReadOnlyList<LinePart> Parts);
@@ -25,7 +26,7 @@ public sealed record CoherenceResult(IReadOnlyList<Clash> Clashes, int Checked, 
 /// 구성(장소 카드 + 체위 축)에도 없는 내용을 지어내 짝을 5개 냈다.</summary>
 public static class CoherenceCheck
 {
-    /// <summary>물어볼 줄 수 상한. 묶음 셋(8줄씩)이면 모델 켜는 시간을 빼고 1분 안팎.</summary>
+    /// <summary>물어볼 줄 수 상한. 묶음 셋(8줄씩)을 한꺼번에 물어 실측 11초(모델 켜는 시간 빼고, 2026-12-11 — 차례로 물을 때 40초).</summary>
     public const int MaxLines = 24;
     /// <summary>한 번에 묻는 줄 수 — 8B 모델이 번호를 헷갈리지 않는 크기.</summary>
     public const int BatchSize = 8;
@@ -43,14 +44,16 @@ public static class CoherenceCheck
     public static IReadOnlyList<SampledLine> Sample(Recipe recipe, IReadOnlyDictionary<string, Pool> pools, GenerationOptions options,
         ConflictRules? conflicts, ITagLookup? tagInfo, int max = MaxLines, CancellationToken ct = default)
     {
-        var fixedParts = recipe.Slots.OfType<FixedSlot>().Where(s => s.IsEnabled)
-            .SelectMany(s => s.Tags).Where(BundleTags.IsSentence)
-            .Select(TextOf).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal)
-            .Select(t => new LinePart(FixedWhere, t)).ToList();
-        var cardWhere = new Dictionary<AlternativeGroup, string>(ReferenceEqualityComparer.Instance);
-        foreach (var bundle in recipe.Slots.OfType<AlternativeSlot>())
-            foreach (var card in bundle.Groups)
-                cardWhere[card] = $"{NameOr(bundle.Label, "장면 묶음")} › {NameOr(card.Label, "이름 없음")}";
+        var fixedParts = recipe.Slots.Select((slot, index) => (Fixed: slot as FixedSlot, Index: index))
+            .Where(x => x.Fixed is { IsEnabled: true })
+            .SelectMany(x => x.Fixed!.Tags.Where(BundleTags.IsSentence).Select(t => (Text: TextOf(t), Slot: x.Index)))
+            .Where(x => x.Text.Length > 0).DistinctBy(x => x.Text, StringComparer.Ordinal)
+            .Select(x => new LinePart(FixedWhere, x.Text, x.Slot)).ToList();
+        var cardAt = new Dictionary<AlternativeGroup, (string Where, int Slot, int Card)>(ReferenceEqualityComparer.Instance);
+        for (int s = 0; s < recipe.Slots.Count; s++)
+            if (recipe.Slots[s] is AlternativeSlot bundle)
+                for (int g = 0; g < bundle.Groups.Count; g++)
+                    cardAt[bundle.Groups[g]] = (CardWhere(bundle, bundle.Groups[g]), s, g);
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var drawn = new List<SampledLine>();
@@ -62,12 +65,13 @@ public static class CoherenceCheck
                 if (pick.Group is { } card)
                 {
                     var text = string.Join("; ", card.Tags.Select(TextOf).Where(t => t.Length > 0));
-                    if (text.Length > 0) parts.Add(new LinePart(cardWhere.GetValueOrDefault(card, "장면"), text));
+                    if (text.Length > 0)
+                        parts.Add(cardAt.TryGetValue(card, out var at) ? new LinePart(at.Where, text, at.Slot, at.Card) : new LinePart("장면", text));
                 }
                 else if (pick.Candidate is { } raw && TextOf(TagKey.ParsePickWeight(raw).Body) is { Length: > 0 } text)
                 {
                     var label = pick.SlotIndex < recipe.Slots.Count ? recipe.Slots[pick.SlotIndex].Label : "";
-                    parts.Add(new LinePart($"{NameOr(label, "변주")} 축", text));
+                    parts.Add(new LinePart(AxisWhere(label), text, pick.SlotIndex));
                 }
             }
             if (parts.Count >= 2 && seen.Add(KeyOf(parts))) drawn.Add(new SampledLine(parts));
@@ -152,23 +156,21 @@ public static class CoherenceCheck
         "\"why\":{\"type\":\"string\",\"maxLength\":120}},\"required\":[\"pose_1\",\"pose_2\",\"place_1\",\"place_2\",\"both_possible\",\"why\"]}";
 
     /// <summary><see cref="BatchSize"/>줄씩 물어 짝을 모으고(같은 짝은 순서 무관 하나로, 줄 수를 센다), 짝마다 두 조각만 다시 물어
-    /// 둘 다 될 수 있다는 짝과 답을 못 읽은 짝은 버린다. 이유는 다시 본 답의 것.</summary>
+    /// 둘 다 될 수 있다는 짝과 답을 못 읽은 짝은 버린다. 이유는 다시 본 답의 것.
+    /// 묶음끼리 · 짝끼리는 서로 기대지 않아 한꺼번에 묻는다(<see cref="ChatParallel"/>). 모으는 것은 줄 순서대로라 결과는 차례로 물을 때와 같다.</summary>
     public static async Task<CoherenceResult> CheckAsync(ILlmChat chat, IReadOnlyList<SampledLine> lines, IProgress<string>? status,
         CancellationToken ct, Action<string>? log = null)
     {
         var found = new Dictionary<string, (LinePart A, LinePart B, string Why, int Lines)>(StringComparer.Ordinal);
         var order = new List<string>();
-        int batches = (lines.Count + BatchSize - 1) / BatchSize, checkedLines = 0, unread = 0;
-        for (int b = 0; b < batches; b++)
+        int checkedLines = 0, unread = 0;
+        var batches = lines.Chunk(BatchSize).Select(c => (IReadOnlyList<SampledLine>)c).ToList();
+        var asks = batches.Select(batch => new ChatAsk(null, Prompt(batch), null, Temperature, ReplyTokens, Schema)).ToList();
+        var replies = await AskAllAsync(chat, asks, "조합 확인 중", "ask", status, log, ct).ConfigureAwait(false);
+        for (int b = 0; b < batches.Count; b++)
         {
-            ct.ThrowIfCancellationRequested();
-            status?.Report($"조합 확인 중 {b + 1}/{batches}");
-            var batch = lines.Skip(b * BatchSize).Take(BatchSize).ToList();
-            var prompt = Prompt(batch);
-            log?.Invoke($"ask\n{prompt}");
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, Temperature, ReplyTokens, Schema), ct).ConfigureAwait(false);
-            log?.Invoke($"reply finish={reply.FinishReason}\n{reply.Content}");
-            if (Problems(reply.Content) is not { } problems) { unread++; continue; }
+            var batch = batches[b];
+            if (Problems(replies[b].Content) is not { } problems) { unread++; continue; }
             checkedLines += batch.Count;
 
             var fixedParts = FixedOf(batch);
@@ -189,22 +191,36 @@ public static class CoherenceCheck
             }
         }
         var clashes = new List<Clash>();
-        for (int i = 0; i < order.Count; i++)
+        var candidates = order.Select(key => found[key]).ToList();
+        var verifyAsks = candidates.Select(c => new ChatAsk(null, VerifyPrompt(c.A, c.B), null, 0, VerifyTokens, VerifySchema)).ToList();
+        var verdicts = await AskAllAsync(chat, verifyAsks, "찾은 조합 다시 보는 중", "verify", status, log, ct).ConfigureAwait(false);
+        for (int i = 0; i < candidates.Count; i++)
         {
-            ct.ThrowIfCancellationRequested();
-            status?.Report($"찾은 조합 다시 보는 중 {i + 1}/{order.Count}");
-            var c = found[order[i]];
-            var prompt = VerifyPrompt(c.A, c.B);
-            log?.Invoke($"verify\n{prompt}");
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, 0, VerifyTokens, VerifySchema), ct).ConfigureAwait(false);
-            log?.Invoke($"reply finish={reply.FinishReason}\n{reply.Content}");
-            switch (Verdict(reply.Content))
+            var c = candidates[i];
+            switch (Verdict(verdicts[i].Content))
             {
                 case null: unread++; break;
                 case { Possible: false } no: clashes.Add(new Clash(c.A, c.B, no.Why.Length > 0 ? no.Why : c.Why, c.Lines)); break;
             }
         }
         return new CoherenceResult(clashes.OrderByDescending(c => c.Lines).ToList(), checkedLines, unread);
+    }
+
+    /// <summary>요청들을 한꺼번에 묻고 답을 같은 순서로 돌려준다. 상태에는 끝난 수를, 기록에는 요청 번호를 붙여 남긴다(동시에 섞여 쓰이므로).</summary>
+    private static async Task<ChatReply[]> AskAllAsync(ILlmChat chat, IReadOnlyList<ChatAsk> asks, string doing, string kind,
+        IProgress<string>? status, Action<string>? log, CancellationToken ct)
+    {
+        var gate = new object();
+        int done = 0;
+        if (asks.Count > 0) status?.Report($"{doing} 0/{asks.Count}");
+        return await ChatParallel.MapAsync(asks, ChatParallel.Degree(asks), async (ask, i, token) =>
+        {
+            log?.Invoke($"{kind} {i + 1}/{asks.Count}\n{ask.User}");
+            var reply = await chat.AskAsync(ask, token).ConfigureAwait(false);
+            log?.Invoke($"reply {kind} {i + 1}/{asks.Count} finish={reply.FinishReason}\n{reply.Content}");
+            lock (gate) status?.Report($"{doing} {++done}/{asks.Count}");   // 잠가서 보고 순서가 숫자 순서와 같게
+            return reply;
+        }, ct).ConfigureAwait(false);
     }
 
     private static (bool Possible, string Why)? Verdict(string content)
@@ -290,4 +306,11 @@ public static class CoherenceCheck
     private static string TextOf(string raw) => WriterContexts.TextOf(raw);
 
     private static string NameOr(string? label, string fallback) => string.IsNullOrWhiteSpace(label) ? fallback : label.Trim();
+
+    /// <summary>카드 조각의 출처 이름(<c>묶음 › 카드</c>). 결과에서 그 카드로 갈 때, 그 사이 고쳐져 자리가 바뀌었는지 이 이름으로 본다.</summary>
+    public static string CardWhere(AlternativeSlot bundle, AlternativeGroup card) =>
+        $"{NameOr(bundle.Label, "장면 묶음")} › {NameOr(card.Label, "이름 없음")}";
+
+    /// <summary>축 조각의 출처 이름(<c>축 이름 축</c>).</summary>
+    public static string AxisWhere(string? label) => $"{NameOr(label, "변주")} 축";
 }

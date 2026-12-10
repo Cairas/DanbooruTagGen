@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.Llm;
 
@@ -96,6 +97,9 @@ public sealed class LlamaServer : IAsyncDisposable
         if (!o.TextOnly && o.ProjectorPath is not null) args.AddRange(new[] { "--mmproj", Quote(o.ProjectorPath) });
         args.AddRange(new[] { "-ngl", "99", "-c", o.ContextSize.ToString(CultureInfo.InvariantCulture) });
         if (o.TextOnly) args.AddRange(new[] { "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0" });
+        // 글만 단계는 요청을 동시에 보낸다(ChatParallel) — 처리 칸 수를 못 박고, 칸들이 문맥 하나를 함께 쓰게 한다
+        // (-np를 직접 주면 공유가 꺼져 칸마다 문맥의 4분의 1만 쓴다).
+        if (o.TextOnly) args.AddRange(new[] { "-np", ChatParallel.MaxParallel.ToString(CultureInfo.InvariantCulture), "-kvu" });
         args.AddRange(new[] { "--host", "127.0.0.1", "--port", port.ToString(CultureInfo.InvariantCulture), "--no-webui" });
         return string.Join(' ', args);
     }

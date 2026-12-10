@@ -42,12 +42,13 @@ public sealed class SentenceReading(ILlmChat chat)
         if (chunks.Count == 1) notes = chunks[0];
         else
         {
+            // 덩어리끼리는 기대지 않아 문맥이 허락하는 만큼 한꺼번에 묻는다(덩어리가 크면 하나씩). 잇는 것은 순서대로.
+            var asks = chunks.Select(c => new ChatAsk(null, ReadingPrompts.ChunkSummary(c), null, 0.2, 600)).ToList();
+            var replies = await ChatParallel.MapAsync(asks, ChatParallel.Degree(asks), (ask, _, token) => chat.AskAsync(ask, token), ct)
+                .ConfigureAwait(false);
             var parts = new List<string>();
-            for (int i = 0; i < chunks.Count; i++)
-            {
-                var reply = await chat.AskAsync(new ChatAsk(null, ReadingPrompts.ChunkSummary(chunks[i]), null, 0.2, 600), ct).ConfigureAwait(false);
-                if (ReadingParser.Summary(reply.Content) is { Length: > 0 } summary) parts.Add($"[part {i + 1}] {summary}");
-            }
+            for (int i = 0; i < replies.Length; i++)
+                if (ReadingParser.Summary(replies[i].Content) is { Length: > 0 } summary) parts.Add($"[part {i + 1}] {summary}");
             if (parts.Count == 0) return null;
             notes = string.Join('\n', parts);
         }
@@ -92,11 +93,11 @@ public sealed class SentenceReading(ILlmChat chat)
     /// 성행위 쪽인데 문장을 버려야 하면 참 + 빈 문장 — 카드를 끄지도, 문장을 넣지도 않는다. 두 번 다 못 읽으면 null.</summary>
     public async Task<SceneLine?> LineAsync(string premise, PageNote page, CancellationToken ct)
     {
-        var prompt = ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), page.Reading.Scene);
+        var prompt = LinePrompt(premise, page);
         SceneLine? line = null;
         foreach (var temperature in new[] { 0.3, 0.6 })
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, 200), ct).ConfigureAwait(false);
+            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, LineTokens), ct).ConfigureAwait(false);
             if (ReadingParser.Line(reply.Content) is not { } parsed) continue;
             line = parsed;
             if (!parsed.NudeOrSex || !HasBanned(parsed.En, parsed.Ko)) break;
@@ -106,6 +107,27 @@ public sealed class SentenceReading(ILlmChat chat)
         var en = SentenceGuard.Repair(SentenceGuard.Clean(line.En));
         return en is null ? new SceneLine(true, "", "") : new SceneLine(true, en, SentenceGuard.Repair(SentenceGuard.Clean(line.Ko)) ?? "");
     }
+
+    /// <summary>쪽마다 장면 문장(<see cref="LineAsync"/>)을 한꺼번에 묻는다 — 쪽끼리는 기대지 않는다. 결과는 <paramref name="pages"/> 순서,
+    /// <paramref name="done"/>에는 끝난 수를 알린다(끝나는 순서는 섞인다).</summary>
+    public async Task<IReadOnlyList<SceneLine?>> LinesAsync(string premise, IReadOnlyList<PageNote> pages, IProgress<int>? done, CancellationToken ct)
+    {
+        // 가장 큰 쪽의 질문으로 동시 개수를 정한다(재시도는 그 요청 안에서 차례로).
+        int largest = pages.Select(p => ChatParallel.Cost(new ChatAsk(null, LinePrompt(premise, p), null, 0, LineTokens))).DefaultIfEmpty(0).Max();
+        var gate = new object();
+        int finished = 0;
+        return await ChatParallel.MapAsync(pages, ChatParallel.Degree(largest), async (page, _, token) =>
+        {
+            var line = await LineAsync(premise, page, token).ConfigureAwait(false);
+            lock (gate) done?.Report(++finished);
+            return line;
+        }, ct).ConfigureAwait(false);
+    }
+
+    private const int LineTokens = 200;
+
+    private static string LinePrompt(string premise, PageNote page) =>
+        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), page.Reading.Scene);
 
     private static bool HasBanned(params string[] texts) => texts.Any(t => SentenceGuard.FindBanned(t).Count > 0);
 }

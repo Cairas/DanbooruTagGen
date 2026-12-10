@@ -162,12 +162,23 @@ public sealed partial class WorkbenchViewModel
         var context = premises.FirstOrDefault()?.En ?? "";
         var linked = pages.Where(p => Document.Meta.SceneLinks.Any(l => l.ImageId == p.ImageId && SceneLinks.Resolve(Document.Recipe, l) is not null)).ToList();
         var lines = new Dictionary<string, SceneLine>(StringComparer.Ordinal);
-        for (int i = 0; i < linked.Count; i++)
+        // 쪽끼리는 기대지 않아 한꺼번에 묻는다(서버의 처리 칸 수만큼). 끝난 수만 보인다 — 끝나는 순서가 섞인다.
+        AnalysisText = $"장면 문장 0/{linked.Count}";
+        var shownGate = new object();
+        int shown = 0;
+        var progress = new Progress<int>(n =>
         {
-            AnalysisText = $"장면 문장 {i + 1}/{linked.Count} — {linked[i].Name}";
-            AnalysisProgress = (double)i / linked.Count;
-            if (await reader.LineAsync(context, linked[i], ct) is { } line) lines[linked[i].ImageId] = line;
-        }
+            lock (shownGate)   // 이 일이 UI 스레드 밖에서 돌면 알림이 스레드 풀에서 섞여 올 수 있다 — 숫자가 뒤로 가지 않게
+            {
+                if (n <= shown) return;
+                shown = n;
+            }
+            AnalysisText = $"장면 문장 {n}/{linked.Count}";
+            AnalysisProgress = (double)n / Math.Max(1, linked.Count);
+        });
+        var results = await reader.LinesAsync(context, linked, progress, ct);
+        for (int i = 0; i < linked.Count; i++)
+            if (results[i] is { } line) lines[linked[i].ImageId] = line;
         return new TextResult(facts, premises, lines);
     }
 

@@ -55,6 +55,17 @@ public class CoherenceCheckTests
         Assert.DoesNotContain(parts, p => p.Text.Contains("1woman") || p.Text.Contains("masterpiece") || p.Text.Contains(':'));
     }
 
+    // 조각은 레시피 안 자리(슬롯 · 카드)도 갖는다 — 결과에서 그 카드나 축 줄로 갈 수 있게
+    [Fact]
+    public void Sample_PartsKnowTheirSlotAndCard()
+    {
+        var parts = Sample().SelectMany(l => l.Parts).Distinct().ToList();
+        Assert.Contains(parts, p => p.Where == "고정" && p.Slot == 0 && p.Card == -1);
+        Assert.Contains(parts, p => p.Where == "장면 › 제단" && p.Slot == 1 && p.Card == 0);
+        Assert.Contains(parts, p => p.Where == "장면 › 동굴" && p.Slot == 1 && p.Card == 1);
+        Assert.Contains(parts, p => p.Where == "체위 축" && p.Slot == 2 && p.Card == -1);
+    }
+
     // 2장 × 2후보 = 4조합. 다 보면 4줄이 모두 다르고, 두 줄만 고르면 카드도 축 후보도 겹치지 않는 둘(안 본 짝이 가장 많은 줄부터).
     [Fact]
     public void Sample_PrefersLinesWithUnseenPairs()
@@ -132,6 +143,27 @@ public class CoherenceCheckTests
         Assert.Equal(1, clash.Lines);
         Assert.Equal(2, result.Checked);
         Assert.Equal(0, result.Unread);
+    }
+
+    // 묶음은 한꺼번에 묻지만(서버의 처리 칸), 결과는 줄 순서대로 모은다 — 늦게 끝난 묶음의 짝이 뒤로 밀리지 않는다
+    [Fact]
+    public async Task Check_AsksBatchesTogetherAndKeepsLineOrder()
+    {
+        var chat = new AsyncChat(async (ask, ct) =>
+        {
+            if (ask.JsonSchema == CoherenceCheck.VerifySchema) return ScriptedChat.Ok(Impossible);
+            await Task.Delay(ask.User.Contains(Altar) ? 150 : 20, ct);   // 첫 묶음이 가장 늦게 끝난다
+            return ScriptedChat.Ok("""{"problems":[{"prompt":1,"a":"A","b":"B","why":"자세 둘"}]}""");
+        });
+        var lines = Enumerable.Repeat(Line("제단", Behind), CoherenceCheck.BatchSize)
+            .Concat(Enumerable.Repeat(Line("동굴", Behind), CoherenceCheck.BatchSize))
+            .Concat(Enumerable.Repeat(Line("동굴", "doggystyle"), CoherenceCheck.BatchSize)).ToList();
+        var result = await CoherenceCheck.CheckAsync(chat, lines, null, CancellationToken.None);
+
+        Assert.Equal(3, chat.MaxInFlight);
+        Assert.Equal(new[] { "장면 › 제단", "장면 › 동굴", "장면 › 동굴" }, result.Clashes.Select(c => c.A.Where));
+        Assert.Equal(new[] { Behind, Behind, "doggystyle" }, result.Clashes.Select(c => c.B.Text));
+        Assert.Equal(3 * CoherenceCheck.BatchSize, result.Checked);
     }
 
     // 같은 짝이 여러 줄에서 걸리면 하나로 모아 줄 수를 센다(순서가 바뀌어도 같은 짝).

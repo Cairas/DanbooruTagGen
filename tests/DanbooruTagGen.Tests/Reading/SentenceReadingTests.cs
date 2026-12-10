@@ -106,6 +106,50 @@ public class SentenceReadingTests
         Assert.Equal(1500, chat.Asks[^1].MaxTokens);
     }
 
+    // 덩어리 요약은 문맥이 허락하는 만큼 한꺼번에 묻되, 순서대로 잇는다
+    [Fact]
+    public async Task Facts_ChunkSummaries_RunTogetherInOrder()
+    {
+        var pages = Enumerable.Range(1, 40).Select(i => Note(i.ToString("000"), "s", new string('a', 600))).ToList();
+        Assert.Equal(2, ReadingNotes.ForFacts(pages, out _).Count);
+        var chat = new AsyncChat(async (ask, ct) =>
+        {
+            if (!ask.User.Contains("\"summary\"", StringComparison.Ordinal)) return ScriptedChat.Ok("""{"woman":"a nurse","story_ko":"요약"}""");
+            bool first = ask.User.Contains("[001]", StringComparison.Ordinal);
+            await Task.Delay(first ? 150 : 10, ct);
+            return ScriptedChat.Ok(first ? """{"summary":"opening events"}""" : """{"summary":"closing events"}""");
+        });
+        Assert.NotNull(await new SentenceReading(chat).FactsAsync(pages, CancellationToken.None));
+        Assert.Equal(2, chat.MaxInFlight);
+        var last = chat.Asks[^1].User;
+        Assert.True(last.IndexOf("opening events", StringComparison.Ordinal) < last.IndexOf("closing events", StringComparison.Ordinal));
+    }
+
+    // 장면 문장은 쪽마다 따로라 한꺼번에 묻는다. 결과는 쪽 순서 그대로, 끝난 수를 알린다.
+    [Fact]
+    public async Task Lines_RunTogetherInPageOrder()
+    {
+        var pages = new[] { Note("1", "first scene", "a"), Note("2", "second scene", "b"), Note("3", "third scene", "c") };
+        var chat = new AsyncChat(async (ask, ct) =>
+        {
+            var which = ask.User.Contains("first scene") ? "one" : ask.User.Contains("second scene") ? "two" : "three";
+            await Task.Delay(which == "one" ? 150 : 10, ct);
+            return ScriptedChat.Ok($$"""{"nude_or_sex":true,"line":"a woman kneels in scene {{which}}","line_ko":"장면"}""");
+        });
+        var done = new List<int>();
+        var lines = await new SentenceReading(chat).LinesAsync("premise", pages, new SyncProgress(done.Add), CancellationToken.None);
+
+        Assert.Equal(3, chat.MaxInFlight);
+        Assert.Equal(new[] { "one", "two", "three" }.Select(w => $"a woman kneels in scene {w}"), lines.Select(l => l?.En));
+        Assert.Equal(new[] { 1, 2, 3 }, done.Order());
+    }
+
+    private sealed class SyncProgress(Action<int> report) : IProgress<int>
+    {
+        private readonly object _gate = new();
+        public void Report(int value) { lock (_gate) report(value); }
+    }
+
     [Fact]
     public async Task Facts_BadThenOk_RetriesOnce()
     {
