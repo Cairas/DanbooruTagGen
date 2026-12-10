@@ -41,7 +41,7 @@
         <!-- 한글 IME 조합 중에도 즉시 검색되도록 TextChanged로 직접 갱신(바인딩은 IME 조합 중 갱신 안 됨) -->
         <TextBox DockPanel.Dock="Top" x:Name="SearchBox" TextChanged="SearchBox_TextChanged"/>
         <TextBlock DockPanel.Dock="Top"
-                   Text="한글/영문으로 검색해 더블클릭(또는 ‘추가’). 예: 미소, 비키니, 표정, 체위. 항목에 마우스를 올리면 설명이 나옵니다."
+                   Text="한글/영문으로 검색해 더블클릭(또는 ‘추가’). 예: 미소, 비키니, 표정, 체위. 한글로 모습을 말하면 뜻으로도 찾습니다(예: 다리를 꼬고 앉음). 항목에 마우스를 올리면 설명이 나옵니다."
                    Foreground="Gray" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,2"/>
         <DockPanel DockPanel.Dock="Bottom" Margin="0,4,0,0">
             <Button DockPanel.Dock="Right" Content="⭐" Margin="4,0,0,0" Padding="8,0"
@@ -52,6 +52,15 @@
         <TextBlock DockPanel.Dock="Bottom" Text="{Binding AddHint}" Foreground="#C62828" FontSize="11"
                    TextWrapping="Wrap" Margin="0,2,0,0"
                    Visibility="{Binding AddHint, Converter={StaticResource NonEmptyToVis}}"/>
+        <!-- 한글 검색어: 뜻으로 찾은 태그 안내 · 처음 한 번 [뜻 검색 준비] -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,3,0,0"
+                   Visibility="{Binding MeaningNote, Converter={StaticResource NonEmptyToVis}}">
+            <Button DockPanel.Dock="Right" Content="뜻 검색 준비(한 번, 약 4분)" Padding="6,0" Margin="4,0,0,0"
+                    Command="{Binding PrepareMeaningCommand}"
+                    Visibility="{Binding CanPrepareMeaning, Converter={StaticResource BoolToVis}}"
+                    ToolTip="한국어 설명이 있는 태그 약 3만 개의 뜻을 한 번 정리합니다. 뜻 비교 모델(약 640MB)이 없으면 먼저 받습니다. 만드는 동안 앱을 그대로 쓸 수 있습니다."/>
+            <TextBlock Text="{Binding MeaningNote}" Foreground="Gray" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center"/>
+        </DockPanel>
         <ListBox ItemsSource="{Binding Results}" SelectedItem="{Binding SelectedTag}" Margin="0,4,0,0"
                  HorizontalContentAlignment="Stretch"
                  MouseDoubleClick="Results_MouseDoubleClick">
@@ -78,6 +87,16 @@
                             <TextBlock Text="{Binding Name, Converter={StaticResource UnderToSpace}}"/>
                             <TextBlock Text="🔞" Margin="4,0,0,0" VerticalAlignment="Center"
                                        Visibility="{Binding IsNsfw, Converter={StaticResource BoolToVis}}"/>
+                            <Border Background="#E8F0FE" CornerRadius="3" Padding="3,0" Margin="4,0,0,0" VerticalAlignment="Center"
+                                    ToolTip="글자가 아니라 뜻으로 찾은 태그입니다.">
+                                <Border.Visibility>
+                                    <MultiBinding Converter="{StaticResource MeaningHitToVis}">
+                                        <Binding/>
+                                        <Binding Path="DataContext.MeaningHits" RelativeSource="{RelativeSource AncestorType=ListBox}"/>
+                                    </MultiBinding>
+                                </Border.Visibility>
+                                <TextBlock Text="뜻" FontSize="10" Foreground="#1A5FB4"/>
+                            </Border>
                             <TextBlock Text="{Binding PostCount, StringFormat=' ({0:N0})'}" Foreground="Gray"/>
                         </StackPanel>
                     </Border>

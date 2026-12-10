@@ -1,9 +1,14 @@
 using System.Collections.ObjectModel;
+using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
+using DanbooruTagGen.App.Views;
+using DanbooruTagGen.Core.Meaning;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Tags;
+using DanbooruTagGen.Core.Workbench.Reading;
+using DanbooruTagGen.Llm;
 
 namespace DanbooruTagGen.App.ViewModels;
 
@@ -11,6 +16,14 @@ public sealed partial class TagSearchViewModel : ObservableObject
 {
     private readonly TagDatabase _db;
     private readonly Settings _settings;
+    private readonly MeaningService? _meaning;
+    private readonly LatestOnly _latest = new();
+    private Task<(IReadOnlyList<(string Name, string Text)> Docs, string Fingerprint)>? _docs;
+
+    /// <summary>한글 검색어가 멈춘 뒤 뜻으로 찾기까지(설계: 0.4초) · 붙이는 개수.</summary>
+    private static readonly TimeSpan MeaningDelay = TimeSpan.FromMilliseconds(400);
+    private const int MeaningLimit = 30;
+    private static readonly IReadOnlySet<Tag> NoHits = new HashSet<Tag>();
 
     /// <summary>"⭐ 즐겨찾기" 가상 카테고리의 키워드. 큐레이션 그룹 키워드와 겹치지 않는 값.</summary>
     internal const string FavoritesKeyword = "__favorites__";
@@ -32,13 +45,23 @@ public sealed partial class TagSearchViewModel : ObservableObject
 
     public ObservableCollection<Tag> Results { get; } = new();
 
+    /// <summary>결과 끝에 붙인, 뜻으로 찾은 태그(목록에 "뜻" 표시).</summary>
+    [ObservableProperty] private IReadOnlySet<Tag> _meaningHits = NoHits;
+
+    /// <summary>목록 아래 안내 줄(뜻으로 찾은 수 · 준비가 필요함). 비면 숨긴다.</summary>
+    [ObservableProperty] private string _meaningNote = "";
+
+    /// <summary>[뜻 검색 준비]를 보일지(모델이나 색인이 없다).</summary>
+    [ObservableProperty] private bool _canPrepareMeaning;
+
     /// <summary>현재 활성 슬롯/풀로 태그를 보낼 콜백(RecipeBuilder/PoolLibrary가 연결).</summary>
     public Action<string>? OnAddTag { get; set; }
 
-    public TagSearchViewModel(TagDatabase db, Settings settings)
+    public TagSearchViewModel(TagDatabase db, Settings settings, MeaningService? meaning = null)
     {
         _db = db;
         _settings = settings;
+        _meaning = meaning;
         Refresh(); // 시작 시 인기순 상위(전체) 표시
     }
 
@@ -72,6 +95,76 @@ public sealed partial class TagSearchViewModel : ObservableObject
             seq = _db.TopByPostCount(500, NsfwPredicate());            // 빈 검색 = 전체
 
         foreach (var t in seq.Take(500)) Results.Add(t);
+
+        int ticket = _latest.Next();
+        MeaningHits = NoHits;
+        MeaningNote = "";
+        CanPrepareMeaning = false;
+        if (_meaning is not null && _activeCategory is null && ReadingParser.HasHangul(Query))
+            _ = SearchByMeaningAsync(ticket, Query.Trim());
+    }
+
+    /// <summary>한글 검색어: 입력이 멈추면 뜻 색인에서 가까운 태그를 찾아 글자 결과 뒤에 붙인다(이미 나온 것 · 성인 필터에 걸리는 것은 뺀다).
+    /// 그 사이 검색어가 바뀌었으면 결과를 버린다. 모델이나 색인이 없으면 안내 줄과 [뜻 검색 준비]만 보인다.</summary>
+    private async Task SearchByMeaningAsync(int ticket, string query)
+    {
+        try
+        {
+            await Task.Delay(MeaningDelay);
+            if (!_latest.IsLatest(ticket)) return;
+            if (!_meaning!.IsReady) { NeedPreparing(); return; }
+            var (_, fingerprint) = await DocsAsync();
+            var index = await _meaning.TagIndexAsync(fingerprint);
+            if (!_latest.IsLatest(ticket)) return;
+            if (index is null) { NeedPreparing(); return; }
+
+            var vectors = await _meaning.EmbedAsync(new[] { query }, MeaningKind.Query, CancellationToken.None);
+            if (!_latest.IsLatest(ticket)) return;
+            if (vectors is null) { MeaningNote = "뜻 비교 모델을 쓰지 못해 글자로 찾은 결과만 보입니다."; return; }
+
+            var shown = new HashSet<string>(Results.Select(t => t.Name), StringComparer.OrdinalIgnoreCase);
+            var filter = NsfwPredicate();
+            var q = MeaningMath.Truncate(vectors[0], EmbeddingModel.IndexDims);
+            var hits = await Task.Run(() => MeaningSearch.Top(q, index, MeaningLimit,
+                name => !shown.Contains(name) && _db.Lookup(name) is { } tag && (filter is null || filter(tag))));
+            if (!_latest.IsLatest(ticket)) return;
+
+            var tags = hits.Select(h => _db.Lookup(h.Key)).OfType<Tag>().ToList();
+            MeaningHits = new HashSet<Tag>(tags);
+            foreach (var tag in tags) Results.Add(tag);
+            MeaningNote = tags.Count > 0 ? $"끝의 '뜻' 표시 {tags.Count}개는 뜻으로 찾은 태그입니다(가까운 순, 틀린 것도 섞입니다)." : "";
+        }
+        catch (Exception ex)
+        {
+            // 버려지는 작업이라 밖으로 새면 아무도 못 본다 — 기록만 하고 글자 결과는 그대로 둔다
+            AppLog.Exception("뜻 검색 실패", ex);
+        }
+    }
+
+    private void NeedPreparing()
+    {
+        MeaningNote = "한글로 설명하면 뜻으로도 찾을 수 있습니다 — 처음 한 번 준비가 필요합니다.";
+        CanPrepareMeaning = true;
+    }
+
+    /// <summary>색인에 넣을 태그 글과 지문(처음 한 번 계산).</summary>
+    private Task<(IReadOnlyList<(string Name, string Text)> Docs, string Fingerprint)> DocsAsync() =>
+        _docs ??= Task.Run(() =>
+        {
+            var docs = TagMeaningDocs.From(_db.All);
+            return (docs, MeaningService.TagFingerprint(docs));
+        });
+
+    /// <summary>[뜻 검색 준비(한 번, 약 4분)]: 모델이 없으면 받기를 묻고, 색인을 만드는 창을 연다(다 되면 다시 찾는다).</summary>
+    [RelayCommand]
+    private async Task PrepareMeaning()
+    {
+        if (_meaning is null) return;
+        var owner = Application.Current?.MainWindow;
+        if (!MeaningSetupDialog.EnsureReady(owner, _meaning, "한국어 뜻 검색")) return;
+        var (docs, fingerprint) = await DocsAsync();
+        if (await _meaning.TagIndexAsync(fingerprint) is not null) { Refresh(); return; }
+        MeaningIndexWindow.Open(owner, _meaning, docs, fingerprint, Refresh);
     }
 
     /// <summary>즐겨찾기 목록을 등록 순서 그대로 태그로 변환한다(빈도순 재정렬 안 함 —

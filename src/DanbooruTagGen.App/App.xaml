@@ -24,6 +24,7 @@
             <conv:NsfwFilterToBrushConverter x:Key="NsfwFilterToBrush"/>
             <conv:FavoriteStarTextConverter x:Key="FavoriteStarText"/>
             <conv:CategoryActiveToBrushConverter x:Key="CategoryActiveToBrush"/>
+            <conv:MeaningHitToVisibilityConverter x:Key="MeaningHitToVis"/>
             <conv:PoolCandidatesTextConverter x:Key="PoolCandidatesText"/>
             <conv:PoolIdToNameConverter x:Key="PoolIdToName"/>
             <BooleanToVisibilityConverter x:Key="BoolToVis"/>

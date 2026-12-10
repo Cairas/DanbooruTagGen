@@ -328,7 +328,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         _llm ??= new LlmService(AppPaths.ModelsDir, Settings);
         Meaning ??= new MeaningService(AppPaths.ModelsDir, _llm);
-        TagSearch = new TagSearchViewModel(db, Settings);
+        TagSearch = new TagSearchViewModel(db, Settings, Meaning);
         PoolLibrary = new PoolLibraryViewModel(this);
         RecipeBuilder = new RecipeBuilderViewModel(this);
         RecipeLibrary = new RecipeLibraryViewModel(this);

@@ -60,6 +60,9 @@ public sealed class TagDatabase : ITagLookup
 
     public int Count { get; }
 
+    /// <summary>모든 태그(이름순).</summary>
+    public IEnumerable<Tag> All => _byName.Select(x => x.Tag);
+
     public static TagDatabase FromTags(IEnumerable<Tag> tags) => new(tags.ToArray());
 
     public static TagDatabase LoadFromFile(string csvPath)

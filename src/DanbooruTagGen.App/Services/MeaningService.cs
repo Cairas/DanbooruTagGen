@@ -28,6 +28,7 @@ public sealed class MeaningService : IMeaning, IDisposable
     private LlamaServer? _server;
     private EmbeddingClient? _client;
     private bool _loggedFailure;
+    private MeaningIndex? _tagIndex;
 
     public MeaningService(string modelsDir, LlmService llm)
     {
@@ -119,6 +120,42 @@ public sealed class MeaningService : IMeaning, IDisposable
             AppLog.Exception("뜻 비교 색인을 GPU로 만들지 못함(CPU로 넘어감)", ex);
             return false;
         }
+    }
+
+    /// <summary>태그 색인의 지문(사전 글 · 모델 · 차원). 파일 이름에 넣는다.</summary>
+    public static string TagFingerprint(IReadOnlyList<(string Name, string Text)> docs) =>
+        TagMeaningDocs.Fingerprint(docs, EmbeddingModel.FileName, EmbeddingModel.IndexDims);
+
+    private static string TagIndexPath(string fingerprint) => Path.Combine(AppPaths.MeaningDir, $"tags-{fingerprint}.bin");
+
+    /// <summary>다 만든 태그 색인(처음 부를 때 파일에서 읽어 둔다, 약 60MB). 없거나 아직 만드는 중이면 null.</summary>
+    public async Task<MeaningIndex?> TagIndexAsync(string fingerprint)
+    {
+        if (_tagIndex?.Fingerprint == fingerprint) return _tagIndex;
+        var loaded = await Task.Run(() => MeaningIndexFile.Load(TagIndexPath(fingerprint)));
+        if (loaded is { Complete: true } && loaded.Fingerprint == fingerprint) _tagIndex = loaded;
+        return _tagIndex?.Fingerprint == fingerprint ? _tagIndex : null;
+    }
+
+    /// <summary>태그 색인을 만든다(<see cref="MeaningIndexBuild"/>: GPU 먼저, 못 쓰면 CPU · 멈추면 다음에 이어서). 다 되면 다른 지문의 옛 색인은 지운다.</summary>
+    public async Task<MeaningIndex> BuildTagIndexAsync(IReadOnlyList<(string Name, string Text)> docs, string fingerprint,
+        IProgress<double> progress, IProgress<string> status, CancellationToken ct)
+    {
+        Directory.CreateDirectory(AppPaths.MeaningDir);
+        var path = TagIndexPath(fingerprint);
+        var index = await MeaningIndexBuild.RunAsync(docs, fingerprint, path, EmbeddingModel.IndexDims, (texts, gpu, onChunk, token) =>
+        {
+            status.Report(gpu ? "그래픽 카드로 만드는 중" : "CPU로 만드는 중(그래픽 메모리를 쓰지 못해 오래 걸립니다)");
+            return EmbedDocsAsync(texts, gpu, onChunk, status, token);
+        }, progress, ct);
+        _tagIndex = index;
+        foreach (var old in Directory.EnumerateFiles(AppPaths.MeaningDir, "tags-*"))
+        {
+            if (old.StartsWith(path, StringComparison.OrdinalIgnoreCase)) continue;
+            try { File.Delete(old); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* 다음에 */ }
+        }
+        return index;
     }
 
     /// <summary>CPU 서버로 한 묶음. 서버를 처음 쓸 때 켠다. 실패하면 서버를 내리고 null(다음 요청 때 다시 켠다).</summary>
