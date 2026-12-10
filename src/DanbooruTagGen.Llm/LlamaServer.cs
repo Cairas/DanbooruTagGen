@@ -9,8 +9,10 @@ using DanbooruTagGen.Core.Workbench.Reading;
 namespace DanbooruTagGen.Llm;
 
 /// <summary>서버를 켜는 데 필요한 것. <paramref name="TextOnly"/>면 그림 투영(mmproj)을 싣지 않고 KV를 8비트로 줄여
-/// 긴 글(모든 쪽의 대사)을 적은 VRAM으로 담는다.</summary>
-public sealed record LlamaServerOptions(string ServerExe, string ModelPath, string? ProjectorPath, int ContextSize, bool TextOnly, string LogPath);
+/// 긴 글(모든 쪽의 대사)을 적은 VRAM으로 담는다. <paramref name="Embedding"/>이면 뜻 벡터 서버(<see cref="EmbeddingModel"/>)로,
+/// <paramref name="Batch"/>는 한 입력이 다 들어갈 배치. <paramref name="Cpu"/>면 GPU를 아예 보지 않는다(VRAM 0, 우선순위 낮춤).</summary>
+public sealed record LlamaServerOptions(string ServerExe, string ModelPath, string? ProjectorPath, int ContextSize, bool TextOnly, string LogPath,
+    bool Embedding = false, bool Cpu = false, int Batch = 0);
 
 /// <summary>서버를 켜지 못했다(파일 없음 · CUDA 오류 · 시간 초과 등). 메시지에 서버 로그 끝 몇 줄이 붙는다.</summary>
 public sealed class LlamaServerException(string message, Exception? inner = null) : Exception(message, inner);
@@ -30,6 +32,9 @@ public sealed class LlamaServer : IAsyncDisposable
     private bool _disposed;
 
     public Uri BaseUri { get; }
+
+    /// <summary>CPU로 돌릴 때 스레드 수: 논리 프로세서의 절반(= 보통 물리 코어 수). 실측(8코어)에서 8개로 초당 약 400토큰.</summary>
+    public static int CpuThreads => Math.Max(1, Environment.ProcessorCount / 2);
 
     private LlamaServer(Process process, StreamWriter log, Uri baseUri)
     {
@@ -58,12 +63,19 @@ public sealed class LlamaServer : IAsyncDisposable
             },
             EnableRaisingEvents = true,
         };
+        // -dev none만으로는 CUDA 판이 GPU 문맥을 잡을 수 있다 — 아예 보이지 않게 한다(실측: 둘을 함께 주면 VRAM 변화 0).
+        if (options.Cpu) process.StartInfo.Environment["CUDA_VISIBLE_DEVICES"] = "-1";
         var server = new LlamaServer(process, log, new Uri($"http://127.0.0.1:{port}/"));
         process.OutputDataReceived += (_, e) => server.Append(e.Data);
         process.ErrorDataReceived += (_, e) => server.Append(e.Data);
         try
         {
             process.Start();
+            if (options.Cpu)
+            {
+                try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }   // 게임 · 생성과 함께 돌 때 덜 방해하게
+                catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) { /* 우선순위는 못 바꿔도 돈다 */ }
+            }
         }
         catch (Win32Exception ex)
         {
@@ -96,11 +108,18 @@ public sealed class LlamaServer : IAsyncDisposable
     {
         var args = new List<string> { "-m", Quote(o.ModelPath) };
         if (!o.TextOnly && o.ProjectorPath is not null) args.AddRange(new[] { "--mmproj", Quote(o.ProjectorPath) });
-        args.AddRange(new[] { "-ngl", "99", "-c", o.ContextSize.ToString(CultureInfo.InvariantCulture) });
+        if (o.Cpu) args.AddRange(new[] { "-dev", "none", "-ngl", "0", "-t", CpuThreads.ToString(CultureInfo.InvariantCulture) });
+        else args.AddRange(new[] { "-ngl", "99" });
+        args.AddRange(new[] { "-c", o.ContextSize.ToString(CultureInfo.InvariantCulture) });
         if (o.TextOnly) args.AddRange(new[] { "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0" });
         // 글만 단계는 요청을 동시에 보낸다(ChatParallel) — 처리 칸 수를 못 박고, 칸들이 문맥 하나를 함께 쓰게 한다
         // (-np를 직접 주면 공유가 꺼져 칸마다 문맥의 4분의 1만 쓴다).
         if (o.TextOnly) args.AddRange(new[] { "-np", ChatParallel.MaxParallel.ToString(CultureInfo.InvariantCulture), "-kvu" });
+        if (o.Embedding)
+        {
+            var batch = o.Batch.ToString(CultureInfo.InvariantCulture);
+            args.AddRange(new[] { "--embedding", "--pooling", "last", "-np", "1", "-b", batch, "-ub", batch });
+        }
         args.AddRange(new[] { "--host", "127.0.0.1", "--port", port.ToString(CultureInfo.InvariantCulture), "--no-webui" });
         return string.Join(' ', args);
     }
