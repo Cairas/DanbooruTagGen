@@ -755,7 +755,7 @@ public sealed partial class WorkbenchViewModel
         if (PickPool($"'{slot.Label}' 축에 풀 붙이기", "붙이기") is { } pool) AttachPoolById(slotIndex, pool.Id);
     }
 
-    /// <summary>축 줄 [풀로 저장…]: 이 축의 자기 후보를 새 공용 풀로 저장한다(축은 그대로, 되돌리기 대상 아님 — 풀 라이브러리에서 지운다).
+    /// <summary>축 줄 [⋯ › 풀로 저장…]: 이 축의 자기 후보를 새 공용 풀로 저장한다(축은 그대로, 되돌리기 대상 아님 — 풀 라이브러리에서 지운다).
     /// 이름은 물어보고(기본 = 축 이름), 이미 있는 이름이면 번호를 붙인다.</summary>
     internal void SaveAxisAsPool(int slotIndex)
     {

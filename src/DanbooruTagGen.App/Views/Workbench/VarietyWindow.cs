@@ -50,7 +50,7 @@ public sealed class VarietyWindow : Window
         DockPanel.SetDock(buttons, Dock.Bottom);
         root.Children.Add(_status);
         root.Children.Add(buttons);
-        _findClashes.ToolTip = "장면 카드와 변주 축 문장이 한 그림에서 부딪히는 조합(누운 장면 + 뒤에서 받는 체위 같은 것)을 로컬 언어 모델로 찾습니다. 모델을 켜는 시간까지 1~2분.";
+        _findClashes.ToolTip = "장면 카드와 변주 축 문장이 한 그림에서 부딪히는 조합(누운 장면 + 뒤에서 받는 체위 같은 것)을 로컬 언어 모델로 찾습니다. 여러 줄을 한꺼번에 물어 보통 1분 안쪽이고, 모델을 처음 켤 때는 조금 더 걸립니다.";
         _findClashes.Click += async (_, _) => await FindClashesAsync();
         var clashPanel = new StackPanel { Margin = new Thickness(14, 0, 14, 8) };
         clashPanel.Children.Add(Header("어긋난 조합"));
@@ -147,6 +147,10 @@ public sealed class VarietyWindow : Window
             _clashBox.Children.Add(Line($"⚠ {clash.A.Where}  ↔  {clash.B.Where} — {clash.Why} ({clash.Lines}줄)", bold: true));
             _clashBox.Children.Add(Line("   " + clash.A.Text, muted: true));
             _clashBox.Children.Add(Line("   " + clash.B.Text, muted: true));
+            var go = new WrapPanel { Margin = new Thickness(12, 2, 0, 6) };
+            go.Children.Add(GoButton(clash.A));
+            go.Children.Add(GoButton(clash.B));
+            _clashBox.Children.Add(go);
         }
         _clashBox.Children.Add(Line("고칠 때: 한쪽 문장을 바꾸거나, 체위처럼 겹치는 내용은 장면 카드와 변주 축 중 한곳에만 둡니다.", muted: true));
     }
@@ -205,6 +209,24 @@ public sealed class VarietyWindow : Window
     }
 
     private void Section(string title) => _body.Children.Add(Header(title));
+
+    /// <summary>[→ 그 자리]: 작업대에서 그 카드 · 축 줄 · 고정 줄로 가서 잠깐 표시한다. 확인한 뒤 고쳐져 못 찾으면 그렇다고 알린다.</summary>
+    private Button GoButton(LinePart part)
+    {
+        var button = new Button
+        {
+            Content = new TextBlock { Text = "→ " + part.Where, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220 },
+            Padding = new Thickness(8, 1, 8, 1),
+            Margin = new Thickness(0, 0, 6, 0),
+            ToolTip = "작업대에서 이 자리로 가서 잠깐 테두리를 칠합니다.",
+        };
+        button.Click += (_, _) =>
+        {
+            if (_vm.Reveal(part)) { Owner?.Activate(); return; }
+            _clashStatus.Text = $"'{part.Where}' 자리를 찾지 못했습니다 — 확인한 뒤 이름이 바뀌었거나 지워졌습니다. [{FindText}]를 다시 눌러 주세요.";
+        };
+        return button;
+    }
 
     private static TextBlock Header(string title) => new() { Text = title, FontWeight = FontWeights.Bold, FontSize = 14, Margin = new Thickness(0, 12, 0, 4) };
 

@@ -102,6 +102,8 @@ public sealed class SentenceWriterWindow : Window
         public Button Apply { get; } = MakeButton("고치기");
         public Button Undo { get; } = MakeButton("↶");
         public Grid Root { get; } = new() { Margin = new Thickness(0, 0, 0, 10) };
+        /// <summary>후보 칸 바탕에서 눌렀는가 — 놓을 때 이것이 참일 때만 고르기를 바꾼다(글 칸에서 끌어 바탕에서 놓은 것은 빼려고).</summary>
+        public bool PressedOnBackground { get; set; }
     }
 
     public SentenceWriterWindow(ISentenceWriterHost host, WriterTarget? preset)
@@ -186,6 +188,8 @@ public sealed class SentenceWriterWindow : Window
         bottom.Children.Add(buttons);
 
         _list.Children.Add(_empty);
+        _list.Focusable = true;   // 후보를 눌러 고르면 커서가 여기로 온다(Ctrl+A가 후보 모두 고르기로)
+        _list.FocusVisualStyle = null;
         var root = new DockPanel { Margin = new Thickness(14) };
         DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(bottom, Dock.Bottom);
@@ -583,10 +587,15 @@ public sealed class SentenceWriterWindow : Window
         row.Use.Unchecked += (_, _) => ShowPicked(row);
         // 후보 칸 어디를 눌러도 고르기/풀기(설계 2026-12-09) — 영어 칸 · 다듬기 칸(고치기용)과 버튼 · 체크칸(제 할 일)은 빼고
         row.Root.Background = Brushes.Transparent;
+        // 글 칸이 누름을 먼저 처리하므로 바탕의 누름 알림은 바탕에서 누를 때만 온다
+        row.Root.MouseLeftButtonDown += (_, e) => row.PressedOnBackground = !IsInsideControl(e.OriginalSource);
         row.Root.MouseLeftButtonUp += (_, e) =>
         {
-            if (IsInsideControl(e.OriginalSource)) return;
+            bool pressedHere = row.PressedOnBackground;
+            row.PressedOnBackground = false;
+            if (!pressedHere || IsInsideControl(e.OriginalSource)) return;
             row.Use.IsChecked = row.Use.IsChecked != true;
+            _list.Focus();   // 커서를 요청 칸에서 빼야 Ctrl+A가 글자가 아니라 후보를 고른다
         };
         row.Refine.Click += (_, _) =>
         {

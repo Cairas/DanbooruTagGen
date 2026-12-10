@@ -55,7 +55,7 @@ public class WorkbenchGuideTests
 
     [Fact]
     public void Step4_PointsToSavingAxisAsPool() =>
-        Assert.Contains("[풀로 저장…]", WorkbenchGuide.Steps[3].Body);
+        Assert.Contains("[⋯ › 풀로 저장…]", WorkbenchGuide.Steps[3].Body);
 
     [Fact]
     public void Step7_PointsToClashCheck() =>

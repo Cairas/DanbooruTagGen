@@ -12,6 +12,49 @@ public sealed partial class WorkbenchViewModel
 {
     private VarietyWindow? _varietyWindow;
 
+    /// <summary>보드에서 보여 줄 자리가 생겼다 — 뷰가 <see cref="TakePendingReveal"/>로 받아 그리로 스크롤하고 잠깐 테두리를 칠한다.</summary>
+    public event Action? RevealRequested;
+
+    private object? _pendingReveal;
+
+    /// <summary>보여 줄 자리(카드 · 축 줄 · 고정 줄 VM)를 꺼낸다. 탭을 막 바꿔 보드가 아직 안 떴으면 뷰가 뜰 때 꺼낸다.</summary>
+    internal object? TakePendingReveal()
+    {
+        var target = _pendingReveal;
+        _pendingReveal = null;
+        return target;
+    }
+
+    /// <summary>어긋난 조합 결과에서 그 조각의 자리로 간다(사용자 승인 2026-12-11): 작업대 탭으로 바꾸고, 태그 거르기에 가려진 카드면 거르기를 푼다.
+    /// 확인한 뒤 고쳐져 그 자리에 다른 것이 있으면(출처 이름이 다르면) false.</summary>
+    internal bool Reveal(LinePart part)
+    {
+        var slots = Document.Recipe.Slots;
+        if (part.Slot < 0 || part.Slot >= slots.Count) return false;
+        object? target = slots[part.Slot] switch
+        {
+            AlternativeSlot bundle when part.Card >= 0 && part.Card < bundle.Groups.Count
+                && CoherenceCheck.CardWhere(bundle, bundle.Groups[part.Card]) == part.Where => ShownCard(part.Slot, part.Card),
+            RandomPoolSlot axis when part.Card < 0 && CoherenceCheck.AxisWhere(axis.Label) == part.Where
+                => Axes.FirstOrDefault(a => a.SlotIndex == part.Slot),
+            FixedSlot when part.Where == CoherenceCheck.FixedWhere => FixedRows.FirstOrDefault(r => r.SlotIndex == part.Slot),
+            _ => null,
+        };
+        if (target is null) return false;
+        _pendingReveal = target;
+        _main.SelectedTabIndex = MainViewModel.WorkbenchTabIndex;
+        RevealRequested?.Invoke();
+        return true;
+    }
+
+    private SceneCardViewModel? ShownCard(int slotIndex, int groupIndex)
+    {
+        if (SceneBundles.FirstOrDefault(b => b.SlotIndex == slotIndex) is not { } bundle) return null;
+        var card = bundle.Cards.FirstOrDefault(c => c.GroupIndex == groupIndex);
+        if (card is not null && !bundle.VisibleCards.Contains(card)) bundle.ClearTagFilterCommand.Execute(null);
+        return card;
+    }
+
     /// <summary>[다양성 점검]: 보고서 창을 연다(하나만). 이미 열려 있으면 앞으로 가져와 지금 레시피로 다시 잰다.</summary>
     internal void OpenVarietyCheck()
     {
