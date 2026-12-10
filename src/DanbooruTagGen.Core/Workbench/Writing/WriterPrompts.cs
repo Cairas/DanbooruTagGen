@@ -146,6 +146,26 @@ public static class WriterPrompts
         return sb.ToString();
     }
 
+    /// <summary>[다른 말로]로 피할 낱말의 같은 뜻 말을 묻는다(설계 2026-12-11): 낱말을 막아도 yield · give in처럼 같은 뜻이 되풀이됐다.
+    /// 뜻 비교 모델은 낱말 하나씩으로는 같은 뜻과 상관없는 낱말을 못 갈라서(실측) 언어 모델에 묻는다.</summary>
+    public static string Synonyms(IReadOnlyList<string> words, IReadOnlyList<string> sentences)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("These sentences for an image prompt keep repeating some words. For each word below, list up to 6 other English words or short phrases " +
+                      "(1-3 words) that these sentences could use to say the same thing here. Only synonyms or near-synonyms with the same meaning, " +
+                      "not related ideas, not body parts, not the word itself in another form.");
+        sb.AppendLine("Words: " + string.Join(", ", words));
+        sb.AppendLine("Sentences:");
+        foreach (var s in sentences) sb.AppendLine("- " + s);
+        sb.AppendLine("Reply with JSON only: {\"items\":[{\"word\":\"...\",\"same\":[\"...\"]}]}");
+        return sb.ToString();
+    }
+
+    public const string SynonymsSchema =
+        "{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":" +
+        "{\"word\":{\"type\":\"string\",\"maxLength\":40},\"same\":{\"type\":\"array\",\"maxItems\":6,\"items\":{\"type\":\"string\",\"maxLength\":40}}}," +
+        "\"required\":[\"word\",\"same\"]}}},\"required\":[\"items\"]}";
+
     private static string FormsText(string word)
     {
         var forms = WriterRepeats.FormsOf(word);

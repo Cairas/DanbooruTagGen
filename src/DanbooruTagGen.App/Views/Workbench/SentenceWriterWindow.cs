@@ -25,6 +25,9 @@ public interface ISentenceWriterHost
         IReadOnlyList<string> banned, CancellationToken ct);
     Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct);
 
+    /// <summary>[다른 말로]: 피할 낱말과 같은 뜻의 다른 말(<paramref name="sentences"/>는 그 낱말이 되풀이된 지금 후보).</summary>
+    Task<WriterCall<IReadOnlyList<string>>> SynonymsAsync(IReadOnlyList<string> words, IReadOnlyList<string> sentences, CancellationToken ct);
+
     /// <summary>넣고 상태 문구와 다음에 고를 자리(새 축에 넣었으면 만든 그 축)를 돌려준다.</summary>
     (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight);
 }
@@ -65,6 +68,8 @@ public sealed class SentenceWriterWindow : Window
     private readonly DockPanel _repeatBar = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
     private readonly List<CheckBox> _repeatChecks = new();
     private readonly List<string> _banned = new();
+    /// <summary>체크한 낱말과 같은 뜻이라 함께 피하는 말(모델에게 물어 받음, 설계 2026-12-11).</summary>
+    private readonly List<string> _alsoAvoid = new();
     private string? _bannedRequest;
     private WriterTarget? _bannedTarget;
     private const string StrengthTip = "세기: 넣은 문장이 그림에 얼마나 세게 먹히나(강조 가중치). 기본은 장면 1.7, 변주 축 1.3입니다." + "\n" +
@@ -382,17 +387,31 @@ public sealed class SentenceWriterWindow : Window
         if (request != _bannedRequest || !Equals(target, _bannedTarget))
         {
             _banned.Clear();
+            _alsoAvoid.Clear();
             (_bannedRequest, _bannedTarget) = (request, target);
         }
+        var newWords = new List<string>();
         if (otherWords)
             foreach (var word in _repeatChecks.Where(c => c.IsChecked == true).Select(c => (string)c.Tag)
                          .Where(w => !_banned.Contains(w, StringComparer.OrdinalIgnoreCase)).ToList())
+            {
                 _banned.Add(word);
-        IReadOnlyList<string> banned = spread ? Array.Empty<string>() : _banned.ToList();   // 퍼뜨리기는 방향마다 달라 되풀이를 따지지 않는다
+                newWords.Add(word);
+            }
         Run(async ct =>
         {
-            _status.Text = "후보를 만드는 중…";
             var shown = _rows.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
+            if (newWords.Count > 0 && !spread)
+            {
+                // 낱말만 막으면 yield · give in처럼 같은 뜻으로 되풀이된다(실측) — 같은 뜻의 말을 먼저 받아 함께 피한다
+                _status.Text = "같은 뜻의 다른 말을 찾는 중…";
+                var synonyms = await _host.SynonymsAsync(newWords, shown, ct);
+                foreach (var s in synonyms.Value ?? Array.Empty<string>())
+                    if (!_banned.Concat(_alsoAvoid).Contains(s, StringComparer.OrdinalIgnoreCase)) _alsoAvoid.Add(s);
+            }
+            // 퍼뜨리기는 방향마다 달라 되풀이를 따지지 않는다
+            IReadOnlyList<string> banned = spread ? Array.Empty<string>() : _banned.Concat(_alsoAvoid).ToList();
+            _status.Text = "후보를 만드는 중…";
             var call = await _host.CandidatesAsync(request, target, ShowConcept, spread, shown, count, banned, ct);
             if (call.Value is not { } batch)
             {
@@ -404,11 +423,12 @@ public sealed class SentenceWriterWindow : Window
             foreach (var candidate in batch.Candidates) AddRow(request, candidate);
             // 모델이 요청을 어떻게 읽었는지 함께 보인다 — "사후"를 죽은 뒤로 읽은 일이 있었다(실측)
             _status.Text = WriterReport.Batch(batch) + (batch.Understood is { } understood ? Environment.NewLine + "모델이 이해한 요청: " + understood : "");
-            ShowRepeats(spread ? Array.Empty<WriterRepeat>() : batch.Repeats, banned);
+            ShowRepeats(spread ? Array.Empty<WriterRepeat>() : batch.Repeats, spread ? Array.Empty<string>() : _banned.ToList(),
+                spread ? Array.Empty<string>() : _alsoAvoid.ToList());
         });
     }
 
-    private void ShowRepeats(IReadOnlyList<WriterRepeat> repeats, IReadOnlyList<string> banned)
+    private void ShowRepeats(IReadOnlyList<WriterRepeat> repeats, IReadOnlyList<string> banned, IReadOnlyList<string> alsoAvoid)
     {
         _repeatWords.Children.Clear();
         _repeatChecks.Clear();
@@ -436,7 +456,11 @@ public sealed class SentenceWriterWindow : Window
             }
         }
         if (banned.Count > 0)
-            _repeatWords.Children.Add(new TextBlock { Text = "피하는 낱말: " + string.Join(" · ", banned), Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center });
+            _repeatWords.Children.Add(new TextBlock
+            {
+                Text = "피하는 낱말: " + string.Join(" · ", banned) + (alsoAvoid.Count > 0 ? "   함께 피함(같은 뜻): " + string.Join(" · ", alsoAvoid) : ""),
+                Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap,
+            });
         _repeatBar.Visibility = _repeatWords.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _otherWords.Visibility = repeats.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Refresh();

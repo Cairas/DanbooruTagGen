@@ -48,6 +48,44 @@ public static partial class WriterParser
             .ToList();
     }
 
+    /// <summary>같은 뜻의 다른 말 답(<see cref="WriterPrompts.SynonymsSchema"/>): 물은 낱말마다 최대 <see cref="MaxSynonyms"/>개를 차례로 모은다.
+    /// 소문자 · 앞뒤 문장부호를 떼고, 1~3낱말의 영어 글자만 받는다. 물은 낱말(의 다른 모양)과 앞서 나온 것은 뺀다. 읽을 수 없으면 null.</summary>
+    public static IReadOnlyList<string>? Synonyms(string content, IReadOnlyList<string> words)
+    {
+        using var doc = Parse(content);
+        if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object
+            || !doc.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) return null;
+        var asked = words.Select(w => w.Trim().ToLowerInvariant()).ToList();
+        var result = new List<string>();
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("word", out var w) || w.ValueKind != JsonValueKind.String) continue;
+            var word = (w.GetString() ?? "").Trim().ToLowerInvariant();
+            if (!asked.Contains(word) || !item.TryGetProperty("same", out var same) || same.ValueKind != JsonValueKind.Array) continue;
+            int taken = 0;
+            foreach (var e in same.EnumerateArray())
+            {
+                if (taken >= MaxSynonyms) break;
+                if (e.ValueKind != JsonValueKind.String) continue;
+                var text = SynonymEdge().Replace((e.GetString() ?? "").ToLowerInvariant(), "");
+                if (!SynonymText().IsMatch(text) || text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 3) continue;
+                text = string.Join(' ', text.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+                if (WriterRepeats.Uses(text, asked) || result.Contains(text)) continue;
+                result.Add(text);
+                taken++;
+            }
+        }
+        return result;
+    }
+
+    public const int MaxSynonyms = 6;
+
+    [GeneratedRegex(@"^[\s\p{P}]+|[\s\p{P}]+$")]
+    private static partial Regex SynonymEdge();
+
+    [GeneratedRegex(@"^[a-z][a-z' \-]*$")]
+    private static partial Regex SynonymText();
+
     /// <summary>다듬기 답 하나: <c>{en, ko}</c> 또는 목록의 첫 후보. 영어가 없으면 null.</summary>
     public static WriterCandidate? Single(string content)
     {

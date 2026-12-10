@@ -224,6 +224,18 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null)
         return unchanged ?? new RefineResult(null, RefineOutcome.Unreadable);
     }
 
+    /// <summary>[다른 말로]: 피할 낱말마다 같은 뜻의 다른 말(<see cref="WriterParser.Synonyms"/>). 못 읽으면 빈 목록 — 그 낱말만 피한다.</summary>
+    public async Task<IReadOnlyList<string>> SynonymsAsync(IReadOnlyList<string> words, IReadOnlyList<string> sentences, CancellationToken ct)
+    {
+        var reply = await AskAsync(null, WriterPrompts.Synonyms(words, sentences), SynonymsTemp, SynonymsTokens, WriterPrompts.SynonymsSchema, ct);
+        var found = WriterParser.Synonyms(reply.Content, words);
+        if (found is null) Log("unreadable synonyms");
+        return found ?? (IReadOnlyList<string>)Array.Empty<string>();
+    }
+
+    private const double SynonymsTemp = 0.2;
+    private const int SynonymsTokens = 400;
+
     private async Task<ChatReply> AskAsync(string? system, string prompt, double temp, int tokens, string schema, CancellationToken ct)
     {
         Log($"ask temp={temp} system={(system is null ? "no" : "yes")}\n{prompt}");

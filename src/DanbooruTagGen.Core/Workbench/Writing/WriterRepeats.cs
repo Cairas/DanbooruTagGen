@@ -71,17 +71,29 @@ public static partial class WriterRepeats
         texts.Where(t => !string.IsNullOrWhiteSpace(t)).SelectMany(t => Words(t!)).Select(Stem);
 
     /// <summary>문장이 피할 낱말(의 다른 모양)을 쓰는가. 줄기가 같거나, 앞부분이 피할 낱말 줄기 길이 − 1(최소 다섯) 이상 같으면
-    /// 같은 낱말로 본다 — rapture → rapturous는 잡고 pleasure → please는 놓아 준다.</summary>
+    /// 같은 낱말로 본다 — rapture → rapturous는 잡고 pleasure → please는 놓아 준다.
+    /// 여러 낱말 항목(give in)은 첫 낱말의 앞부분 + 아무 꼬리 + 나머지 낱말이 이어서 나올 때만 — gives in · giving in은 잡고 gives him은 놓는다.</summary>
     public static bool Uses(string sentence, IReadOnlyCollection<string> banned)
     {
-        var bannedStems = banned.Select(Stem).ToList();
-        return Words(sentence).Select(Stem).Any(s => bannedStems.Any(b => Matches(s, b)));
+        var singles = banned.Where(b => !b.Trim().Contains(' ')).Select(Stem).ToList();
+        if (singles.Count > 0 && Words(sentence).Select(Stem).Any(s => singles.Any(b => Matches(s, b)))) return true;
+        var lower = sentence.ToLowerInvariant();
+        return banned.Where(b => b.Trim().Contains(' ')).Any(phrase => PhrasePattern(phrase).IsMatch(lower));
+    }
+
+    private static Regex PhrasePattern(string phrase)
+    {
+        var words = phrase.Trim().ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var head = Stem(words[0]);
+        if (head.Length > 3 && head.EndsWith('e')) head = head[..^1];   // give → giv(ing)
+        return new Regex(@"\b" + Regex.Escape(head) + @"[a-z]*" + string.Concat(words.Skip(1).Select(w => @"\s+" + Regex.Escape(w))) + @"\b");
     }
 
     /// <summary>질문에 함께 적을 흔한 모양: 그대로 · 줄기 · -s · -ing · -ed(겹치면 한 번). 작은 모델은 "어떤 모양으로도"만으로는 못 알아들었다.</summary>
     public static IReadOnlyList<string> FormsOf(string word)
     {
         var w = word.Trim().ToLowerInvariant();
+        if (w.Contains(' ')) return new[] { string.Join(' ', w.Split(' ', StringSplitOptions.RemoveEmptyEntries)) };   // 구는 그대로
         var stem = Stem(w);
         return new[] { w, stem, stem + "s", stem + "ing", stem + "ed" }.Distinct(StringComparer.Ordinal).ToList();
     }

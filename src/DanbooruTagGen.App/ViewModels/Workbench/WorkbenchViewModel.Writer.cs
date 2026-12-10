@@ -217,6 +217,14 @@ public sealed partial class WorkbenchViewModel
             return owner.CallWriterAsync(session, (writer, token) => writer.RefineAsync(original, instruction, request, ctx, token), ct);
         }
 
+        public async Task<WriterCall<IReadOnlyList<string>>> SynonymsAsync(IReadOnlyList<string> words, IReadOnlyList<string> sentences, CancellationToken ct)
+        {
+            WriterLog.Append("synonyms for " + string.Join("/", words));
+            var call = await owner.CallWriterAsync(session, (writer, token) => writer.SynonymsAsync(words, sentences, token), ct);
+            if (call.Value is { } found) WriterLog.Append("synonyms: " + (found.Count > 0 ? string.Join("/", found) : "(none)"));
+            return call;
+        }
+
         public (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight) =>
             owner.InsertWritten(target, sentences, weight);
     }
