@@ -26,7 +26,9 @@
                  후보 태그에서도 찾는다("이 태그 어느 축에 있더라"를 바로 확인). -->
             <TextBox DockPanel.Dock="Top" Margin="0,4,0,0"
                      Text="{Binding PoolSearchText, UpdateSourceTrigger=PropertyChanged}"
-                     ToolTip="풀 이름 또는 그 풀에 든 태그로 검색 (부분 일치)"/>
+                     ToolTip="풀 이름 또는 그 풀에 든 태그로 검색 (부분 일치). 한글이면 뜻이 가까운 풀도 뒤에 붙입니다(뜻 비교 모델이 있을 때)."/>
+            <TextBlock DockPanel.Dock="Top" Text="{Binding PoolMeaningNote}" Foreground="Gray" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"
+                       Visibility="{Binding PoolMeaningNote, Converter={StaticResource NonEmptyToVis}}"/>
             <ListBox ItemsSource="{Binding FilteredPools}" SelectedItem="{Binding SelectedPool}"
                      DisplayMemberPath="Name" Margin="0,4,0,0"/>
         </DockPanel>

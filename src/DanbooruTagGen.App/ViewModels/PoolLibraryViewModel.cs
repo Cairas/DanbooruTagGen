@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using DanbooruTagGen.App.Services;
+using DanbooruTagGen.Core.Meaning;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.App.ViewModels;
 
@@ -27,6 +30,12 @@ public sealed partial class PoolLibraryViewModel : ObservableObject
 
     partial void OnPoolSearchTextChanged(string value) => RefreshPoolFilter();
 
+    /// <summary>검색 칸 아래 안내(뜻으로 찾은 풀 수). 비면 숨긴다.</summary>
+    [ObservableProperty] private string _poolMeaningNote = "";
+
+    private readonly LatestOnly _latest = new();
+    private static readonly TimeSpan MeaningDelay = TimeSpan.FromMilliseconds(400);
+
     private void RefreshPoolFilter()
     {
         FilteredPools.Clear();
@@ -38,6 +47,39 @@ public sealed partial class PoolLibraryViewModel : ObservableObject
                 FilteredPools.Add(p);
 
         if (SelectedPool != null && !FilteredPools.Contains(SelectedPool)) SelectedPool = null;
+
+        int ticket = _latest.Next();
+        PoolMeaningNote = "";
+        if (ReadingParser.HasHangul(search) && _main.Meaning is { IsReady: true } meaning)
+            _ = FindPoolsByMeaningAsync(ticket, search, meaning);
+    }
+
+    /// <summary>한글 검색어: 입력이 멈추면 이름 · 후보로 못 찾은 풀 중 뜻이 가까운 것을 뒤에 붙인다(<see cref="MeaningSearch.Pick"/>).
+    /// 뜻 비교 모델이 있을 때만(받으라고 묻지 않는다). 풀 글의 뜻은 앱이 기억해 두 번째부터는 빠르다.</summary>
+    private async Task FindPoolsByMeaningAsync(int ticket, string search, MeaningService meaning)
+    {
+        try
+        {
+            await Task.Delay(MeaningDelay);
+            if (!_latest.IsLatest(ticket)) return;
+            var rest = Pools.Where(p => !FilteredPools.Contains(p)).ToList();
+            if (rest.Count == 0) return;
+            PoolMeaningNote = "뜻으로도 찾는 중…";
+            var docs = await meaning.EmbedAsync(rest.Select(MeaningSearch.PoolText).ToList(), MeaningKind.Document, CancellationToken.None);
+            var query = docs is null ? null : await meaning.EmbedAsync(new[] { search }, MeaningKind.Query, CancellationToken.None);
+            if (!_latest.IsLatest(ticket)) return;
+            if (docs is null || query is null) { PoolMeaningNote = ""; return; }
+
+            var picked = MeaningSearch.Pick(rest.Select((p, i) => (p, MeaningMath.Cosine(query[0], docs[i]))),
+                MeaningSearch.PoolAt, MeaningSearch.PoolMargin, MeaningSearch.PoolLimit);
+            foreach (var (pool, _) in picked) FilteredPools.Add(pool);
+            PoolMeaningNote = picked.Count > 0 ? $"아래 {picked.Count}개는 이름이 아니라 뜻으로 찾은 풀입니다." : "";
+        }
+        catch (Exception ex)
+        {
+            AppLog.Exception("풀 뜻 검색 실패", ex);
+            if (_latest.IsLatest(ticket)) PoolMeaningNote = "";
+        }
     }
     /// <summary>SelectedPool.Candidates(문자열)를 태그 DB로 보강한 표시용 목록. 호버 툴팁이 여길 바라본다.</summary>
     public ObservableCollection<PoolCandidateView> SelectedPoolCandidates { get; } = new();
