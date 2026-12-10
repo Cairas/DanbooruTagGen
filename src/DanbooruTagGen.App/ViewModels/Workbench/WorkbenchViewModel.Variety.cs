@@ -37,7 +37,6 @@ public sealed partial class WorkbenchViewModel
                 && CoherenceCheck.CardWhere(bundle, bundle.Groups[part.Card]) == part.Where => ShownCard(part.Slot, part.Card),
             RandomPoolSlot axis when part.Card < 0 && CoherenceCheck.AxisWhere(axis.Label) == part.Where
                 => Axes.FirstOrDefault(a => a.SlotIndex == part.Slot),
-            FixedSlot when part.Where == CoherenceCheck.FixedWhere => FixedRows.FirstOrDefault(r => r.SlotIndex == part.Slot),
             _ => null,
         };
         if (target is null) return false;
@@ -82,25 +81,50 @@ public sealed partial class WorkbenchViewModel
         return Task.Run(() => VarietyCheck.Measure(recipe, pools, options, conflicts, tagInfo, ct: ct), ct);
     }
 
-    /// <summary>[어긋난 조합 찾기]: 지금 구성의 복사본으로 줄을 골라(백그라운드) 로컬 언어 모델에게 묻는다.
-    /// <c>Stopped</c>가 있으면 끝까지 못 한 까닭. 생성 검증 실패는 그대로 올린다(창이 보인다).</summary>
-    internal async Task<(CoherenceResult? Result, int Sampled, string? Stopped)> CheckCoherenceAsync(IProgress<string> status, CancellationToken ct)
+    /// <summary>[어긋난 조합 찾기]에서 고를 수 있는 축(지금 레시피). 창이 고르기 칸을 만든다.</summary>
+    internal IReadOnlyList<AxisChoice> CoherenceAxes() =>
+        CoherenceCheck.Axes(Document.Recipe, _main.Pools.ToDictionary(x => x.Id), _main.TagInfo);
+
+    /// <summary>고른 축으로 물어볼 범위(지금 레시피). 창이 누르기 전에 짝 수 · 질문 수를 보인다.</summary>
+    internal CoherencePlan CoherencePlanFor(IEnumerable<int> axisSlots) =>
+        CoherenceCheck.Plan(Document.Recipe, _main.Pools.ToDictionary(x => x.Id), axisSlots);
+
+    /// <summary>괜찮다고 해 둔 짝(이 레시피의 부가 정보 — 되돌리기 · 저장을 따른다).</summary>
+    internal IReadOnlySet<string> ClashOk => Document.Meta.ClashOk;
+
+    /// <summary>[괜찮음]: 이 짝을 기억해 다음 점검에서 묻지 않는다. 편집 하나로 기록한다(되돌릴 수 있다).</summary>
+    internal void MarkClashOk(Clash clash)
     {
-        if (IsAnalyzing) return (null, 0, "분석 중에는 할 수 없습니다. 끝난 뒤에 하세요.");
-        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) return (null, 0, "언어 모델이 준비되지 않았습니다.");
-        var recipe = WorkbenchDocument.Clone(Document.Recipe);
-        var pools = _main.Pools.ToDictionary(x => x.Id);
-        var options = _main.Generation?.SnapshotOptions() ?? new GenerationOptions();
-        var conflicts = _main.Conflicts;
-        var tagInfo = _main.TagInfo;
-        status.Report("줄을 뽑는 중…");
-        var lines = await Task.Run(() => CoherenceCheck.Sample(recipe, pools, options, conflicts, tagInfo, ct: ct), ct);
-        if (lines.Count == 0) return (new CoherenceResult(Array.Empty<Clash>(), 0, 0), 0, null);
-        WriterLog.Append($"coherence recipe={recipe.Name} lines={lines.Count}");
+        if (Document.Meta.ClashOk.Add(CoherenceCheck.OkKey(clash.Scene, clash.Option)))
+            Commit("어긋난 조합 하나를 괜찮음으로 표시");
+    }
+
+    /// <summary>괜찮음 표시를 모두 지운다(다음 점검에서 다시 묻는다).</summary>
+    internal void ClearClashOk()
+    {
+        if (Document.Meta.ClashOk.Count == 0) return;
+        Document.Meta.ClashOk.Clear();
+        Commit("괜찮음 표시 모두 지우기");
+    }
+
+    /// <summary>[어긋난 조합 찾기]: 장면 카드마다 고른 축의 후보를 로컬 언어 모델에게 묻는다(설계 2026-12-11).
+    /// <c>Stopped</c>가 있으면 끝까지 못 한 까닭.</summary>
+    internal async Task<(CoherenceResult? Result, string? Stopped)> CheckCoherenceAsync(IReadOnlyCollection<int> axisSlots,
+        IProgress<string> status, CancellationToken ct)
+    {
+        if (IsAnalyzing) return (null, "분석 중에는 할 수 없습니다. 끝난 뒤에 하세요.");
+        var plan = CoherencePlanFor(axisSlots);
+        if (plan.Scenes.Count == 0) return (null, "켜진 장면 카드가 없습니다.");
+        if (plan.Axes.Count == 0) return (null, "볼 축을 하나 이상 고르세요.");
+        var ok = new HashSet<string>(Document.Meta.ClashOk, StringComparer.Ordinal);
+        var questions = CoherenceCheck.Questions(plan, ok);
+        if (questions.Count == 0) return (new CoherenceResult(Array.Empty<Clash>(), 0, 0, plan.Pairs), null);
+        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) return (null, "언어 모델이 준비되지 않았습니다.");
+        WriterLog.Append($"coherence recipe={Document.Recipe.Name} scenes={plan.Scenes.Count} pairs={plan.Pairs} questions={questions.Count}");
         CoherenceResult? result = null;
         var stopped = await RunLlmAsync(LlmPhase.Text,
-            async chat => result = await CoherenceCheck.CheckAsync(chat, lines, status, ct, s => WriterLog.Append("coherence " + s)), status, ct);
-        return (result, lines.Count, stopped);
+            async chat => result = await CoherenceCheck.CheckAsync(chat, plan, ok, status, ct, s => WriterLog.Append("coherence " + s)), status, ct);
+        return (result, stopped);
     }
 
     /// <summary>안내의 고치기 버튼들. 누르면 가이드와 같은 기능을 연다.</summary>

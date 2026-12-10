@@ -12,13 +12,16 @@ public class CoherenceCheckTests
     private const string Cave = "The woman kneels in a dark cave";
     private const string Behind = "The woman bends forward as the dragon takes her from behind";
 
+    private static readonly IReadOnlyDictionary<string, Pool> NoPools = new Dictionary<string, Pool>();
+    private static readonly IReadOnlySet<string> NoneOk = new HashSet<string>();
+
+    // 슬롯: 0 고정 · 1 장면 · 2 체위 축 · 3 장소 축 · 4 전제 축 · 5 꺼진 축
     private static Recipe Build()
     {
         var recipe = new Recipe { Name = "시험" };
         var fixedSlot = new FixedSlot { Label = "고정" };
         fixedSlot.Tags.Add($"({Premise}:1.3)");
         fixedSlot.Tags.Add("1woman");
-        fixedSlot.Tags.Add("masterpiece");
         recipe.Slots.Add(fixedSlot);
 
         var bundle = new AlternativeSlot { Label = "장면" };
@@ -27,203 +30,278 @@ public class CoherenceCheckTests
         altar.Tags.Add("lying");
         var cave = new AlternativeGroup { Label = "동굴", Weight = 1 };
         cave.Tags.Add($"({Cave}:1.7)");
+        var off = new AlternativeGroup { Label = "꺼짐", Weight = 0 };
+        off.Tags.Add("standing");
         bundle.Groups.Add(altar);
         bundle.Groups.Add(cave);
+        bundle.Groups.Add(off);
         recipe.Slots.Add(bundle);
 
-        var axis = new RandomPoolSlot { Label = "체위", MinCount = 1, MaxCount = 1, ChancePercent = 100 };
-        axis.Tags.Add($"({Behind}:1.3)");
-        axis.Tags.Add("2::doggystyle");
-        recipe.Slots.Add(axis);
+        recipe.Slots.Add(Axis("체위", $"({Behind}:1.3)", "2::doggystyle"));
+        recipe.Slots.Add(Axis("장소", "forest", "beach", "temple"));
+        recipe.Slots.Add(Axis(SentenceAssembler.PremiseLabel, "A woman walks into the dragon's lair alone"));
+        var disabled = Axis("꺼진 축", "smile");
+        disabled.IsEnabled = false;
+        recipe.Slots.Add(disabled);
         return recipe;
     }
 
-    private static IReadOnlyList<SampledLine> Sample(int max = CoherenceCheck.MaxLines) =>
-        CoherenceCheck.Sample(Build(), new Dictionary<string, Pool>(), new GenerationOptions { Seed = 7 }, null, null, max);
-
-    // 조각은 출처를 이름으로 갖고, 글에는 가중치 문법이 없다. 고정 칸은 문장만(태그는 모순 규칙이 본다).
-    [Fact]
-    public void Sample_PartsNameTheirSourcesWithoutWeights()
+    private static RandomPoolSlot Axis(string label, params string[] candidates)
     {
-        var lines = Sample();
-        Assert.NotEmpty(lines);
-        var parts = lines.SelectMany(l => l.Parts).ToList();
-        Assert.Contains(parts, p => p.Where == "고정" && p.Text == Premise);
-        Assert.Contains(parts, p => p.Where == "장면 › 제단" && p.Text == $"{Altar}; lying");
-        Assert.Contains(parts, p => p.Where == "체위 축" && p.Text == Behind);
-        Assert.Contains(parts, p => p.Where == "체위 축" && p.Text == "doggystyle");
-        Assert.DoesNotContain(parts, p => p.Text.Contains("1woman") || p.Text.Contains("masterpiece") || p.Text.Contains(':'));
+        var axis = new RandomPoolSlot { Label = label, MinCount = 1, MaxCount = 1, ChancePercent = 100 };
+        foreach (var c in candidates) axis.Tags.Add(c);
+        return axis;
     }
 
-    // 조각은 레시피 안 자리(슬롯 · 카드)도 갖는다 — 결과에서 그 카드나 축 줄로 갈 수 있게
+    // 볼 축 목록: 켜진 축만(전제 축은 컨셉 자체라 뺀다), 후보 수와 함께. 기본으로 고르는 것은 이름에 "체위"가 든 축.
     [Fact]
-    public void Sample_PartsKnowTheirSlotAndCard()
+    public void Axes_ListsEnabledAxesAndSuggestsThePoseAxis()
     {
-        var parts = Sample().SelectMany(l => l.Parts).Distinct().ToList();
-        Assert.Contains(parts, p => p.Where == "고정" && p.Slot == 0 && p.Card == -1);
-        Assert.Contains(parts, p => p.Where == "장면 › 제단" && p.Slot == 1 && p.Card == 0);
-        Assert.Contains(parts, p => p.Where == "장면 › 동굴" && p.Slot == 1 && p.Card == 1);
-        Assert.Contains(parts, p => p.Where == "체위 축" && p.Slot == 2 && p.Card == -1);
+        var axes = CoherenceCheck.Axes(Build(), NoPools, null);
+        Assert.Equal(new[] { (2, "체위 축", 2, true), (3, "장소 축", 3, false) },
+            axes.Select(a => (a.Slot, a.Where, a.Options, a.Suggested)));
     }
 
-    // 2장 × 2후보 = 4조합. 다 보면 4줄이 모두 다르고, 두 줄만 고르면 카드도 축 후보도 겹치지 않는 둘(안 본 짝이 가장 많은 줄부터).
+    // 이름으로 알 수 없으면 후보 대부분의 분류(태그 사전의 체위 분류)로 고른다
     [Fact]
-    public void Sample_PrefersLinesWithUnseenPairs()
+    public void Axes_SuggestsByContentWhenTheNameSaysNothing()
     {
-        var all = Sample();
-        Assert.Equal(4, all.Count);
-        Assert.Equal(4, all.Select(Key).Distinct().Count());
-
-        var two = Sample(max: 2);
-        Assert.Equal(2, two.Count);
-        Assert.Empty(two[0].Parts.Where(p => p.Where != "고정").Select(p => p.Text)
-            .Intersect(two[1].Parts.Where(p => p.Where != "고정").Select(p => p.Text)));
+        var recipe = new Recipe { Name = "시험" };
+        recipe.Slots.Add(Axis("변주 A", "doggystyle", "missionary"));
+        recipe.Slots.Add(Axis("변주 B", "forest", "beach"));
+        var lookup = new FakeTagLookup().Add("doggystyle", 100, "체위").Add("missionary", 100, "체위").Add("forest", 100, "배경");
+        Assert.Equal(new[] { true, false }, CoherenceCheck.Axes(recipe, NoPools, lookup).Select(a => a.Suggested));
     }
 
-    // 뽑힌 순서가 겹치는 줄부터여도, 둘만 고르면 겹치지 않는 둘
+    // 체위 축이 없으면 모든 축을 고른다(아무것도 안 고른 채 시작하지 않게)
     [Fact]
-    public void Choose_TakesUnseenPairsFirst()
+    public void Axes_SuggestsEveryAxisWhenNoneIsAboutPoses()
     {
-        var drawn = new[] { Line("제단", Behind), Line("제단", "doggystyle"), Line("동굴", Behind), Line("동굴", "doggystyle") };
-        var two = CoherenceCheck.Choose(drawn, 2);
-        Assert.Equal(new[] { drawn[0], drawn[3] }, two);
-        Assert.Equal(4, CoherenceCheck.Choose(drawn, 10).Count);
+        var recipe = new Recipe { Name = "시험" };
+        recipe.Slots.Add(Axis("장소", "forest"));
+        recipe.Slots.Add(Axis("표정", "smile"));
+        Assert.All(CoherenceCheck.Axes(recipe, NoPools, null), a => Assert.True(a.Suggested));
     }
 
-    // 이미 본 짝만 가진 줄(축이 안 나온 줄)은 고르지 않는다
+    // 계획: 장면은 켜진 카드(비중 0은 뺀다), 후보는 고른 축의 것만. 글에는 가중치 문법이 없고 자리(슬롯 · 카드)를 안다.
+    // 고정 줄 내용은 배경으로(인원 태그가 여러 명인지 알려 준다).
     [Fact]
-    public void Choose_SkipsLinesWithNothingNew()
+    public void Plan_ScenesAreLiveCardsAndOptionsComeFromChosenAxes()
     {
-        var bare = new SampledLine(new[] { new LinePart("고정", Premise), new LinePart("장면 › 제단", Altar) });
-        var full = Line("제단", Behind);
-        Assert.Equal(new[] { full }, CoherenceCheck.Choose(new[] { full, bare }, 10));
+        var plan = CoherenceCheck.Plan(Build(), NoPools, new[] { 2 });
+
+        Assert.Equal(new[] { Premise, "1woman" }, plan.Background);
+        Assert.Equal(new[] { new LinePart("장면 › 제단", $"{Altar}; lying", 1, 0), new LinePart("장면 › 동굴", Cave, 1, 1) }, plan.Scenes);
+        var axis = Assert.Single(plan.Axes);
+        Assert.Equal("체위 축", axis.Where);
+        Assert.Equal(new[] { new LinePart("체위 축", Behind, 2), new LinePart("체위 축", "doggystyle", 2) }, axis.Options);
+        Assert.Equal(4, plan.Pairs);
     }
 
-    private static string Key(SampledLine line) => string.Join(" | ", line.Parts.Select(p => p.Where + "=" + p.Text));
-
-    private static SampledLine Line(string card, string axis) =>
-        new(new[] { new LinePart("고정", Premise), new LinePart("장면 › " + card, card == "제단" ? Altar : Cave), new LinePart("체위 축", axis) });
-
+    // 후보는 10개씩 나눠 묻는다(8B 모델이 긴 목록의 중간을 건너뛰지 않게). 괜찮다고 해 둔 짝은 묻지 않는다.
     [Fact]
-    public void Prompt_ShowsFixedPartsOnceAndLettersPerLine()
+    public void Questions_SplitOptionsAndLeaveOutPairsMarkedOk()
     {
-        var prompt = CoherenceCheck.Prompt(new[] { Line("제단", Behind), Line("동굴", Behind) });
-        Assert.Equal(1, Count(prompt, Premise));
-        Assert.Contains("[P1] " + Premise, prompt);
-        Assert.Contains("Prompt 1:", prompt);
-        Assert.Contains("Prompt 2:", prompt);
-        Assert.Contains("[A] " + Altar, prompt);
-        Assert.Contains("[B] " + Behind, prompt);
+        var recipe = Build();
+        recipe.Slots[2] = Axis("체위", Enumerable.Range(1, 23).Select(i => $"pose {i}").ToArray());
+        var plan = CoherenceCheck.Plan(recipe, NoPools, new[] { 2 });
+
+        Assert.Equal(new[] { 10, 10, 3, 10, 10, 3 }, CoherenceCheck.Questions(plan, NoneOk).Select(q => q.Options.Count));
+
+        var ok = new HashSet<string> { CoherenceCheck.OkKey(plan.Scenes[0], plan.Axes[0].Options[22]) };
+        var questions = CoherenceCheck.Questions(plan, ok);
+        Assert.Equal(new[] { 10, 10, 2, 10, 10, 3 }, questions.Select(q => q.Options.Count));
+        Assert.DoesNotContain(questions.Where(q => q.Scene == plan.Scenes[0]).SelectMany(q => q.Options), o => o.Text == "pose 23");
     }
 
-    private static int Count(string text, string part) => (text.Length - text.Replace(part, "").Length) / part.Length;
-
-    /// <summary>첫 질문(묶음)은 정해 둔 답을 차례로, 두 번째 확인(짝 하나)은 <paramref name="verify"/>로 답하는 가짜 모델.</summary>
-    private static ScriptedChat Chat(string verify, params string[] batches)
+    [Fact]
+    public void Prompt_ShowsBackgroundSceneLabelAndNumberedOptions()
     {
-        int b = 0;
-        return new ScriptedChat((ask, _) => ask.JsonSchema == CoherenceCheck.VerifySchema
-            ? ScriptedChat.Ok(verify)
-            : ScriptedChat.Ok(batches[Math.Min(b++, batches.Length - 1)]));
+        var plan = CoherenceCheck.Plan(Build(), NoPools, new[] { 2 });
+        var prompt = CoherenceCheck.Prompt(plan.Background, plan.Scenes[0], new SceneLabel("lying on back", "stone altar"), plan.Axes[0].Options);
+
+        Assert.Contains(Premise + ", 1woman", prompt);
+        Assert.Contains($"{Altar}; lying", prompt);
+        Assert.Contains("The scene's body posture: lying on back. The scene's place: stone altar.", prompt);   // 장면 자세는 정해 준다
+        Assert.Contains("[1] " + Behind, prompt);
+        Assert.Contains("[2] doggystyle (posture: on all fours)", prompt);   // 체위 태그에는 뜻을 붙인다
+        Assert.Contains("more than one person", prompt);   // 여러 명이면 사람마다 다른 것은 모순이 아니다
+        Assert.DoesNotContain(Cave, prompt);   // 그 장면 하나만
     }
 
-    private const string Impossible = """{"both_possible":false,"why":"누운 자세와 엎드린 자세가 함께 나옵니다"}""";
-
+    // 장면을 못 읽었으면 자세를 정해 주지 않고 묻는다
     [Fact]
-    public async Task Check_MapsLettersBackToSources()
+    public void Prompt_WithoutLabelLeavesThePostureToTheModel()
     {
-        var chat = Chat(Impossible, """{"problems":[{"prompt":1,"a":"A","b":"B","why":"자세 둘"}]}""");
-        var result = await CoherenceCheck.CheckAsync(chat, new[] { Line("제단", Behind), Line("동굴", Behind) }, null, CancellationToken.None);
+        var plan = CoherenceCheck.Plan(Build(), NoPools, new[] { 2 });
+        Assert.DoesNotContain("The scene's body posture", CoherenceCheck.Prompt(plan.Background, plan.Scenes[0], null, plan.Axes[0].Options));
+    }
+
+    // 장면 읽기는 그 장면 글만 보고, 근거 문구를 먼저 옮겨 적게 한다
+    [Fact]
+    public void ScenePrompt_AsksForTheWordsFirst()
+    {
+        var prompt = CoherenceCheck.ScenePrompt(new LinePart("장면 › 동굴", Cave));
+        Assert.Contains(Cave, prompt);
+        Assert.Contains("copy the exact words", prompt);
+        Assert.Contains("lying on back, lying on side", prompt);
+    }
+
+    [Theory]
+    [InlineData("lying on back", "on all fours", true)]
+    [InlineData("standing", "standing", false)]
+    [InlineData("none", "standing", false)]       // 장면에 자세가 없으면 어떤 자세든 된다
+    [InlineData("kneeling", "none", false)]
+    [InlineData("lying curled", "standing", false)]   // 정해진 낱말이 아니면 견주지 않는다(모델 판정만)
+    public void PosturesDiffer_OnlyBetweenTwoKnownPostures(string scene, string option, bool differ) =>
+        Assert.Equal(differ, CoherenceCheck.PosturesDiffer(scene, option));
+
+    /// <summary>장면 읽기는 <paramref name="scene"/>로(장면 글을 받아 답), 후보 질문은 <paramref name="options"/>로(질문 글을 받아 답) 답하는 가짜 모델.</summary>
+    private static ScriptedChat Chat(Func<string, string> scene, Func<string, string> options) =>
+        new((ask, _) => ScriptedChat.Ok(ask.JsonSchema == CoherenceCheck.SceneSchema ? scene(ask.User) : options(ask.User)));
+
+    /// <summary>장면 글에서 자세를 그대로 읽는 장면 답: 제단은 누움, 동굴은 무릎.</summary>
+    private static string Scenes(string user) =>
+        user.Contains(Altar) ? """{"words":"lies on her back","pose":"lying on back","place":"stone altar"}"""
+        : user.Contains(Cave) ? """{"words":"kneels","pose":"kneeling","place":"dark cave"}"""
+        : """{"words":"","pose":"none","place":"none"}""";
+
+    /// <summary>후보 질문 답: 질문에 든 후보 수만큼, 정해 준 자세 · 판정으로.</summary>
+    private static string Options(params (string Pose, bool Fits)[] judgments) =>
+        "{\"options\":[" + string.Join(",", judgments.Select((j, i) =>
+            $"{{\"option\":{i + 1},\"pose\":\"{j.Pose}\",\"place\":\"none\",\"fits\":{(j.Fits ? "true" : "false")}}}")) + "]}";
+
+    private static string AllFit(string user) =>
+        user.Contains("[3]") ? Options(("none", true), ("none", true), ("none", true)) : Options(("none", true), ("none", true));
+
+    private static Task<CoherenceResult> Check(ScriptedChat chat) =>
+        CoherenceCheck.CheckAsync(chat, CoherenceCheck.Plan(Build(), NoPools, new[] { 2, 3 }), NoneOk, null, CancellationToken.None);
+
+    // 장면마다 한 번 읽고, 장면마다 축마다 한 번씩 묻는다: 장면 2 + 2장면 × (체위 2개 · 장소 3개) = 질문 4개, 짝 10개
+    [Fact]
+    public async Task Check_ReadsEachSceneOnceAndAsksEverySceneAgainstEveryOption()
+    {
+        var chat = Chat(Scenes, AllFit);
+        var result = await Check(chat);
+
+        Assert.Empty(result.Clashes);
+        Assert.Equal(2, chat.Asks.Count(a => a.JsonSchema == CoherenceCheck.SceneSchema));
+        Assert.Equal(4, chat.Asks.Count(a => a.JsonSchema == CoherenceCheck.Schema));
+        Assert.Contains(chat.Asks, a => a.JsonSchema == CoherenceCheck.Schema && a.User.Contains(Altar) && a.User.Contains("The scene's body posture: lying on back."));
+        Assert.Equal(10, result.Checked);
+        Assert.Equal(0, result.Unread);
+        Assert.Equal(0, result.Skipped);
+    }
+
+    // 모델이 함께 될 수 없다고 한 후보: 번호를 그 후보로 되짚고, 까닭은 앱이 두 자세로 쓴다
+    [Fact]
+    public async Task Check_MapsOptionNumbersBackAndExplainsWithPostures()
+    {
+        var chat = Chat(Scenes, user => user.Contains(Altar) && user.Contains(Behind)
+            ? Options(("on all fours", false), ("on all fours", false)) : AllFit(user));
+        var result = await Check(chat);
+
+        Assert.Equal(new[] { Behind, "doggystyle" }, result.Clashes.Select(c => c.Option.Text));
+        var clash = result.Clashes[0];
+        Assert.Equal(new LinePart("장면 › 제단", $"{Altar}; lying", 1, 0), clash.Scene);
+        Assert.Equal(new LinePart("체위 축", Behind, 2), clash.Option);
+        Assert.Equal("자세가 다릅니다 — 장면: 등을 대고 누움 · 후보: 네 발로 엎드림", clash.Why);
+    }
+
+    // 실측: 모델이 후보 자세를 바로 적고도 "함께 된다"고 판정했다 — 둘 다 정해진 자세이고 다르면 건다
+    [Fact]
+    public async Task Check_FlagsDifferentPosturesEvenWhenTheModelSaysTheyFit()
+    {
+        var chat = Chat(Scenes, user => user.Contains(Cave) && user.Contains(Behind)
+            ? Options(("on all fours", true), ("kneeling", true)) : AllFit(user));
+        var result = await Check(chat);
 
         var clash = Assert.Single(result.Clashes);
-        Assert.Equal("장면 › 제단", clash.A.Where);
-        Assert.Equal("체위 축", clash.B.Where);
-        Assert.Equal(Behind, clash.B.Text);
-        Assert.Equal("누운 자세와 엎드린 자세가 함께 나옵니다", clash.Why);
-        Assert.Equal(1, clash.Lines);
-        Assert.Equal(2, result.Checked);
-        Assert.Equal(0, result.Unread);
+        Assert.Equal(("장면 › 동굴", Behind), (clash.Scene.Where, clash.Option.Text));
+        Assert.Equal("자세가 다릅니다 — 장면: 무릎 꿇음 · 후보: 네 발로 엎드림", clash.Why);
     }
 
-    // 묶음은 한꺼번에 묻지만(서버의 처리 칸), 결과는 줄 순서대로 모은다 — 늦게 끝난 묶음의 짝이 뒤로 밀리지 않는다
+    // 실측: 자세가 없는 장면에도 자세를 지어냈다 — 옮겨 적은 근거 문구가 장면 글에 없으면 자세는 none(견주지 않는다)
     [Fact]
-    public async Task Check_AsksBatchesTogetherAndKeepsLineOrder()
+    public async Task Check_InventedScenePostureCountsAsNone()
+    {
+        var chat = Chat(user => """{"words":"she lies on the floor","pose":"lying on back","place":"none"}""",
+            user => user.Contains(Behind) ? Options(("on all fours", true), ("on all fours", true)) : AllFit(user));
+        var result = await Check(chat);
+
+        Assert.Empty(result.Clashes);
+        Assert.All(chat.Asks.Where(a => a.JsonSchema == CoherenceCheck.Schema), a => Assert.Contains("The scene's body posture: none.", a.User));
+    }
+
+    // 자세 말고 다른 까닭(장소 · 상태)으로 함께 될 수 없다는 판정도 건다
+    [Fact]
+    public async Task Check_KeepsOtherReasonsTheModelGives()
+    {
+        var chat = Chat(Scenes, user => user.Contains(Altar) && user.Contains("forest")
+            ? """{"options":[{"option":1,"pose":"none","place":"forest","fits":false},{"option":2,"pose":"none","place":"none","fits":false},{"option":3,"pose":"none","place":"none","fits":true}]}"""
+            : AllFit(user));
+        var result = await Check(chat);
+
+        Assert.Equal(new[] { "장소가 다릅니다 — 장면: stone altar · 후보: forest", "함께 그릴 수 없다고 판단했습니다(상태 · 표정 · 장소 등)" },
+            result.Clashes.Select(c => c.Why));
+    }
+
+    // 못 읽은 답: 장면 읽기는 그 장면을 자세 없이 묻고, 후보 질문은 그 질문의 후보를 확인 못 한 것으로 센다
+    [Fact]
+    public async Task Check_CountsUnreadReplies()
+    {
+        var chat = Chat(user => user.Contains(Cave) ? "모르겠습니다" : Scenes(user),
+            user => user.Contains("forest") && user.Contains(Altar) ? "몰라요" : AllFit(user));
+        var result = await Check(chat);
+
+        Assert.Equal(2, result.Unread);
+        Assert.Equal(7, result.Checked);   // 제단 × 장소 3개는 확인하지 못했다
+        Assert.Contains(chat.Asks, a => a.JsonSchema == CoherenceCheck.Schema && a.User.Contains(Cave) && !a.User.Contains("The scene's body posture"));
+    }
+
+    // 없는 번호와 판정 없는 항목은 버리고, 한 질문에서 같은 번호를 두 번 말해도 한 번
+    [Fact]
+    public async Task Check_IgnoresBadNumbersAndRepeats()
+    {
+        var chat = Chat(Scenes, user => user.Contains(Behind) && user.Contains(Altar)
+            ? """{"options":[{"option":0,"pose":"standing","place":"none","fits":false},{"option":9,"pose":"standing","place":"none","fits":false},{"option":1,"pose":"standing","place":"none"},{"option":"2","pose":"standing","place":"none","fits":false},{"option":2,"pose":"standing","place":"none","fits":false}]}"""
+            : AllFit(user));
+        var result = await Check(chat);
+
+        Assert.Equal("doggystyle", Assert.Single(result.Clashes).Option.Text);
+    }
+
+    // 괜찮다고 해 둔 짝은 묻지도 띄우지도 않고, 뺀 수를 센다
+    [Fact]
+    public async Task Check_LeavesOutPairsMarkedOk()
+    {
+        var plan = CoherenceCheck.Plan(Build(), NoPools, new[] { 2, 3 });
+        var ok = new HashSet<string> { CoherenceCheck.OkKey(plan.Scenes[0], plan.Axes[0].Options[0]) };
+        var chat = Chat(Scenes, user => user.Contains(Altar) && user.Contains("doggystyle") ? Options(("on all fours", false)) : AllFit(user));
+        var result = await CoherenceCheck.CheckAsync(chat, plan, ok, null, CancellationToken.None);
+
+        Assert.DoesNotContain(chat.Asks, a => a.User.Contains(Altar) && a.User.Contains(Behind));
+        Assert.Equal("doggystyle", Assert.Single(result.Clashes).Option.Text);   // 남은 후보의 번호는 새로 매긴다
+        Assert.Equal(1, result.Skipped);
+        Assert.Equal(9, result.Checked);
+    }
+
+    // 질문들은 한꺼번에 묻지만(서버의 처리 칸), 결과는 장면 · 축 · 후보 순서대로 — 늦게 끝난 질문의 짝이 뒤로 밀리지 않는다
+    [Fact]
+    public async Task Check_AsksTogetherAndKeepsSceneOrder()
     {
         var chat = new AsyncChat(async (ask, ct) =>
         {
-            if (ask.JsonSchema == CoherenceCheck.VerifySchema) return ScriptedChat.Ok(Impossible);
-            await Task.Delay(ask.User.Contains(Altar) ? 150 : 20, ct);   // 첫 묶음이 가장 늦게 끝난다
-            return ScriptedChat.Ok("""{"problems":[{"prompt":1,"a":"A","b":"B","why":"자세 둘"}]}""");
+            if (ask.JsonSchema == CoherenceCheck.SceneSchema) return ScriptedChat.Ok("""{"words":"","pose":"none","place":"none"}""");
+            await Task.Delay(ask.User.Contains(Altar) ? 150 : 20, ct);   // 첫 장면이 가장 늦게 끝난다
+            return ScriptedChat.Ok(ask.User.Contains(Behind)
+                ? """{"options":[{"option":2,"pose":"none","place":"none","fits":false},{"option":1,"pose":"none","place":"none","fits":false}]}"""
+                : """{"options":[]}""");
         });
-        var lines = Enumerable.Repeat(Line("제단", Behind), CoherenceCheck.BatchSize)
-            .Concat(Enumerable.Repeat(Line("동굴", Behind), CoherenceCheck.BatchSize))
-            .Concat(Enumerable.Repeat(Line("동굴", "doggystyle"), CoherenceCheck.BatchSize)).ToList();
-        var result = await CoherenceCheck.CheckAsync(chat, lines, null, CancellationToken.None);
+        var result = await CoherenceCheck.CheckAsync(chat, CoherenceCheck.Plan(Build(), NoPools, new[] { 2, 3 }), NoneOk, null, CancellationToken.None);
 
-        Assert.Equal(3, chat.MaxInFlight);
-        Assert.Equal(new[] { "장면 › 제단", "장면 › 동굴", "장면 › 동굴" }, result.Clashes.Select(c => c.A.Where));
-        Assert.Equal(new[] { Behind, Behind, "doggystyle" }, result.Clashes.Select(c => c.B.Text));
-        Assert.Equal(3 * CoherenceCheck.BatchSize, result.Checked);
-    }
-
-    // 같은 짝이 여러 줄에서 걸리면 하나로 모아 줄 수를 센다(순서가 바뀌어도 같은 짝).
-    [Fact]
-    public async Task Check_SamePairInManyLinesIsOneClash()
-    {
-        var chat = Chat(Impossible, """{"problems":[{"prompt":1,"a":"A","b":"B","why":"자세 둘"},{"prompt":2,"a":"B","b":"A","why":"자세 둘"}]}""");
-        var result = await CoherenceCheck.CheckAsync(chat, new[] { Line("제단", Behind), Line("제단", Behind) }, null, CancellationToken.None);
-        Assert.Equal(2, Assert.Single(result.Clashes).Lines);
-        Assert.Single(chat.Asks, a => a.JsonSchema == CoherenceCheck.VerifySchema);   // 짝마다 한 번만 다시 본다
-    }
-
-    [Fact]
-    public async Task Check_FixedLabelsWork()
-    {
-        var chat = Chat(Impossible, """{"problems":[{"prompt":1,"a":"P1","b":"A","why":"혼자가 아님"}]}""");
-        var result = await CoherenceCheck.CheckAsync(chat, new[] { Line("동굴", Behind) }, null, CancellationToken.None);
-        Assert.Equal("고정", Assert.Single(result.Clashes).A.Where);
-    }
-
-    // 실측: 8B 모델은 부딪힐 것이 없는 구성에서도 짝을 지어냈다("자전거" 같은 없는 내용) — 두 조각만 따로 다시 물어 둘 다 될 수 있으면 버린다
-    [Fact]
-    public async Task Check_DropsPairsTheSecondLookAllows()
-    {
-        var chat = Chat("""{"both_possible":true,"why":"장소와 자세는 함께 그릴 수 있습니다"}""", """{"problems":[{"prompt":1,"a":"A","b":"B","why":"자전거"}]}""");
-        var result = await CoherenceCheck.CheckAsync(chat, new[] { Line("동굴", Behind) }, null, CancellationToken.None);
-        Assert.Empty(result.Clashes);
-        var verify = chat.Asks.Single(a => a.JsonSchema == CoherenceCheck.VerifySchema);
-        Assert.Contains(Cave, verify.User);
-        Assert.Contains(Behind, verify.User);
-        Assert.DoesNotContain(Premise, verify.User);   // 그 두 조각만
-    }
-
-    // 다시 묻는 답을 읽지 못하면 그 짝은 버리고 못 읽은 수에 센다(틀린 경고보다 빠뜨림이 낫다)
-    [Fact]
-    public async Task Check_UnreadableSecondLookDropsThePair()
-    {
-        var chat = Chat("몰라요", """{"problems":[{"prompt":1,"a":"A","b":"B","why":"자세 둘"}]}""");
-        var result = await CoherenceCheck.CheckAsync(chat, new[] { Line("제단", Behind) }, null, CancellationToken.None);
-        Assert.Empty(result.Clashes);
-        Assert.Equal(1, result.Unread);
-    }
-
-    [Fact]
-    public void Prompt_SaysDifferentAspectsAreFine() =>
-        Assert.Contains("a place and a pose", CoherenceCheck.Prompt(new[] { Line("제단", Behind) }));
-
-    // 모르는 글자 · 같은 조각끼리 · 없는 줄 번호는 버린다. 읽지 못한 답은 묶음 수로 센다.
-    [Fact]
-    public async Task Check_IgnoresBadEntriesAndCountsUnreadReplies()
-    {
-        var chat = Chat(Impossible,
-            """{"problems":[{"prompt":1,"a":"Z","b":"A","why":"x"},{"prompt":1,"a":"A","b":"A","why":"x"},{"prompt":9,"a":"A","b":"B","why":"x"}]}""",
-            "모르겠습니다");
-        var lines = Enumerable.Range(0, CoherenceCheck.BatchSize + 1).Select(_ => Line("제단", Behind)).ToList();
-        var result = await CoherenceCheck.CheckAsync(chat, lines, null, CancellationToken.None);
-
-        Assert.Empty(result.Clashes);
-        Assert.Equal(2, chat.Asks.Count);   // 여덟 줄씩
-        Assert.Equal(1, result.Unread);
-        Assert.Equal(CoherenceCheck.BatchSize, result.Checked);   // 읽은 묶음의 줄만 확인한 셈
+        Assert.True(chat.MaxInFlight > 1);
+        Assert.Equal(new[] { ("장면 › 제단", Behind), ("장면 › 제단", "doggystyle"), ("장면 › 동굴", Behind), ("장면 › 동굴", "doggystyle") },
+            result.Clashes.Select(c => (c.Scene.Where, c.Option.Text)));
     }
 }

@@ -25,6 +25,14 @@ public sealed class VarietyWindow : Window
     private CancellationTokenSource? _clashCts;
     private const string FindText = "어긋난 조합 찾기";
 
+    // 볼 축 고르기 — 창이 열려 있는 동안 고른 것을 축 이름으로 기억한다(처음 보는 축은 체위 축 먼저).
+    private readonly WrapPanel _axisBox = new() { Margin = new Thickness(0, 2, 0, 2) };
+    private readonly Dictionary<string, bool> _axisPicks = new(StringComparer.Ordinal);
+    private readonly TextBlock _clashScope = Line("", muted: true);
+    private readonly TextBlock _okText = Line("", muted: true);
+    private readonly Button _clearOk = new() { Content = "모두 다시 묻기", Padding = new Thickness(8, 1, 8, 1), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _okRow = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+
     public VarietyWindow(WorkbenchViewModel vm, Window? owner)
     {
         _vm = vm;
@@ -50,11 +58,19 @@ public sealed class VarietyWindow : Window
         DockPanel.SetDock(buttons, Dock.Bottom);
         root.Children.Add(_status);
         root.Children.Add(buttons);
-        _findClashes.ToolTip = "장면 카드와 변주 축 문장이 한 그림에서 부딪히는 조합(누운 장면 + 뒤에서 받는 체위 같은 것)을 로컬 언어 모델로 찾습니다. 여러 줄을 한꺼번에 물어 보통 1분 안쪽이고, 모델을 처음 켤 때는 조금 더 걸립니다.";
+        _findClashes.ToolTip = "장면 카드와 고른 축의 후보가 한 그림에서 부딪히는 조합(누운 장면 + 뒤에서 받는 체위 같은 것)을 로컬 언어 모델로 빠짐없이 찾습니다. 여러 질문을 한꺼번에 묻고, 모델을 처음 켤 때는 조금 더 걸립니다.";
         _findClashes.Click += async (_, _) => await FindClashesAsync();
+        _clearOk.ToolTip = "괜찮다고 해 둔 짝을 모두 지워 다음 점검에서 다시 묻습니다. 작업대에서 되돌릴 수 있습니다.";
+        _clearOk.Click += (_, _) => { _vm.ClearClashOk(); RefreshClashScope(); };
+        _okRow.Children.Add(_okText);
+        _okRow.Children.Add(_clearOk);
         var clashPanel = new StackPanel { Margin = new Thickness(14, 0, 14, 8) };
         clashPanel.Children.Add(Header("어긋난 조합"));
-        clashPanel.Children.Add(Line("모순 규칙은 태그 이름만 봐서 문장끼리 부딪히는 것은 못 잡습니다. 지금 구성으로 줄을 뽑아 언어 모델에게 묻습니다.", muted: true));
+        clashPanel.Children.Add(Line("모순 규칙은 태그 이름만 봐서 문장끼리 부딪히는 것은 못 잡습니다. 장면 카드마다 고른 축의 후보를 빠짐없이 언어 모델에게 묻습니다. 모델의 판단이라 틀릴 수 있으니 볼 곳을 좁히는 데 쓰세요.", muted: true));
+        clashPanel.Children.Add(Line("볼 축", bold: true));
+        clashPanel.Children.Add(_axisBox);
+        clashPanel.Children.Add(_clashScope);
+        clashPanel.Children.Add(_okRow);
         clashPanel.Children.Add(_findClashes);
         clashPanel.Children.Add(_clashStatus);
         clashPanel.Children.Add(_clashBox);
@@ -65,6 +81,7 @@ public sealed class VarietyWindow : Window
         Content = root;
 
         Loaded += async (_, _) => await MeasureAsync();
+        Activated += (_, _) => RefreshClashAxes();   // 작업대에서 고치고 돌아오면 축 · 짝 수를 다시 센다
         Closed += (_, _) => { _cts?.Cancel(); _clashCts?.Cancel(); };
     }
 
@@ -98,6 +115,44 @@ public sealed class VarietyWindow : Window
         }
     }
 
+    /// <summary>볼 축 고르기 칸을 지금 레시피로 다시 만든다. 고른 것은 축 이름으로 이어 간다.</summary>
+    private void RefreshClashAxes()
+    {
+        _axisBox.Children.Clear();
+        foreach (var axis in _vm.CoherenceAxes())
+        {
+            var check = new CheckBox
+            {
+                Content = $"{axis.Where} ({axis.Options})",
+                Tag = axis.Slot,
+                IsChecked = _axisPicks.GetValueOrDefault(axis.Where, axis.Suggested),
+                Margin = new Thickness(0, 2, 12, 2),
+            };
+            var where = axis.Where;
+            check.Click += (_, _) => { _axisPicks[where] = check.IsChecked == true; RefreshClashScope(); };
+            _axisBox.Children.Add(check);
+        }
+        if (_axisBox.Children.Count == 0) _axisBox.Children.Add(Line("후보가 있는 축이 없습니다.", muted: true));
+        RefreshClashScope();
+    }
+
+    private IReadOnlyList<int> ChosenAxes() =>
+        _axisBox.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (int)c.Tag).ToList();
+
+    /// <summary>누르기 전에 볼 범위: 카드 수 × 후보 수 = 짝 수 · 질문 수, 괜찮다고 해 둔 짝.</summary>
+    private void RefreshClashScope()
+    {
+        var plan = _vm.CoherencePlanFor(ChosenAxes());
+        int options = plan.Axes.Sum(a => a.Options.Count);
+        var questions = CoherenceCheck.Questions(plan, _vm.ClashOk);
+        int skipped = plan.Pairs - questions.Sum(q => q.Options.Count);
+        _clashScope.Text = plan.Scenes.Count == 0 ? "켜진 장면 카드가 없습니다."
+            : options == 0 ? "볼 축을 하나 이상 고르세요."
+            : $"카드 {plan.Scenes.Count}장 × 후보 {options}개 = 짝 {plan.Pairs}개 · 질문 {questions.Count}개";
+        _okText.Text = skipped > 0 ? $"괜찮다고 해 둔 짝 {skipped}개는 묻지 않습니다." : "괜찮다고 해 둔 짝이 있습니다(지금 고른 범위 밖).";
+        _okRow.Visibility = _vm.ClashOk.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     /// <summary>[어긋난 조합 찾기] — 도는 중에 다시 누르면 멈춘다.</summary>
     private async Task FindClashesAsync()
     {
@@ -108,8 +163,8 @@ public sealed class VarietyWindow : Window
         var status = new Progress<string>(s => _clashStatus.Text = s);
         try
         {
-            var (result, sampled, stopped) = await _vm.CheckCoherenceAsync(status, cts.Token);
-            ShowClashes(result, sampled, stopped);
+            var (result, stopped) = await _vm.CheckCoherenceAsync(ChosenAxes(), status, cts.Token);
+            ShowClashes(result, stopped);
         }
         catch (OperationCanceledException) { _clashStatus.Text = "멈췄습니다."; }
         catch (Exception ex) when (ex is GenerationValidationException or InvalidOperationException)
@@ -130,29 +185,58 @@ public sealed class VarietyWindow : Window
         }
     }
 
-    private void ShowClashes(CoherenceResult? result, int sampled, string? stopped)
+    private void ShowClashes(CoherenceResult? result, string? stopped)
     {
         _clashBox.Children.Clear();
         if (result is null) { _clashStatus.Text = $"확인하지 못했습니다 — {stopped ?? "결과 없음"}"; return; }
-        if (sampled == 0) { _clashStatus.Text = "물어볼 조합이 없습니다(조각이 둘 이상인 줄이 없음)."; return; }
         var unread = result.Unread > 0 ? $" 답을 읽지 못한 것 {result.Unread}개는 빠졌습니다." : "";
-        if (result.Clashes.Count == 0)
+        var skipped = result.Skipped > 0 ? $" 괜찮다고 해 둔 짝 {result.Skipped}개는 묻지 않았습니다." : "";
+        if (result.Checked == 0 && result.Unread == 0)
         {
-            _clashStatus.Text = $"{result.Checked}줄을 확인했고 어긋난 조합을 찾지 못했습니다.{unread}";
+            _clashStatus.Text = "물어볼 짝이 없습니다 — 모두 괜찮다고 해 둔 짝입니다.";
             return;
         }
-        _clashStatus.Text = $"{result.Checked}줄을 확인해 {result.Clashes.Count}가지를 찾았습니다.{unread} 언어 모델의 판단이라 틀릴 수 있습니다.";
-        foreach (var clash in result.Clashes)
+        if (result.Clashes.Count == 0)
         {
-            _clashBox.Children.Add(Line($"⚠ {clash.A.Where}  ↔  {clash.B.Where} — {clash.Why} ({clash.Lines}줄)", bold: true));
-            _clashBox.Children.Add(Line("   " + clash.A.Text, muted: true));
-            _clashBox.Children.Add(Line("   " + clash.B.Text, muted: true));
-            var go = new WrapPanel { Margin = new Thickness(12, 2, 0, 6) };
-            go.Children.Add(GoButton(clash.A));
-            go.Children.Add(GoButton(clash.B));
-            _clashBox.Children.Add(go);
+            _clashStatus.Text = $"짝 {result.Checked}개를 확인했고 어긋난 조합을 찾지 못했습니다.{unread}{skipped}";
+            return;
         }
-        _clashBox.Children.Add(Line("고칠 때: 한쪽 문장을 바꾸거나, 체위처럼 겹치는 내용은 장면 카드와 변주 축 중 한곳에만 둡니다.", muted: true));
+        _clashStatus.Text = $"짝 {result.Checked}개를 확인해 {result.Clashes.Count}가지를 찾았습니다.{unread}{skipped} 언어 모델의 판단이라 틀릴 수 있습니다.";
+        foreach (var scene in result.Clashes.GroupBy(c => c.Scene))
+        {
+            _clashBox.Children.Add(Line($"⚠ {scene.Key.Where} — {scene.Count()}가지", bold: true));
+            _clashBox.Children.Add(Line("   " + scene.Key.Text, muted: true));
+            var goScene = new WrapPanel { Margin = new Thickness(12, 2, 0, 4) };
+            goScene.Children.Add(GoButton(scene.Key));
+            _clashBox.Children.Add(goScene);
+            foreach (var clash in scene) _clashBox.Children.Add(ClashRow(clash));
+        }
+        _clashBox.Children.Add(Line("고칠 때: 한쪽 문장을 바꾸거나, 체위처럼 겹치는 내용은 장면 카드와 변주 축 중 한곳에만 둡니다. 문제없는 짝은 [괜찮음]을 누르면 다음부터 묻지 않습니다.", muted: true));
+    }
+
+    /// <summary>걸린 후보 하나: 축 · 글 · 이유와 [→ 축] [괜찮음]. 괜찮음을 누르면 기억하고 이 줄을 접는다.</summary>
+    private StackPanel ClashRow(Clash clash)
+    {
+        var row = new StackPanel { Margin = new Thickness(12, 0, 0, 6) };
+        row.Children.Add(Line($"· {clash.Option.Where}: {clash.Option.Text}"));
+        row.Children.Add(Line("  " + clash.Why, muted: true));
+        var buttons = new WrapPanel { Margin = new Thickness(8, 2, 0, 0) };
+        buttons.Children.Add(GoButton(clash.Option));
+        var ok = new Button
+        {
+            Content = "괜찮음",
+            Padding = new Thickness(8, 1, 8, 1),
+            ToolTip = "이 짝은 문제없다고 기억해 다음 점검에서 묻지 않습니다. 작업대에서 되돌릴 수 있습니다.",
+        };
+        ok.Click += (_, _) =>
+        {
+            _vm.MarkClashOk(clash);
+            row.Visibility = Visibility.Collapsed;
+            RefreshClashScope();
+        };
+        buttons.Children.Add(ok);
+        row.Children.Add(buttons);
+        return row;
     }
 
     private void ShowReport(VarietyReport report)

@@ -17,6 +17,7 @@ public sealed class WorkbenchStoreTests : IDisposable
         var img = TagJudgeTests.Image("a", ("maid", .9f));
         var meta = new WorkbenchMeta { AnalysisBorn = true, Images = { img }, SceneLinks = { new SceneLink(0, 0, "a", img.Id) } };
         meta.Pin("maid");
+        meta.ClashOk.Add(CoherenceCheck.OkKey(new LinePart("장면 › 제단", "lying"), new LinePart("체위 축", "standing")));
         return meta;
     }
 
@@ -30,6 +31,7 @@ public sealed class WorkbenchStoreTests : IDisposable
         Assert.Equal(meta.SceneLinks, back.SceneLinks);
         Assert.Equal(meta.Images[0].Id, back.Images[0].Id);
         Assert.True(back.IsPinned("maid"));
+        Assert.Equal(meta.ClashOk, back.ClashOk);   // 어긋난 조합에서 괜찮다고 한 짝
         Assert.True(File.Exists(Path.Combine(WorkbenchStore.DirFor(_root, "r1"), "meta.json")));
     }
 

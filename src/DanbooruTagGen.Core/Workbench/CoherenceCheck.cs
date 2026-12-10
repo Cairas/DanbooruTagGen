@@ -7,203 +7,288 @@ using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.Core.Workbench;
 
-/// <summary>한 줄을 이루는 조각: 어디서 왔나(<c>묶음 › 카드</c>, <c>축 이름 축</c>, <c>고정</c>)와 가중치 없는 글.
-/// <paramref name="Slot"/> · <paramref name="Card"/>: 뽑은 레시피 안 자리(슬롯 순번, 장면 묶음이면 카드 순번 — 아니면 -1). 결과에서 그 자리로 간다.</summary>
+/// <summary>물어볼 조각: 어디서 왔나(<c>묶음 › 카드</c>, <c>축 이름 축</c>)와 가중치 없는 글.
+/// <paramref name="Slot"/> · <paramref name="Card"/>: 레시피 안 자리(슬롯 순번, 장면 카드면 카드 순번 — 아니면 -1). 결과에서 그 자리로 간다.</summary>
 public sealed record LinePart(string Where, string Text, int Slot = -1, int Card = -1);
 
-/// <summary>모순을 물어볼 한 줄(조각들, 고정 조각 포함).</summary>
-public sealed record SampledLine(IReadOnlyList<LinePart> Parts);
+/// <summary>창에서 고를 수 있는 축 하나. <see cref="Suggested"/>: 처음에 골라 둘 것(체위 축, 없으면 모두).</summary>
+public sealed record AxisChoice(int Slot, string Where, int Options, bool Suggested);
 
-/// <summary>한 그림에 함께 있을 수 없는 두 조각. <see cref="Lines"/>: 이 짝이 걸린 줄 수.</summary>
-public sealed record Clash(LinePart A, LinePart B, string Why, int Lines);
+/// <summary>고른 축 하나와 그 후보들.</summary>
+public sealed record PlanAxis(string Where, IReadOnlyList<LinePart> Options);
 
-/// <summary><see cref="Checked"/>: 답을 읽은 줄 수. <see cref="Unread"/>: 읽지 못한 답 수(묶음 질문 · 짝 다시 보기).</summary>
-public sealed record CoherenceResult(IReadOnlyList<Clash> Clashes, int Checked, int Unread);
+/// <summary>물어볼 범위: 배경(고정 줄 내용) · 장면 카드 · 고른 축. 짝은 장면 × 후보 전부.</summary>
+public sealed record CoherencePlan(IReadOnlyList<string> Background, IReadOnlyList<LinePart> Scenes, IReadOnlyList<PlanAxis> Axes)
+{
+    public int Pairs => Scenes.Count * Axes.Sum(a => a.Options.Count);
+}
 
-/// <summary>어긋난 조합 찾기(사용자 승인 2026-12-09): 모순 규칙은 태그 이름으로만 맞춰서 문장끼리 부딪히는 것(누운 장면 카드 +
-/// 뒤에서 받는 체위 축)은 못 잡는다. 지금 구성으로 줄을 뽑아 로컬 언어 모델에게 한 그림에 함께 있을 수 없는 조각 짝을 묻고,
-/// 출처(카드 · 축)로 되짚어 모은다. 찾은 짝은 두 조각만 따로 한 번 더 물어 확인한다 — 실측에서 8B 모델이 부딪힐 것이 없는
-/// 구성(장소 카드 + 체위 축)에도 없는 내용을 지어내 짝을 5개 냈다.</summary>
+/// <summary>질문 하나: 장면 하나와 한 축의 후보 몇 개(<see cref="CoherenceCheck.OptionsPerQuestion"/>까지).</summary>
+public sealed record CoherenceQuestion(LinePart Scene, IReadOnlyList<LinePart> Options);
+
+/// <summary>한 그림에 함께 있을 수 없는 장면과 후보.</summary>
+public sealed record Clash(LinePart Scene, LinePart Option, string Why);
+
+/// <summary>모델이 읽은 장면의 큰 자세(<see cref="CoherenceCheck.Postures"/> 중 하나 또는 none)와 장소(또는 none).</summary>
+public sealed record SceneLabel(string Posture, string Place);
+
+/// <summary><see cref="Checked"/>: 답을 읽은 짝 수. <see cref="Unread"/>: 읽지 못한 답 수(장면 읽기 · 후보 질문).
+/// <see cref="Skipped"/>: 괜찮다고 해 두어 묻지 않은 짝 수.</summary>
+public sealed record CoherenceResult(IReadOnlyList<Clash> Clashes, int Checked, int Unread, int Skipped);
+
+/// <summary>어긋난 조합 찾기: 모순 규칙은 태그 이름으로만 맞춰서 문장끼리 부딪히는 것(누운 장면 카드 + 뒤에서 받는 체위 축)은 못 잡는다.
+/// 장면 카드마다 고른 축의 후보를 빠짐없이 로컬 언어 모델에게 묻는다(사용자 승인 2026-12-11 — 예전엔 무작위 24줄만 봐서 카드×체위 짝을
+/// 많아야 24개만 봤다). 두 단계다.
+/// <list type="number">
+/// <item>장면마다 큰 자세와 장소를 먼저 읽는다. 근거 문구를 옮겨 적게 하고, 그 문구가 장면 글에 없으면 자세는 none으로 본다 —
+/// 실측: 후보 체위 10개와 같이 물으면 자세가 없는 장면("달빛이 비친다")에도 자세를 지어냈다.</item>
+/// <item>후보 질문에 그 자세를 고정해 주고, 후보마다 큰 자세 · 장소 · 함께 될 수 있는지를 적게 한다.</item>
+/// </list>
+/// 실측(2026-12-11, 6장면 × 16후보, 진짜 모순 42개): 이 방식 41개 · 틀린 경고 0개 · 17초. 예전 방식(줄 묶음 질문 → 짝 재확인)은
+/// 26~30개 · 6~7개 · 59~76초. 짝 720개는 1분 48초(예전 방식 600개 9분 10초).</summary>
 public static class CoherenceCheck
 {
-    /// <summary>물어볼 줄 수 상한. 묶음 셋(8줄씩)을 한꺼번에 물어 실측 11초(모델 켜는 시간 빼고, 2026-12-11 — 차례로 물을 때 40초).</summary>
-    public const int MaxLines = 24;
-    /// <summary>한 번에 묻는 줄 수 — 8B 모델이 번호를 헷갈리지 않는 크기.</summary>
-    public const int BatchSize = 8;
-    public const string FixedWhere = "고정";
+    /// <summary>질문 하나에 넣는 후보 수 — 8B 모델이 긴 목록의 중간을 건너뛰지 않는 크기.</summary>
+    public const int OptionsPerQuestion = 10;
 
-    /// <summary>후보 줄을 고르려고 뽑는 줄 수(중복 회피 없이).</summary>
-    private const int DrawLines = 400;
+    private const string PoseWord = "체위";
     private const double Temperature = 0.2;
-    private const int ReplyTokens = 1200;
-    private const int VerifyTokens = 300;
+    private const int SceneTokens = 120;
+    private const int ReplyTokens = 900;
 
-    /// <summary>지금 구성으로 줄을 뽑아, 아직 안 본 조각 짝(카드 × 축 후보, 축 후보끼리, 고정 문장과)을 가장 많이 새로 담은 줄부터
-    /// <paramref name="max"/>줄까지 고른다. 더 담을 짝이 없으면 일찍 멈춘다. 고정 칸은 문장만 넣는다(태그끼리는 모순 규칙이 본다).
-    /// 생성 검증에 걸리면 <see cref="GenerationValidationException"/>을 그대로 올린다.</summary>
-    public static IReadOnlyList<SampledLine> Sample(Recipe recipe, IReadOnlyDictionary<string, Pool> pools, GenerationOptions options,
-        ConflictRules? conflicts, ITagLookup? tagInfo, int max = MaxLines, CancellationToken ct = default)
+    /// <summary>모델이 고르는 큰 자세. 장면과 후보가 같은 낱말로 적으므로 서로 비교할 수 있다.</summary>
+    public static readonly IReadOnlyList<string> Postures =
+    [
+        "lying on back", "lying on side", "lying on stomach", "on all fours", "kneeling",
+        "standing", "sitting", "squatting", "riding on top", "held up in the air",
+    ];
+
+    public const string NoPosture = "none";
+
+    private static readonly IReadOnlySet<string> PostureSet = new HashSet<string>(Postures, StringComparer.Ordinal);
+
+    /// <summary>체위 태그 이름 → 받는 쪽의 큰 자세(태그 뜻풀이). 판단은 모델이 하고, 이 표는 후보 옆에 뜻만 붙인다 —
+    /// 실측: 8B 모델이 missionary를 "여성이 위에 눕는 자세"로, spooning을 다른 자세로 잘못 알았다.</summary>
+    private static readonly IReadOnlyDictionary<string, string> PostureOfTag = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        var fixedParts = recipe.Slots.Select((slot, index) => (Fixed: slot as FixedSlot, Index: index))
-            .Where(x => x.Fixed is { IsEnabled: true })
-            .SelectMany(x => x.Fixed!.Tags.Where(BundleTags.IsSentence).Select(t => (Text: TextOf(t), Slot: x.Index)))
-            .Where(x => x.Text.Length > 0).DistinctBy(x => x.Text, StringComparer.Ordinal)
-            .Select(x => new LinePart(FixedWhere, x.Text, x.Slot)).ToList();
-        var cardAt = new Dictionary<AlternativeGroup, (string Where, int Slot, int Card)>(ReferenceEqualityComparer.Instance);
+        ["missionary"] = "lying on back",
+        ["mating_press"] = "lying on back",
+        ["piledriver_(sex)"] = "lying on back",
+        ["doggystyle"] = "on all fours",
+        ["prone_bone"] = "lying on stomach",
+        ["top-down_bottom-up"] = "kneeling",
+        ["cowgirl_position"] = "riding on top",
+        ["reverse_cowgirl_position"] = "riding on top",
+        ["spooning"] = "lying on side",
+        ["standing_sex"] = "standing",
+        ["full_nelson"] = "held up in the air",
+        ["suspended_congress"] = "held up in the air",
+        ["reverse_suspended_congress"] = "held up in the air",
+        ["upright_straddle"] = "sitting",
+        ["reverse_upright_straddle"] = "sitting",
+    };
+
+    private static readonly IReadOnlyDictionary<string, string> PostureKo = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["lying on back"] = "등을 대고 누움",
+        ["lying on side"] = "옆으로 누움",
+        ["lying on stomach"] = "엎드려 누움",
+        ["on all fours"] = "네 발로 엎드림",
+        ["kneeling"] = "무릎 꿇음",
+        ["standing"] = "서 있음",
+        ["sitting"] = "앉음",
+        ["squatting"] = "쪼그려 앉음",
+        ["riding on top"] = "위에 올라탐",
+        ["held up in the air"] = "들려 있음",
+    };
+
+    /// <summary>볼 수 있는 축: 켜져 있고 후보가 있는 축(전제 축은 컨셉 자체라 뺀다). 처음 고를 것은 이름에 "체위"가 들었거나
+    /// 후보 대부분이 체위 분류인 축이고, 그런 축이 없으면 모든 축.</summary>
+    public static IReadOnlyList<AxisChoice> Axes(Recipe recipe, IReadOnlyDictionary<string, Pool> pools, ITagLookup? lookup)
+    {
+        var found = new List<(int Slot, string Where, int Options, bool Pose)>();
         for (int s = 0; s < recipe.Slots.Count; s++)
-            if (recipe.Slots[s] is AlternativeSlot bundle)
-                for (int g = 0; g < bundle.Groups.Count; g++)
-                    cardAt[bundle.Groups[g]] = (CardWhere(bundle, bundle.Groups[g]), s, g);
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var drawn = new List<SampledLine>();
-        void Observe(LineTrace trace)
         {
-            var parts = new List<LinePart>(fixedParts);
-            foreach (var pick in trace.Picks)
-            {
-                if (pick.Group is { } card)
-                {
-                    var text = string.Join("; ", card.Tags.Select(TextOf).Where(t => t.Length > 0));
-                    if (text.Length > 0)
-                        parts.Add(cardAt.TryGetValue(card, out var at) ? new LinePart(at.Where, text, at.Slot, at.Card) : new LinePart("장면", text));
-                }
-                else if (pick.Candidate is { } raw && TextOf(TagKey.ParsePickWeight(raw).Body) is { Length: > 0 } text)
-                {
-                    var label = pick.SlotIndex < recipe.Slots.Count ? recipe.Slots[pick.SlotIndex].Label : "";
-                    parts.Add(new LinePart(AxisWhere(label), text, pick.SlotIndex));
-                }
-            }
-            if (parts.Count >= 2 && seen.Add(KeyOf(parts))) drawn.Add(new SampledLine(parts));
+            if (LiveAxis(recipe, s) is not { } axis) continue;
+            var options = OptionsOf(axis, s, pools);
+            if (options.Count == 0) continue;
+            bool pose = (axis.Label ?? "").Contains(PoseWord, StringComparison.Ordinal)
+                        || (lookup is not null && AxisGroups.MajorityGroup(AxisGroups.CandidatesOf(axis, pools), lookup) == PoseWord);
+            found.Add((s, AxisWhere(axis.Label), options.Count, pose));
         }
-        new WildcardGenerator().GenerateCore(recipe, pools,
-            options with { LineCount = DrawLines, AvoidDuplicateLines = false, CaptureOrigins = false, ReservedLineKeys = null, StopWhenExhausted = false },
-            conflicts, tagInfo, progress: null, ct, Observe);
-        return Choose(drawn, max);
+        bool any = found.Any(a => a.Pose);
+        return found.Select(a => new AxisChoice(a.Slot, a.Where, a.Options, a.Pose || !any)).ToList();
     }
 
-    /// <summary>안 본 조각 짝을 가장 많이 새로 담은 줄부터 고른다(같으면 앞의 줄). 새 짝을 하나도 못 더하는 줄은 고르지 않는다.</summary>
-    public static IReadOnlyList<SampledLine> Choose(IReadOnlyList<SampledLine> drawn, int max)
+    /// <summary>물어볼 범위. 장면은 켜진 묶음의 켜진 카드(비중 0은 안 뽑히니 뺀다), 후보는 <paramref name="axisSlots"/>의 켜진 축.
+    /// 배경은 켜진 고정 줄의 내용 그대로 — 인원 태그로 여러 명인지 안다.</summary>
+    public static CoherencePlan Plan(Recipe recipe, IReadOnlyDictionary<string, Pool> pools, IEnumerable<int> axisSlots)
     {
-        var covered = new HashSet<string>(StringComparer.Ordinal);
-        var chosen = new List<SampledLine>();
-        var left = drawn.ToList();
-        while (chosen.Count < max && left.Count > 0)
+        var background = recipe.Slots.OfType<FixedSlot>().Where(f => f.IsEnabled).SelectMany(f => f.Tags)
+            .Select(TextOf).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+
+        var scenes = new List<LinePart>();
+        for (int s = 0; s < recipe.Slots.Count; s++)
         {
-            int best = -1, bestGain = 0;
-            for (int i = 0; i < left.Count; i++)
+            if (recipe.Slots[s] is not AlternativeSlot { IsEnabled: true } bundle) continue;
+            for (int g = 0; g < bundle.Groups.Count; g++)
             {
-                int gain = PairsOf(left[i]).Count(p => !covered.Contains(p));
-                if (gain > bestGain) (best, bestGain) = (i, gain);
+                var card = bundle.Groups[g];
+                if (card.Weight <= 0) continue;
+                var text = string.Join("; ", card.Tags.Select(TextOf).Where(t => t.Length > 0));
+                if (text.Length > 0) scenes.Add(new LinePart(CardWhere(bundle, card), text, s, g));
             }
-            if (best < 0) break;
-            foreach (var p in PairsOf(left[best])) covered.Add(p);
-            chosen.Add(left[best]);
-            left.RemoveAt(best);
         }
-        return chosen;
+
+        var axes = axisSlots.Distinct().Order()
+            .Select(s => (Slot: s, Axis: LiveAxis(recipe, s)))
+            .Where(x => x.Axis is not null)
+            .Select(x => new PlanAxis(AxisWhere(x.Axis!.Label), OptionsOf(x.Axis, x.Slot, pools)))
+            .Where(a => a.Options.Count > 0).ToList();
+        return new CoherencePlan(background, scenes, axes);
     }
 
-    /// <summary>한 묶음의 질문. 고정 조각은 맨 위에 한 번(P1, P2…), 줄마다 나머지 조각에 A, B, C… 글자를 붙인다.</summary>
-    public static string Prompt(IReadOnlyList<SampledLine> batch)
+    /// <summary>물을 질문들: 장면마다, 축마다, 후보를 <see cref="OptionsPerQuestion"/>개씩. 괜찮다고 해 둔 짝(<see cref="OkKey"/>)은 뺀다.</summary>
+    public static IReadOnlyList<CoherenceQuestion> Questions(CoherencePlan plan, IReadOnlySet<string> ok)
     {
-        var fixedParts = FixedOf(batch);
+        var questions = new List<CoherenceQuestion>();
+        foreach (var scene in plan.Scenes)
+            foreach (var axis in plan.Axes)
+                foreach (var chunk in axis.Options.Where(o => !ok.Contains(OkKey(scene, o))).Chunk(OptionsPerQuestion))
+                    questions.Add(new CoherenceQuestion(scene, chunk));
+        return questions;
+    }
+
+    /// <summary>"괜찮음"으로 기억할 짝의 열쇠: 두 글. 카드 이름을 바꿔도 남고, 문장을 고치면 다시 묻는다.</summary>
+    public static string OkKey(LinePart scene, LinePart option) => scene.Text + "\u001e" + option.Text;
+
+    private const string DifferentPeople =
+        "The picture may show more than one person: body size, hair, clothes or expressions that can belong to different people are not a contradiction.";
+
+    private static string PostureList => string.Join(", ", Postures);
+
+    /// <summary>장면 하나의 큰 자세와 장소를 읽는 질문. 근거 문구를 먼저 옮겨 적게 한다(<see cref="Label"/>이 글에 있는지 본다).</summary>
+    public static string ScenePrompt(LinePart scene) =>
+        "Read one scene of an image prompt:\n" + scene.Text + "\n\n" +
+        "First copy the exact words of the scene that say how the body is positioned, or write an empty string if no words say it. " +
+        $"Then write that posture as one of: {PostureList}, or {NoPosture} if you copied nothing. Do not guess from what usually happens. " +
+        $"Then write the place the words state, or {NoPosture}.";
+
+    public const string SceneSchema =
+        "{\"type\":\"object\",\"properties\":{\"words\":{\"type\":\"string\",\"maxLength\":80},\"pose\":{\"type\":\"string\",\"maxLength\":40}," +
+        "\"place\":{\"type\":\"string\",\"maxLength\":40}},\"required\":[\"words\",\"pose\",\"place\"]}";
+
+    /// <summary>장면 하나와 후보 몇 개를 묻는 질문. 후보는 그중 하나만 장면에 붙으므로 하나씩 따로 판단하게 한다.
+    /// <paramref name="label"/>이 있으면 장면의 자세 · 장소를 정해 준다(질문마다 다시 읽다 지어내지 않게). 체위 태그에는 뜻을 붙인다.</summary>
+    public static string Prompt(IReadOnlyList<string> background, LinePart scene, SceneLabel? label, IReadOnlyList<LinePart> options)
+    {
         var sb = new StringBuilder();
-        sb.AppendLine("You check image prompts for contradictions. Each prompt is made of parts that were picked at random from different places, " +
-                      "so two parts can describe things that cannot both be true in one single picture.");
-        if (fixedParts.Count > 0)
-        {
-            sb.AppendLine().AppendLine("Every prompt also contains these fixed parts:");
-            for (int i = 0; i < fixedParts.Count; i++) sb.AppendLine($"[P{i + 1}] {fixedParts[i].Text}");
-        }
-        for (int n = 0; n < batch.Count; n++)
-        {
-            sb.AppendLine().AppendLine($"Prompt {n + 1}:");
-            var own = OwnParts(batch[n]);
-            for (int i = 0; i < own.Count; i++) sb.AppendLine($"[{Letter(i)}] {own[i].Text}");
-        }
+        sb.AppendLine("You check one scene of an image prompt against options that may be added to it. " +
+                      "Each picture shows the scene together with only one of the options, so judge every option on its own.");
+        if (background.Count > 0)
+            sb.AppendLine().AppendLine("Every picture also has these shared parts (they only tell who is in the picture): " + string.Join(", ", background));
+        sb.AppendLine().AppendLine("Scene:").AppendLine(scene.Text);
+        if (label is not null) sb.AppendLine($"The scene's body posture: {label.Posture}. The scene's place: {label.Place}.");
+        sb.AppendLine().AppendLine("Options:");
+        for (int i = 0; i < options.Count; i++)
+            sb.AppendLine($"[{i + 1}] {options[i].Text}" + (TagPosture(options[i].Text) is { } hint ? $" (posture: {hint})" : ""));
         sb.AppendLine();
-        sb.AppendLine("Report only clear contradictions inside one prompt: two different body positions or poses at the same moment, two different places, " +
-                      "someone said to be alone but also with someone, a body or clothing state that cannot both be true, an expression that cannot fit the action, " +
-                      "or a view that cannot show the described action.");
-        sb.AppendLine("Most prompts have no contradiction. Parts about different aspects do not contradict: a place and a pose, a mood or light and a pose, an expression and a place.");
-        sb.AppendLine("Do not report parts that only talk about different things, or that could both be true in one picture. If nothing contradicts, return an empty list.");
-        sb.AppendLine("For each problem give the prompt number, the two part labels (like A and C, or P1 and B), and a short reason written in Korean.");
+        sb.AppendLine($"For every option in order, write the main body posture it states as one of: {PostureList}, or {NoPosture}; " +
+                      $"the place it states, or {NoPosture}; and whether it fits the scene.");
+        sb.AppendLine("It does not fit when the scene and the option both state a posture and the postures differ, when both state a place and the places differ, " +
+                      "or when they state opposite facts about the same thing (crying and smiling, naked and clothed, alone and with someone). " +
+                      "Compare only the main posture: arms, legs and the partner's position do not matter. " +
+                      $"If the scene's posture is {NoPosture}, every option's posture fits. A place, light, mood or expression alone fits any posture. " + DifferentPeople);
         return sb.ToString();
     }
 
     public const string Schema =
-        "{\"type\":\"object\",\"properties\":{\"problems\":{\"type\":\"array\",\"maxItems\":12,\"items\":{\"type\":\"object\",\"properties\":" +
-        "{\"prompt\":{\"type\":\"integer\"},\"a\":{\"type\":\"string\",\"maxLength\":4},\"b\":{\"type\":\"string\",\"maxLength\":4}," +
-        "\"why\":{\"type\":\"string\",\"maxLength\":160}},\"required\":[\"prompt\",\"a\",\"b\",\"why\"]}}},\"required\":[\"problems\"]}";
+        "{\"type\":\"object\",\"properties\":{\"options\":{\"type\":\"array\",\"maxItems\":10,\"items\":{\"type\":\"object\",\"properties\":" +
+        "{\"option\":{\"type\":\"integer\"},\"pose\":{\"type\":\"string\",\"maxLength\":30},\"place\":{\"type\":\"string\",\"maxLength\":30}," +
+        "\"fits\":{\"type\":\"boolean\"}},\"required\":[\"option\",\"pose\",\"place\",\"fits\"]}}},\"required\":[\"options\"]}";
 
-    /// <summary>짝 하나를 다시 보는 질문: 그 두 조각만. 먼저 조각마다 몸 자세와 장소를 짧게 적게 하고(스키마 순서) 그다음 판정 —
-    /// 실측: 이유를 길게 먼저 쓰게 하면 글자 한도에서 잘린 채 판정했고, "장소와 자세는 함께 된다"는 안내에 "폭포 아래 서 있다"를
-    /// 장소로만 보고 올라탄 체위와 함께 된다고 했다(진짜 모순 7개 중 5개를 놓침).</summary>
-    public static string VerifyPrompt(LinePart a, LinePart b) =>
-        "Two parts of one image prompt describe the same single picture of the same people:\n" +
-        $"[1] {a.Text}\n[2] {b.Text}\n\n" +
-        "First write, for each part, the main person's body position (like lying on back, lying on side, on all fours, kneeling, standing, sitting, " +
-        "riding on top) or \"none\" if the part does not give one, and the place or \"none\".\n" +
-        "Then answer whether both parts can be true in one picture at the same moment. If both parts give a body position and the positions differ, they cannot. " +
-        "If both parts give a place and the places differ, they cannot. They also cannot if they state opposite facts about the same thing " +
-        "(crying and smiling, naked and clothed, alone and with someone). A part that gives only a place, light, mood or expression fits any body position.\n" +
-        "Last, give the reason as one short sentence in Korean.";
+    /// <summary>후보 글 조각 중 뜻풀이가 있는 체위 태그의 자세. 없으면 null.</summary>
+    private static string? TagPosture(string text) =>
+        TagKey.Split(text).Select(f => f.Key).Where(PostureOfTag.ContainsKey).Select(k => PostureOfTag[k]).FirstOrDefault();
 
-    public const string VerifySchema =
-        "{\"type\":\"object\",\"properties\":{\"pose_1\":{\"type\":\"string\",\"maxLength\":60},\"pose_2\":{\"type\":\"string\",\"maxLength\":60}," +
-        "\"place_1\":{\"type\":\"string\",\"maxLength\":60},\"place_2\":{\"type\":\"string\",\"maxLength\":60},\"both_possible\":{\"type\":\"boolean\"}," +
-        "\"why\":{\"type\":\"string\",\"maxLength\":120}},\"required\":[\"pose_1\",\"pose_2\",\"place_1\",\"place_2\",\"both_possible\",\"why\"]}";
-
-    /// <summary><see cref="BatchSize"/>줄씩 물어 짝을 모으고(같은 짝은 순서 무관 하나로, 줄 수를 센다), 짝마다 두 조각만 다시 물어
-    /// 둘 다 될 수 있다는 짝과 답을 못 읽은 짝은 버린다. 이유는 다시 본 답의 것.
-    /// 묶음끼리 · 짝끼리는 서로 기대지 않아 한꺼번에 묻는다(<see cref="ChatParallel"/>). 모으는 것은 줄 순서대로라 결과는 차례로 물을 때와 같다.</summary>
-    public static async Task<CoherenceResult> CheckAsync(ILlmChat chat, IReadOnlyList<SampledLine> lines, IProgress<string>? status,
-        CancellationToken ct, Action<string>? log = null)
+    /// <summary>장면마다 자세 · 장소를 읽고(<see cref="ScenePrompt"/>), 질문마다 후보의 자세 · 장소 · 판정을 받아 모은다(<see cref="Prompt"/>).
+    /// 걸리는 것: 모델이 함께 될 수 없다고 한 후보, 또는 장면과 후보의 큰 자세가 둘 다 정해져 있고 다른 후보(<see cref="PosturesDiffer"/>).
+    /// 질문끼리는 서로 기대지 않아 한꺼번에 묻는다(<see cref="ChatParallel"/>). 모으는 것은 질문 순서(장면 → 축 → 후보)대로다.</summary>
+    public static async Task<CoherenceResult> CheckAsync(ILlmChat chat, CoherencePlan plan, IReadOnlySet<string> ok,
+        IProgress<string>? status, CancellationToken ct, Action<string>? log = null)
     {
-        var found = new Dictionary<string, (LinePart A, LinePart B, string Why, int Lines)>(StringComparer.Ordinal);
-        var order = new List<string>();
-        int checkedLines = 0, unread = 0;
-        var batches = lines.Chunk(BatchSize).Select(c => (IReadOnlyList<SampledLine>)c).ToList();
-        var asks = batches.Select(batch => new ChatAsk(null, Prompt(batch), null, Temperature, ReplyTokens, Schema)).ToList();
-        var replies = await AskAllAsync(chat, asks, "조합 확인 중", "ask", status, log, ct).ConfigureAwait(false);
-        for (int b = 0; b < batches.Count; b++)
-        {
-            var batch = batches[b];
-            if (Problems(replies[b].Content) is not { } problems) { unread++; continue; }
-            checkedLines += batch.Count;
+        var questions = Questions(plan, ok);
+        int skipped = plan.Pairs - questions.Sum(q => q.Options.Count);
+        var scenes = questions.Select(q => q.Scene).Distinct().ToList();
+        int unread = 0;
 
-            var fixedParts = FixedOf(batch);
-            var counted = new HashSet<(int, string)>();
-            foreach (var (prompt1, a, b2, why) in problems)
-            {
-                if (prompt1 < 1 || prompt1 > batch.Count) continue;
-                var own = OwnParts(batch[prompt1 - 1]);
-                if (PartOf(a, own, fixedParts) is not { } pa || PartOf(b2, own, fixedParts) is not { } pb || pa == pb) continue;
-                var key = PairKey(pa, pb);
-                if (!counted.Add((prompt1, key))) continue;   // 한 줄에서 같은 짝을 두 번 말해도 한 번
-                if (found.TryGetValue(key, out var had)) found[key] = had with { Lines = had.Lines + 1 };
-                else
-                {
-                    found[key] = (pa, pb, why.Length > 0 ? why : "함께 그릴 수 없는 내용", 1);
-                    order.Add(key);
-                }
-            }
-        }
-        var clashes = new List<Clash>();
-        var candidates = order.Select(key => found[key]).ToList();
-        var verifyAsks = candidates.Select(c => new ChatAsk(null, VerifyPrompt(c.A, c.B), null, 0, VerifyTokens, VerifySchema)).ToList();
-        var verdicts = await AskAllAsync(chat, verifyAsks, "찾은 조합 다시 보는 중", "verify", status, log, ct).ConfigureAwait(false);
-        for (int i = 0; i < candidates.Count; i++)
+        var sceneAsks = scenes.Select(sc => new ChatAsk(null, ScenePrompt(sc), null, 0, SceneTokens, SceneSchema)).ToList();
+        var sceneReplies = await AskAllAsync(chat, sceneAsks, "장면 읽는 중", "scene", status, log, ct).ConfigureAwait(false);
+        var labels = new Dictionary<LinePart, SceneLabel>();
+        for (int i = 0; i < scenes.Count; i++)
         {
-            var c = candidates[i];
-            switch (Verdict(verdicts[i].Content))
+            if (Label(scenes[i], sceneReplies[i].Content) is { } label) labels[scenes[i]] = label;
+            else unread++;
+        }
+
+        var asks = questions.Select(q => new ChatAsk(null, Prompt(plan.Background, q.Scene, labels.GetValueOrDefault(q.Scene), q.Options),
+            null, Temperature, ReplyTokens, Schema)).ToList();
+        var replies = await AskAllAsync(chat, asks, "조합 확인 중", "ask", status, log, ct).ConfigureAwait(false);
+
+        var clashes = new List<Clash>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        int checkedPairs = 0;
+        for (int i = 0; i < questions.Count; i++)
+        {
+            var q = questions[i];
+            if (Judgments(replies[i].Content) is not { } judgments) { unread++; continue; }
+            checkedPairs += q.Options.Count;
+            var label = labels.GetValueOrDefault(q.Scene);
+            foreach (var j in judgments.Where(j => j.Option >= 1 && j.Option <= q.Options.Count).OrderBy(j => j.Option))
             {
-                case null: unread++; break;
-                case { Possible: false } no: clashes.Add(new Clash(c.A, c.B, no.Why.Length > 0 ? no.Why : c.Why, c.Lines)); break;
+                bool differ = label is not null && PosturesDiffer(label.Posture, j.Posture);
+                if (j.Fits && !differ) continue;
+                var option = q.Options[j.Option - 1];
+                if (seen.Add(OkKey(q.Scene, option))) clashes.Add(new Clash(q.Scene, option, Why(label, j, differ)));
             }
         }
-        return new CoherenceResult(clashes.OrderByDescending(c => c.Lines).ToList(), checkedLines, unread);
+        return new CoherenceResult(clashes, checkedPairs, unread, skipped);
+    }
+
+    /// <summary>둘 다 정해진 큰 자세(<see cref="Postures"/>)이고 서로 다른가. 모델이 적은 두 낱말을 견줄 뿐이다 —
+    /// 실측: 모델이 후보 자세를 "누움"으로 바로 적어 놓고 선 장면과 "함께 된다"고 판정한 경우가 6개(이 비교를 더해 41/42, 판정만 33~35/42).</summary>
+    public static bool PosturesDiffer(string scene, string option) =>
+        PostureSet.Contains(scene) && PostureSet.Contains(option) && scene != option;
+
+    /// <summary>걸린 까닭(앱이 쓴다 — 모델이 쓰는 이유는 영어가 섞이고 길어서 뺐다).</summary>
+    private static string Why(SceneLabel? label, Judgment j, bool differ)
+    {
+        if (differ) return $"자세가 다릅니다 — 장면: {PostureKo[label!.Posture]} · 후보: {PostureKo[j.Posture]}";
+        if (label is { Place: var scenePlace } && Stated(scenePlace) && Stated(j.Place) && !SamePlace(scenePlace, j.Place))
+            return $"장소가 다릅니다 — 장면: {scenePlace} · 후보: {j.Place}";
+        return "함께 그릴 수 없다고 판단했습니다(상태 · 표정 · 장소 등)";
+    }
+
+    private static bool Stated(string value) => value.Length > 0 && value != NoPosture;
+
+    private static bool SamePlace(string a, string b) =>
+        a.Contains(b, StringComparison.OrdinalIgnoreCase) || b.Contains(a, StringComparison.OrdinalIgnoreCase);
+
+    private sealed record Judgment(int Option, string Posture, string Place, bool Fits);
+
+    /// <summary>장면 읽기 답. 옮겨 적은 근거 문구가 장면 글에 없으면(지어냈으면) 자세는 none. 못 읽으면 null.</summary>
+    private static SceneLabel? Label(LinePart scene, string content)
+    {
+        if (Json(content) is not { } doc) return null;
+        using (doc)
+        {
+            if (!doc.RootElement.TryGetProperty("pose", out var pose) || pose.ValueKind != JsonValueKind.String) return null;
+            var words = Str(doc.RootElement, "words").Trim('"', '\'', '.', ' ');
+            bool grounded = words.Length > 0 && scene.Text.Contains(words, StringComparison.OrdinalIgnoreCase);
+            var posture = Normalize(pose.GetString());
+            var place = Normalize(Str(doc.RootElement, "place"));
+            return new SceneLabel(grounded && posture.Length > 0 ? posture : NoPosture, place.Length > 0 ? place : NoPosture);
+        }
     }
 
     /// <summary>요청들을 한꺼번에 묻고 답을 같은 순서로 돌려준다. 상태에는 끝난 수를, 기록에는 요청 번호를 붙여 남긴다(동시에 섞여 쓰이므로).</summary>
@@ -223,43 +308,44 @@ public static class CoherenceCheck
         }, ct).ConfigureAwait(false);
     }
 
-    private static (bool Possible, string Why)? Verdict(string content)
+    private static List<Judgment>? Judgments(string content)
     {
-        int start = content.IndexOf('{'), end = content.LastIndexOf('}');
-        if (start < 0 || end <= start) return null;
-        try
+        if (Json(content) is not { } doc) return null;
+        using (doc)
         {
-            using var doc = JsonDocument.Parse(content.AsMemory(start, end - start + 1));
-            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("both_possible", out var v)) return null;
-            bool? possible = v.ValueKind switch
+            if (!doc.RootElement.TryGetProperty("options", out var list) || list.ValueKind != JsonValueKind.Array) return null;
+            var judgments = new List<Judgment>();
+            foreach (var o in list.EnumerateArray().Where(o => o.ValueKind == JsonValueKind.Object))
             {
-                JsonValueKind.True => true,
-                JsonValueKind.False => false,
-                JsonValueKind.String when bool.TryParse(v.GetString(), out var b) => b,
-                _ => null,
-            };
-            return possible is { } p ? (p, Str(doc.RootElement, "why")) : null;
+                int n = o.TryGetProperty("option", out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i
+                      : v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString(), out var k) ? k : 0;
+                bool? fits = o.TryGetProperty("fits", out var f) ? f.ValueKind switch
+                {
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    JsonValueKind.String when bool.TryParse(f.GetString(), out var b) => b,
+                    _ => null,
+                } : null;
+                if (fits is null) continue;   // 판정을 못 읽은 후보는 버린다(틀린 경고보다 빠뜨림이 낫다)
+                judgments.Add(new Judgment(n, Normalize(Str(o, "pose")), Normalize(Str(o, "place")), fits.Value));
+            }
+            return judgments;
         }
-        catch (JsonException) { return null; }
     }
 
-    private static List<(int Prompt, string A, string B, string Why)>? Problems(string content)
+    private static string Normalize(string? value) => (value ?? "").Trim().Trim('.').ToLowerInvariant();
+
+    /// <summary>답에서 JSON 객체 하나를 꺼낸다(앞뒤 말은 무시). 못 읽으면 null.</summary>
+    private static JsonDocument? Json(string content)
     {
         int start = content.IndexOf('{'), end = content.LastIndexOf('}');
         if (start < 0 || end <= start) return null;
         try
         {
-            using var doc = JsonDocument.Parse(content.AsMemory(start, end - start + 1));
-            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("problems", out var list) ||
-                list.ValueKind != JsonValueKind.Array) return null;
-            var problems = new List<(int, string, string, string)>();
-            foreach (var p in list.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.Object))
-            {
-                int n = p.TryGetProperty("prompt", out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i
-                      : v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString(), out var j) ? j : 0;
-                problems.Add((n, Str(p, "a"), Str(p, "b"), Str(p, "why")));
-            }
-            return problems;
+            var doc = JsonDocument.Parse(content.AsMemory(start, end - start + 1));
+            if (doc.RootElement.ValueKind == JsonValueKind.Object) return doc;
+            doc.Dispose();
+            return null;
         }
         catch (JsonException) { return null; }
     }
@@ -267,41 +353,20 @@ public static class CoherenceCheck
     private static string Str(JsonElement o, string key) =>
         o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? (v.GetString() ?? "").Trim() : "";
 
-    /// <summary>"A" → 그 줄의 A 조각, "P2" → 고정 두 번째. 대괄호를 붙여 답해도 읽는다.</summary>
-    private static LinePart? PartOf(string label, IReadOnlyList<LinePart> own, IReadOnlyList<LinePart> fixedParts)
+    /// <summary>슬롯이 볼 수 있는 축(켜진 랜덤 슬롯, 나올 확률이 있고 전제 축이 아님)이면 그 축.</summary>
+    private static RandomPoolSlot? LiveAxis(Recipe recipe, int slot) =>
+        slot >= 0 && slot < recipe.Slots.Count
+        && recipe.Slots[slot] is RandomPoolSlot { IsEnabled: true, ChancePercent: > 0 } axis
+        && axis.Label != SentenceAssembler.PremiseLabel ? axis : null;
+
+    /// <summary>축의 후보(생성기가 보는 그대로)를 가중치 없는 글로, 같은 글은 한 번.</summary>
+    private static IReadOnlyList<LinePart> OptionsOf(RandomPoolSlot axis, int slot, IReadOnlyDictionary<string, Pool> pools)
     {
-        label = label.Trim().Trim('[', ']').ToUpperInvariant();
-        if (label.Length >= 2 && label[0] == 'P' && int.TryParse(label[1..], out var n))
-            return n >= 1 && n <= fixedParts.Count ? fixedParts[n - 1] : null;
-        if (label.Length == 1 && label[0] is >= 'A' and <= 'Z')
-        {
-            int i = label[0] - 'A';
-            return i < own.Count ? own[i] : null;
-        }
-        return null;
+        var where = AxisWhere(axis.Label);
+        return AxisGroups.CandidatesOf(axis, pools)
+            .Select(raw => TextOf(TagKey.ParsePickWeight(raw).Body)).Where(t => t.Length > 0)
+            .Distinct(StringComparer.Ordinal).Select(t => new LinePart(where, t, slot)).ToList();
     }
-
-    private static IReadOnlyList<LinePart> FixedOf(IReadOnlyList<SampledLine> batch) =>
-        batch.SelectMany(l => l.Parts).Where(p => p.Where == FixedWhere).Distinct().ToList();
-
-    private static IReadOnlyList<LinePart> OwnParts(SampledLine line) => line.Parts.Where(p => p.Where != FixedWhere).ToList();
-
-    private static char Letter(int i) => (char)('A' + i);
-
-    private static IEnumerable<string> PairsOf(SampledLine line)
-    {
-        for (int i = 0; i < line.Parts.Count; i++)
-            for (int j = i + 1; j < line.Parts.Count; j++)
-                yield return PairKey(line.Parts[i], line.Parts[j]);
-    }
-
-    private static string PairKey(LinePart a, LinePart b)
-    {
-        string ka = a.Where + "\u001f" + a.Text, kb = b.Where + "\u001f" + b.Text;
-        return string.CompareOrdinal(ka, kb) <= 0 ? ka + "\u001e" + kb : kb + "\u001e" + ka;
-    }
-
-    private static string KeyOf(IReadOnlyList<LinePart> parts) => string.Join("\u001e", parts.Select(p => p.Where + "\u001f" + p.Text));
 
     private static string TextOf(string raw) => WriterContexts.TextOf(raw);
 
