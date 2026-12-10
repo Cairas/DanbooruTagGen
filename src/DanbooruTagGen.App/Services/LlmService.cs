@@ -23,7 +23,8 @@ public sealed class LlmService : IDisposable
 {
     private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan ComfyPoll = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan AfterFree = TimeSpan.FromSeconds(3);   // ComfyUI가 메모리를 실제로 놓을 때까지
+    private static readonly TimeSpan AfterFree = TimeSpan.FromSeconds(3);   // ComfyUI가 메모리를 실제로 놓을 때까지(최대)
+    private static readonly TimeSpan FreePoll = TimeSpan.FromMilliseconds(250);
 
     private readonly string _modelsDir;
     private readonly Settings _settings;
@@ -73,9 +74,8 @@ public sealed class LlmService : IDisposable
         await _gate.WaitAsync(ct);
         try
         {
-            await MakeRoomAsync(status, ct);
             int need = phase == LlmPhase.Pages ? LlmModel.PageNeedMb : LlmModel.TextNeedMb;
-            int? free = await Task.Run(GpuMemory.FreeMb, ct);   // nvidia-smi가 없으면 null — 확인 없이 켜 본다
+            int? free = await MakeRoomAsync(need, status, ct);   // nvidia-smi가 없으면 null — 확인 없이 켜 본다
             if (free is { } f && f < need) throw new LlmMemoryException(f, need);
 
             status.Report("모델 올리는 중");
@@ -90,16 +90,18 @@ public sealed class LlmService : IDisposable
         finally { _gate.Release(); }
     }
 
-    /// <summary>사용자 규칙: ComfyUI가 생성 중이면 대기열이 빌 때까지 기다리고, 쉬고 있으면 올려 둔 모델만 내린다. 꺼져 있으면 그냥 지나간다.</summary>
-    private async Task MakeRoomAsync(IProgress<string> status, CancellationToken ct)
+    /// <summary>사용자 규칙: ComfyUI가 생성 중이면 대기열이 빌 때까지 기다리고, 쉬고 있으면 올려 둔 모델만 내린다. 꺼져 있으면 그냥 지나간다.
+    /// 내리게 한 뒤에는 필요한 만큼 빌 때까지만 기다린다(이미 비어 있으면 바로). 반환: 빈 GPU 메모리(MB), 모르면 null.</summary>
+    private async Task<int?> MakeRoomAsync(int needMb, IProgress<string> status, CancellationToken ct)
     {
-        if (!Uri.TryCreate(_settings.ComfyUiUrl.TrimEnd('/') + "/", UriKind.Absolute, out var url)) return;   // 끝 '/'가 없으면 하위 경로가 떨어진다
+        if (!Uri.TryCreate(_settings.ComfyUiUrl.TrimEnd('/') + "/", UriKind.Absolute, out var url))   // 끝 '/'가 없으면 하위 경로가 떨어진다
+            return await Task.Run(GpuMemory.FreeMb, ct);
         var comfy = new ComfyGate(_http, url);
-        if (await comfy.GetQueueAsync(ct) is null) return;
+        if (await comfy.GetQueueAsync(ct) is null) return await Task.Run(GpuMemory.FreeMb, ct);
         await comfy.WaitIdleAsync(status, ComfyPoll, ct);
         status.Report("ComfyUI 모델 내리는 중");
         await comfy.FreeModelsAsync(ct);
-        await Task.Delay(AfterFree, ct);
+        return await GpuMemory.WaitFreeAsync(GpuMemory.FreeMb, needMb, AfterFree, FreePoll, ct);
     }
 
     public void Dispose() => _http.Dispose();

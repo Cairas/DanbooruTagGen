@@ -21,6 +21,7 @@ public sealed class LlamaServer : IAsyncDisposable
 {
     private const int TailLines = 8;
     private static readonly HttpClient HealthHttp = new() { Timeout = TimeSpan.FromSeconds(2) };
+    private static readonly TimeSpan HealthPoll = TimeSpan.FromMilliseconds(100);   // 모델은 3초 안팎에 오른다 — 촘촘히 물어 바로 넘어간다
 
     private readonly Process _process;
     private readonly StreamWriter _log;
@@ -128,7 +129,7 @@ public sealed class LlamaServer : IAsyncDisposable
             if (await IsHealthyAsync(ct).ConfigureAwait(false)) return;
             if (DateTime.UtcNow > deadline)
                 throw new LlamaServerException($"언어 모델 서버가 {timeout.TotalSeconds:0}초 안에 준비되지 않았습니다.\n{Tail()}");
-            await Task.Delay(500, ct).ConfigureAwait(false);
+            await Task.Delay(HealthPoll, ct).ConfigureAwait(false);
         }
     }
 
