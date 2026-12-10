@@ -271,6 +271,31 @@ public class CoherenceCheckTests
         Assert.Equal("doggystyle", Assert.Single(result.Clashes).Option.Text);
     }
 
+    // 짝이 모두 괜찮음이어도 장면은 다 읽는다 — 거의 같은 장면 찾기가 그 자세 · 장소를 쓴다
+    [Fact]
+    public async Task CheckAsync_reads_every_scene_even_when_all_pairs_are_ok()
+    {
+        var plan = CoherenceCheck.Plan(Build(), NoPools, new[] { 2, 3 });
+        var ok = new HashSet<string>(plan.Scenes.SelectMany(s => plan.Axes.SelectMany(a => a.Options).Select(o => CoherenceCheck.OkKey(s, o))));
+        var chat = Chat(Scenes, AllFit);
+        var result = await CoherenceCheck.CheckAsync(chat, plan, ok, null, CancellationToken.None);
+
+        Assert.Equal(2, chat.Asks.Count(a => a.JsonSchema == CoherenceCheck.SceneSchema));
+        Assert.DoesNotContain(chat.Asks, a => a.JsonSchema == CoherenceCheck.Schema);
+        Assert.Equal(10, result.Skipped);
+        Assert.Equal(2, result.Labels.Count);
+    }
+
+    [Fact]
+    public async Task CheckAsync_returns_labels()
+    {
+        var plan = CoherenceCheck.Plan(Build(), NoPools, new[] { 2, 3 });
+        var result = await CoherenceCheck.CheckAsync(Chat(Scenes, AllFit), plan, NoneOk, null, CancellationToken.None);
+
+        Assert.Equal(new SceneLabel("lying on back", "stone altar"), result.Labels[plan.Scenes[0]]);
+        Assert.Equal(new SceneLabel("kneeling", "dark cave"), result.Labels[plan.Scenes[1]]);
+    }
+
     // 괜찮다고 해 둔 짝은 묻지도 띄우지도 않고, 뺀 수를 센다
     [Fact]
     public async Task Check_LeavesOutPairsMarkedOk()

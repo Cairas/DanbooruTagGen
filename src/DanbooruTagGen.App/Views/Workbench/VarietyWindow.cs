@@ -31,7 +31,7 @@ public sealed class VarietyWindow : Window
     private readonly TextBlock _clashScope = Line("", muted: true);
     private readonly TextBlock _okText = Line("", muted: true);
     private readonly Button _clearOk = new() { Content = "모두 다시 묻기", Padding = new Thickness(8, 1, 8, 1), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-    private readonly StackPanel _okRow = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+    private readonly WrapPanel _okRow = new() { Margin = new Thickness(0, 2, 0, 2) };
 
     public VarietyWindow(WorkbenchViewModel vm, Window? owner)
     {
@@ -58,7 +58,7 @@ public sealed class VarietyWindow : Window
         DockPanel.SetDock(buttons, Dock.Bottom);
         root.Children.Add(_status);
         root.Children.Add(buttons);
-        _findClashes.ToolTip = "장면 카드와 고른 축의 후보가 한 그림에서 부딪히는 조합(누운 장면 + 뒤에서 받는 체위 같은 것)을 로컬 언어 모델로 빠짐없이 찾습니다. 여러 질문을 한꺼번에 묻고, 모델을 처음 켤 때는 조금 더 걸립니다.";
+        _findClashes.ToolTip = "장면 카드와 고른 축의 후보가 한 그림에서 부딪히는 조합(누운 장면 + 뒤에서 받는 체위 같은 것)을 로컬 언어 모델로 빠짐없이 찾습니다. 여러 질문을 한꺼번에 묻고, 모델을 처음 켤 때는 조금 더 걸립니다. 카드가 둘 이상이면 거의 같은 장면 카드도 함께 봅니다(뜻 비교 모델).";
         _findClashes.Click += async (_, _) => await FindClashesAsync();
         _clearOk.ToolTip = "괜찮다고 해 둔 짝을 모두 지워 다음 점검에서 다시 묻습니다. 작업대에서 되돌릴 수 있습니다.";
         _clearOk.Click += (_, _) => { _vm.ClearClashOk(); RefreshClashScope(); };
@@ -149,8 +149,12 @@ public sealed class VarietyWindow : Window
         _clashScope.Text = plan.Scenes.Count == 0 ? "켜진 장면 카드가 없습니다."
             : options == 0 ? "볼 축을 하나 이상 고르세요."
             : $"카드 {plan.Scenes.Count}장 × 후보 {options}개 = 짝 {plan.Pairs}개 · 질문 {questions.Count}개";
-        _okText.Text = skipped > 0 ? $"괜찮다고 해 둔 짝 {skipped}개는 묻지 않습니다." : "괜찮다고 해 둔 짝이 있습니다(지금 고른 범위 밖).";
-        _okRow.Visibility = _vm.ClashOk.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var notes = new List<string>();
+        if (skipped > 0) notes.Add($"괜찮다고 해 둔 짝 {skipped}개는 묻지 않습니다.");
+        else if (_vm.ClashOk.Count > 0) notes.Add("괜찮다고 해 둔 짝이 있습니다(지금 고른 범위 밖).");
+        if (_vm.SameSceneOk.Count > 0) notes.Add($"거의 같은 장면에서 괜찮다고 한 카드 짝 {_vm.SameSceneOk.Count}쌍은 띄우지 않습니다.");
+        _okText.Text = string.Join(" ", notes);
+        _okRow.Visibility = _vm.ClashOk.Count > 0 || _vm.SameSceneOk.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>[어긋난 조합 찾기] — 도는 중에 다시 누르면 멈춘다.</summary>
@@ -163,8 +167,7 @@ public sealed class VarietyWindow : Window
         var status = new Progress<string>(s => _clashStatus.Text = s);
         try
         {
-            var (result, stopped) = await _vm.CheckCoherenceAsync(ChosenAxes(), status, cts.Token);
-            ShowClashes(result, stopped);
+            ShowClashes(await _vm.CheckCoherenceAsync(ChosenAxes(), status, cts.Token));
         }
         catch (OperationCanceledException) { _clashStatus.Text = "멈췄습니다."; }
         catch (Exception ex) when (ex is GenerationValidationException or InvalidOperationException)
@@ -185,23 +188,25 @@ public sealed class VarietyWindow : Window
         }
     }
 
-    private void ShowClashes(CoherenceResult? result, string? stopped)
+    private void ShowClashes(CoherenceRun run)
     {
         _clashBox.Children.Clear();
-        if (result is null) { _clashStatus.Text = $"확인하지 못했습니다 — {stopped ?? "결과 없음"}"; return; }
+        if (run.Result is not { } result) { _clashStatus.Text = $"확인하지 못했습니다 — {run.Stopped ?? "결과 없음"}"; return; }
+        ShowSameScenes(run);
         var unread = result.Unread > 0 ? $" 답을 읽지 못한 것 {result.Unread}개는 빠졌습니다." : "";
         var skipped = result.Skipped > 0 ? $" 괜찮다고 해 둔 짝 {result.Skipped}개는 묻지 않았습니다." : "";
+        var same = run.Same is null ? "" : run.Same.Count == 0 ? " 거의 같은 장면 카드는 없습니다." : $" 거의 같은 장면일 수 있는 카드 {run.Same.Count}쌍.";
         if (result.Checked == 0 && result.Unread == 0)
         {
-            _clashStatus.Text = "물어볼 짝이 없습니다 — 모두 괜찮다고 해 둔 짝입니다.";
+            _clashStatus.Text = "물어볼 짝이 없습니다 — 모두 괜찮다고 해 둔 짝입니다." + same;
             return;
         }
         if (result.Clashes.Count == 0)
         {
-            _clashStatus.Text = $"짝 {result.Checked}개를 확인했고 어긋난 조합을 찾지 못했습니다.{unread}{skipped}";
+            _clashStatus.Text = $"짝 {result.Checked}개를 확인했고 어긋난 조합을 찾지 못했습니다.{unread}{skipped}{same}";
             return;
         }
-        _clashStatus.Text = $"짝 {result.Checked}개를 확인해 {result.Clashes.Count}가지를 찾았습니다.{unread}{skipped} 언어 모델의 판단이라 틀릴 수 있습니다.";
+        _clashStatus.Text = $"짝 {result.Checked}개를 확인해 {result.Clashes.Count}가지를 찾았습니다.{unread}{skipped}{same} 언어 모델의 판단이라 틀릴 수 있습니다.";
         foreach (var scene in result.Clashes.GroupBy(c => c.Scene))
         {
             _clashBox.Children.Add(Line($"⚠ {scene.Key.Where} — {scene.Count()}가지", bold: true));
@@ -213,6 +218,62 @@ public sealed class VarietyWindow : Window
         }
         _clashBox.Children.Add(Line("고칠 때: 한쪽 문장을 바꾸거나, 체위처럼 겹치는 내용은 장면 카드와 변주 축 중 한곳에만 둡니다. 문제없는 짝은 [괜찮음]을 누르면 다음부터 묻지 않습니다.", muted: true));
     }
+
+    /// <summary>어긋난 조합 위: 거의 같은 장면일 수 있는 카드 짝, 또는 못 본 까닭(모델이 없으면 [받기]).</summary>
+    private void ShowSameScenes(CoherenceRun run)
+    {
+        if (run.SameNote is { } note)
+        {
+            _clashBox.Children.Add(Line(note, muted: true));
+            if (run.MeaningMissing && _vm.Main.Meaning is { } meaning)
+            {
+                var get = new Button { Content = "뜻 비교 모델 받기…", Padding = new Thickness(8, 1, 8, 1), HorizontalAlignment = HorizontalAlignment.Left,
+                                       Margin = new Thickness(0, 2, 0, 8) };
+                get.Click += (_, _) =>
+                {
+                    if (MeaningSetupDialog.EnsureReady(this, meaning, "거의 같은 장면 카드 찾기"))
+                        _clashStatus.Text = $"받았습니다 — [{FindText}]를 다시 누르면 거의 같은 장면 카드도 봅니다.";
+                };
+                _clashBox.Children.Add(get);
+            }
+            return;
+        }
+        if (run.Same is not { Count: > 0 } same) return;
+        _clashBox.Children.Add(Line($"≈ 거의 같은 장면일 수 있는 카드 — {same.Count}쌍", bold: true));
+        _clashBox.Children.Add(Line("자세와 장소가 같고 글의 뜻이 아주 가깝습니다. 둘 중 무엇이 뽑혀도 비슷한 그림이 나올 수 있어요. " +
+                                    "다른 장면이면 [괜찮음]을 누르면 다음부터 띄우지 않습니다.", muted: true));
+        foreach (var pair in same) _clashBox.Children.Add(SameRow(pair));
+        _clashBox.Children.Add(new Separator { Margin = new Thickness(0, 4, 0, 8) });
+    }
+
+    /// <summary>거의 같은 장면 짝 하나: 두 카드 이름 · 글과 [→ 카드] 둘, [괜찮음]. 괜찮음을 누르면 기억하고 이 줄을 접는다.</summary>
+    private StackPanel SameRow(SameScene pair)
+    {
+        var row = new StackPanel { Margin = new Thickness(12, 2, 0, 8) };
+        row.Children.Add(Line($"{pair.A.Where}  ↔  {pair.B.Where}  (뜻 {pair.Score:0.00})"));
+        row.Children.Add(Line("   " + Short(pair.A.Text), muted: true));
+        row.Children.Add(Line("   " + Short(pair.B.Text), muted: true));
+        var buttons = new WrapPanel { Margin = new Thickness(8, 2, 0, 0) };
+        buttons.Children.Add(GoButton(pair.A));
+        buttons.Children.Add(GoButton(pair.B));
+        var ok = new Button
+        {
+            Content = "괜찮음",
+            Padding = new Thickness(8, 1, 8, 1),
+            ToolTip = "다른 장면이라고 기억해 다음 점검에서 띄우지 않습니다. 작업대에서 되돌릴 수 있습니다.",
+        };
+        ok.Click += (_, _) =>
+        {
+            _vm.MarkSameSceneOk(pair);
+            row.Visibility = Visibility.Collapsed;
+            RefreshClashScope();
+        };
+        buttons.Children.Add(ok);
+        row.Children.Add(buttons);
+        return row;
+    }
+
+    private static string Short(string text) => text.Length <= 220 ? text : text[..220] + "…";
 
     /// <summary>걸린 후보 하나: 축 · 글 · 이유와 [→ 축] [괜찮음]. 괜찮음을 누르면 기억하고 이 줄을 접는다.</summary>
     private StackPanel ClashRow(Clash clash)

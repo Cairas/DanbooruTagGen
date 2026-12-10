@@ -2,10 +2,16 @@ using System.Windows;
 using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.Views.Workbench;
+using DanbooruTagGen.Core.Meaning;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
+
+/// <summary>[어긋난 조합 찾기] 한 번의 결과. <see cref="Same"/>: 거의 같은 장면일 수 있는 카드 짝(보지 못했으면 null — 까닭은 <see cref="SameNote"/>).
+/// <see cref="MeaningMissing"/>: 뜻 비교 모델을 받지 않아 못 봤다(창이 [받기]를 보인다).</summary>
+internal sealed record CoherenceRun(CoherenceResult? Result, string? Stopped, IReadOnlyList<SameScene>? Same = null, string? SameNote = null,
+    bool MeaningMissing = false);
 
 /// <summary>다양성 점검(설계 2026-12-08): 보드 경고 줄의 고치기 버튼과 [다양성 점검] 보고서 창. 판정과 글은 Core <see cref="VarietyCheck"/>.</summary>
 public sealed partial class WorkbenchViewModel
@@ -99,32 +105,57 @@ public sealed partial class WorkbenchViewModel
             Commit("어긋난 조합 하나를 괜찮음으로 표시");
     }
 
-    /// <summary>괜찮음 표시를 모두 지운다(다음 점검에서 다시 묻는다).</summary>
+    /// <summary>거의 같은 장면에서 괜찮다고 해 둔 카드 짝.</summary>
+    internal IReadOnlySet<string> SameSceneOk => Document.Meta.SameSceneOk;
+
+    /// <summary>[괜찮음](거의 같은 장면): 이 카드 짝을 기억해 다음 점검에서 띄우지 않는다. 편집 하나로 기록한다.</summary>
+    internal void MarkSameSceneOk(SameScene pair)
+    {
+        if (Document.Meta.SameSceneOk.Add(SameScenes.OkKey(pair.A, pair.B)))
+            Commit("거의 같은 장면 짝 하나를 괜찮음으로 표시");
+    }
+
+    /// <summary>괜찮음 표시를 모두 지운다(어긋난 조합 · 거의 같은 장면 둘 다 — 다음 점검에서 다시 본다).</summary>
     internal void ClearClashOk()
     {
-        if (Document.Meta.ClashOk.Count == 0) return;
+        if (Document.Meta.ClashOk.Count == 0 && Document.Meta.SameSceneOk.Count == 0) return;
         Document.Meta.ClashOk.Clear();
+        Document.Meta.SameSceneOk.Clear();
         Commit("괜찮음 표시 모두 지우기");
     }
 
     /// <summary>[어긋난 조합 찾기]: 장면 카드마다 고른 축의 후보를 로컬 언어 모델에게 묻는다(설계 2026-12-11).
-    /// <c>Stopped</c>가 있으면 끝까지 못 한 까닭.</summary>
-    internal async Task<(CoherenceResult? Result, string? Stopped)> CheckCoherenceAsync(IReadOnlyCollection<int> axisSlots,
-        IProgress<string> status, CancellationToken ct)
+    /// 카드가 둘 이상이고 뜻 비교 모델이 있으면 거의 같은 장면 카드도 본다(<see cref="SameScenes"/>) — 그 자세 · 장소를 읽으려고
+    /// 짝이 모두 괜찮음이어도 모델을 켠다. 카드 글의 뜻은 언어 모델이 도는 동안 CPU에서 함께 구한다.</summary>
+    internal async Task<CoherenceRun> CheckCoherenceAsync(IReadOnlyCollection<int> axisSlots, IProgress<string> status, CancellationToken ct)
     {
-        if (IsAnalyzing) return (null, "분석 중에는 할 수 없습니다. 끝난 뒤에 하세요.");
+        if (IsAnalyzing) return new(null, "분석 중에는 할 수 없습니다. 끝난 뒤에 하세요.");
         var plan = CoherencePlanFor(axisSlots);
-        if (plan.Scenes.Count == 0) return (null, "켜진 장면 카드가 없습니다.");
-        if (plan.Axes.Count == 0) return (null, "볼 축을 하나 이상 고르세요.");
+        if (plan.Scenes.Count == 0) return new(null, "켜진 장면 카드가 없습니다.");
+        if (plan.Axes.Count == 0) return new(null, "볼 축을 하나 이상 고르세요.");
         var ok = new HashSet<string>(Document.Meta.ClashOk, StringComparer.Ordinal);
         var questions = CoherenceCheck.Questions(plan, ok);
-        if (questions.Count == 0) return (new CoherenceResult(Array.Empty<Clash>(), 0, 0, plan.Pairs), null);
-        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) return (null, "언어 모델이 준비되지 않았습니다.");
-        WriterLog.Append($"coherence recipe={Document.Recipe.Name} scenes={plan.Scenes.Count} pairs={plan.Pairs} questions={questions.Count}");
+        bool lookSame = plan.Scenes.Count >= 2;
+        var meaning = _main.Meaning is { IsReady: true } m ? m : null;
+        bool missing = lookSame && meaning is null;
+        var missingNote = missing ? "뜻 비교 모델이 없어 거의 같은 장면 카드는 보지 않았습니다." : null;
+        if (questions.Count == 0 && (!lookSame || meaning is null))
+            return new(new CoherenceResult(Array.Empty<Clash>(), 0, 0, plan.Pairs), null, null, missingNote, missing);
+        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) return new(null, "언어 모델이 준비되지 않았습니다.");
+        WriterLog.Append($"coherence recipe={Document.Recipe.Name} scenes={plan.Scenes.Count} pairs={plan.Pairs} questions={questions.Count} same={(meaning is null ? "off" : "on")}");
+
+        var vectorsTask = lookSame && meaning is not null ? meaning.EmbedAsync(plan.Scenes.Select(s => s.Text).ToList(), MeaningKind.Compare, ct) : null;
         CoherenceResult? result = null;
         var stopped = await RunLlmAsync(LlmPhase.Text,
             async chat => result = await CoherenceCheck.CheckAsync(chat, plan, ok, status, ct, s => WriterLog.Append("coherence " + s)), status, ct);
-        return (result, stopped);
+        if (result is null || vectorsTask is null) return new(result, stopped, null, missingNote, missing);
+
+        var vectors = await vectorsTask;
+        if (vectors is null) return new(result, stopped, null, "뜻 비교 모델을 쓰지 못해 거의 같은 장면 카드는 보지 못했습니다.");
+        var recipe = Document.Recipe;
+        var same = SameScenes.Find(plan.Scenes, vectors, result.Labels, s => SameScenes.FamilyOf(recipe, s), Document.Meta.SameSceneOk);
+        WriterLog.Append($"coherence same scenes={same.Count}" + string.Concat(same.Select(p => $"\n  {p.Score:0.000} {p.A.Where} ~ {p.B.Where}")));
+        return new(result, stopped, same);
     }
 
     /// <summary>안내의 고치기 버튼들. 누르면 가이드와 같은 기능을 연다.</summary>

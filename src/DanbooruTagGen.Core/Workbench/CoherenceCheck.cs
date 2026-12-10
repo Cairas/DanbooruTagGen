@@ -33,8 +33,11 @@ public sealed record Clash(LinePart Scene, LinePart Option, string Why);
 public sealed record SceneLabel(string Posture, string Place);
 
 /// <summary><see cref="Checked"/>: 답을 읽은 짝 수. <see cref="Unread"/>: 읽지 못한 답 수(장면 읽기 · 후보 질문).
-/// <see cref="Skipped"/>: 괜찮다고 해 두어 묻지 않은 짝 수.</summary>
-public sealed record CoherenceResult(IReadOnlyList<Clash> Clashes, int Checked, int Unread, int Skipped);
+/// <see cref="Skipped"/>: 괜찮다고 해 두어 묻지 않은 짝 수. <see cref="Labels"/>: 읽은 장면마다 자세 · 장소(<see cref="SameScenes"/>가 쓴다).</summary>
+public sealed record CoherenceResult(IReadOnlyList<Clash> Clashes, int Checked, int Unread, int Skipped)
+{
+    public IReadOnlyDictionary<LinePart, SceneLabel> Labels { get; init; } = new Dictionary<LinePart, SceneLabel>();
+}
 
 /// <summary>어긋난 조합 찾기: 모순 규칙은 태그 이름으로만 맞춰서 문장끼리 부딪히는 것(누운 장면 카드 + 뒤에서 받는 체위 축)은 못 잡는다.
 /// 장면 카드마다 고른 축의 후보를 빠짐없이 로컬 언어 모델에게 묻는다(사용자 승인 2026-12-11 — 예전엔 무작위 24줄만 봐서 카드×체위 짝을
@@ -211,7 +214,7 @@ public static class CoherenceCheck
     private static string? TagPosture(string text) =>
         TagKey.Split(text).Select(f => f.Key).Where(PostureOfTag.ContainsKey).Select(k => PostureOfTag[k]).FirstOrDefault();
 
-    /// <summary>장면마다 자세 · 장소를 읽고(<see cref="ScenePrompt"/>), 질문마다 후보의 자세 · 장소 · 판정을 받아 모은다(<see cref="Prompt"/>).
+    /// <summary>장면마다(짝이 다 괜찮음이어도 — <see cref="SameScenes"/>가 쓴다) 자세 · 장소를 읽고(<see cref="ScenePrompt"/>), 질문마다 후보의 자세 · 장소 · 판정을 받아 모은다(<see cref="Prompt"/>).
     /// 걸리는 것: 모델이 함께 될 수 없다고 한 후보, 또는 장면과 후보의 큰 자세가 둘 다 정해져 있고 다른 후보(<see cref="PosturesDiffer"/>).
     /// 질문끼리는 서로 기대지 않아 한꺼번에 묻는다(<see cref="ChatParallel"/>). 모으는 것은 질문 순서(장면 → 축 → 후보)대로다.</summary>
     public static async Task<CoherenceResult> CheckAsync(ILlmChat chat, CoherencePlan plan, IReadOnlySet<string> ok,
@@ -219,7 +222,7 @@ public static class CoherenceCheck
     {
         var questions = Questions(plan, ok);
         int skipped = plan.Pairs - questions.Sum(q => q.Options.Count);
-        var scenes = questions.Select(q => q.Scene).Distinct().ToList();
+        var scenes = plan.Scenes.Distinct().ToList();
         int unread = 0;
 
         var sceneAsks = scenes.Select(sc => new ChatAsk(null, ScenePrompt(sc), null, 0, SceneTokens, SceneSchema)).ToList();
@@ -252,7 +255,7 @@ public static class CoherenceCheck
                 if (seen.Add(OkKey(q.Scene, option))) clashes.Add(new Clash(q.Scene, option, Why(label, j, differ)));
             }
         }
-        return new CoherenceResult(clashes, checkedPairs, unread, skipped);
+        return new CoherenceResult(clashes, checkedPairs, unread, skipped) { Labels = labels };
     }
 
     /// <summary>둘 다 정해진 큰 자세(<see cref="Postures"/>)이고 서로 다른가. 모델이 적은 두 낱말을 견줄 뿐이다 —
@@ -269,9 +272,9 @@ public static class CoherenceCheck
         return "함께 그릴 수 없다고 판단했습니다(상태 · 표정 · 장소 등)";
     }
 
-    private static bool Stated(string value) => value.Length > 0 && value != NoPosture;
+    internal static bool Stated(string value) => value.Length > 0 && value != NoPosture;
 
-    private static bool SamePlace(string a, string b) =>
+    internal static bool SamePlace(string a, string b) =>
         a.Contains(b, StringComparison.OrdinalIgnoreCase) || b.Contains(a, StringComparison.OrdinalIgnoreCase);
 
     private sealed record Judgment(int Option, string Posture, string Place, bool Fits);

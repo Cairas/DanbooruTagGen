@@ -49,6 +49,9 @@ public sealed class WorkbenchMeta
     /// 글로 기억하므로 문장을 고치면 다시 묻는다.</summary>
     public HashSet<string> ClashOk { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>거의 같은 장면 찾기에서 사용자가 괜찮다고 한 카드 짝(<see cref="SameScenes.OkKey"/>). <see cref="ClashOk"/>와 같은 규칙.</summary>
+    public HashSet<string> SameSceneOk { get; set; } = new(StringComparer.Ordinal);
+
     public void Pin(string raw) => PinnedTags.UnionWith(CandidateKeys.Of(raw));
 
     public bool IsPinned(string raw) => CandidateKeys.Of(raw).Any(PinnedTags.Contains);

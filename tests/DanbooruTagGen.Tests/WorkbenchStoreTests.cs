@@ -35,6 +35,18 @@ public sealed class WorkbenchStoreTests : IDisposable
         Assert.True(File.Exists(Path.Combine(WorkbenchStore.DirFor(_root, "r1"), "meta.json")));
     }
 
+    // 거의 같은 장면에서 괜찮다고 한 짝도 저장된다
+    [Fact]
+    public void SameSceneOk_round_trips()
+    {
+        var meta = SampleMeta();
+        meta.SameSceneOk.Add(SameScenes.OkKey(new LinePart("장면 › 제단", "lying"), new LinePart("장면 › 제물", "lying down")));
+        WorkbenchStore.SaveMeta(_root, "r1", meta);
+        var back = WorkbenchStore.LoadMeta(_root, "r1");
+        Assert.NotNull(back);
+        Assert.Equal(meta.SameSceneOk, back.SameSceneOk);
+    }
+
     [Fact]
     public void LoadMeta_Missing_ReturnsNull() => Assert.Null(WorkbenchStore.LoadMeta(_root, "nope"));
 
