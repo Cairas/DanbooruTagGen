@@ -1,9 +1,20 @@
 namespace DanbooruTagGen.Core.Characters;
 
 // 값을 더할 때: 시험(PersonWriterTests.EveryValue…)이 값마다 검사(PersonCheck)와 낱말 규칙(PersonGuard)을 통과하는지 본다.
-// 나이를 말하거나 어려 보이게 하는 것, 교복은 넣지 않는다.
+// 나이는 Age에서만 말한다. 어려 보이게 하는 것, 교복은 넣지 않는다. 나이 들어 보이게 하는 값은 *로 처음에 꺼 둔다.
 public static partial class MixValues
 {
+    /// <summary>문장 머리에 "in her early twenties"로 붙는다. 나이대가 없으면 그림 모델이 중년으로 그리는 일이 많다(사용자 지적 2026-12-13).</summary>
+    private const string Age = """
+        20대 초반 = early twenties
+        20대 중반 = mid-twenties
+        20대 후반 = late twenties
+        *30대 = thirties
+        *40대 = forties
+        *50대 = fifties
+        *60대 이상 = sixties
+        """;
+
     private const string Ethnicity = """
         한국인 = Korean
         일본인 = Japanese
@@ -206,7 +217,7 @@ public static partial class MixValues
         촘촘한 곱슬머리 = tight coily curls @0-3
         끝만 말린 머리 = hair curled at the ends @2-4
         끝이 바깥으로 뻗친 머리 = hair flipped out at the ends @1-2
-        옛날식 굵은 컬 = glossy vintage curls @1-3
+        *옛날식 굵은 컬 = glossy vintage curls @1-3
         층을 낸 머리 = feathered layered hair @1-4
         풍성하게 부푼 머리 = big voluminous hair @1-4
         헝클어진 머리 = tousled messy hair @0-2
@@ -438,7 +449,7 @@ public static partial class MixValues
     private const string MaleEyeShape = """
 
         짙은 눈썹 아래 깊은 = deep-set eyes under heavy brows
-        무겁게 가라앉은 = tired, sunken eyes
+        *무겁게 가라앉은 = tired, sunken eyes
         부리부리한 = wide, intense eyes
         """;
 
@@ -543,7 +554,7 @@ public static partial class MixValues
         위험한 = a dangerous, predatory look
         세련된 = a sophisticated, urban look
         소박한 = a plain, down-to-earth look
-        지친 = a weary, worn look
+        *지친 = a weary, worn look
         성스러운 = a serene, holy aura
         음침한 = a gloomy, brooding look
         퇴폐적인 = a decadent look
@@ -556,7 +567,7 @@ public static partial class MixValues
         냉혹한 = a ruthless look
         정직해 보이는 = an honest, trustworthy look
         고독한 = a lonely, solitary air
-        권태로운 = a bored, jaded look
+        *권태로운 = a bored, jaded look
         붙임성 있는 = a friendly, outgoing look
         사람을 끄는 = a charismatic presence
         섬세한 = a delicate, sensitive look
@@ -577,11 +588,11 @@ public static partial class MixValues
     private const string FemaleLook = """
 
         매혹적인 = an alluring look
-        농익은 = a worldly, graceful look
+        *농익은 = a worldly, graceful look
         청초한 = a clean, natural look
-        귀부인 같은 = a ladylike, poised look
+        *귀부인 같은 = a ladylike, poised look
         화려한 = a glamorous, dazzling look
-        포근한 = a motherly, comforting look
+        포근한 = a cozy, comforting look
         중성적인 = an androgynous, handsome look
         """;
 
@@ -593,7 +604,7 @@ public static partial class MixValues
         매혹적인 = a sultry, magnetic look
         곱상한 = a refined, androgynous look
         무뚝뚝한 = a gruff, blunt look
-        중후한 = a dignified, seasoned look
+        *중후한 = a dignified, seasoned look
         """;
 
     private const string FemaleBody = """
@@ -620,7 +631,7 @@ public static partial class MixValues
         조각상처럼 큰 = a very tall, statuesque figure
         다부진 = a sturdy, solid build
         둥글둥글한 = a soft, rounded figure
-        풍채 좋은 = a full-figured build
+        *풍채 좋은 = a full-figured build
         늘씬한 근육형 = a lean, sinewy build
         *보디빌더 같은 = a massive bodybuilder's physique
         *거인 같은 = a towering, giant build

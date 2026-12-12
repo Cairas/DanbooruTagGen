@@ -65,6 +65,8 @@ public sealed partial class MixKindItem : ObservableObject
 
     /// <summary>표식 · 종족 · 장신구는 모두에게 붙으면 이상해서 몇 명에게만 붙일지 고른다(<see cref="Shares"/>의 차례).</summary>
     public bool CanSkip => MixValues.CanSkip(Kind);
+    /// <summary>값을 직접 더할 수 있다.</summary>
+    public bool CanAdd => MixValues.CanAdd(Kind);
     [ObservableProperty] private int _shareIndex;
     partial void OnShareIndexChanged(int value) => Changed();
 
@@ -91,6 +93,7 @@ public sealed partial class MixKindItem : ObservableObject
     [RelayCommand]
     private void AddCustom()
     {
+        if (!CanAdd) return;
         _filling = true;
         foreach (var text in Custom.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             if (Values.FirstOrDefault(v => v.Value.Ko == text || v.Value.En == text) is { } known) known.IsOn = true;

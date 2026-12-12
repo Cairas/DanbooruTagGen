@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace DanbooruTagGen.Core.Characters;
 
 /// <summary>사람 생김새의 종류. 차례가 곧 창과 문장에 나오는 차례다. Extra는 사용자가 직접 적은 것.</summary>
-public enum TraitKind { Ethnicity, Skin, HairColor, HairLength, HairStyle, EyeColor, EyeShape, Face, Species, Look, Body, Outfit, Accessory, Extra }
+public enum TraitKind { Ethnicity, Skin, HairColor, HairLength, HairStyle, EyeColor, EyeShape, Face, Species, Look, Body, Outfit, Accessory, Age, Extra }
 
 /// <summary>태그 → 종류. 어느 종류도 아닌 태그(노출 · 행위 · 상대방의 몸 · 표정 · 구도)는 null이라 인물에 들어가지 않는다.</summary>
 public static partial class TraitKinds
@@ -12,12 +12,12 @@ public static partial class TraitKinds
     {
         TraitKind.Ethnicity => "인종", TraitKind.Skin => "피부", TraitKind.HairColor => "머리색", TraitKind.HairLength => "머리 길이",
         TraitKind.HairStyle => "머리 모양", TraitKind.EyeColor => "눈색", TraitKind.EyeShape => "눈매", TraitKind.Face => "얼굴 표식",
-        TraitKind.Species => "종족 특징", TraitKind.Look => "인상", TraitKind.Body => "체형", TraitKind.Outfit => "복장", TraitKind.Accessory => "장신구", _ => "직접 적음",
+        TraitKind.Species => "종족 특징", TraitKind.Look => "인상", TraitKind.Body => "체형", TraitKind.Outfit => "복장", TraitKind.Accessory => "장신구", TraitKind.Age => "나이대", _ => "직접 적음",
     };
 
     /// <summary>한 사람에게 하나만 있는 종류(여러 색 머리 · 짝눈은 고르는 쪽이 둘까지 둔다).</summary>
     public static bool IsExclusive(TraitKind kind) =>
-        kind is TraitKind.Skin or TraitKind.HairColor or TraitKind.HairLength or TraitKind.EyeColor or TraitKind.Ethnicity or TraitKind.Look;
+        kind is TraitKind.Skin or TraitKind.HairColor or TraitKind.HairLength or TraitKind.EyeColor or TraitKind.Ethnicity or TraitKind.Look or TraitKind.Age;
 
     private const string Colors = "black|blue|brown|blonde|white|pink|grey|purple|red|green|orange|aqua|silver|yellow|light_brown|light_blue|light_purple|light_green|dark_blue|dark_green";
 

@@ -132,5 +132,9 @@ public class PersonMixerTests
         Assert.Equal("궁수", ThemeHints.Rest("금발벽안 궁수", ThemeHints.Find("금발벽안 궁수")).Replace("벽안", "").Trim());
         Assert.Equal("엘프 궁수", ThemeHints.Rest("엘프 궁수", ThemeHints.Find("엘프 궁수")));
         Assert.Empty(ThemeHints.Find("여기사"));
+        var aged = Assert.Single(ThemeHints.Plans("30대 초반 여기사"));
+        Assert.Equal(("여기사", "thirties"), (aged.Role, Assert.Single(aged.Hints).Value.En));
+        Assert.Equal(["late twenties", "mid-twenties", "forties"], ThemeHints.Plans("20대 후반의 마녀, 20대 기사, 중년 마법사").Select(p => Assert.Single(p.Hints).Value.En));
+        Assert.Empty(ThemeHints.Find("10대 마녀"));
     }
 }

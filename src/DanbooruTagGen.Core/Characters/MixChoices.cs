@@ -39,7 +39,7 @@ public sealed class KindChoice
     public IReadOnlyList<(MixValue Value, bool On, bool Added)> Apply(TraitKind kind, IReadOnlyList<MixValue> known)
     {
         var all = known.Select(v => (v, !AllOff && (Changed?.TryGetValue(v.En, out bool on) == true ? on : MixValues.OnByDefault(kind, v)), false)).ToList();
-        foreach (var (text, on) in Added ?? new())
+        foreach (var (text, on) in MixValues.CanAdd(kind) ? Added ?? new() : new())
             if (text.Trim().Length > 0 && known.All(k => k.En != text)) all.Add((new MixValue(text, text), on, true));
         return all;
     }

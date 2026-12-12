@@ -25,7 +25,7 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
     private const string Rules =
         "Rules: each description is ONE flowing English noun phrase, not a list and not several sentences. It must begin with exactly the given opening words. " +
         "Mention every listed feature of that person and keep colors and lengths exactly as listed. " +
-        "Add nothing that is not listed: no other hair or eye color, no ethnicity, no marks, no body type, no clothing or accessories, no pose, no action, no place, no name, no age. ";
+        "Add nothing that is not listed: no other hair or eye color, no ethnicity, no marks, no body type, no clothing or accessories, no pose, no action, no place, no name, no age or sign of aging beyond the opening words. ";
 
     /// <summary>실측(2026-12-13): 낱말 수만 적으면 8B가 특징을 나열하고 17낱말에서 끝냈다. 무엇을 늘릴지 말해 줘야 길어진다.</summary>
     private const string LongRules =

@@ -11,6 +11,8 @@ public static class ThemeHints
 {
     private static readonly (string Pattern, TraitKind Kind, string Ko, string En)[] Table =
     [
+        ("20대 ?초반", TraitKind.Age, "20대 초반", "early twenties"), ("20대 ?후반", TraitKind.Age, "20대 후반", "late twenties"), ("20대(?: ?중반)?", TraitKind.Age, "20대 중반", "mid-twenties"),
+        ("30대(?: ?(?:초반|중반|후반))?", TraitKind.Age, "30대", "thirties"), ("40대(?: ?(?:초반|중반|후반))?|중년", TraitKind.Age, "40대", "forties"), ("50대(?: ?(?:초반|중반|후반))?", TraitKind.Age, "50대", "fifties"), ("[6-9]0대|노년", TraitKind.Age, "60대 이상", "sixties"),
         ("은발|은색 머리|silver[- ]hair(?:ed)?", TraitKind.HairColor, "은색", "silver hair"), ("백금발", TraitKind.HairColor, "백금색", "platinum blonde hair"), ("금발|blonde?(?:[- ]hair(?:ed)?)?", TraitKind.HairColor, "금색", "golden blonde hair"),
         ("흑발|검은 머리|black[- ]hair(?:ed)?", TraitKind.HairColor, "검은색", "black hair"), ("백발|흰 머리|white[- ]hair(?:ed)?", TraitKind.HairColor, "흰색", "white hair"), ("적발|빨간 머리|붉은 머리|red[- ]hair(?:ed)?", TraitKind.HairColor, "붉은색", "crimson red hair"),
         ("갈색 머리|brown[- ]hair(?:ed)?", TraitKind.HairColor, "짙은 갈색", "dark brown hair"), ("분홍 머리|핑크 머리|pink[- ]hair(?:ed)?", TraitKind.HairColor, "분홍색", "pink hair"), ("파란 머리|푸른 머리|blue[- ]hair(?:ed)?", TraitKind.HairColor, "파란색", "blue hair"), ("보라 머리|보라색 머리|purple[- ]hair(?:ed)?", TraitKind.HairColor, "보라색", "purple hair"),

@@ -6,8 +6,9 @@ public sealed record PersonTrait(TraitKind Kind, string En);
 /// <summary>만들 사람 하나. 문장은 <paramref name="Head"/>("a Russian female knight")로 시작한다 — 성별과 인종은 여기 들어 있다.</summary>
 public sealed record PersonSpec(string Head, IReadOnlyList<PersonTrait> Traits, PersonSex Sex)
 {
-    /// <summary>문장 머리: 인종 + 역할(없으면 woman / man). 역할에 성별이 없으면 붙인다.</summary>
-    public static string MakeHead(PersonSex sex, string? ethnicity, string? role)
+    /// <summary>문장 머리: 인종 + 역할(없으면 woman / man) + 나이대. 역할에 성별이 없으면 붙인다.</summary>
+    /// <param name="age">"early twenties". 없으면 나이를 말하지 않는다.</param>
+    public static string MakeHead(PersonSex sex, string? ethnicity, string? role, string? age = null)
     {
         var body = (role ?? "").Trim().TrimEnd('.');
         foreach (var article in new[] { "a ", "an ", "the " })
@@ -18,7 +19,7 @@ public sealed record PersonSpec(string Head, IReadOnlyList<PersonTrait> Traits, 
         if (ethnicity is { Length: > 0 } && !body.Contains(ethnicity, StringComparison.OrdinalIgnoreCase)) body = ethnicity.Trim() + " " + body;
         // 글자는 모음이지만 "유"로 소리 나는 말(Ukrainian · Eurasian)은 a
         bool an = "aeiouAEIOU".Contains(body[0]) && !new[] { "uk", "eu", "uni" }.Any(p => body.StartsWith(p, StringComparison.OrdinalIgnoreCase));
-        return (an ? "an " : "a ") + body;
+        return (an ? "an " : "a ") + body + (age is { Length: > 0 } ? $" in {(male ? "his" : "her")} {age}" : "");
     }
 
     private static readonly HashSet<string> GenderWords = new(StringComparer.Ordinal)

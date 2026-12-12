@@ -6,7 +6,7 @@ public static partial class MixValues
     /// <summary>창에 보이는 차례.</summary>
     public static readonly IReadOnlyList<TraitKind> Kinds =
     [
-        TraitKind.Ethnicity, TraitKind.Skin, TraitKind.HairColor, TraitKind.HairLength, TraitKind.HairStyle, TraitKind.EyeColor, TraitKind.EyeShape,
+        TraitKind.Age, TraitKind.Ethnicity, TraitKind.Skin, TraitKind.HairColor, TraitKind.HairLength, TraitKind.HairStyle, TraitKind.EyeColor, TraitKind.EyeShape,
         TraitKind.Face, TraitKind.Look, TraitKind.Body, TraitKind.Species, TraitKind.Outfit, TraitKind.Accessory,
     ];
 
@@ -16,6 +16,9 @@ public static partial class MixValues
 
     /// <summary>처음에 켜져 있나. 튀는 값까지 다 켜면 튀는 인물만 나온다.</summary>
     public static bool OnByDefault(TraitKind kind, MixValue value) => MixedByDefault(kind) && !value.Rare;
+
+    /// <summary>목록에 없는 값을 더할 수 있나. 나이대는 목록(모두 성인)에서만 고른다.</summary>
+    public static bool CanAdd(TraitKind kind) => kind != TraitKind.Age;
 
     /// <summary>모두에게 붙으면 이상한 종류 — 몇 명에게만 붙일지 고른다.</summary>
     public static bool CanSkip(TraitKind kind) => kind is TraitKind.Face or TraitKind.Species or TraitKind.Accessory;
@@ -30,6 +33,7 @@ public static partial class MixValues
     private static Dictionary<(TraitKind, bool), IReadOnlyList<MixValue>> Build()
     {
         var lists = new Dictionary<(TraitKind, bool), IReadOnlyList<MixValue>>();
+        Both(TraitKind.Age, Age);
         Both(TraitKind.Ethnicity, Ethnicity);
         Both(TraitKind.Skin, Skin);
         Both(TraitKind.HairColor, HairColor);

@@ -112,6 +112,22 @@ public class PersonWriterTests
     public void Heads(PersonSex sex, string? ethnicity, string? role, string head) => Assert.Equal(head, PersonSpec.MakeHead(sex, ethnicity, role));
 
     [Fact]
+    public void Age_IsInTheHead_AndIsAlwaysAdult()
+    {
+        Assert.Equal("a Korean female knight in her early twenties", PersonSpecs.Build(PersonSex.Female, "knight", [new(TraitKind.Age, "early twenties"), new(TraitKind.Ethnicity, "Korean")], []).Head);
+        var man = PersonSpecs.Build(PersonSex.Male, null, [new(TraitKind.Age, "thirties"), new(TraitKind.HairColor, "black hair")], []);
+        Assert.Equal("a man in his thirties with black hair", man.Plain());
+        Assert.Equal(["a man in his thirties"], [man.Head]);
+
+        var on = MixValues.For(TraitKind.Age, PersonSex.Female).Where(v => MixValues.OnByDefault(TraitKind.Age, v)).Select(v => v.En);
+        Assert.Equal(["early twenties", "mid-twenties", "late twenties"], on);
+        // 목록에 없는 나이는 파일에 적혀 있어도 쓰지 않는다
+        var forged = new KindChoice { Added = { ["late teens"] = true } };
+        Assert.DoesNotContain(forged.Apply(TraitKind.Age, MixValues.For(TraitKind.Age, PersonSex.Female)), v => v.Added);
+        Assert.Contains("\"wrinkles\" was not given", PersonCheck.Problems(man, "a man in his thirties with black hair and fine wrinkles"));
+    }
+
+    [Fact]
     public void UserWords_ReplaceTheSameKind()
     {
         PersonTrait[] data = [new(TraitKind.HairColor, "blue hair"), new(TraitKind.HairLength, "short hair"), new(TraitKind.EyeColor, "blue eyes"), new(TraitKind.Body, "large breasts")];

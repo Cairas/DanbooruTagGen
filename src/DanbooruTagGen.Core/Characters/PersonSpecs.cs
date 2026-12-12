@@ -16,9 +16,9 @@ public static class PersonSpecs
 
         var covered = extras.SelectMany(PersonCheck.Covers).ToHashSet();
         bool breasts = extras.Any(PersonCheck.MentionsBreasts);
-        var kept = traits.Where(t => t.Kind != TraitKind.Ethnicity && !covered.Contains(t.Kind) && !(breasts && PersonCheck.MentionsBreasts(t.En)))
+        var kept = traits.Where(t => t.Kind is not (TraitKind.Ethnicity or TraitKind.Age) && !covered.Contains(t.Kind) && !(breasts && PersonCheck.MentionsBreasts(t.En)))
             .Select(t => t with { En = WithNoun(t.Kind, t.En) });
-        return new PersonSpec(PersonSpec.MakeHead(sex, ethnicity, role), kept.Concat(extras.Select(e => new PersonTrait(TraitKind.Extra, e))).ToList(), sex);
+        return new PersonSpec(PersonSpec.MakeHead(sex, ethnicity, role, traits.FirstOrDefault(t => t.Kind == TraitKind.Age)?.En), kept.Concat(extras.Select(e => new PersonTrait(TraitKind.Extra, e))).ToList(), sex);
     }
 
     /// <summary>직접 더한 값은 "초록"처럼 낱말만 올 수 있다 — 무엇의 색인지 붙인다.</summary>

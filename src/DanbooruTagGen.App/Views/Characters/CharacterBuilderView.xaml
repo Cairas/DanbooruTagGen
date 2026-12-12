@@ -235,15 +235,15 @@
                                                 </StackPanel>
                                                 <ItemsControl ItemsSource="{Binding Usual}" Style="{StaticResource MixValues}"/>
                                                 <StackPanel Visibility="{Binding HasUnusual, Converter={StaticResource BoolToVis}}">
-                                                    <TextBlock Text="독특한 것 (처음에는 꺼져 있음)" Style="{StaticResource Muted}" Margin="0,6,0,0"/>
+                                                    <TextBlock Text="처음에는 꺼져 있는 것" Style="{StaticResource Muted}" Margin="0,6,0,0"/>
                                                     <ItemsControl ItemsSource="{Binding Unusual}" Style="{StaticResource MixValues}"/>
                                                 </StackPanel>
                                                 <WrapPanel Margin="0,4,0,0">
-                                                    <Button Content="기본" Style="{StaticResource Btn}" Margin="0,0,4,0" Command="{Binding BasicsCommand}" ToolTip="흔한 값은 모두 켜고 독특한 것은 끕니다."/>
+                                                    <Button Content="기본" Style="{StaticResource Btn}" Margin="0,0,4,0" Command="{Binding BasicsCommand}" ToolTip="처음 상태로: 위쪽 값은 모두 켜고 [처음에는 꺼져 있는 것]은 끕니다."/>
                                                     <Button Content="모두" Style="{StaticResource Btn}" Margin="0,0,4,0" Command="{Binding AllCommand}"/>
                                                     <Button Content="없음" Style="{StaticResource Btn}" Margin="0" Command="{Binding NoneCommand}"/>
                                                 </WrapPanel>
-                                                <DockPanel Margin="0,4,0,0">
+                                                <DockPanel Margin="0,4,0,0" Visibility="{Binding CanAdd, Converter={StaticResource BoolToVis}}">
                                                     <Button DockPanel.Dock="Right" Content="더하기" Style="{StaticResource Btn}" Margin="4,0,0,0" Command="{Binding AddCustomCommand}"/>
                                                     <TextBox Text="{Binding Custom, UpdateSourceTrigger=PropertyChanged}" MaxLength="200" ToolTip="목록에 없는 값을 직접 더합니다. 쉼표로 여럿, 한국어 가능." AutomationProperties.Name="직접 더할 값">
                                                         <TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding AddCustomCommand}"/></TextBox.InputBindings>
