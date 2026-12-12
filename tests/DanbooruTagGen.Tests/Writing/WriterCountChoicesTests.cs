@@ -7,7 +7,7 @@ public class WriterCountChoicesTests
     [Fact]
     public void Choices_ShowPresetsAndCurrentCustomValue()
     {
-        Assert.Equal(["3개", "5개", "8개", "10개", WriterCountChoices.Custom], WriterCountChoices.Choices(5));
+        Assert.Equal(["5개", "10개", "20개", "50개", "100개", WriterCountChoices.Custom], WriterCountChoices.Choices(5));
         Assert.Equal(["12개", WriterCountChoices.Custom], WriterCountChoices.Choices(12).TakeLast(2));
     }
 
@@ -23,11 +23,11 @@ public class WriterCountChoicesTests
     [InlineData("12", 12)]
     [InlineData(" 12개 ", 12)]
     [InlineData("1", 1)]
-    [InlineData("20", 20)]
+    [InlineData("100", 100)]
     [InlineData("0", null)]
-    [InlineData("21", null)]
+    [InlineData("101", null)]
     [InlineData("abc", null)]
-    public void Parse_OneToTwenty(string text, int? expected) => Assert.Equal(expected, WriterCountChoices.Parse(text));
+    public void Parse_OneToHundred(string text, int? expected) => Assert.Equal(expected, WriterCountChoices.Parse(text));
 
     [Fact]
     public void Glossary_LongestWordWins()

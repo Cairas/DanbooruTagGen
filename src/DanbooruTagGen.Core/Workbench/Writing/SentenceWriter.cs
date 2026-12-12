@@ -45,7 +45,7 @@ public sealed record RefineResult(WriterCandidate? Candidate, RefineOutcome Outc
 /// <paramref name="meaning"/>이 있으면 남은 후보 중 이미 있는 문장 · 다른 후보와 뜻이 거의 같은 것에 표시를 단다(<see cref="WriterMeaning"/>, 빼지 않음).</summary>
 public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IMeaning? meaning = null)
 {
-    /// <summary>후보 개수(창의 개수 칸, 설계 2026-12-09). 답 한도는 개수에 맞춰 늘린다(<see cref="TokensFor"/>).</summary>
+    /// <summary>호출 하나에 맡기는 후보 개수. 답 한도는 개수에 맞춰 늘린다(<see cref="TokensFor"/>). 더 많이는 <see cref="WriterBulk"/>가 나눠 받는다.</summary>
     public const int DefaultCount = 5;
     public const int MaxCount = 20;
     private const int MaxCalls = 3;
@@ -58,8 +58,9 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
     private static int TokensFor(int count) => Math.Max(BatchTokens, TokensPerCandidate * count);
 
     /// <param name="banned">[다른 말로]: 쓰지 말라고 할 낱말(앞 묶음에서 되풀이된 것).</param>
+    /// <param name="overused">많이 받기: 앞 묶음들에 너무 자주 나온 낱말. 권하기만 하고 거르지 않는다.</param>
     public async Task<WriterBatch> CandidatesAsync(string request, WriterContext ctx, IReadOnlyList<string> shown, CancellationToken ct,
-        int count = DefaultCount, IReadOnlyList<string>? banned = null)
+        int count = DefaultCount, IReadOnlyList<string>? banned = null, IReadOnlyList<string>? overused = null)
     {
         int size = Math.Clamp(count, 1, MaxCount);
         var kept = new List<WriterCandidate>();
@@ -74,7 +75,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
         {
             int want = size - kept.Count;
             var avoid = ctx.Existing.Concat(shown).Concat(kept.Select(k => k.En)).ToList();
-            var reply = await AskAsync(system, WriterPrompts.Batch(request, ctx, avoid, want, banned), temp, TokensFor(want), WriterPrompts.BatchSchema(want), ct);
+            var reply = await AskAsync(system, WriterPrompts.Batch(request, ctx, avoid, want, banned, overused), temp, TokensFor(want), WriterPrompts.BatchSchema(want), ct);
 
             understood ??= WriterParser.Understood(reply.Content);
             var items = WriterParser.Candidates(reply.Content);

@@ -15,6 +15,17 @@ public static class WriterReport
         return $"후보 {batch.Candidates.Count}개를 받았습니다." + (drops.Length > 0 ? " " + drops : "");
     }
 
+    /// <summary>나눠 받은 결과. 부탁한 만큼 못 받았으면 몇 개 중 몇 개인지와 까닭을 먼저 밝힌다.</summary>
+    public static string Bulk(WriterBulkResult result, int asked)
+    {
+        int got = result.Batch.Candidates.Count;
+        if (result.Stop == WriterBulkStop.Failed)
+            return (got > 0 ? $"{asked}개 중 {got}개까지 받고 멈췄습니다 — " : "") + (result.Error ?? "모델을 쓸 수 없습니다.");
+        if (result.Stop == WriterBulkStop.Done || got == 0) return Batch(result.Batch);
+        var drops = Drops(result.Batch);
+        return $"{asked}개 중 {got}개 — 이 요청으로는 새 후보가 더 나오지 않습니다(요청을 넓히거나 나눠 보세요)." + (drops.Length > 0 ? " " + drops : "");
+    }
+
     public static string Refine(RefineResult result) => result.Outcome switch
     {
         RefineOutcome.Changed => "다듬었습니다. ↶로 이전 문장으로 돌릴 수 있습니다.",

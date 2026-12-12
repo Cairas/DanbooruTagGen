@@ -58,7 +58,9 @@ public static class WriterPrompts
             sb.AppendLine("Meaning of words in the request: " + string.Join("; ", words.Select(w => $"{w.Word} = {w.Meaning}")));
     }
 
-    public static string Batch(string request, WriterContext ctx, IReadOnlyList<string> avoid, int count, IReadOnlyList<string>? banned = null)
+    /// <param name="overused">받은 후보에 너무 자주 나온 낱말(<see cref="WriterRepeats.Overused"/>) — 다른 말을 쓰라고만 하고 거르지는 않는다.</param>
+    public static string Batch(string request, WriterContext ctx, IReadOnlyList<string> avoid, int count, IReadOnlyList<string>? banned = null,
+        IReadOnlyList<string>? overused = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("You write sentences for an image-generation prompt (adult artwork).");
@@ -70,6 +72,8 @@ public static class WriterPrompts
             AppendList(sb, avoid.TakeLast(MaxAvoid).ToList(), "(none)");
         }
         AppendRequest(sb, request);
+        if (overused is { Count: > 0 })
+            sb.AppendLine("These words are used too often already, describe the same thing with other visible details instead: " + string.Join(", ", overused) + ".");
         if (banned is { Count: > 0 })
             sb.AppendLine("Never use these words in any form: " + string.Join(", ", banned.Select(FormsText)) + ". Find other words for the same idea.");
         sb.AppendLine();

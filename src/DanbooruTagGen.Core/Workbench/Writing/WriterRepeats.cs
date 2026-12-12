@@ -67,6 +67,21 @@ public static partial class WriterRepeats
             .ToList();
     }
 
+    /// <summary>많이 받기의 다음 묶음에 알릴 낱말: 받은 후보 여덟에 하나꼴 이상(최소 셋) 나온 것, 많이 나온 순.
+    /// <see cref="Find"/>와 달리 요청 낱말도 넣는다 — 권하기만 하므로 요청을 해치지 않고, 되풀이는 대개 요청을 옮긴 낱말에서 났다.
+    /// 실측(2026-12-13, 표정 · 빛 100개씩): 알리지 않으면 서로 다른 첫머리 30 · 95가지에 문장 겹침 0.54 · 0.43, 이렇게 알리면 90 · 93가지에 0.40 · 0.28.
+    /// 받은 후보를 통째로 보이는 것은 작은 모델이 베껴 더 나빴다(0.70 · 0.59).</summary>
+    public static IReadOnlyList<string> Overused(IReadOnlyList<string> candidates)
+    {
+        int need = Math.Max(MinUses, (int)Math.Ceiling(OverusedShare * candidates.Count));
+        return candidates.SelectMany(c => Words(c).Where(w => w.Length >= MinLength && !Common.Contains(w)).DistinctBy(Stem))
+            .GroupBy(Stem).Where(g => g.Count() >= need).OrderByDescending(g => g.Count()).Take(MaxOverused)
+            .Select(g => g.GroupBy(w => w).OrderByDescending(w => w.Count()).First().Key).ToList();
+    }
+
+    private const int MaxOverused = 20;
+    private const double OverusedShare = 0.12;
+
     private static IEnumerable<string> StemsOf(IEnumerable<string?> texts) =>
         texts.Where(t => !string.IsNullOrWhiteSpace(t)).SelectMany(t => Words(t!)).Select(Stem);
 
