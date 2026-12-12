@@ -10,6 +10,34 @@ public static class PoolAppend
     public static IReadOnlyList<string> Add(Pool pool, IReadOnlyList<string> sentences, double weight) =>
         SentenceInsert.Append(pool.Candidates, sentences.Select(Reading.SentenceGuard.Clean).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).ToList(), weight);
 
+    /// <summary>글자 그대로 추가한다(캐릭터 만들기: 이름의 <c>\(</c>를 지키려고 다듬지 않는다). 이미 있는 줄은 건너뛰고, 넣은 줄을 돌려준다.</summary>
+    public static IReadOnlyList<string> AddLines(Pool pool, IReadOnlyList<string> lines)
+    {
+        var placed = new List<string>();
+        foreach (var line in lines)
+        {
+            if (line.Length == 0 || pool.Candidates.Contains(line)) continue;
+            pool.Candidates.Add(line);
+            placed.Add(line);
+        }
+        return placed;
+    }
+
+    /// <summary>원래 줄을 새 줄로 바꾼다. 그사이 바뀌어 없는 줄과, 바꾸면 같은 줄이 둘이 되는 것은 건너뛴다. 바꾼 것만 돌려준다 —
+    /// 앞뒤를 뒤집어 다시 부르면 되돌린다.</summary>
+    public static IReadOnlyList<(string Old, string New)> Replace(Pool pool, IReadOnlyList<(string Old, string New)> lines)
+    {
+        var done = new List<(string, string)>();
+        foreach (var (old, line) in lines)
+        {
+            int at = pool.Candidates.IndexOf(old);
+            if (at < 0 || line.Length == 0 || pool.Candidates.Contains(line)) continue;
+            pool.Candidates[at] = line;
+            done.Add((old, line));
+        }
+        return done;
+    }
+
     /// <summary>넣은 그대로 남아 있는 것만 뺀다 — 그사이 고친 것은 사용자의 것이다. 뺀 개수를 돌려준다.</summary>
     public static int Remove(Pool pool, IReadOnlyList<string> placed)
     {

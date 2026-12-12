@@ -135,5 +135,12 @@ public static class AppPaths
     public static string MeaningDir { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DanbooruTagGen", "embeddings");
 
+    /// <summary>받은 캐릭터 자료(약 52MB, 다시 받을 수 있다) — 캐릭터 만들기.</summary>
+    public static string CharactersDir { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DanbooruTagGen", "characters");
+
+    /// <summary>어린 쪽 표시가 있지만 원작에 성인 모습이 있는 캐릭터 목록 — 사용자가 적은 성인 때 외형으로만 만든다.</summary>
+    public static string CharacterAdultsFile => Path.Combine(DataDir, "character-adults.csv");
+
     public static void EnsureAppDataDir() => Directory.CreateDirectory(AppDataDir);
 }
