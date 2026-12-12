@@ -1,4 +1,3 @@
-using System.Net.Http;
 using System.Windows;
 using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
@@ -16,9 +15,6 @@ namespace DanbooruTagGen.App.ViewModels.Workbench;
 /// 창이 열려 있는 동안 글 모델 서버 하나를 켜 둔다(<see cref="WarmSession"/>) — 처음만 수십 초, 그 뒤 요청은 몇 초. 창을 닫으면 내린다.</summary>
 public sealed partial class WorkbenchViewModel
 {
-    /// <summary>요청 하나의 제한 시간. 넘으면 그 요청을 끊고 서버를 내린다(다음 요청 때 다시 켠다).</summary>
-    private static readonly TimeSpan WriterRequestLimit = TimeSpan.FromSeconds(90);
-
     /// <summary>창이 열려 있는 동안 대화 상자의 주인(메모리 부족·복구 창이 문장 만들기 창 위에 뜨게).</summary>
     private Window? _writerWindow;
 
@@ -55,7 +51,7 @@ public sealed partial class WorkbenchViewModel
 
         SentenceWriterWindow? window = null;
         var status = new Progress<string>(s => window?.ShowModelProgress(s));
-        var session = new WarmSession((work, ct) => _llm.RunAsync(LlmPhase.Text, work, status, ct), WriterRequestLimit);
+        var session = ModelCalls.NewSession(_llm, status);
         var warm = new CancellationTokenSource();
         WriterLog.Append($"open recipe={Document.Recipe.Name} meaning={(meaning is null ? "off" : "on")}");
         try
@@ -109,46 +105,11 @@ public sealed partial class WorkbenchViewModel
 
     private static string NameOr(string label, string fallback) => label.Trim().Length > 0 ? label.Trim() : fallback;
 
-    /// <summary>모델 호출 하나. 켜기 실패·세션 잃음은 한국어 한 줄로 바꿔 돌려준다(창은 받아 둔 후보를 그대로 둔다).
-    /// 사용자가 멈춘 것은 그대로 올린다.</summary>
-    private async Task<WriterCall<T>> CallWriterAsync<T>(WarmSession session, Func<SentenceWriter, CancellationToken, Task<T>> work, CancellationToken ct)
-        where T : class
-    {
-        while (true)
-        {
-            try
-            {
-                var value = await session.UseAsync((chat, token) => work(new SentenceWriter(chat, WriterLog.Append, _writerMeaning), token), ct);
-                return new WriterCall<T>(value, null);
-            }
-            catch (LlmMemoryException ex)
-            {
-                WriterLog.Append("start failed: " + ex.Message);
-                if (!AskLlmMemoryRetry(_writerWindow, ex))
-                    return new WriterCall<T>(null, "GPU 메모리가 부족해 모델을 켜지 못했습니다 — 다른 프로그램을 줄이고 다시 해 보세요.");
-            }
-            catch (LlamaServerException ex)
-            {
-                WriterLog.Append("start failed: " + ex.Message);
-                AppLog.Exception("문장 만들기 언어 모델 서버를 켜지 못함", ex);
-                bool repaired = LlmSetupDialog.Repair(_writerWindow ?? OwnerWindow, _llm, ex.Message);
-                return new WriterCall<T>(null, repaired ? "모델 파일을 고쳤습니다 — 다시 해 보세요." : "언어 모델 서버를 켜지 못했습니다.");
-            }
-            catch (SessionLostException ex)
-            {
-                WriterLog.Append($"session lost: {ex.Message} ({ex.InnerException?.GetType().Name}: {ex.InnerException?.Message})");
-                return new WriterCall<T>(null, ex.InnerException is OperationCanceledException
-                    ? $"{ex.Message} — 모델을 내렸습니다. 다음 요청 때 다시 켭니다."
-                    : "모델이 꺼졌습니다(VRAM 부족일 수 있음) — 다음 요청 때 다시 켭니다.");
-            }
-            catch (HttpRequestException ex)
-            {
-                WriterLog.Append("request failed: " + ex.Message);
-                AppLog.Exception("문장 만들기 요청 실패", ex);
-                return new WriterCall<T>(null, "언어 모델이 오류로 답했습니다 — " + ex.Message);
-            }
-        }
-    }
+    /// <summary>모델 호출 하나(<see cref="ModelCalls"/>): 실패는 한국어 한 줄로 돌아오고 창은 받아 둔 후보를 그대로 둔다.</summary>
+    private Task<WriterCall<T>> CallWriterAsync<T>(WarmSession session, Func<SentenceWriter, CancellationToken, Task<T>> work, CancellationToken ct)
+        where T : class =>
+        new ModelCalls(_llm, session, () => _writerWindow ?? OwnerWindow, "문장 만들기")
+            .RunAsync((chat, token) => work(new SentenceWriter(chat, WriterLog.Append, _writerMeaning), token), ct);
 
     /// <summary>체크한 문장을 넣는다(되돌리기 한 번). 새 축에 넣었으면 다음 자리는 만든 그 축.
     /// 상태 줄에 자리 이름을 밝힌다 — 새 장면 카드는 묶음 맨 끝에 붙어 못 찾기 쉬웠다(사용자 시험).</summary>
@@ -240,12 +201,6 @@ public sealed partial class WorkbenchViewModel
 
     private string BundleNameOf(AlternativeGroup group) =>
         NameOr(Document.Recipe.Slots.OfType<AlternativeSlot>().FirstOrDefault(b => b.Groups.Contains(group))?.Label ?? "", "장면 묶음");
-
-    /// <summary>GPU 메모리 부족 창(문장 분석과 같은 문구). [다시 확인]이면 true.</summary>
-    private bool AskLlmMemoryRetry(Window? owner, LlmMemoryException ex) =>
-        ChoiceDialog.Ask(owner ?? OwnerWindow, "GPU 메모리 부족",
-            $"GPU 메모리가 {ex.FreeMb / 1024.0:0.0} GB 비어 있어 부족합니다(필요 약 {ex.NeedMb / 1024.0:0.0} GB). 게임·다른 프로그램을 줄이고 다시 시도하세요.",
-            cancelIndex: 1, "다시 확인", "취소") == 0;
 
     /// <summary>창이 작업대에 맡기는 일. 맥락은 부를 때마다 지금 레시피에서 만든다.</summary>
     private sealed class WriterHost(WorkbenchViewModel owner, WarmSession session) : ISentenceWriterHost

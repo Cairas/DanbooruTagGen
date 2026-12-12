@@ -103,7 +103,7 @@ public sealed partial class WorkbenchViewModel
             }
             catch (LlmMemoryException ex)
             {
-                if (!AskLlmMemoryRetry(OwnerWindow, ex)) return "GPU 메모리 부족";
+                if (!ModelCalls.AskMemoryRetry(OwnerWindow, ex)) return "GPU 메모리 부족";
             }
             catch (LlamaServerException ex)
             {

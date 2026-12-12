@@ -15,21 +15,47 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
     /// <summary>한 번에 맡기는 사람 수. 많으면 8B가 사람끼리 특징을 섞는다.</summary>
     public const int ChunkSize = 5;
 
+    /// <summary>틀린 사람만 다시 묻는 횟수. 한 번으로는 14명 중 2명이 단순 문장이 됐다(실측 2026-12-13).</summary>
+    private const int MaxRetries = 2;
+
     private const string Rules =
         "Rules: each description is ONE flowing English noun phrase, not a list and not several sentences. It must begin with exactly the given opening words. " +
         "Mention every listed feature of that person and keep colors and lengths exactly as listed. " +
-        "You may say how a listed feature looks (texture, the way hair falls, how strong a color is), but add nothing that is not listed: " +
-        "no other hair or eye color, no ethnicity, no marks, no clothing or accessories, no pose, no action, no place, no name, no age. ";
+        "Add nothing that is not listed: no other hair or eye color, no ethnicity, no marks, no body type, no clothing or accessories, no pose, no action, no place, no name, no age. ";
+
+    /// <summary>실측(2026-12-13): 낱말 수만 적으면 8B가 특징을 나열하고 17낱말에서 끝냈다. 무엇을 늘릴지 말해 줘야 길어진다.</summary>
+    private const string LongRules =
+        "Be rich and detailed about the hair and the face: add the texture, shine and thickness of the hair and how the listed hairstyle sits, and the shade, depth and shine of the eyes. " +
+        "Use plain visual words and no comparisons (never \"like ...\"), because compared things would appear in the picture. " +
+        "Do not invent waves, curls, braids or bangs that are not listed, and do not say where the person looks. " +
+        "Mention the body only if a body feature is listed, and then briefly, in the listed words; otherwise say nothing about body or build. ";
 
     /// <param name="people">최대 <see cref="ChunkSize"/>명.</param>
     public async Task<IReadOnlyList<PersonText>> WriteAsync(IReadOnlyList<PersonSpec> people, bool longer, CancellationToken ct)
     {
+        // 가슴 크기는 모델에게 맡기지 않고 앱이 끝에 그대로 붙인다 — 맡기면 길게 부풀리거나 빠뜨린다(실측 2026-12-13)
+        var sizes = people.Select(p => p.Traits.FirstOrDefault(t => t.Kind == TraitKind.Body && PersonCheck.MentionsBreasts(t.En))?.En).ToList();
+        var asked = people.Select((p, i) => sizes[i] is null ? p : p with { Traits = p.Traits.Where(t => t.En != sizes[i]).ToList() }).ToList();
+        var texts = await WriteAskedAsync(asked, longer, ct);
+        return texts.Select((t, i) => sizes[i] is not { } size ? t
+            : t.Plain ? t with { En = people[i].Plain() }
+            : t with { En = $"{t.En}, with {size}", Ko = t.Ko.Length == 0 ? "" : t.Ko + (TraitWords.KoreanOfSize(size) is { } ko ? $", {ko}" : "") }).ToList();
+    }
+
+    private async Task<IReadOnlyList<PersonText>> WriteAskedAsync(IReadOnlyList<PersonSpec> people, bool longer, CancellationToken ct)
+    {
         var results = new PersonText?[people.Count];
-        var problems = new IReadOnlyList<string>[people.Count];
+        var problems = new IReadOnlyList<string>[people.Count];   // 첫 답이 어긴 것
+        var latest = new IReadOnlyList<string>[people.Count];     // 바로 앞 답이 어긴 것 — 다시 물을 때 알린다
+        var spare = new PersonText?[people.Count];   // 특징은 맞지만 짧거나 비유가 든 답 — 다시 써도 안 되면 이것을 쓴다
         await AskAsync(Enumerable.Range(0, people.Count).ToList(), false);
-        var wrong = Enumerable.Range(0, people.Count).Where(i => results[i] is null).ToList();
-        if (wrong.Count > 0) await AskAsync(wrong, true);
-        for (int i = 0; i < people.Count; i++) results[i] ??= new PersonText(people[i].Plain(), "", true, problems[i]);
+        for (int retry = 0; retry < MaxRetries; retry++)
+        {
+            var wrong = Enumerable.Range(0, people.Count).Where(i => results[i] is null).ToList();
+            if (wrong.Count == 0) break;
+            await AskAsync(wrong, true);
+        }
+        for (int i = 0; i < people.Count; i++) results[i] ??= spare[i] ?? new PersonText(people[i].Plain(), "", true, problems[i]);
         return results!;
 
         async Task AskAsync(List<int> which, bool again)
@@ -40,6 +66,17 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
             {
                 int i = which[n];
                 var (text, wrongs) = Accept(people[i], found?[n]);
+                if (text is not null && wrongs.Count == 0 && longer && text.En.Count(c => c == ' ') + 1 < Words(people[i], true) * 0.6)
+                {
+                    if (spare[i] is null || text.En.Length > spare[i]!.En.Length) spare[i] = text;
+                    (text, wrongs) = (null, [$"it is too short, write at least {Words(people[i], true) * 7 / 10} words"]);
+                }
+                if (text is not null && wrongs.Count > 0)
+                {
+                    spare[i] ??= text;
+                    text = null;
+                }
+                latest[i] = wrongs;
                 if (!again) problems[i] = wrongs;
                 if (wrongs.Count > 0) log?.Invoke($"person {(again ? "retry" : "first")}: {string.Join("; ", wrongs)} | {found?[n].En}");
                 if (text is not null) results[i] = text with { Problems = problems[i] };
@@ -53,11 +90,13 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
             for (int n = 0; n < which.Count; n++)
             {
                 var p = people[which[n]];
-                sb.AppendLine($"{Key(n)}: begins with \"{p.Head}\"; features: {string.Join("; ", p.Traits.Select(t => t.En))}. About {Words(p, longer)} words.");
-                if (again && problems[which[n]].Count > 0) sb.AppendLine($"   Your last answer for {Key(n)} was wrong: {string.Join(", ", problems[which[n]])}. Fix this.");
+                sb.AppendLine($"{Key(n)}: begins with \"{p.Head}\"; features: {string.Join("; ", PersonSpec.Merged(p.Traits))}. {(longer ? $"At least {Words(p, true)} words" : $"About {Words(p, false)} words")}.");
+                if (again && latest[which[n]].Count > 0) sb.AppendLine($"   Your last answer for {Key(n)} was wrong: {string.Join(", ", latest[which[n]])}. Fix this.");
             }
-            sb.AppendLine(Rules);
-            sb.AppendLine("Make the wording differ from person to person. \"ko\" is the same description in natural Korean.");
+            sb.AppendLine(Rules + (longer ? LongRules : ""));
+            var korean = TraitWords.KoreanHints(string.Join(" ", which.SelectMany(i => people[i].Traits).Select(t => t.En)));
+            sb.AppendLine("Make the wording differ from person to person. \"ko\" is the same description in natural Korean, written only in Hangul" +
+                          (korean.Count > 0 ? " (" + string.Join(", ", korean) + ")" : "") + ".");
             sb.AppendLine("Reply with JSON only: {" + string.Join(",", which.Select((_, n) => $"\"{Key(n)}\":{{\"en\":\"...\",\"ko\":\"...\"}}")) + "}");
             return sb.ToString();
         }
@@ -74,9 +113,9 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
         if (PersonGuard.Repair(en, out var word) is not { } repaired) return (null, [$"never use the word \"{word}\""]);
         if (repaired.Any(c => char.IsLetter(c) && c > 'ɏ')) return (null, ["\"en\" must be English"]);
         var problems = PersonCheck.Problems(person, repaired);
-        if (problems.Count > 0) return (null, problems);
-        var ko = PersonGuard.Repair(SentenceGuard.Clean(raw.Ko), out _) ?? "";
-        return (new PersonText(person.Head + repaired[person.Head.Length..], ko, false, []), []);
+        if (problems.Any(p => p != PersonCheck.NoComparison)) return (null, problems);
+        var ko = PersonGuard.Repair(SentenceGuard.Clean(string.Concat(raw.Ko.Where(c => !char.IsLetter(c) || c < 'ɐ' || c is >= '가' and <= '힣'))), out _) ?? "";   // 한자 · 러시아 글자가 섞여 나올 때가 있다
+        return (new PersonText(person.Head + repaired[person.Head.Length..], ko, false, []), problems);
     }
 
     private static string Key(int n) => $"p{n + 1}";
@@ -89,7 +128,7 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
     /// <summary>한국어로 적은 특징과 주제를 짧은 영어로. 못 옮긴 것은 null(부르는 쪽이 알린다). 영어는 그대로 돌려준다.</summary>
     public async Task<IReadOnlyList<string?>> ToEnglishAsync(IReadOnlyList<string> texts, CancellationToken ct)
     {
-        var result = texts.Select(t => NeedsTranslation(t) ? null : t.Trim()).ToArray();
+        var result = texts.Select(t => NeedsTranslation(t) ? TraitWords.RoleOf(t.Trim()) : t.Trim()).ToArray();
         var asked = Enumerable.Range(0, texts.Count).Where(i => result[i] is null).ToList();
         foreach (var part in asked.Chunk(12))
         {
