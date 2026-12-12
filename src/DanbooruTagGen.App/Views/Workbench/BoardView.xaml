@@ -44,6 +44,7 @@
                             <ToggleButton Content="표 펼치기" IsChecked="{Binding IsExpanded}" Padding="8,1" Margin="4,0,0,0"
                                           ToolTip="후보마다 켜기·자주도·확률을 보는 표를 펼칩니다."/>
                             <Button Content="+ 문장…" Command="{Binding WriteSentencesCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="말로 요청해 이 축의 후보 문장을 만듭니다(로컬 언어 모델)."/>
+                            <Button Content="+ 인물…" Command="{Binding MakePeopleCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="[캐릭터 만들기] 탭에서 만든 인물을 이 축에 넣습니다."/>
                             <!-- 덜 쓰는 것은 메뉴로(좁은 창에서 버튼 다섯이 빽빽했다 — 2026-12-11) -->
                             <Button Content="⋯" Padding="8,1" Margin="4,0,0,0" ToolTip="축 메뉴(풀 붙이기 · 풀로 저장 · 축 지우기)"
                                     wb:WorkbenchBehaviors.OpensContextMenu="True">
@@ -107,6 +108,7 @@
                                Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}" Margin="0,0,0,4"/>
                     <wb:TagAutocompleteBox TagDb="{Binding DataContext.TagDb, RelativeSource={RelativeSource AncestorType=Window}}"
                                            FocusKey="{Binding FocusKey}" wb:WorkbenchBehaviors.AddsToTarget="True" HorizontalAlignment="Left" MinWidth="220"/>
+                    <wb:StrengthBar ForWholeAxis="True" Margin="0,6,0,0" Visibility="{Binding ShowsStrength, Converter={StaticResource BoolToVis}}"/>
                     <ContentControl Content="{Binding Table}" Margin="0,8,0,0" Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
             </Border>
@@ -157,9 +159,14 @@
             </ItemsControl>
 
             <!-- ③ 고정 -->
-            <TextBlock Style="{StaticResource Wb.SectionHeader}" Foreground="{DynamicResource Wb.Fixed.Text}">
-                <Run Text="고정"/><Run Text="  모든 줄에 들어갑니다" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource Wb.MutedText}"/>
-            </TextBlock>
+            <DockPanel>
+                <ToggleButton DockPanel.Dock="Right" Content="세기 한 번에" IsChecked="{Binding IsFixedStrengthOpen}" Padding="8,1" VerticalAlignment="Center"
+                              ToolTip="고정에 든 문장들의 세기(강조 가중치)를 한꺼번에 바꿉니다."/>
+                <TextBlock Style="{StaticResource Wb.SectionHeader}" Foreground="{DynamicResource Wb.Fixed.Text}">
+                    <Run Text="고정"/><Run Text="  모든 줄에 들어갑니다" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource Wb.MutedText}"/>
+                </TextBlock>
+            </DockPanel>
+            <wb:StrengthPanelView DataContext="{Binding FixedStrength}"/>
             <ItemsControl ItemsSource="{Binding FixedRows}" ItemTemplate="{StaticResource FixedRowTemplate}"/>
 
             <!-- ④ 장면 -->

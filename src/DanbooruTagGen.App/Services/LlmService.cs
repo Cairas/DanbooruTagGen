@@ -31,6 +31,9 @@ public sealed class LlmService : IDisposable
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(600) };   // 요청 하나의 제한 시간
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    /// <summary>다른 일이 GPU 차례를 기다리기 시작했다 — 모델을 쉬면서 켜 둔 쪽(캐릭터 만들기)이 비켜 준다.</summary>
+    public event Action? TurnWanted;
+
     public LlmService(string modelsDir, Settings settings)
     {
         _modelsDir = modelsDir;
@@ -89,6 +92,7 @@ public sealed class LlmService : IDisposable
     {
         if (!_gate.Wait(0))
         {
+            TurnWanted?.Invoke();
             status.Report("다른 모델 작업(문장 만들기 창 등)이 끝나길 기다리는 중");
             await _gate.WaitAsync(ct);
         }

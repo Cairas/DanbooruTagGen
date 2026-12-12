@@ -12,6 +12,7 @@ public sealed class StrengthBar : UserControl
 
     private readonly RadioButton _all, _picked;
     private readonly List<Button> _buttons = new();
+    private readonly TextBlock _name;
     private ListBox? _list;
     private Action<IReadOnlyList<int>?, StrengthChange, double>? _change;
     /// <summary>고른 순서와 상관없이 목록 차례대로. 가상화 목록이라 줄(컨테이너)이 아니라 <see cref="ListBox.SelectedItems"/>에서 얻는다.</summary>
@@ -25,11 +26,12 @@ public sealed class StrengthBar : UserControl
         _picked = new RadioButton { GroupName = group, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
             ToolTip = "후보를 누르면 고릅니다. Ctrl · Shift를 누른 채 누르면 여러 개를 고릅니다." };
         var row = new WrapPanel();
-        row.Children.Add(new TextBlock
+        row.Children.Add(_name = new TextBlock
         {
             Text = "세기(그림에 먹히는 정도)", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
             ToolTip = "강조 가중치입니다. 얼마나 자주 나오나(자주도)와는 다릅니다.\n여러 태그를 묶은 후보와 범위 세기(1.2~1.5)는 하나로 정할 수 없어 건너뜁니다.",
         });
+        DataContextChanged += (_, _) => ShowAxis();
         row.Children.Add(_all);
         row.Children.Add(_picked);
         Add(row, "−0.1", "후보마다 지금 세기에서 0.1 내립니다(서로의 차이는 그대로, 0.5까지).", () => Run(StrengthChange.Down));
@@ -37,6 +39,20 @@ public sealed class StrengthBar : UserControl
         Add(row, "값으로 맞추기…", "모두 같은 세기로 맞춥니다(0.5~2.0).", AskValue);
         Add(row, "세기 없애기", "세기를 1로 돌립니다. 괄호를 벗기면 태그로 쪼개지는 문장은 (문장:1)로 둡니다.", () => Run(StrengthChange.Clear));
         Content = row;
+    }
+
+    /// <summary>세는 말(후보 12개 / 카드 12장).</summary>
+    public string Unit { get; set { field = value; ShowTarget(); } } = "개";
+
+    /// <summary>목록 없이 변주 축 줄에 바로 두는 모양: 늘 그 축의 후보 전부에 적용한다.</summary>
+    public bool ForWholeAxis { get; set { field = value; ShowAxis(); } }
+
+    private void ShowAxis()
+    {
+        if (!ForWholeAxis || DataContext is not ViewModels.Workbench.VariationAxisRowViewModel axis) return;
+        _all.Visibility = _picked.Visibility = Visibility.Collapsed;
+        _name.Text = $"세기 — 후보 {axis.CandidateCount}개 모두";
+        _change = (_, change, value) => axis.ChangeStrength(change, value);
     }
 
     /// <param name="change">바꿀 후보 번호(null이면 전체), 바꾸는 방법, 값.</param>
@@ -68,8 +84,8 @@ public sealed class StrengthBar : UserControl
     {
         if (_list is null) return;
         _indices = PickedIndices(_list);
-        _all.Content = $"전체 {_list.Items.Count}개";
-        _picked.Content = $"고른 것 {_indices.Count}개";
+        _all.Content = $"전체 {_list.Items.Count}{Unit}";
+        _picked.Content = $"고른 것 {_indices.Count}{Unit}";
         _picked.IsEnabled = _indices.Count > 0;
         // 고른 것이 있으면 늘 고른 것, 없으면 늘 전체 — 다시 그린 뒤에도 같은 뜻이게. [전체]를 누르면 고른 것을 푼다.
         (_indices.Count == 0 ? _all : _picked).IsChecked = true;

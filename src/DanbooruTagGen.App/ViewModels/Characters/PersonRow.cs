@@ -212,8 +212,12 @@ public sealed partial class PersonRow : ObservableObject
         Changed();
     }
 
+    /// <summary>특징이 바뀔 때마다 는다 — 문장을 받는 사이 바뀌었는지 본다.</summary>
+    internal int Edits { get; private set; }
+
     private void Changed()
     {
+        Edits++;
         if (HasText) IsStale = true;
         bool was = IsProblem;
         Refresh();

@@ -65,6 +65,8 @@ public sealed partial class WorkbenchViewModel
         _scrollBySlot.Clear();
         _expandedRows.Clear();
         _pickedRows.Clear();
+        _strengthOpenBySlot.Clear();
+        _pickedForStrength.Clear();
         _selected = null;
     }
 
@@ -149,6 +151,7 @@ public sealed partial class WorkbenchViewModel
         Inspector = BuildInspector(ctx);
 
         OnPropertyChanged(nameof(FixedRows));
+        OnPropertyChanged(nameof(FixedStrength));
         OnPropertyChanged(nameof(SceneBundles));
         OnPropertyChanged(nameof(Axes));
         OnPropertyChanged(nameof(Excluded));
@@ -603,7 +606,7 @@ public sealed partial class WorkbenchViewModel
         _expandedRows.Clear();
         _bundleTagBySlot.Clear();
         _scrollBySlot.Clear();
-        foreach (var map in new[] { _listViewBySlot, _expandedBySlot, _tagsOpenBySlot })
+        foreach (var map in new[] { _listViewBySlot, _expandedBySlot, _tagsOpenBySlot, _strengthOpenBySlot })
         {
             var moved = map.Where(kv => kv.Key >= fromIndex).ToList();
             foreach (var kv in moved) map.Remove(kv.Key);

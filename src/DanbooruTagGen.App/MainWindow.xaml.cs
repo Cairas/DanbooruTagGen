@@ -23,6 +23,20 @@ public partial class MainWindow : Window
         return null;
     }
 
+    private GridLength _rightWidth;
+
+    /// <summary>캐릭터 만들기 탭에는 생성할 레시피가 없다 — 오른쪽 생성 카드를 접고 그 자리까지 쓴다.</summary>
+    private void OnMainTabChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, MainTabs)) return;   // 안쪽 탭 · 목록의 선택도 올라온다
+        bool hide = MainTabs.SelectedIndex == ViewModels.MainViewModel.CharactersTabIndex;
+        if (hide == (GenerationHost.Visibility == Visibility.Collapsed)) return;
+        if (hide) _rightWidth = RightColumn.Width;
+        GenerationHost.Visibility = GenerationSplitter.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
+        RightColumn.MinWidth = hide ? 0 : 320;
+        RightColumn.Width = hide ? new GridLength(0) : _rightWidth;
+    }
+
     private void RestoreLayout()
     {
         if (DataContext is not ViewModels.MainViewModel { Settings: var s }) return;
@@ -78,7 +92,7 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         // 컨셉 작업대에 저장 안 된 변경이 있으면 먼저 묻는다(취소하면 닫지 않는다). 백업 복원 뒤 다시 시작하는 중이면 묻지 않는다.
-        if (!Services.AppWriteGuard.Frozen && DataContext is ViewModels.MainViewModel vm && !vm.ConfirmCloseWorkbench())
+        if (!Services.AppWriteGuard.Frozen && DataContext is ViewModels.MainViewModel vm && !(vm.ConfirmCloseWorkbench() && vm.ConfirmCloseCharacters()))
         {
             e.Cancel = true;
             return;

@@ -31,7 +31,7 @@ public sealed class CharacterDataDialog : Window
         {
             TextWrapping = TextWrapping.Wrap,
             Text = "캐릭터의 머리 · 눈 같은 특징을 찾으려면 자료(약 52 MB)가 필요합니다. 처음 한 번만 내려받고, 그 뒤로는 이 PC에서만 찾습니다 — " +
-                   "적은 이름은 밖으로 나가지 않습니다.\n\n받지 않아도 특징을 직접 적거나 [백지부터]는 쓸 수 있습니다.\n\n" + CharacterDataInstaller.Attribution,
+                   "적은 이름은 밖으로 나가지 않습니다.\n\n받지 않아도 특징을 직접 적거나 [새 인물 만들기]는 쓸 수 있습니다.\n\n" + CharacterDataInstaller.Attribution,
         };
         _progress = new ProgressBar { Height = 14, Minimum = 0, Maximum = 1, Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
         _download = new Button { Content = "받기", Padding = new Thickness(12, 3, 12, 3), IsDefault = true };

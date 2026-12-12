@@ -232,15 +232,7 @@
             CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
         <DockPanel>
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <ToggleButton Content="태그 모아 보기" IsChecked="{Binding IsTagsOpen}" Padding="8,1" Margin="0,0,12,0" VerticalAlignment="Center"
-                                  ToolTip="카드들에 든 태그를 모아 몇 장에 있는지 봅니다. 한 번에 빼거나 고정·변주로 옮길 수 있습니다."/>
-                    <RadioButton Content="카드 보기" IsChecked="{Binding IsListView, Converter={StaticResource InverseBool}}" MinWidth="0" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                    <RadioButton Content="목록 보기" IsChecked="{Binding IsListView}" MinWidth="0" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                    <Button Content="+ 빈 장면" Command="{Binding AddCardCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="이 묶음에 빈 장면 카드를 더합니다."/>
-                    <Button Content="묶음 지우기" Command="{Binding DeleteCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="이 장면 묶음을 통째로 지웁니다(Ctrl+Z로 되돌리기)."/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Top">
                     <CheckBox IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="묶음 켜기/끄기"/>
                     <TextBox Text="{Binding Label, UpdateSourceTrigger=LostFocus}" MinWidth="140" FontWeight="SemiBold" Foreground="{DynamicResource Wb.Scene.Text}"
                              ToolTip="장면 묶음 이름(슬롯 라벨)"/>
@@ -248,7 +240,19 @@
                     <TextBlock Text="{Binding FilterText}" Margin="10,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource Wb.Selected}"
                                Visibility="{Binding FilterText, Converter={StaticResource NonEmptyToVis}}"/>
                 </StackPanel>
+                <!-- 이름표가 먼저 자리를 잡고, 버튼은 남은 자리에서 좁으면 다음 줄로 내려간다(이름 칸을 덮지 않게) -->
+                <WrapPanel HorizontalAlignment="Right">
+                    <ToggleButton Content="세기 한 번에" IsChecked="{Binding IsStrengthOpen}" Padding="8,1" Margin="0,0,4,0" VerticalAlignment="Center"
+                                  ToolTip="이 묶음의 모든 카드나 고른 카드에 든 문장의 세기(강조 가중치)를 한꺼번에 바꿉니다."/>
+                    <ToggleButton Content="태그 모아 보기" IsChecked="{Binding IsTagsOpen}" Padding="8,1" Margin="0,0,12,0" VerticalAlignment="Center"
+                                  ToolTip="카드들에 든 태그를 모아 몇 장에 있는지 봅니다. 한 번에 빼거나 고정·변주로 옮길 수 있습니다."/>
+                    <RadioButton Content="카드 보기" IsChecked="{Binding IsListView, Converter={StaticResource InverseBool}}" MinWidth="0" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <RadioButton Content="목록 보기" IsChecked="{Binding IsListView}" MinWidth="0" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                    <Button Content="+ 빈 장면" Command="{Binding AddCardCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="이 묶음에 빈 장면 카드를 더합니다."/>
+                    <Button Content="묶음 지우기" Command="{Binding DeleteCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="이 장면 묶음을 통째로 지웁니다(Ctrl+Z로 되돌리기)."/>
+                </WrapPanel>
             </DockPanel>
+            <wb:StrengthPanelView DockPanel.Dock="Top" DataContext="{Binding Strength}"/>
             <ContentControl DockPanel.Dock="Top" Focusable="False">
                 <ContentControl.Style>
                     <Style TargetType="ContentControl">

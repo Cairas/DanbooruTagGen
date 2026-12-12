@@ -1,6 +1,7 @@
 ﻿<Window x:Class="DanbooruTagGen.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:characters="clr-namespace:DanbooruTagGen.App.Views.Characters"
         xmlns:views="clr-namespace:DanbooruTagGen.App.Views"
         Title="DanbooruTagGen" Height="720" Width="1200">
     <!-- 단축키: 버튼 툴팁에도 적어 둔다. Ctrl+F(지금 탭의 검색칸으로)는 코드비하인드(포커스 이동이라 뷰 일). -->
@@ -61,7 +62,7 @@
                 <ColumnDefinition Width="5"/>
                 <ColumnDefinition x:Name="RightColumn" Width="400" MinWidth="320"/>
             </Grid.ColumnDefinitions>
-            <TabControl x:Name="MainTabs" Grid.Column="0" Margin="6,6,0,6" SelectedIndex="{Binding SelectedTabIndex}">
+            <TabControl x:Name="MainTabs" Grid.Column="0" Margin="6,6,0,6" SelectedIndex="{Binding SelectedTabIndex}" SelectionChanged="OnMainTabChanged">
                 <TabItem Header="  일괄 생성  ">
                     <views:BatchRecipeListView DataContext="{Binding Generation}"/>
                 </TabItem>
@@ -80,6 +81,10 @@
                 <TabItem x:Name="WorkbenchTab" Header="{Binding Workbench.TabHeader, FallbackValue='  컨셉 작업대  ', TargetNullValue='  컨셉 작업대  '}"
                          ToolTip="참고 이미지를 분석해 고정·장면·변주로 나눈 컨셉을 만들거나, 기존 레시피를 열어 고칩니다. (Ctrl+Z 되돌리기 · Ctrl+S 저장 · F5 미리보기 다시 뽑기)">
                     <views:WorkbenchView DataContext="{Binding Workbench}"/>
+                </TabItem>
+                <TabItem Header="{Binding Characters.TabHeader, FallbackValue='  캐릭터 만들기  ', TargetNullValue='  캐릭터 만들기  '}"
+                         ToolTip="캐릭터 이름을 생김새 문장으로 늘리거나, 서로 다른 새 인물을 여럿 만들어 작업대나 풀에 넣습니다. 만드는 동안 다른 탭에서 작업해도 됩니다.">
+                    <characters:CharacterBuilderView DataContext="{Binding Characters}"/>
                 </TabItem>
             </TabControl>
             <GridSplitter x:Name="GenerationSplitter" Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext"/>

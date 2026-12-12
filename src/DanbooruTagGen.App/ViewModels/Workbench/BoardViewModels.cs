@@ -88,6 +88,20 @@ public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemo
     public double GetScroll(string part) => _owner.ScrollOf(SlotIndex, part);
     public void SetScroll(string part, double offset) => _owner.RememberScroll(SlotIndex, part, offset);
 
+    /// <summary>[세기 한 번에] 칸을 열었는가(화면 상태 — 작업대가 슬롯마다 기억).</summary>
+    public bool IsStrengthOpen
+    {
+        get => _owner.IsStrengthOpen(SlotIndex);
+        set
+        {
+            _owner.RememberStrengthOpen(SlotIndex, value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Strength));
+        }
+    }
+
+    public StrengthPanelViewModel? Strength => IsStrengthOpen ? _owner.BundleStrength(SlotIndex) : null;
+
     /// <summary>보이는 카드: 태그 모아 보기에서 태그를 골랐으면 그 태그가 든 카드만.</summary>
     public IReadOnlyList<SceneCardViewModel> VisibleCards =>
         IsTagsOpen && SelectedTag is { } tag ? Cards.Where(c => tag.GroupIndexes.Contains(c.GroupIndex)).ToList() : Cards;
@@ -325,6 +339,7 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
 public sealed partial class PoolChipViewModel(WorkbenchViewModel owner, int slotIndex, string poolId, string name, int count) : ObservableObject
 {
     public string Name => name;
+    public int Count => count;
     public string CountText => $"후보 {count}";
 
     [RelayCommand]
@@ -406,7 +421,12 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
     }
 
     /// <summary>랜덤·다양성 표 펼침. 화면 상태라 문서에 기록하지 않는다.</summary>
-    [ObservableProperty] private bool _isExpanded;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowsStrength))] private bool _isExpanded;
+
+    /// <summary>표를 접었을 때 축 줄에 보이는 세기 조절(후보 전부). 펼치면 표 위의 조절 줄(고른 것만도 된다)이 대신한다.</summary>
+    public bool ShowsStrength => !IsExpanded && CandidateCount > 0;
+    public int CandidateCount => Chips.Count + Pools.Sum(p => p.Count);
+    internal void ChangeStrength(Core.Workbench.Writing.StrengthChange change, double value) => _owner.ChangeAxisStrength(SlotIndex, null, change, value);
 
     partial void OnIsExpandedChanged(bool value)
     {
@@ -432,6 +452,10 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
     /// <summary>말로 요청해 이 축의 후보 문장을 만든다.</summary>
     [RelayCommand]
     private Task WriteSentences() => _owner.WriteSentencesForAxis(SlotIndex);
+
+    /// <summary>캐릭터 만들기 탭으로 가서, 만든 인물을 이 축에 넣게 한다.</summary>
+    [RelayCommand]
+    private void MakePeople() => _owner.MakePeopleFor(_slot.Label);
 
     [RelayCommand]
     private void Delete() => _owner.DeleteSlot(SlotIndex);

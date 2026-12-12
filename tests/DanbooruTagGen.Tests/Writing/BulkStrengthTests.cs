@@ -72,6 +72,32 @@ public class BulkStrengthTests
         Assert.Equal(["smile", "(blush:1.4)"], raws);
     }
 
+    /// <summary>장면 카드 · 고정 줄: 기본은 문장만이라 태그는 그대로다.</summary>
+    [Fact]
+    public void Targets_AreSentencesUnlessTagsAreAsked()
+    {
+        var card = new List<string> { "(a woman leans over the desk with a tired smile:1.7)", "smile", "(desk:1.1)" };
+        Assert.Equal([0], BulkStrength.Targets(card, withTags: false));
+        Assert.Equal([0, 1, 2], BulkStrength.Targets(card, withTags: true));
+        BulkStrength.Apply(card, BulkStrength.Plan(card, BulkStrength.Targets(card, false), StrengthChange.Down).Edits);
+        Assert.Equal(["(a woman leans over the desk with a tired smile:1.6)", "smile", "(desk:1.1)"], card);
+    }
+
+    [Theory]
+    [InlineData("(a woman leans over the desk with a tired smile:1.7)", "a woman leans over the desk with a tired smile")]
+    [InlineData("smile", "smile")]
+    [InlineData("(desk:1.1)", "desk")]
+    public void TextOf_DropsTheStrength(string raw, string text) => Assert.Equal(text, BulkStrength.TextOf(raw));
+
+    [Fact]
+    public void Sum_AddsEveryPlace()
+    {
+        var a = BulkStrength.Plan(["smile", "(smile:1.2)"], null, StrengthChange.Set, 1.2);
+        var b = BulkStrength.Plan(["blush"], null, StrengthChange.Up);
+        var sum = BulkStrength.Sum([a, b]);
+        Assert.Equal((1, 1, 1), (sum.Edits.Count, sum.Skipped, sum.AtLimit));
+    }
+
     [Fact]
     public void Plan_NeverMakesTwoIdenticalCandidates()
     {

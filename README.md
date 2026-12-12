@@ -65,7 +65,7 @@ seededIds), 앱이 켜져 있는 동안 `data/presets/*.json`·`conflicts.csv`·
 
 ### 캐릭터 자료
 
-풀 라이브러리의 [캐릭터 만들기…]는 처음 쓸 때 아래 자료(약 52 MB)를 내려받아 이 PC에서만 찾는다.
+[캐릭터 만들기] 탭은 처음 쓸 때 아래 자료(약 52 MB)를 내려받아 이 PC에서만 찾는다.
 저장소에는 들어 있지 않다.
 
 - [Mexes/booru-tags-to-natural-language](https://huggingface.co/datasets/Mexes/booru-tags-to-natural-language) — CC BY 4.0

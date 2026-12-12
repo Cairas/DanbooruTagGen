@@ -24,9 +24,11 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private int _selectedTabIndex;
 
     public const int WorkbenchTabIndex = 2;
+    public const int CharactersTabIndex = 3;
 
     partial void OnSelectedTabIndexChanged(int value)
     {
+        if (Characters is { } characters) characters.IsShown = value == CharactersTabIndex;
         if (Generation is not { } g) return;
         g.IsMultiRecipeMode = value == 0;
         g.RefreshTarget();
@@ -104,6 +106,9 @@ public sealed partial class MainViewModel : ObservableObject
     public HookLibraryViewModel HookLibrary { get; private set; } = default!;
     /// <summary>컨셉 작업대 탭. 태그 데이터를 다 읽은 뒤에 만든다(그 전엔 null).</summary>
     public ViewModels.Workbench.WorkbenchViewModel? Workbench { get; private set; }
+
+    /// <summary>캐릭터 만들기 탭. 태그 데이터를 다 읽은 뒤에 만든다(그 전엔 null).</summary>
+    public ViewModels.Characters.CharacterBuilderViewModel? Characters { get; private set; }
 
     /// <summary>문장 분석 언어 모델(작업대)과 뜻 비교 모델(작업대 · 태그 검색 · 풀 검색)이 함께 쓴다 — GPU 차례(문지기)가 하나여야 해서.</summary>
     private LlmService? _llm;
@@ -337,7 +342,9 @@ public sealed partial class MainViewModel : ObservableObject
         HookLibrary = new HookLibraryViewModel(this);
         // 작업대는 미리보기에 Generation을 쓰므로 맨 뒤. 분석 세션은 처음 분석할 때 읽는다.
         Workbench ??= new ViewModels.Workbench.WorkbenchViewModel(this, new TaggerService(AppPaths.ModelsDir, Settings), _llm);
+        Characters ??= new ViewModels.Characters.CharacterBuilderViewModel(new ViewModels.Characters.CharacterHost(this, _llm)) { IsShown = SelectedTabIndex == CharactersTabIndex };
         OnPropertyChanged(nameof(Workbench));
+        OnPropertyChanged(nameof(Characters));
         OnPropertyChanged(nameof(TagSearch));
         OnPropertyChanged(nameof(PoolLibrary));
         OnPropertyChanged(nameof(RecipeBuilder));
@@ -817,15 +824,12 @@ public sealed partial class MainViewModel : ObservableObject
         SettingsStore.Save(Settings);
     }
 
-    /// <summary>캐릭터 만들기 창(모달). 문장 분석이 모델을 쓰는 중이면 열지 않는다 — 모델은 한 번에 하나만 켠다.</summary>
-    internal Task OpenCharacterBuilderAsync(System.Windows.Window owner)
+    /// <summary>캐릭터 만들기 탭으로. <paramref name="axis"/>를 주면 [작업대에 넣기…]가 그 축을 먼저 권한다.</summary>
+    internal void ShowCharacters(string? axis)
     {
-        if (_llm is null || Workbench is { IsAnalyzing: true })
-        {
-            System.Windows.MessageBox.Show(owner, _llm is null ? "태그 사전을 읽는 중입니다. 잠시 뒤에 열어 주세요." : "작업대가 문장을 분석하는 중입니다. 끝난 뒤에 열어 주세요.", "캐릭터 만들기", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
-            return Task.CompletedTask;
-        }
-        return Characters.CharacterHost.OpenAsync(this, _llm, owner);
+        if (Characters is not { } characters) return;
+        SelectedTabIndex = CharactersTabIndex;
+        characters.PrepareFor(axis);
     }
 
     private Views.PoolLibraryWindow? _poolLibraryWindow;
@@ -889,9 +893,19 @@ public sealed partial class MainViewModel : ObservableObject
         return workbench.ConfirmDiscard();
     }
 
+    /// <summary>앱을 닫기 전: 저장하지 않은 인물 문장이 있으면 그 탭을 보여 주고 묻는다. 닫아도 되면 true.</summary>
+    public bool ConfirmCloseCharacters()
+    {
+        if (Characters is not { HasUnsaved: true }) return true;
+        SelectedTabIndex = CharactersTabIndex;
+        return Views.Workbench.ChoiceDialog.Ask(System.Windows.Application.Current.MainWindow, "캐릭터 만들기",
+            "저장하거나 복사하지 않은 인물 문장이 있습니다. 앱을 닫으면 사라집니다.", 1, "닫기", "돌아가기") == 0;
+    }
+
     /// <summary>앱을 닫은 뒤: 작업대 정리와 분석 세션 해제. 문장 분석 서버는 Shutdown의 취소로 꺼진다(못 끄면 작업 개체가 앱과 같이 끈다).</summary>
     public void ShutdownWorkbench()
     {
+        Characters?.StopCommand.Execute(null);
         Meaning?.Dispose();
         if (Workbench is not { } workbench) return;
         workbench.Shutdown();

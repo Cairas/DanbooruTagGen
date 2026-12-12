@@ -61,6 +61,21 @@ public static class BulkStrength
         return new StrengthPlan(edits, skipped, same);
     }
 
+    /// <summary>장면 카드 · 고정 줄처럼 문장과 태그가 섞인 자리에서 바꿀 번호: 문장만, <paramref name="withTags"/>면 태그도.</summary>
+    public static IReadOnlyList<int> Targets(IReadOnlyList<string> raws, bool withTags) =>
+        Enumerable.Range(0, raws.Count).Where(i => withTags || BundleTags.IsSentence(raws[i])).ToList();
+
+    /// <summary>화면에 보일 글(세기 괄호를 벗긴 것). 벗길 수 없으면 원문.</summary>
+    public static string TextOf(string raw) =>
+        Of(raw) is not null && SentenceStrength.Wrapped(raw.Trim()) is { } inner ? inner.Text : raw;
+
+    /// <summary>여러 자리의 결과를 하나로(보고용 — 번호는 자리마다 따로다).</summary>
+    public static StrengthPlan Sum(IEnumerable<StrengthPlan> plans)
+    {
+        var all = plans.ToList();
+        return new StrengthPlan(all.SelectMany(p => p.Edits).ToList(), all.Sum(p => p.Skipped), all.Sum(p => p.AtLimit));
+    }
+
     /// <summary>결과 한 줄. 건너뛴 것을 숨기지 않는다.</summary>
     public static string Report(StrengthPlan plan)
     {

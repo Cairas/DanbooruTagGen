@@ -10,9 +10,9 @@ public sealed partial record CharacterInput(string Raw, string Name, IReadOnlyLi
     /// <summary>적은 특징 하나가 이보다 길면 특징이 아니라 이미 늘려 둔 문장이다.</summary>
     private const int MaxHintWords = 8;
 
-    /// <summary>여러 줄 → 이름 줄들. 빈 줄과 같은 줄은 건너뛴다.</summary>
+    /// <summary>여러 줄 → 이름 줄들. 빈 줄 · 같은 줄 · <c>#</c>으로 시작하는 줄(꺼 둔 줄, 메모)은 건너뛴다.</summary>
     public static IReadOnlyList<CharacterInput> Parse(string text) =>
-        (text ?? "").Split('\n').Select(l => l.Trim().TrimEnd(',').TrimEnd()).Where(l => l.Length > 0)
+        (text ?? "").Split('\n').Select(l => l.Trim().TrimEnd(',').TrimEnd()).Where(l => l.Length > 0 && l[0] != '#')
             .Distinct(StringComparer.Ordinal).Select(ParseLine).ToList();
 
     private static CharacterInput ParseLine(string line)

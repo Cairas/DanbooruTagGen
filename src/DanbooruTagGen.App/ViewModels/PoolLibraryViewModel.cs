@@ -210,17 +210,6 @@ public sealed partial class PoolLibraryViewModel : ObservableObject
         RefreshPoolFilter();
     }
 
-    /// <summary>[캐릭터 만들기…]: 이름을 생김새 문장으로 늘리거나 새 인물을 만들어 풀로 저장한다.</summary>
-    internal async Task BuildCharactersAsync(System.Windows.Window owner)
-    {
-        try { await _main.OpenCharacterBuilderAsync(owner); }
-        catch (Exception ex)
-        {
-            AppLog.Exception("캐릭터 만들기 창 오류", ex);
-            System.Windows.MessageBox.Show(owner, "캐릭터 만들기를 하던 중 문제가 생겼습니다 — " + ex.Message, "캐릭터 만들기", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
-        }
-    }
-
     [RelayCommand]
     private void RemovePool()
     {

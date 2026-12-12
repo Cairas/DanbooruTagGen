@@ -122,6 +122,10 @@ public class CharacterFinderTests
         Assert.True(lines[2].Written);   // 이미 늘려 둔 줄
     }
 
+    [Fact]
+    public void Blank_and_commented_lines_are_skipped() =>
+        Assert.Equal(["makima", "bulma"], CharacterInput.Parse("# 내 목록\r\nmakima\r\n\r\n   \r\n  #gwen\r\nbulma").Select(i => i.Raw));
+
     /// <summary>앱이 만든 문장은 쉼표 사이가 짧을 수 있다 — 다시 가져왔을 때 특징으로 읽으면 안 된다.</summary>
     [Theory]
     [InlineData("makima, an Asian woman with long hair, yellow eyes and large breasts", true)]

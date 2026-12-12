@@ -4,10 +4,11 @@ using DanbooruTagGen.Core.Models;
 
 namespace DanbooruTagGen.App.ViewModels.Characters;
 
-/// <summary>저장한 결과. <paramref name="TakeBack"/>은 방금 한 것을 되돌리고 상태 글을 돌려준다(한 것이 없으면 null).</summary>
-public sealed record CharacterSaved(string Status, Func<string>? TakeBack);
+/// <summary>저장한 결과. <paramref name="TakeBack"/>은 방금 한 것을 되돌리고 상태 글을 돌려준다(없으면 null).
+/// <paramref name="Kept"/>: 줄들이 어딘가에 남았다(닫을 때 묻지 않아도 된다).</summary>
+public sealed record CharacterSaved(string Status, Func<string>? TakeBack, bool Kept = true);
 
-/// <summary>캐릭터 만들기 창이 바깥에 맡기는 일(자료 · 모델 · 풀 · 대화 상자). 화면 시험에서는 가짜로 바꾼다.</summary>
+/// <summary>캐릭터 만들기 탭이 바깥에 맡기는 일(자료 · 모델 · 풀 · 대화 상자). 화면 시험에서는 가짜로 바꾼다.</summary>
 public interface ICharacterHost
 {
     /// <summary>받아 둔 자료. 없으면 받을지 묻고, 받지 않으면 null.</summary>
@@ -30,6 +31,13 @@ public interface ICharacterHost
     /// <summary>프로그램이 준 풀이면 복사할지 묻는다. 취소하면 null.</summary>
     CharacterSaved? AddTo(Pool pool, IReadOnlyList<string> lines);
     CharacterSaved? Replace(Pool pool, IReadOnlyList<(string Old, string New)> lines);
+
+    /// <summary>작업대에 열린 컨셉의 변주 축에 넣는다(되돌리기는 작업대의 Ctrl+Z). 취소하면 null.</summary>
+    /// <param name="preferred">먼저 권할 축 이름.</param>
+    CharacterSaved? AddToWorkbench(IReadOnlyList<string> lines, string? preferred, string newAxisLabel);
+
+    /// <summary>하던 요청이 끝났다 — 모델은 조금 더 켜 두었다가 내린다.</summary>
+    void Rest();
 
     void Copy(string text);
 

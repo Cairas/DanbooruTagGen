@@ -17,7 +17,7 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     public const int MaxPeople = 100;
 
     private const string NamesGuide = "이름을 붙여 넣고 [특징 찾기]를 누르세요. 특징을 찾는 데는 모델을 켜지 않습니다.";
-    private const string ThemeGuide = "주제와 인원을 적고 [조합 만들기]를 누르세요. 조합을 본 뒤 [문장 만들기]를 누릅니다.";
+    private const string ThemeGuide = "어떤 인물인지와 인원을 적고 [조합 만들기]를 누르세요. 조합을 본 뒤 [문장 만들기]를 누릅니다.";
 
     private readonly ICharacterHost _host;
     private readonly Random _random = new();
@@ -27,6 +27,9 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     private CancellationTokenSource? _cts;
     private Pool? _source;
     private Func<string>? _takeBack;
+    private string? _axis;
+    private int _done, _total;
+    private bool _finishedUnseen;
 
     public CharacterBuilderViewModel(ICharacterHost host)
     {
@@ -46,7 +49,7 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     [ObservableProperty] private bool _isLonger = true;
 
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(FindCommand), nameof(ImportPoolCommand), nameof(MixCommand), nameof(WriteCommand), nameof(RewriteCommand),
-        nameof(RemixCommand), nameof(StopCommand), nameof(SaveNewPoolCommand), nameof(AddToPoolCommand), nameof(TakeBackCommand))]
+        nameof(RemixCommand), nameof(StopCommand), nameof(SaveNewPoolCommand), nameof(AddToPoolCommand), nameof(AddToWorkbenchCommand), nameof(TakeBackCommand)), NotifyPropertyChangedFor(nameof(TabHeader))]
     private bool _isBusy;
     [ObservableProperty] private string _status = NamesGuide;
 
@@ -55,8 +58,28 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     public ObservableCollection<MixKindItem> Kinds { get; } = new();
     private ObservableCollection<PersonRow> Rows => TabIndex == 0 ? NamedRows : MixedRows;
 
-    /// <summary>받던 일(창은 이것이 멈춘 뒤 모델을 내린다).</summary>
-    public Task Pending { get; private set; } = Task.CompletedTask;
+    /// <summary>메인 탭 이름: 만드는 동안 몇 명째인지, 다른 탭에 있는 사이 끝났으면 ✓.</summary>
+    public string TabHeader => IsBusy && _total > 0 ? $"  캐릭터 만들기 {_done}/{_total}  " : _finishedUnseen ? "  캐릭터 만들기 ✓  " : "  캐릭터 만들기  ";
+
+    /// <summary>이 탭이 보이는가(메인이 알려 준다).</summary>
+    public bool IsShown
+    {
+        get;
+        set
+        {
+            field = value;
+            if (!value || !_finishedUnseen) return;
+            _finishedUnseen = false;
+            OnPropertyChanged(nameof(TabHeader));
+        }
+    }
+
+    /// <summary>작업대의 [+ 인물…]에서 왔다: [작업대에 넣기…]가 그 축을 먼저 권한다.</summary>
+    public void PrepareFor(string? axis)
+    {
+        _axis = axis;
+        if (axis is not null && !IsBusy) Status = $"작업대의 '{axis}' 축에 넣을 인물을 만듭니다. 문장을 만든 뒤 [작업대에 넣기…]를 누르세요.";
+    }
 
     /// <summary>받은 뒤 복사하거나 저장하지 않은 문장이 있다(닫기 전에 묻는다).</summary>
     public bool HasUnsaved => NamedRows.Concat(MixedRows).Any(r => r.HasText && !r.IsKept);
@@ -179,17 +202,17 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     // ── 문장 ─────────────────────────────
 
     [RelayCommand(CanExecute = nameof(NotBusy))]
-    private Task Write()
+    private async Task Write()
     {
         var picked = Rows.Where(r => r.IsChecked).ToList();
-        if (picked.Count == 0) { Status = "문장을 만들 줄을 체크해 주세요."; return Task.CompletedTask; }
+        if (picked.Count == 0) { Status = "문장을 만들 줄을 체크해 주세요."; return; }
         var rows = picked.Where(r => !r.HasText || r.IsStale).ToList();
-        if (rows.Count == 0) { Status = "체크한 줄에 이미 문장이 있습니다 — 다시 쓰려면 줄의 [다시 쓰기]를 누르세요."; return Task.CompletedTask; }
-        return Pending = WriteAsync(rows);
+        if (rows.Count == 0) { Status = "체크한 줄에 이미 문장이 있습니다 — 다시 쓰려면 줄의 [다시 쓰기]를 누르세요."; return; }
+        await WriteAsync(rows);
     }
 
     [RelayCommand(CanExecute = nameof(NotBusy))]
-    private Task Rewrite(PersonRow? row) => row is null ? Task.CompletedTask : Pending = WriteAsync(new[] { row });
+    private Task Rewrite(PersonRow? row) => row is null ? Task.CompletedTask : WriteAsync(new[] { row });
 
     [RelayCommand(CanExecute = nameof(IsBusy))]
     private void Stop() => _cts?.Cancel();
@@ -215,6 +238,7 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
         }
         if (!_host.EnsureModel()) { Status = "언어 모델이 준비되지 않아 문장을 만들지 않았습니다."; return; }
 
+        (_done, _total) = (0, ready.Count);
         IsBusy = true;
         var cts = _cts = new CancellationTokenSource();
         int done = 0, plain = 0;
@@ -231,10 +255,17 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
                 if (done > 0) Status = $"문장 쓰는 중… {done}/{ready.Count}";
                 var specs = part.Select(r => PersonSpecs.Build(r.Sex, English(r.Role),
                     r.ChosenChips.Select(c => new PersonTrait(c.Kind, English(c.En))).ToList(), written[r].Select(English).ToList())).ToList();
+                var edits = part.Select(r => r.Edits).ToList();
+                var common = Common;
                 var call = await _host.WriteAsync(specs, IsLonger, cts.Token);
                 if (call.Value is not { } texts) { Status = $"{ready.Count}명 중 {done}명에서 멈췄습니다 — {call.Error}"; return; }
-                for (int i = 0; i < part.Length; i++) part[i].SetText(texts[i]);
-                done += part.Length;
+                for (int i = 0; i < part.Length; i++)
+                {
+                    part[i].SetText(texts[i]);
+                    part[i].IsStale = part[i].Edits != edits[i] || (part[i].IsNamed && Common != common);   // 쓰는 사이 바꿨다
+                }
+                _done = done += part.Length;
+                OnPropertyChanged(nameof(TabHeader));
                 plain += texts.Count(t => t.Plain);
             }
             Status = $"{done}명의 문장을 만들었습니다" + (plain > 0 ? $" · {plain}명은 모델이 특징을 자꾸 틀려 단순하게 이어 썼습니다([다시 쓰기] 가능)" : "") +
@@ -244,11 +275,20 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
         {
             Status = $"멈췄습니다. 받은 {done}명은 그대로 있습니다.";
         }
+        catch (Exception ex)
+        {
+            // 탭이라 여기서 새면 앱의 "처리하지 못한 오류" 창으로 간다 — 받은 문장은 그대로 두고 까닭만 적는다
+            AppLog.Exception("캐릭터 문장 만들기 실패", ex);
+            Status = $"{ready.Count}명 중 {done}명에서 멈췄습니다 — {ex.Message}";
+        }
         finally
         {
             _cts = null;
             cts.Dispose();
+            _total = 0;
+            _finishedUnseen = !IsShown;
             IsBusy = false;
+            _host.Rest();
         }
     }
 
@@ -322,14 +362,21 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
         if (_host.PickPool("추가할 풀 고르기", "추가") is { } pool) Saved(rows, _host.AddTo(pool, lines));
     }
 
+    [RelayCommand(CanExecute = nameof(NotBusy))]
+    private void AddToWorkbench()
+    {
+        if (Ready() is not { } rows) return;
+        Saved(rows, _host.AddToWorkbench(rows.Select(r => r.Line).ToList(), _axis, TabIndex == 1 && Theme.Trim().Length > 0 ? Theme.Trim() : "인물"));
+    }
+
     private static void Keep(IEnumerable<PersonRow> rows, bool kept = true) { foreach (var r in rows) r.IsKept = kept; }
 
     private void Saved(IReadOnlyList<PersonRow> rows, CharacterSaved? saved)
     {
         if (saved is null) return;
         Status = saved.Status;
+        if (saved.Kept) Keep(rows);
         if (saved.TakeBack is not { } undo) return;
-        Keep(rows);
         SetTakeBack(() =>
         {
             Keep(rows, false);
