@@ -3,8 +3,9 @@ namespace DanbooruTagGen.Core.Workbench.Writing;
 /// <summary>묶음 하나의 답. 모델을 못 쓰면 <see cref="Batch"/>가 null이고 <see cref="Error"/>에 한국어 한 줄.</summary>
 public sealed record WriterBulkReply(WriterBatch? Batch, string? Error);
 
-/// <summary>Done: 부탁한 만큼 받았거나 한 묶음으로 끝났다, Exhausted: 새 후보가 더 나오지 않는다, Failed: 도중에 모델을 못 쓰게 됐다.</summary>
-public enum WriterBulkStop { Done, Exhausted, Failed }
+/// <summary>Done: 부탁한 만큼 받았거나 한 묶음으로 끝났다, Exhausted: 새 후보가 더 나오지 않는다, Failed: 도중에 모델을 못 쓰게 됐다,
+/// Stopped: 받던 중에 사용자가 멈췄다(하나도 받기 전이면 취소 예외 그대로).</summary>
+public enum WriterBulkStop { Done, Exhausted, Failed, Stopped }
 
 /// <summary><see cref="Batch"/>는 받은 묶음을 모두 합친 것.</summary>
 public sealed record WriterBulkResult(WriterBatch Batch, WriterBulkStop Stop, string? Error);
@@ -40,8 +41,17 @@ public static class WriterBulk
 
         for (int calls = 0; calls < MaxCalls(total); calls++)
         {
-            ct.ThrowIfCancellationRequested();
-            var reply = await ask(Math.Min(ChunkSize, total - got.Count), sofar.ToList(), WriterRepeats.Overused(got.Select(c => c.En).ToList()), ct);
+            WriterBulkReply reply;
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                reply = await ask(Math.Min(ChunkSize, total - got.Count), sofar.ToList(), WriterRepeats.Overused(got.Select(c => c.En).ToList()), ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested && got.Count > 0)
+            {
+                stop = WriterBulkStop.Stopped;
+                break;
+            }
             if (reply.Batch is not { } batch)
             {
                 (stop, error) = (WriterBulkStop.Failed, reply.Error);

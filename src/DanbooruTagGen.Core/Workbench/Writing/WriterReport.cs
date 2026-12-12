@@ -23,6 +23,7 @@ public static class WriterReport
             return (got > 0 ? $"{asked}개 중 {got}개까지 받고 멈췄습니다 — " : "") + (result.Error ?? "모델을 쓸 수 없습니다.");
         if (result.Stop == WriterBulkStop.Done || got == 0) return Batch(result.Batch);
         var drops = Drops(result.Batch);
+        if (result.Stop == WriterBulkStop.Stopped) return $"{asked}개 중 {got}개까지 받고 멈췄습니다. 받은 후보는 그대로 있습니다." + (drops.Length > 0 ? " " + drops : "");
         return $"{asked}개 중 {got}개 — 이 요청으로는 새 후보가 더 나오지 않습니다(요청을 넓히거나 나눠 보세요)." + (drops.Length > 0 ? " " + drops : "");
     }
 

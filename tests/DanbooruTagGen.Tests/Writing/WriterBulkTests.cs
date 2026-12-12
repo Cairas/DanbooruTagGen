@@ -119,12 +119,27 @@ public class WriterBulkTests
     }
 
     [Fact]
-    public async Task Cancel_Throws_AfterBatchesWereHandedOver()
+    public async Task Cancel_ReturnsWhatWasReceived()
     {
         using var cts = new CancellationTokenSource();
-        var seen = new List<WriterBatch>();
-        await Assert.ThrowsAsync<OperationCanceledException>(() => Run(50, (_, _) => { cts.Cancel(); return new(Batch(0, 10), null); }, seen, ct: cts.Token));
-        Assert.Single(seen);
+        int calls = 0;
+        var result = await WriterBulk.RunAsync(50, [], (_, _, _, token) =>
+        {
+            if (++calls == 2) { cts.Cancel(); token.ThrowIfCancellationRequested(); }
+            return Task.FromResult(new WriterBulkReply(Batch(0, 10), null));
+        }, _ => { }, all => [new WriterRepeat("velvet", false)], cts.Token);
+        Assert.Equal(WriterBulkStop.Stopped, result.Stop);
+        Assert.Equal(10, result.Batch.Candidates.Count);
+        Assert.Single(result.Batch.Repeats);   // 멈춘 뒤에도 [다른 말로]를 쓸 수 있게
+        Assert.StartsWith("50개 중 10개까지 받고 멈췄습니다", WriterReport.Bulk(result, 50));
+    }
+
+    [Fact]
+    public async Task Cancel_BeforeAnything_Throws()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Run(50, (_, _) => new(Batch(0, 10), null), ct: cts.Token));
     }
 
     [Fact]

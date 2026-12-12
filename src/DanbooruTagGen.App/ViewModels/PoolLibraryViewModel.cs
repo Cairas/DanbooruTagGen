@@ -4,7 +4,9 @@ using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.Core.Meaning;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
+using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.App.ViewModels;
 
@@ -18,7 +20,6 @@ public sealed partial class PoolLibraryViewModel : ObservableObject
     private readonly MainViewModel _main;
 
     [ObservableProperty] private Pool? _selectedPool;
-    [ObservableProperty] private PoolCandidateView? _selectedCandidate;
     /// <summary>전체 풀(마스터). 추가·삭제·저장은 전부 여기에 하고, 화면 목록은 검색을 거친
     /// FilteredPools가 담당한다.</summary>
     public ObservableCollection<Pool> Pools { get; }
@@ -99,6 +100,8 @@ public sealed partial class PoolLibraryViewModel : ObservableObject
     {
         RefreshSelectedPoolCandidates();
         RefreshSelectedPoolUsage();
+        StrengthNote = "";
+        OnPropertyChanged(nameof(CanUndoStrength));
     }
 
     private void RefreshSelectedPoolUsage()
@@ -115,6 +118,13 @@ public sealed partial class PoolLibraryViewModel : ObservableObject
     /// 태그를 추가/삭제한 뒤에도 호출해 툴팁 목록을 동기화한다.</summary>
     private void RefreshSelectedPoolCandidates()
     {
+        // 세기만 바뀌었으면 바뀐 줄만 갈아 끼운다 — 비우고 다시 채우면 목록이 맨 위로 튄다
+        if (SelectedPool is { } same && same.Candidates.Count == SelectedPoolCandidates.Count)
+        {
+            for (int i = 0; i < same.Candidates.Count; i++)
+                if (SelectedPoolCandidates[i].Name != same.Candidates[i]) SelectedPoolCandidates[i] = ToView(same.Candidates[i]);
+            return;
+        }
         SelectedPoolCandidates.Clear();
         if (SelectedPool == null) return;
         foreach (var name in SelectedPool.Candidates)
@@ -123,7 +133,9 @@ public sealed partial class PoolLibraryViewModel : ObservableObject
 
     private PoolCandidateView ToView(string name)
     {
-        var tag = _main.TagInfo?.Lookup(name);
+        // 세기가 붙은 태그 하나((smile:1.2))도 설명이 보이게
+        var tag = _main.TagInfo is not { } info ? null
+            : info.Lookup(name) ?? (BulkStrength.Of(name) is null ? null : CandidateKeys.Of(name).Select(info.Lookup).FirstOrDefault(t => t is not null));
         return tag is null
             ? new PoolCandidateView(name, "", "", 0, "", false)
             : new PoolCandidateView(name, tag.Description, tag.Category.ToString(), tag.PostCount,
@@ -227,13 +239,68 @@ public sealed partial class PoolLibraryViewModel : ObservableObject
         _main.Status = $"풀 '{name}' 삭제됨";
     }
 
-    [RelayCommand]
-    private void RemoveSelectedTag()
+    /// <summary>[선택 태그 제거]: 고른 후보 전부. 되돌리기가 없어 여럿이면 한 번 묻는다.</summary>
+    public void RemoveCandidates(IReadOnlyList<int> indices, System.Windows.Window owner)
     {
-        if (SelectedPool != null && SelectedCandidate != null)
-            SelectedPool.Candidates.Remove(SelectedCandidate.Name);
-        OnPropertyChanged(nameof(SelectedPool));
-        RefreshSelectedPoolCandidates();
+        if (SelectedPool is not { } pool || indices.Count == 0) return;
+        if (indices.Count > 1 && System.Windows.MessageBox.Show(owner, $"'{pool.Name}'에서 고른 후보 {indices.Count}개를 지울까요? 되돌릴 수 없습니다.",
+                "선택 태그 제거", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes) return;
+        foreach (int i in indices.OrderByDescending(i => i))
+            if (i < pool.Candidates.Count) pool.Candidates.RemoveAt(i);
+        _main.SavePoolEdit(pool);
+        _main.Status = $"풀 '{pool.Name}'에서 {indices.Count}개 제거됨 ({pool.Candidates.Count}개 남음)";
+    }
+
+    // ───── 세기 한 번에 ─────
+
+    private (Pool Pool, IReadOnlyList<StrengthEdit> Edits)? _lastStrength;
+
+    /// <summary>세기를 바꾼 결과 한 줄(풀을 바꾸면 비운다).</summary>
+    [ObservableProperty] private string _strengthNote = "";
+
+    public bool CanUndoStrength => _lastStrength is { } last && last.Pool == SelectedPool;
+
+    /// <param name="indices">바꿀 후보 번호. null이면 전부.</param>
+    public void ChangeStrength(IReadOnlyList<int>? indices, StrengthChange change, double value, System.Windows.Window owner)
+    {
+        if (SelectedPool is not { } pool) return;
+        var plan = BulkStrength.Plan(pool.Candidates, indices, change, value);
+        if (plan.Edits.Count == 0) { StrengthNote = BulkStrength.Report(plan); return; }
+
+        var copied = "";
+        if (_main.IsBundled(pool.Id))
+        {
+            if (!_main.AskCopyBundledPool(owner, pool, "변경")) return;
+            copied = " — 원래 풀은 그대로 두고 복사한 풀에서 바꿨습니다.";
+            pool = PoolAppend.CopyOf(pool, _main.Pools);
+            Pools.Add(pool);
+            PoolSearchText = "";   // 검색어에 걸려 새 풀이 안 보이지 않게
+            RefreshPoolFilter();
+            SyncToMain();
+            SelectedPool = pool;
+        }
+        BulkStrength.Apply(pool.Candidates, plan.Edits);
+        _lastStrength = (pool, plan.Edits);
+        _main.SavePoolEdit(pool);
+        StrengthNote = BulkStrength.Report(plan) + copied;
+        OnPropertyChanged(nameof(CanUndoStrength));
+    }
+
+    /// <summary>[방금 바꾼 세기 되돌리기]: 마지막 한 번. 그사이 고친 후보는 그대로 둔다.</summary>
+    public void UndoStrength()
+    {
+        if (_lastStrength is not { } last || last.Pool != SelectedPool) return;
+        _lastStrength = null;
+        int undone = BulkStrength.Undo(last.Pool.Candidates, last.Edits);
+        _main.SavePoolEdit(last.Pool);
+        StrengthNote = $"{undone}개의 세기를 되돌렸습니다" + (undone < last.Edits.Count ? $"({last.Edits.Count - undone}개는 그사이 바뀌어 그대로 둠)." : ".");
+        OnPropertyChanged(nameof(CanUndoStrength));
+    }
+
+    /// <summary>풀의 후보가 바뀌었다(여기서든 문장 만들기에서든). 보고 있는 풀이면 목록을 다시 채운다.</summary>
+    internal void OnPoolEdited(Pool pool)
+    {
+        if (SelectedPool == pool) RefreshSelectedPoolCandidates();
     }
 
     [RelayCommand]

@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench;
+using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
 
@@ -67,7 +68,7 @@ public sealed partial class PoolSuggestionViewModel(VariationTableViewModel tabl
 }
 
 /// <summary>변주 축 하나의 펼친 표(랜덤·다양성 편집). 보드를 다시 만들 때마다 새로 만든다 — 상태는 문서와 작업대 VM에 있다.</summary>
-public sealed partial class VariationTableViewModel
+public sealed partial class VariationTableViewModel : IScrollMemory
 {
     private readonly WorkbenchViewModel _owner;
 
@@ -96,6 +97,26 @@ public sealed partial class VariationTableViewModel
     public bool HasSuggestions => TagSuggestions.Count > 0 || PoolSuggestions.Count > 0;
 
     internal void SetWeight(CandidateRowViewModel row, int weight) => _owner.SetCandidateWeight(SlotIndex, row.Raw, weight);
+
+    public double GetScroll(string part) => _owner.ScrollOf(SlotIndex, part);
+    public void SetScroll(string part, double offset) => _owner.RememberScroll(SlotIndex, part, offset);
+
+    /// <summary>앞서 고른 후보(원문으로 기억) 중 지금 표에 있는 줄 번호.</summary>
+    internal IReadOnlyList<int> PickedIndices
+    {
+        get
+        {
+            var raws = _owner.PickedRowsOf(Slot).ToHashSet(StringComparer.Ordinal);
+            return raws.Count == 0 ? Array.Empty<int>() : Enumerable.Range(0, Rows.Count).Where(i => raws.Contains(Rows[i].Raw)).ToList();
+        }
+    }
+
+    internal void RememberPicked(IReadOnlyList<int> rows) => _owner.RememberPickedRows(Slot, RawsOf(rows));
+
+    internal void ChangeStrength(IReadOnlyList<int>? rows, StrengthChange change, double value) =>
+        _owner.ChangeAxisStrength(SlotIndex, rows is null ? null : RawsOf(rows), change, value);
+
+    private List<string> RawsOf(IReadOnlyList<int> rows) => rows.Where(i => i < Rows.Count).Select(i => Rows[i].Raw).ToList();
 
     internal void AttachSuggestedPool(string poolId) => _owner.AttachPoolById(SlotIndex, poolId);
 

@@ -61,6 +61,15 @@ public static class BulkStrength
         return new StrengthPlan(edits, skipped, same);
     }
 
+    /// <summary>결과 한 줄. 건너뛴 것을 숨기지 않는다.</summary>
+    public static string Report(StrengthPlan plan)
+    {
+        var parts = new List<string> { plan.Edits.Count > 0 ? $"세기 {plan.Edits.Count}개 바꿈" : "세기를 바꾼 것이 없습니다" };
+        if (plan.Skipped > 0) parts.Add($"{plan.Skipped}개 건너뜀(묶음이거나 바꾸면 같은 후보가 둘이 됨)");
+        if (plan.AtLimit > 0) parts.Add($"{plan.AtLimit}개는 이미 그 값이거나 끝({SentenceStrength.Format(SentenceStrength.Min)}~{SentenceStrength.Max:0.0})");
+        return string.Join(" · ", parts);
+    }
+
     public static void Apply(IList<string> raws, IReadOnlyList<StrengthEdit> edits)
     {
         foreach (var e in edits) raws[e.Index] = e.New;

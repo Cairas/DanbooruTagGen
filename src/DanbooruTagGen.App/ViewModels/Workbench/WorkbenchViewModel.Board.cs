@@ -64,6 +64,7 @@ public sealed partial class WorkbenchViewModel
         _bundleTagBySlot.Clear();
         _scrollBySlot.Clear();
         _expandedRows.Clear();
+        _pickedRows.Clear();
         _selected = null;
     }
 

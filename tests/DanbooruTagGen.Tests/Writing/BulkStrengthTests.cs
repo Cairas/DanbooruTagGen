@@ -57,6 +57,14 @@ public class BulkStrengthTests
     }
 
     [Fact]
+    public void Report_CountsChangedSkippedAndAtLimit()
+    {
+        Assert.Equal("세기 1개 바꿈 · 1개 건너뜀(묶음이거나 바꾸면 같은 후보가 둘이 됨) · 1개는 이미 그 값이거나 끝(0.5~2.0)",
+            BulkStrength.Report(BulkStrength.Plan(["smile", "smile, wink", "(blush:2)"], null, StrengthChange.Up)));
+        Assert.Equal("세기를 바꾼 것이 없습니다", BulkStrength.Report(BulkStrength.Plan([], null, StrengthChange.Up)));
+    }
+
+    [Fact]
     public void Plan_OnlyPicked()
     {
         var raws = new List<string> { "smile", "blush" };

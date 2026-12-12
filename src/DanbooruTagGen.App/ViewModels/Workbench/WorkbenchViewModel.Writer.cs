@@ -152,7 +152,7 @@ public sealed partial class WorkbenchViewModel
 
     /// <summary>체크한 문장을 넣는다(되돌리기 한 번). 새 축에 넣었으면 다음 자리는 만든 그 축.
     /// 상태 줄에 자리 이름을 밝힌다 — 새 장면 카드는 묶음 맨 끝에 붙어 못 찾기 쉬웠다(사용자 시험).</summary>
-    private (string Status, WriterTarget Next) InsertWritten(WriterTarget target, IReadOnlyList<Written> sentences, double weight)
+    private WriterInserted InsertWritten(WriterTarget target, IReadOnlyList<Written> sentences, double weight)
     {
         var before = Document.Recipe.Slots.ToList();
         var place = PlaceOf(target);
@@ -162,7 +162,7 @@ public sealed partial class WorkbenchViewModel
         if (result.Placed == 0)
         {
             WriterLog.Append($"insert 0 into {place}: all {sentences.Count} already there");
-            return ($"{place}에 이미 있는 문장이라 넣은 것이 없습니다.", target);
+            return new WriterInserted($"{place}에 이미 있는 문장이라 넣은 것이 없습니다.", target);
         }
         if (result.ShiftedFrom is { } at) ShiftViewState(at, +1);
         if (target is SpreadCard moved)
@@ -185,7 +185,45 @@ public sealed partial class WorkbenchViewModel
             status += $" '{SentenceInsert.BaseLabel(spread.Card.Label)}' 장면이 이제 카드 {SentenceInsert.FamilyOf(spread.Bundle, spread.Card).Count}장입니다 — " +
                       "다른 장면보다 그만큼 자주 나옵니다. 비중(−/+)으로 맞출 수 있습니다.";
         StatusText = status;
-        return (status, next);
+        return new WriterInserted(status, next);
+    }
+
+    /// <summary>공용 풀 뒤에 추가하고 바로 저장한다(사용자 요청 2026-12-12). 레시피를 바꾸지 않아 되돌리기(Ctrl+Z) 대신 빼는 일을 돌려준다.</summary>
+    /// <param name="isNewCopy">제공 풀을 복사한 것이라 아직 풀 목록에 없다 — 처음 넣는 지금 목록에 올린다.</param>
+    private WriterInserted InsertIntoPool(WriteToPool target, IReadOnlyList<Written> sentences, double weight, bool isNewCopy)
+    {
+        var pool = target.Pool;
+        var place = PlaceOf(target);
+        if (!isNewCopy && !_main.Pools.Contains(pool))
+            return new WriterInserted($"{place}이 지워졌거나 바뀌었습니다 — 자리를 다시 골라 주세요.", target);
+        var placed = PoolAppend.Add(pool, sentences.Select(s => s.Text).ToList(), weight);
+        if (placed.Count == 0)
+        {
+            WriterLog.Append($"insert 0 into {place}: all {sentences.Count} already there");
+            return new WriterInserted($"{place}에 이미 있는 문장이라 넣은 것이 없습니다.", target);
+        }
+        if (isNewCopy)
+        {
+            _main.Pools.Add(pool);
+            _main.PoolLibrary.AddExistingPool(pool);
+        }
+        _main.SavePoolEdit(pool);
+
+        int skipped = sentences.Count - placed.Count;
+        var strength = SentenceStrength.Format(weight);
+        WriterLog.Append($"insert {placed.Count} into {place} at {strength}" + (skipped > 0 ? $" ({skipped} already there)" : ""));
+        var status = $"{place}에 문장 {placed.Count}개를 추가하고 저장했습니다(세기 {strength}, 모두 {pool.Candidates.Count}개)" +
+                     (skipped > 0 ? $" — {skipped}개는 이미 있어 건너뜀" : "") + ". 공용 풀은 Ctrl+Z로 되돌려지지 않습니다.";
+        StatusText = status;
+        return new WriterInserted(status, target, () =>
+        {
+            if (!_main.Pools.Contains(pool)) return $"{place}이 지워졌거나 바뀌어 뺄 것이 없습니다.";
+            int removed = PoolAppend.Remove(pool, placed);
+            _main.SavePoolEdit(pool);
+            WriterLog.Append($"took back {removed}/{placed.Count} from {place}");
+            return StatusText = $"{place}에서 방금 추가한 {removed}개를 뺐습니다" +
+                                (removed < placed.Count ? $"({placed.Count - removed}개는 그사이 바뀌어 그대로 둠)" : "") + ".";
+        });
     }
 
     /// <summary>상태 줄·기록에 쓰는 자리 이름.</summary>
@@ -195,6 +233,7 @@ public sealed partial class WorkbenchViewModel
         WriteToCard card => $"'{BundleNameOf(card.Group)} › {NameOr(card.Group.Label, "(이름 없음)")}' 카드",
         WriteToNewCard bundle => $"'{NameOr(bundle.Bundle.Label, "장면 묶음")}' 묶음 맨 끝의 새 카드",
         WriteToAxis axis => $"'변주 › {NameOr(axis.Axis.Label, "(이름 없음)")}' 축",
+        WriteToPool pool => $"공용 풀 '{NameOr(pool.Pool.Name, "(이름 없음)")}'",
         SpreadCard spread => $"'{NameOr(spread.Bundle.Label, "장면 묶음")} › {NameOr(spread.Card.Label, "(이름 없음)")}' 바로 뒤의 형제 카드",
         _ => "새 변주 축",
     };
@@ -213,21 +252,69 @@ public sealed partial class WorkbenchViewModel
     {
         public bool IsModelOn => session.IsRunning;
 
-        public IReadOnlyList<WriterTargetOption> Targets() => owner.WriterTargets();
+        /// <summary>이 창에서 고른 공용 풀(창을 닫을 때까지 자리 목록에 남는다). <c>CopiedFrom</c>: 제공 풀을 복사한 것이면 그 풀의 id.</summary>
+        private readonly List<(Pool Pool, string? CopiedFrom)> _pools = new();
 
-        public async Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread,
-            IReadOnlyList<string> shown, int count, IReadOnlyList<string> banned, CancellationToken ct)
+        public IReadOnlyList<WriterTargetOption> Targets()
+        {
+            var options = owner.WriterTargets();
+            foreach (var (pool, _) in _pools)
+                options.Add(new($"공용 풀 — {NameOr(pool.Name, "(이름 없음)")}", new WriteToPool(pool)));
+            options.Add(new("공용 풀에 추가…", null));
+            return options;
+        }
+
+        public WriterTarget? ChoosePool()
+        {
+            if (owner.PickPool("추가할 공용 풀 고르기", "고르기", owner._writerWindow) is not { } pool) return null;
+            if (_pools.FirstOrDefault(p => p.Pool == pool || p.CopiedFrom == pool.Id) is { Pool: { } known }) return new WriteToPool(known);
+            string? copiedFrom = null;
+            if (owner._main.IsBundled(pool.Id))
+            {
+                if (!owner._main.AskCopyBundledPool(owner._writerWindow, pool, "추가")) return null;
+                (copiedFrom, pool) = (pool.Id, PoolAppend.CopyOf(pool, owner._main.Pools));
+            }
+            _pools.Add((pool, copiedFrom));
+            return new WriteToPool(pool);
+        }
+
+        public string PoolNote(WriteToPool pool)
+        {
+            if (IsNewCopy(pool.Pool)) return " 문장을 넣을 때 새 풀로 만듭니다.";
+            int users = PoolReferences.FindRecipesUsing(pool.Pool.Id, owner._main.SavedRecipes).Count;
+            return users > 0 ? $" 이 풀을 쓰는 레시피 {users}개에도 들어갑니다." : "";
+        }
+
+        private bool IsNewCopy(Pool pool) => _pools.Any(p => p.Pool == pool && p.CopiedFrom is not null) && !_added.Contains(pool);
+
+        private readonly HashSet<Pool> _added = new();
+
+        public async Task<WriterBulkResult> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread,
+            IReadOnlyList<string> shown, int count, IReadOnlyList<string> banned, Action<WriterBatch> onBatch, CancellationToken ct)
         {
             var ctx = WriterContexts.For(owner.Document.Recipe, target, showConcept);
             var directions = spread ? WriterDirections.For(target) : null;
             WriterLog.Append($"request {owner.PlaceOf(target)} concept={(ctx.ShowConcept ? "on" : "off")} spread={(directions is null ? "off" : "on")} count={count}{(banned.Count > 0 ? " avoid=" + string.Join("/", banned) : "")}: {request}");
             if (directions is null)
-                return await owner.CallWriterAsync(session, (writer, token) => writer.CandidatesAsync(request, ctx, shown, token, count, banned), ct);
+            {
+                string? understood = null;
+                var result = await WriterBulk.RunAsync(count, shown, async (want, sofar, overused, stop) =>
+                {
+                    // 묶음마다 세션을 따로 쓴다 — 요청 하나의 제한 시간을 100개 전체가 나눠 쓰지 않게
+                    var reply = await owner.CallWriterAsync(session, (writer, token) => writer.CandidatesAsync(request, ctx, sofar, token, want, banned, overused), stop);
+                    understood ??= reply.Value?.Understood;
+                    return new WriterBulkReply(reply.Value, reply.Error);
+                }, onBatch, all => WriterRepeats.Find(all, new[] { understood, request }, banned, ctx.Premises.Append(ctx.Subject)), ct);
+                WriterLog.Append($"got {result.Batch.Candidates.Count}/{count}: {result.Stop}");
+                return result;
+            }
             var call = await owner.CallWriterAsync(session, (writer, token) => writer.SpreadAsync(request, ctx, shown, directions, token), ct);
-            if (call.Value is { } batch)
-                WriterLog.Append("spread kept: " + string.Join(", ", batch.Candidates.Select(c => c.Direction)) +
+            if (call.Value is not { } batch)
+                return new WriterBulkResult(new WriterBatch([], new Dictionary<DropReason, int>(), WriterFailure.None), WriterBulkStop.Failed, call.Error);
+            WriterLog.Append("spread kept: " + string.Join(", ", batch.Candidates.Select(c => c.Direction)) +
                                  "; dropped: " + string.Join(", ", (batch.DroppedDirections ?? Array.Empty<DroppedDirection>()).Select(d => $"{d.Label}({d.Reason})")));
-            return call;
+            onBatch(batch);
+            return new WriterBulkResult(batch, WriterBulkStop.Done, null);
         }
 
         public Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct)
@@ -245,7 +332,12 @@ public sealed partial class WorkbenchViewModel
             return call;
         }
 
-        public (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight) =>
-            owner.InsertWritten(target, sentences, weight);
+        public WriterInserted Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight)
+        {
+            if (target is not WriteToPool pool) return owner.InsertWritten(target, sentences, weight);
+            var inserted = owner.InsertIntoPool(pool, sentences, weight, IsNewCopy(pool.Pool));
+            if (inserted.TakeBack is not null) _added.Add(pool.Pool);
+            return inserted;
+        }
     }
 }

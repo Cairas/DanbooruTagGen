@@ -9,8 +9,11 @@ using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.App.Views.Workbench;
 
-/// <summary>넣을 자리 하나(목록에 보일 글 + 자리).</summary>
-public sealed record WriterTargetOption(string Text, WriterTarget Target);
+/// <summary>넣을 자리 하나(목록에 보일 글 + 자리). 자리가 null이면 "공용 풀에 추가…" — 고르면 풀을 찾는 창을 연다.</summary>
+public sealed record WriterTargetOption(string Text, WriterTarget? Target);
+
+/// <summary>넣은 결과: 상태 문구, 다음에 고를 자리(새 축에 넣었으면 만든 그 축), 공용 풀에 넣었으면 방금 넣은 것을 빼는 일(뺀 뒤의 문구를 준다).</summary>
+public sealed record WriterInserted(string Status, WriterTarget Next, Func<string>? TakeBack = null);
 
 /// <summary>모델 호출 하나의 결과. 실패면 <see cref="Error"/>에 한국어 한 줄 — 창은 받아 둔 후보와 체크를 그대로 둔다.</summary>
 public sealed record WriterCall<T>(T? Value, string? Error) where T : class;
@@ -21,15 +24,21 @@ public interface ISentenceWriterHost
     IReadOnlyList<WriterTargetOption> Targets();
     bool IsModelOn { get; }
     /// <summary><paramref name="showConcept"/>가 false면 모델에게 컨셉을 보이지 않는다(요청한 표현만 쓰게).</summary>
-    Task<WriterCall<WriterBatch>> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread, IReadOnlyList<string> shown, int count,
-        IReadOnlyList<string> banned, CancellationToken ct);
+    /// <param name="onBatch">많이 받을 때 나눠 받은 묶음마다 부른다(한 번에 받으면 한 번).</param>
+    Task<WriterBulkResult> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread, IReadOnlyList<string> shown, int count,
+        IReadOnlyList<string> banned, Action<WriterBatch> onBatch, CancellationToken ct);
     Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct);
 
     /// <summary>[다른 말로]: 피할 낱말과 같은 뜻의 다른 말(<paramref name="sentences"/>는 그 낱말이 되풀이된 지금 후보).</summary>
     Task<WriterCall<IReadOnlyList<string>>> SynonymsAsync(IReadOnlyList<string> words, IReadOnlyList<string> sentences, CancellationToken ct);
 
-    /// <summary>넣고 상태 문구와 다음에 고를 자리(새 축에 넣었으면 만든 그 축)를 돌려준다.</summary>
-    (string Status, WriterTarget Next) Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight);
+    WriterInserted Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight);
+
+    /// <summary>"공용 풀에 추가…": 풀을 골라 그 자리를 돌려준다(그 뒤로 <see cref="Targets"/>에도 든다). 그만두면 null.</summary>
+    WriterTarget? ChoosePool();
+
+    /// <summary>자리 설명 중 작업대만 아는 것(풀을 쓰는 레시피 수). 없으면 빈 문자열.</summary>
+    string PoolNote(WriteToPool pool);
 }
 
 /// <summary>말로 문장 만들기(설계: 후보 여러 개 + 한 줄 다듬기). 요청 한 줄 → 후보(영어 + 한국어 뜻) → 덜 맞는 것은 [다듬기],
@@ -57,7 +66,7 @@ public sealed class SentenceWriterWindow : Window
     private readonly Dictionary<bool, bool> _spreadChoice = new() { [true] = true, [false] = false };
     /// <summary>후보 개수(앱을 켜 둔 동안 기억, 설계 2026-12-09).</summary>
     private static int s_count = SentenceWriter.DefaultCount;
-    private readonly ComboBox _countBox = new() { Margin = new Thickness(4, 4, 0, 0), ToolTip = "한 번에 받을 후보 개수. [직접…]으로 1~20 사이를 넣습니다." };
+    private readonly ComboBox _countBox = new() { Margin = new Thickness(4, 4, 0, 0), ToolTip = "한 번에 받을 후보 개수. [직접…]으로 1~100 사이를 넣습니다. 10개가 넘으면 10개씩 나눠 받아 받는 대로 보입니다(100개면 2분쯤)." };
     private readonly TextBlock _spreadCount = new() { Foreground = Brushes.Gray, Margin = new Thickness(4, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center,
         ToolTip = "여러 방향으로를 켜면 방향마다 하나씩 받습니다. 끄면 개수를 고를 수 있습니다." };
     private bool _countUpdating;
@@ -85,7 +94,13 @@ public sealed class SentenceWriterWindow : Window
     private readonly StackPanel _list = new();
     private readonly TextBlock _empty = Muted("요청을 쓰고 [만들기]를 누르면 후보가 여기에 나옵니다. 후보를 누르거나 Ctrl+번호로 고른 것만 넣습니다.");
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), MinHeight = 18 };
-    private readonly Button _make, _more, _insert, _stop, _selectAll, _selectNone, _otherWords;
+    private readonly Button _make, _more, _insert, _stop, _selectAll, _selectNone, _selectDistinct, _otherWords, _takeBack;
+    /// <summary>마지막으로 공용 풀에 넣은 것을 빼는 일과 그때 목록에서 빠진 후보(빼면 목록으로 돌려놓는다). 다음에 넣으면 바뀐다.</summary>
+    private (Func<string> Run, IReadOnlyList<Row> Rows)? _lastPoolInsert;
+    private WriterTargetOption? _lastTarget;
+    /// <summary>후보 여럿을 한꺼번에 바꾸는 중 — 줄마다 화면을 다시 맞추지 않고 끝에 한 번만.</summary>
+    private bool _bulkChange;
+    private bool _closed;
     private readonly List<Row> _rows = new();
     private CancellationTokenSource? _cts;
     private bool _busy;
@@ -134,6 +149,13 @@ public sealed class SentenceWriterWindow : Window
         _selectAll = MakeButton("모두 선택", () => SetAllPicked(true));
         _selectAll.ToolTip = "(Ctrl+A — 글 칸 밖에서) 후보를 모두 고릅니다.";
         _selectNone = MakeButton("모두 해제", () => SetAllPicked(false));
+        _selectDistinct = MakeButton("겹침 표시 빼고 선택", () => SetPicked(r => !IsMarkedClose(r)));
+        _selectDistinct.ToolTip = "'뜻이 거의 같음'이 붙은 후보만 빼고 모두 고릅니다.";
+        _takeBack = MakeButton("방금 추가한 것 빼기", TakeBack);
+        _takeBack.ToolTip = "공용 풀에 방금 추가한 문장을 풀에서 빼고 이 목록으로 돌려놓습니다(그사이 고친 것은 그대로 둡니다). 다음에 넣거나 창을 닫을 때까지 쓸 수 있습니다.";
+        _takeBack.Visibility = Visibility.Collapsed;
+        _takeBack.VerticalAlignment = VerticalAlignment.Top;
+        _takeBack.Margin = new Thickness(8, 8, 0, 0);
         _otherWords = MakeButton("다른 말로", () => Make(keepAll: false, otherWords: true));
         _otherWords.ToolTip = "체크한 낱말을 쓰지 말라고 하고 다시 받습니다(고른 후보는 남깁니다). 그 낱말을 쓴 후보는 받은 뒤 거릅니다. 같은 요청 동안 피할 낱말이 쌓입니다.";
         _stop = MakeButton("멈추기", () => _cts?.Cancel());
@@ -172,27 +194,32 @@ public sealed class SentenceWriterWindow : Window
         top.Children.Add(_conceptHint);
 
         var bottom = new StackPanel();
-        bottom.Children.Add(_status);
+        var statusRow = new DockPanel();
+        DockPanel.SetDock(_takeBack, Dock.Right);
+        statusRow.Children.Add(_takeBack);
+        statusRow.Children.Add(_status);
+        bottom.Children.Add(statusRow);
         DockPanel.SetDock(_otherWords, Dock.Right);
         _repeatBar.Children.Add(_otherWords);
         _repeatBar.Children.Add(_repeatWords);
         bottom.Children.Add(_repeatBar);
-        var buttons = new DockPanel { Margin = new Thickness(0, 8, 0, 0), LastChildFill = false };
-        var left = new StackPanel { Orientation = Orientation.Horizontal };
+        var buttons = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var left = new WrapPanel();
         left.Children.Add(_more);
         left.Children.Add(_stop);
         left.Children.Add(_selectAll);
         left.Children.Add(_selectNone);
+        left.Children.Add(_selectDistinct);
         var right = new StackPanel { Orientation = Orientation.Horizontal };
         right.Children.Add(new TextBlock { Text = "세기", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), ToolTip = StrengthTip });
         _strength.Margin = new Thickness(0, 0, 8, 0);
         right.Children.Add(_strength);
         right.Children.Add(_insert);
         right.Children.Add(close);
-        DockPanel.SetDock(left, Dock.Left);
+        right.VerticalAlignment = VerticalAlignment.Top;
         DockPanel.SetDock(right, Dock.Right);
-        buttons.Children.Add(left);
         buttons.Children.Add(right);
+        buttons.Children.Add(left);
         bottom.Children.Add(buttons);
 
         _list.Children.Add(_empty);
@@ -208,7 +235,15 @@ public sealed class SentenceWriterWindow : Window
 
         _target.SelectionChanged += (_, _) =>
         {
-            _targetHint.Text = HintOf(SelectedTarget);
+            if (_target.SelectedItem is WriterTargetOption { Target: null })
+            {
+                // 선택이 바뀌는 도중에 창을 띄우지 않게, 자리를 되돌린 뒤 한 박자 늦게 연다
+                _target.SelectedItem = _lastTarget;
+                Dispatcher.BeginInvoke(ChoosePool);
+                return;
+            }
+            if (_target.SelectedItem is WriterTargetOption option) _lastTarget = option;
+            ShowTargetHint();
             ShowConceptChoice();
             ShowSpreadChoice();
             ShowStrength();
@@ -233,7 +268,11 @@ public sealed class SentenceWriterWindow : Window
             Make(keepAll: false);
         };
         PreviewKeyDown += OnShortcut;
-        Closed += (_, _) => _cts?.Cancel();
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _cts?.Cancel();
+        };
         Loaded += (_, _) => _request.Focus();
 
         LoadTargets(preset);
@@ -328,14 +367,14 @@ public sealed class SentenceWriterWindow : Window
         ShowCountChoices();
         Dispatcher.BeginInvoke(() =>
         {
-            var text = NamePromptWindow.Ask("후보 개수", $"한 번에 받을 후보 개수(1~{SentenceWriter.MaxCount})", s_count.ToString(), this);
+            var text = NamePromptWindow.Ask("후보 개수", $"한 번에 받을 후보 개수(1~{WriterBulk.MaxCount})", s_count.ToString(), this);
             if (text is null) return;
             if (WriterCountChoices.Parse(text) is { } custom)
             {
                 s_count = custom;
                 ShowCountChoices();
             }
-            else _status.Text = $"개수는 1~{SentenceWriter.MaxCount} 사이 숫자로 넣어 주세요.";
+            else _status.Text = $"개수는 1~{WriterBulk.MaxCount} 사이 숫자로 넣어 주세요.";
         });
     }
 
@@ -363,23 +402,34 @@ public sealed class SentenceWriterWindow : Window
     {
         var options = _host.Targets();
         _target.ItemsSource = options;
-        _target.SelectedItem = options.FirstOrDefault(o => select is not null && o.Target.Equals(select))
+        _target.SelectedItem = options.FirstOrDefault(o => select is not null && select.Equals(o.Target))
                                ?? options.FirstOrDefault(o => o.Target is WriteToNewAxis)   // 기본은 랜덤 풀(사용자: 장면 카드가 아니라 랜덤 풀처럼)
                                ?? options.FirstOrDefault();
+        ShowTargetHint();   // 같은 자리를 다시 고르면 바뀜 알림이 오지 않아, 넣은 뒤의 개수가 옛것으로 남는다
     }
 
-    private static string HintOf(WriterTarget? target) => target switch
+    private void ShowTargetHint() => _targetHint.Text = HintOf(SelectedTarget);
+
+    private void ChoosePool()
+    {
+        if (!_closed && _host.ChoosePool() is { } pool) LoadTargets(pool);
+    }
+
+    private string HintOf(WriterTarget? target) => target switch
     {
         WriteToPremise => "모든 줄에 들어가는 설정 문장(세기 1.3 고정). 전제가 하나면 고정 맨 앞, 여럿이면 줄마다 하나씩 나옵니다.",
         WriteToCard => "이 카드의 맨 앞(이미 있는 문장 뒤)에 넣습니다.",
         WriteToNewCard => "고른 문장마다 새 장면 카드를 하나씩 만듭니다(문장만). 여러 방향으로를 켜면 카드 이름은 \"요청 앞부분 · 방향\"입니다.",
         SpreadCard => "같은 순간을 방향마다 바꾼 문장을 이 카드 바로 뒤의 형제 카드(\"이름 · 2\")로 넣습니다. 카드의 태그는 그대로 복사합니다. " +
                       "요청은 비워도 됩니다(넓힐 쪽을 적으면 그쪽으로).",
-        WriteToAxis => "이 축의 후보로 넣습니다 — 줄마다 후보 중 하나가 나옵니다.",
+        WriteToAxis axis => $"이 축 뒤에 추가합니다(지금 {axis.Axis.Tags.Count}개) — 줄마다 후보 중 하나가 나옵니다. {OnlyAdds}",
+        WriteToPool pool => $"이 공용 풀 뒤에 추가하고 바로 저장합니다(지금 {pool.Pool.Candidates.Count}개). {OnlyAdds}{_host.PoolNote(pool)}",
         WriteToNewAxis => "랜덤 풀(새 변주 축)로 넣습니다 — 줄마다 그중 하나가 어느 장면에든 붙습니다. " +
                           "축 이름은 요청 앞부분이고, 같은 요청으로 다시 넣으면 그 축에 더합니다.",
         _ => "",
     };
+
+    private const string OnlyAdds = "있던 것은 지우지 않고, 같은 문장은 건너뜁니다.";
 
     private void Make(bool keepAll, bool otherWords = false)
     {
@@ -414,22 +464,35 @@ public sealed class SentenceWriterWindow : Window
             }
             // 퍼뜨리기는 방향마다 달라 되풀이를 따지지 않는다
             IReadOnlyList<string> banned = spread ? Array.Empty<string>() : _banned.Concat(_alsoAvoid).ToList();
-            _status.Text = "후보를 만드는 중…";
-            var call = await _host.CandidatesAsync(request, target, ShowConcept, spread, shown, count, banned, ct);
-            if (call.Value is not { } batch)
+            bool many = !spread && count > WriterBulk.ChunkSize;
+            _status.Text = many ? $"0/{count} 받는 중…" : "후보를 만드는 중…";
+            int got = 0;
+            var result = await _host.CandidatesAsync(request, target, ShowConcept, spread, shown, count, banned, part =>
             {
-                _status.Text = call.Error ?? "";
-                return;
-            }
-            if (!keepAll && batch.Candidates.Count > 0)
-                foreach (var row in _rows.Where(r => r.Use.IsChecked != true).ToList()) RemoveRow(row);
-            foreach (var candidate in batch.Candidates) AddRow(request, candidate);
-            // 모델이 요청을 어떻게 읽었는지 함께 보인다 — "사후"를 죽은 뒤로 읽은 일이 있었다(실측)
-            _status.Text = WriterReport.Batch(batch) + (batch.Understood is { } understood ? Environment.NewLine + "모델이 이해한 요청: " + understood : "");
+                if (_closed || part.Candidates.Count == 0) return;
+                ChangeRows(() =>
+                {
+                    if (got == 0 && !keepAll)
+                    {
+                        foreach (var row in _rows.Where(r => r.Use.IsChecked != true).ToList()) RemoveRow(row);
+                        ShowRepeats([], [], []);   // 지운 후보에서 나온 낱말이다
+                    }
+                    foreach (var candidate in part.Candidates) AddRow(request, candidate);
+                });
+                got += part.Candidates.Count;
+                if (many) _status.Text = $"{got}/{count} 받는 중… [멈추기]를 눌러도 받은 후보는 남습니다." + Understood(part);
+            }, ct);
+            if (_closed) return;
+            var batch = result.Batch;
+            _status.Text = WriterReport.Bulk(result, count) + Understood(batch);
+            if (batch.Candidates.Count == 0 && result.Stop == WriterBulkStop.Failed) return;
             ShowRepeats(spread ? Array.Empty<WriterRepeat>() : batch.Repeats, spread ? Array.Empty<string>() : _banned.ToList(),
                 spread ? Array.Empty<string>() : _alsoAvoid.ToList());
         });
     }
+
+    /// <summary>모델이 요청을 어떻게 읽었는지 함께 보인다 — "사후"를 죽은 뒤로 읽은 일이 있었다(실측).</summary>
+    private static string Understood(WriterBatch batch) => batch.Understood is { } understood ? Environment.NewLine + "모델이 이해한 요청: " + understood : "";
 
     private void ShowRepeats(IReadOnlyList<WriterRepeat> repeats, IReadOnlyList<string> banned, IReadOnlyList<string> alsoAvoid)
     {
@@ -522,11 +585,12 @@ public sealed class SentenceWriterWindow : Window
         if (target is WriteToNewCard newCard && texts.Any(w => w.Direction is not null))
             target = newCard with { Label = SentenceInsert.AxisLabelOf(request) };
         if (toNewAxis)
-            target = _axisByRequest.TryGetValue(request, out var made) && _host.Targets().Any(o => o.Target.Equals(made))
+            target = _axisByRequest.TryGetValue(request, out var made) && _host.Targets().Any(o => made.Equals(o.Target))
                 ? made
                 : new WriteToNewAxis(SentenceInsert.AxisLabelOf(request));
-        var (status, next) = _host.Insert(target, texts, Strength);
-        foreach (var row in picked) RemoveRow(row);
+        var (status, next, takeBack) = _host.Insert(target, texts, Strength);
+        _lastPoolInsert = takeBack is null ? null : (takeBack, picked);
+        ChangeRows(() => { foreach (var row in picked) RemoveRow(row); });
         if (toNewAxis)
         {
             if (next is WriteToAxis) _axisByRequest[request] = next;
@@ -534,6 +598,20 @@ public sealed class SentenceWriterWindow : Window
         }
         else LoadTargets(chosen is WriteToNewCard ? chosen : next);
         _status.Text = status;
+        Refresh();
+    }
+
+    /// <summary>[방금 추가한 것 빼기]: 풀에서 빼고 후보를 목록으로 돌려놓는다.</summary>
+    private void TakeBack()
+    {
+        if (_busy || _lastPoolInsert is not { } last) return;
+        _lastPoolInsert = null;
+        _status.Text = last.Run();
+        ChangeRows(() =>
+        {
+            foreach (var row in last.Rows) PutRow(row);
+        });
+        ShowTargetHint();
     }
 
     /// <summary>모델 호출 하나. 그동안 버튼을 끄고 [멈추기]를 보인다. 예외는 여기서 다 받는다(이벤트 처리기라 밖으로 새면 앱이 죽는다).</summary>
@@ -583,6 +661,7 @@ public sealed class SentenceWriterWindow : Window
     /// <summary>버튼 켜기·끄기와 글자 수.</summary>
     private void Refresh()
     {
+        if (_bulkChange) return;
         bool hasRequest = _request.Text.Trim().Length > 0 || SelectedTarget is SpreadCard;   // 장면 넓히기는 요청 없이도
         _make.IsEnabled = !_busy && hasRequest;
         _more.IsEnabled = !_busy && hasRequest && _rows.Count > 0;
@@ -592,6 +671,11 @@ public sealed class SentenceWriterWindow : Window
         _insert.IsEnabled = !_busy && picked > 0;
         _selectAll.IsEnabled = !_busy && _rows.Count > 0 && picked < _rows.Count;
         _selectNone.IsEnabled = !_busy && picked > 0;
+        bool anyClose = _rows.Any(IsMarkedClose);
+        _selectDistinct.Visibility = anyClose ? Visibility.Visible : Visibility.Collapsed;
+        _selectDistinct.IsEnabled = !_busy;
+        _takeBack.Visibility = _lastPoolInsert is null ? Visibility.Collapsed : Visibility.Visible;
+        _takeBack.IsEnabled = !_busy;
         _otherWords.IsEnabled = !_busy && _repeatChecks.Any(c => c.IsChecked == true);
         int length = _request.Text.Length;
         _count.Text = length >= WriterPrompts.MaxRequest ? $"{length}/{WriterPrompts.MaxRequest} — 여기까지만 씁니다" : $"{length}/{WriterPrompts.MaxRequest}";
@@ -662,6 +746,11 @@ public sealed class SentenceWriterWindow : Window
         row.Root.Children.Add(body);
         row.Root.Children.Add(side);
 
+        PutRow(row);
+    }
+
+    private void PutRow(Row row)
+    {
         _rows.Add(row);
         Renumber();
         _list.Children.Remove(_empty);
@@ -672,6 +761,7 @@ public sealed class SentenceWriterWindow : Window
     /// <summary>앞의 아홉 후보에 Ctrl+번호용 번호를 붙인다(넣거나 지운 뒤에도 위에서부터 1번).</summary>
     private void Renumber()
     {
+        if (_bulkChange) return;
         for (int i = 0; i < _rows.Count; i++) _rows[i].Use.Content = i < 9 ? (i + 1).ToString() : null;
     }
 
@@ -708,9 +798,20 @@ public sealed class SentenceWriterWindow : Window
         Refresh();
     }
 
-    private void SetAllPicked(bool picked)
+    private void SetAllPicked(bool picked) => SetPicked(_ => picked);
+
+    private void SetPicked(Func<Row, bool> pick) => ChangeRows(() => { foreach (var row in _rows) row.Use.IsChecked = pick(row); });
+
+    /// <summary>"뜻이 거의 같음" 표시가 보이는 후보인가(영어를 고치면 표시가 접힌다).</summary>
+    private static bool IsMarkedClose(Row row) => row.CloseNote.Visibility == Visibility.Visible;
+
+    private void ChangeRows(Action change)
     {
-        foreach (var row in _rows) row.Use.IsChecked = picked;
+        _bulkChange = true;
+        try { change(); }
+        finally { _bulkChange = false; }
+        Renumber();
+        Refresh();
     }
 
     /// <summary>눌린 곳이 글 칸 · 버튼(체크칸 포함) 안인가 — 그런 곳은 고르기를 바꾸지 않는다.</summary>
@@ -757,7 +858,7 @@ public sealed class SentenceWriterWindow : Window
     }
 
     private static string CloseText(WriterClose close) =>
-        $"{(close.Existing ? "레시피에 이미 있는 문장과" : "다른 후보와")} 뜻이 거의 같음({close.Score:0.00}): \u201C{close.Sentence}\u201D — 자세·장소가 다르면 괜찮습니다";
+        $"{(close.Existing ? "이미 있는 문장과" : "다른 후보와")} 뜻이 거의 같음({close.Score:0.00}): \u201C{close.Sentence}\u201D — 자세·장소가 다르면 괜찮습니다";
 
     private static TextBlock Muted(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, Margin = new Thickness(0, 3, 0, 0) };
 

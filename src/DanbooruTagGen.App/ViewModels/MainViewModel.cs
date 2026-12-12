@@ -604,6 +604,23 @@ public sealed partial class MainViewModel : ObservableObject
         !string.IsNullOrEmpty(id)
         && (_seededIdLookup ??= new HashSet<string>(Settings.SeededPresetIds, StringComparer.Ordinal)).Contains(id);
 
+    /// <summary>공용 풀의 후보가 바뀌었다: 저장하고 그 풀을 보이는 화면(풀 라이브러리 · 빌더 · 작업대)을 맞춘다.</summary>
+    internal void SavePoolEdit(Pool pool)
+    {
+        SavePools();
+        PoolLibrary.OnPoolEdited(pool);
+        RecipeBuilder?.RefreshPools();
+        RecipeBuilder?.RefreshConflicts();
+        Workbench?.OnPoolsChanged();
+    }
+
+    /// <summary>제공 풀은 프리셋을 갱신하면 원래 내용으로 덮인다 — 고치는 대신 내 풀로 복사할지 묻는다. 복사하기로 하면 true.</summary>
+    internal bool AskCopyBundledPool(System.Windows.Window? owner, Pool pool, string action) =>
+        Views.Workbench.ChoiceDialog.Ask(owner, "프로그램이 준 풀",
+            $"'{pool.Name}'은(는) 프로그램이 준 풀이라 프리셋을 갱신하면 원래 내용으로 덮여, 여기에 {action}한 것이 사라집니다.\n\n" +
+            $"내 풀로 복사해서 {action}할까요? 지금 레시피들은 원래 풀을 계속 쓰므로, 복사한 풀은 쓸 축에 따로 붙여야 합니다.",
+            cancelIndex: 1, $"내 풀로 복사해서 {action}", "취소") == 0;
+
     /// <summary>번들 프리셋(축 풀·컨셉 팩)을 최신 내용으로 갱신한다.
     /// 시딩은 "한 번만"이라 프로그램 업데이트로 기존 팩의 태그가 보강돼도, 앱을 재시작하기
     /// 전까지는 아직 한 번도 시딩되지 않은 새 팩도 사용자 데이터엔 반영되지 않는다.

@@ -4,6 +4,7 @@ using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench;
+using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
 
@@ -163,6 +164,58 @@ public sealed partial class WorkbenchViewModel
         Commit(weight == 0 ? "후보 끄기" : "후보 자주도");
     }
 
+    /// <summary>작업대 밖(풀 라이브러리 · 문장 만들기)에서 공용 풀이 바뀌었다 — 붙은 축의 후보와 추천을 다시 맞춘다. 레시피는 그대로다.</summary>
+    internal void OnPoolsChanged()
+    {
+        _recommender = null;
+        Rebuild();
+    }
+
+    /// <summary>후보 여럿의 세기를 한 번에(되돌리기 한 번). 공용 풀 후보가 들어 있으면 <see cref="SetCandidateWeight"/>처럼 먼저 전용 사본으로 바꾼다.</summary>
+    /// <param name="picked">고른 후보(원문). null이면 이 축의 후보 전부.</param>
+    internal void ChangeAxisStrength(int slotIndex, IReadOnlyList<string>? picked, StrengthChange change, double value)
+    {
+        if (Document.Recipe.Slots.ElementAtOrDefault(slotIndex) is not RandomPoolSlot slot) return;
+        var pools = Context.PoolsById;
+        var raws = AxisGroups.CandidatesOf(slot, pools).ToList();
+        var pickedSet = picked?.ToHashSet(StringComparer.Ordinal);
+        var plan = BulkStrength.Plan(raws, pickedSet is null ? null : Enumerable.Range(0, raws.Count).Where(i => pickedSet.Contains(raws[i])).ToList(), change, value);
+        var report = $"'{slot.Label}' 축: {BulkStrength.Report(plan)}";
+        if (plan.Edits.Count == 0) { StatusText = report; return; }
+
+        string? origin = null;
+        if (plan.Edits.Any(e => !slot.Tags.Contains(e.Old)))
+        {
+            origin = LocalCopy.MakeLocal(slot, pools);
+            if (origin is null) return;
+            Document.Meta.LocalCopyOrigins[slot.Label] = origin;
+            _localCopyBanner = (slotIndex, $"이 축이 이 컨셉 전용 사본이 되었습니다 · 공용 풀 「{origin}」은 그대로입니다.");
+        }
+        foreach (var (_, old, edited) in plan.Edits)
+        {
+            int i = slot.Tags.IndexOf(old);
+            if (i < 0) continue;
+            slot.Tags[i] = edited;
+            Document.Meta.Pin(edited);
+            Document.Meta.AutoPlaced.RemoveAll(a => a.Tag == old);
+            if (_selected is { } chip && chip.Location == new TagLocation(slotIndex) && chip.Raw == old) _selected = (chip.Column, chip.Location, edited);
+        }
+        if (pickedSet is not null)
+        {
+            var renamed = plan.Edits.ToDictionary(e => e.Old, e => e.New, StringComparer.Ordinal);
+            RememberPickedRows(slot, picked!.Select(r => renamed.GetValueOrDefault(r, r)).ToList());
+        }
+        Commit("세기 한 번에");
+        StatusText = report + " — Ctrl+Z로 되돌립니다." + (origin is null ? "" : $" 이 축을 전용 사본으로 바꿨습니다(공용 풀 「{origin}」은 그대로).");
+    }
+
+    /// <summary>축 표에서 고른 후보(원문). 편집마다 표를 새로 만들어 고른 것이 풀리지 않게 축마다 기억한다.</summary>
+    private readonly Dictionary<RandomPoolSlot, IReadOnlyList<string>> _pickedRows = new();
+
+    internal void RememberPickedRows(RandomPoolSlot slot, IReadOnlyList<string> raws) => _pickedRows[slot] = raws;
+
+    internal IReadOnlyList<string> PickedRowsOf(RandomPoolSlot slot) => _pickedRows.GetValueOrDefault(slot, Array.Empty<string>());
+
     internal void SetAxisCount(int slotIndex, int min, int max)
     {
         if (Document.Recipe.Slots[slotIndex] is not RandomPoolSlot slot) return;
@@ -223,8 +276,8 @@ public sealed partial class WorkbenchViewModel
         Commit("풀 바꾸기");
     }
 
-    private Pool? PickPool(string title, string okText) =>
-        ListPickerWindow.Pick(OwnerWindow, _main.Pools,
+    private Pool? PickPool(string title, string okText, System.Windows.Window? owner = null) =>
+        ListPickerWindow.Pick(owner ?? OwnerWindow, _main.Pools,
             p => $"{p.Name}  ·  후보 {p.Candidates.Count}  ·  {string.Join(", ", p.Candidates.Take(5))}", title, okText);
 
     internal void AttachPoolById(int slotIndex, string poolId)
