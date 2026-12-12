@@ -111,6 +111,9 @@ public static class AppPaths
     /// <summary>"여러 레시피 일괄 생성"에서 고른 조합을 이름 붙여 저장한 프리셋들.</summary>
     public static string BatchPresetsFile => Path.Combine(AppDataDir, "batch-presets.json");
 
+    /// <summary>캐릭터 만들기에서 켜고 끈 값(성별마다) — Core.Characters.MixChoices.</summary>
+    public static string MixChoicesFile => Path.Combine(AppDataDir, "character-mix.json");
+
     /// <summary>문제 로그 폴더(하루 한 파일, 7일 보관) — Core.Logging.ProblemLog.</summary>
     public static string LogsDir => Path.Combine(AppDataDir, "logs");
 

@@ -1,11 +1,13 @@
 namespace DanbooruTagGen.Core.Characters;
 
 /// <summary>섞을 값 하나. <paramref name="Min"/>~<paramref name="Max"/>는 머리 모양이 되는 머리 길이(0 아주 짧음 … 4 아주 긺),
-/// 머리 길이 값은 자기 길이가 둘 다에 들어 있다. 사용자가 더한 값은 다 된다.</summary>
-public sealed record MixValue(string Ko, string En, int Min = 0, int Max = 4);
+/// 머리 길이 값은 자기 길이가 둘 다에 들어 있다. 사용자가 더한 값은 다 된다.
+/// <paramref name="Rare"/>는 튀는 값이라 처음에는 꺼 둔다.</summary>
+public sealed record MixValue(string Ko, string En, int Min = 0, int Max = 4, bool Rare = false);
 
 /// <summary>백지부터 만들 때의 종류 하나: 값이 여럿이면 섞고, 하나면 고정이다.</summary>
-public sealed record MixKind(TraitKind Kind, IReadOnlyList<MixValue> Values);
+/// <param name="Share">이 특징을 붙일 사람의 몫(0~1). 나머지 사람에게는 없다.</param>
+public sealed record MixKind(TraitKind Kind, IReadOnlyList<MixValue> Values, double Share = 1);
 
 /// <summary>만들 사람 하나의 생김새 조합.</summary>
 public sealed record PersonMix(IReadOnlyDictionary<TraitKind, MixValue> Values)
@@ -48,7 +50,7 @@ public static class PersonMixer
             for (int t = 0; t < Tries && next is null; t++)
             {
                 // 처음에는 덜 나온 값에서, 안 되면 점점 아무 값이나
-                var draw = new PersonMix(kinds.ToDictionary(k => k.Kind, k => Draw(k, t)));
+                var draw = new PersonMix(kinds.Where(k => k.Share >= 1 || random.NextDouble() < k.Share).ToDictionary(k => k.Kind, k => Draw(k, t)));
                 if (Fits(draw) && all.All(p => draw.DifferenceFrom(p, mixed) >= needed)) next = draw;
             }
             if (next is null) break;

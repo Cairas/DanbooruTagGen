@@ -22,9 +22,10 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     private readonly ICharacterHost _host;
     private readonly Random _random = new();
     private readonly Dictionary<string, string> _english = new(StringComparer.Ordinal);   // 옮긴 말 — 같은 말을 다시 묻지 않는다
-    private readonly Dictionary<TraitKind, IReadOnlyList<MixValue>> _beforeHints = new();
-    private string _hintedTheme = "";
-    private CancellationTokenSource? _cts;
+    private readonly MixChoices _choices;
+    private readonly Dictionary<PersonSex, IReadOnlyList<MixKindItem>> _kinds = new();   // 여성과 남성은 목록도 켜고 끈 것도 따로다
+    private CancellationTokenSource? _cts, _koreanCts;
+    private Task _korean = Task.CompletedTask;
     private Pool? _source;
     private Func<string>? _takeBack;
     private string? _axis;
@@ -34,7 +35,24 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     public CharacterBuilderViewModel(ICharacterHost host)
     {
         _host = host;
-        foreach (var kind in MixValues.Kinds) Kinds.Add(new MixKindItem(kind, PersonSex.Female));
+        _choices = host.LoadChoices();
+        _choices.Kinds ??= new();
+        foreach (var sex in new[] { PersonSex.Female, PersonSex.Male })
+            _kinds[sex] = MixValues.Kinds.Select(kind =>
+            {
+                MixKindItem? item = null;
+                return item = new MixKindItem(kind, sex, _choices.Of(sex, kind), () => Remember(sex, item!));
+            }).ToList();
+        _themeSexIndex = _choices.Male ? 1 : 0;
+    }
+
+    /// <summary>켜고 끈 것을 바로 파일에 적는다 — 앱을 껐다 켜도 남는다.</summary>
+    private void Remember(PersonSex sex, MixKindItem item)
+    {
+        var (key, choice) = (MixChoices.Key(sex, item.Kind), item.Choice);
+        if (choice.IsDefault) _choices.Kinds.Remove(key);
+        else _choices.Kinds[key] = choice;
+        _host.SaveChoices(_choices);
     }
 
     /// <summary>0 이름 늘리기, 1 백지부터.</summary>
@@ -45,7 +63,9 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     [ObservableProperty] private bool _withOutfit;
     [ObservableProperty] private string _theme = "";
     [ObservableProperty] private string _countText = "10";
-    [ObservableProperty] private int _themeSexIndex;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Kinds), nameof(KindsTitle))] private int _themeSexIndex;
+    /// <summary>특징 목록에서 찾을 말.</summary>
+    [ObservableProperty] private string _kindSearch = "";
     [ObservableProperty] private bool _isLonger = true;
 
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(FindCommand), nameof(ImportPoolCommand), nameof(MixCommand), nameof(WriteCommand), nameof(RewriteCommand),
@@ -53,9 +73,13 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     private bool _isBusy;
     [ObservableProperty] private string _status = NamesGuide;
 
+    /// <summary>문장을 다 쓴 뒤 한국어 뜻을 이어서 채우는 중("한국어 뜻 12/30"). 그동안에도 저장할 수 있다. 쉬면 빈 글.</summary>
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StopCommand))] private string _koreanStatus = "";
+
     public ObservableCollection<PersonRow> NamedRows { get; } = new();
     public ObservableCollection<PersonRow> MixedRows { get; } = new();
-    public ObservableCollection<MixKindItem> Kinds { get; } = new();
+    public IReadOnlyList<MixKindItem> Kinds => _kinds[ThemeSex];
+    public string KindsTitle => ThemeSex == PersonSex.Male ? "남성에게 섞을 특징" : "여성에게 섞을 특징";
     private ObservableCollection<PersonRow> Rows => TabIndex == 0 ? NamedRows : MixedRows;
 
     /// <summary>메인 탭 이름: 만드는 동안 몇 명째인지, 다른 탭에 있는 사이 끝났으면 ✓.</summary>
@@ -89,7 +113,13 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
 
     partial void OnCommonChanged(string value) { foreach (var r in NamedRows.Where(r => r.HasText)) r.IsStale = true; }
     partial void OnWithOutfitChanged(bool value) { foreach (var r in NamedRows) r.ShowOutfit = value; }
-    partial void OnThemeSexIndexChanged(int value) { foreach (var k in Kinds) k.ChangeSex(ThemeSex); }
+    partial void OnThemeSexIndexChanged(int value)
+    {
+        _choices.Male = ThemeSex == PersonSex.Male;
+        _host.SaveChoices(_choices);
+    }
+
+    partial void OnKindSearchChanged(string value) { foreach (var k in _kinds.Values.SelectMany(k => k)) k.Search(value.Trim()); }
     partial void OnTabIndexChanged(int value) { if (!IsBusy) Status = Rows.Count > 0 ? "" : value == 0 ? NamesGuide : ThemeGuide; }
 
     // ── 이름 늘리기 ─────────────────────────────
@@ -138,63 +168,53 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
 
     // ── 백지부터 ─────────────────────────────
 
-    private List<MixKind> ChosenKinds() => Kinds.Select(k => new MixKind(k.Kind, k.Chosen)).Where(k => k.Values.Count > 0).ToList();
+    /// <summary>켠 값들. 주제에 적은 특징은 켠 값 대신 그것 하나로 고정한다(목록의 켜고 끈 것은 건드리지 않는다).</summary>
+    private List<MixKind> ChosenKinds(PersonSex sex, IReadOnlyList<ThemeHint> hints) =>
+        _kinds[sex].Select(k => hints.FirstOrDefault(h => h.Kind == k.Kind) is { } h ? new MixKind(k.Kind, [h.Value]) : k.Chosen).OfType<MixKind>().ToList();
 
     [RelayCommand(CanExecute = nameof(NotBusy))]
     private void Mix()
     {
         if (!int.TryParse(CountText.Trim(), out int count) || count is < 1 or > MaxPeople) { Status = $"인원은 1~{MaxPeople}으로 적어 주세요."; return; }
         if (PersonGuard.Repair(Theme.Trim(), out var word) is not { } theme) { Status = GuardMessage(word); return; }
-        bool append = false;
-        if (MixedRows.Any(r => r.HasText))
+        var plans = ThemeHints.Plans(theme);
+        if (plans.Count > count) { Status = $"역할이 {plans.Count}가지라 인원을 {plans.Count}명 이상으로 적어 주세요."; return; }
+        if (ChosenKinds(ThemeSex, plans[0].Hints).Count == 0) { Status = "섞거나 고정할 특징을 하나 이상 켜 주세요."; return; }
+        if (MixedRows.Count > 0)
         {
-            int answer = _host.Ask("조합 만들기", $"지금 있는 {MixedRows.Count}명은 어떻게 할까요?", 2, "그대로 두고 뒤에 더하기", "지우고 새로", "취소");
+            int kept = MixedRows.Count(r => r.HasText && !r.IsKept);
+            int answer = _host.Ask("조합 만들기", $"지금 있는 {MixedRows.Count}명은 어떻게 할까요?" + (kept > 0 ? $"\n저장하지 않은 문장이 {kept}개 있습니다." : ""), 2, "그대로 두고 뒤에 더하기", "지우고 새로", "취소");
             if (answer == 2) return;
-            append = answer == 0;
+            if (answer == 1) MixedRows.Clear();
         }
-        var hints = ApplyHints(theme);
-        var kinds = ChosenKinds();
-        if (kinds.Count == 0) { Status = "섞거나 고정할 특징을 하나 이상 켜 주세요."; return; }
 
-        if (!append) MixedRows.Clear();
-        var role = ThemeHints.Rest(theme, hints);
-        var people = PersonMixer.Mix(kinds, count, _random, MixedRows.Select(r => r.Mix!).ToList());
-        foreach (var mix in people) MixedRows.Add(new PersonRow($"{MixedRows.Count + 1}번", mix, ThemeSex, role));
-
-        var parts = new List<string> { $"{people.Count}명의 조합을 만들었습니다" };
-        if (people.Count < count) parts.Add($"켠 값으로는 서로 충분히 다른 사람이 더 나오지 않습니다(부탁 {count}명) — 섞을 값을 늘려 주세요");
-        if (hints.Count > 0) parts.Add("주제에 든 특징은 고정했습니다(" + string.Join(", ", hints.Select(h => $"{TraitKinds.Korean(h.Kind)} {h.Value.Ko}")) + ")");
-        Status = string.Join(" · ", parts) + ".";
-    }
-
-    /// <summary>주제에 든 특징(은발)을 고정한다. 주제가 그대로면 다시 하지 않아 사용자가 바꾼 것을 지키고, 바뀌면 앞에 고정했던 것을 푼다.</summary>
-    private IReadOnlyList<ThemeHint> ApplyHints(string theme)
-    {
-        var hints = ThemeHints.Find(theme);
-        if (theme == _hintedTheme) return hints;
-        foreach (var (kind, values) in _beforeHints) Kinds.First(k => k.Kind == kind).Choose(values);
-        _beforeHints.Clear();
-        foreach (var hint in hints)
+        // 역할마다 고르게 나눈다. 서로 다른지는 역할이 달라도 본다
+        int made = 0;
+        var counts = new List<string>();
+        for (int i = 0; i < plans.Count; i++)
         {
-            var kind = Kinds.First(k => k.Kind == hint.Kind);
-            _beforeHints[hint.Kind] = kind.Chosen;
-            kind.Fix(hint.Value);
+            int want = count / plans.Count + (i < count % plans.Count ? 1 : 0);
+            var people = PersonMixer.Mix(ChosenKinds(ThemeSex, plans[i].Hints), want, _random, MixedRows.Select(r => r.Mix!).ToList());
+            foreach (var mix in people) MixedRows.Add(new PersonRow($"{MixedRows.Count + 1}번" + (plans[i].Role.Length > 0 ? " · " + plans[i].Role : ""), mix, ThemeSex, plans[i]));
+            made += people.Count;
+            var hints = string.Join(", ", plans[i].Hints.Select(h => $"{TraitKinds.Korean(h.Kind)} {h.Value.Ko} 고정"));
+            if (plans.Count > 1 || hints.Length > 0) counts.Add((plans[i].Role.Length > 0 ? plans[i].Role + " " : "") + $"{people.Count}명" + (hints.Length > 0 ? $"({hints})" : ""));
         }
-        _hintedTheme = theme;
-        return hints;
+        Status = $"{made}명의 조합을 만들었습니다" + (counts.Count > 0 ? " — " + string.Join(", ", counts) : "") +
+                 (made < count ? $" · 켠 값으로는 서로 충분히 다른 사람이 더 나오지 않습니다(부탁 {count}명) — 섞을 값을 늘려 주세요" : "") + ".";
     }
 
     [RelayCommand(CanExecute = nameof(NotBusy))]
     private void Remix(PersonRow? row)
     {
         if (row?.Mix is null) return;
-        var kinds = ChosenKinds();
+        var kinds = ChosenKinds(row.Sex, row.Fixed);
         // 지금 조합과도 달라야 하므로 자기 것도 넣는다
         if (kinds.Count > 0 && PersonMixer.Mix(kinds, 1, _random, MixedRows.Select(r => r.Mix!).ToList()).FirstOrDefault() is { } mix)
         {
             row.SetMix(mix);
             row.IsChecked = true;
-            Status = $"{row.Title}을 다시 섞었습니다.";
+            Status = $"{row.Title}: 조합을 다시 섞었습니다.";
         }
         else Status = "켠 값으로는 다른 사람들과 충분히 다른 조합이 더 없습니다.";
     }
@@ -214,8 +234,14 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(NotBusy))]
     private Task Rewrite(PersonRow? row) => row is null ? Task.CompletedTask : WriteAsync(new[] { row });
 
-    [RelayCommand(CanExecute = nameof(IsBusy))]
-    private void Stop() => _cts?.Cancel();
+    private bool CanStop => IsBusy || KoreanStatus.Length > 0;
+
+    [RelayCommand(CanExecute = nameof(CanStop))]
+    private void Stop()
+    {
+        _cts?.Cancel();
+        _koreanCts?.Cancel();
+    }
 
     private async Task WriteAsync(IReadOnlyList<PersonRow> rows)
     {
@@ -242,32 +268,41 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
         IsBusy = true;
         var cts = _cts = new CancellationTokenSource();
         int done = 0, plain = 0;
+        bool finished = false;
         try
         {
             Status = "모델을 준비하는 중… (처음에는 수십 초)";
+            _koreanCts?.Cancel();   // 앞 문장의 뜻을 채우던 중이면 새 문장이 먼저다. 못 채운 것은 이번 것과 함께 채운다
+            await _korean;
             if (await TranslateAsync(ready.SelectMany(r => written[r].Append(r.Role).Concat(r.ChosenChips.Select(c => c.En))), cts.Token) is { } failed)
             {
                 Status = failed;
                 return;
             }
-            foreach (var part in ready.Chunk(PersonWriter.ChunkSize))
+            Status = $"문장 쓰는 중… 0/{ready.Count}";
+            var specs = ready.Select(r => PersonSpecs.Build(r.Sex, English(r.Role),
+                r.ChosenChips.Select(c => new PersonTrait(c.Kind, English(c.En))).ToList(), written[r].Select(English).ToList())).ToList();
+            var edits = ready.Select(r => r.Edits).ToList();
+            var common = Common;
+            // 다 쓴 묶음부터 화면에 넣는다(이 화면의 스레드로 온다)
+            var got = new Progress<(int Start, IReadOnlyList<PersonText> Texts)>(part =>
             {
-                if (done > 0) Status = $"문장 쓰는 중… {done}/{ready.Count}";
-                var specs = part.Select(r => PersonSpecs.Build(r.Sex, English(r.Role),
-                    r.ChosenChips.Select(c => new PersonTrait(c.Kind, English(c.En))).ToList(), written[r].Select(English).ToList())).ToList();
-                var edits = part.Select(r => r.Edits).ToList();
-                var common = Common;
-                var call = await _host.WriteAsync(specs, IsLonger, cts.Token);
-                if (call.Value is not { } texts) { Status = $"{ready.Count}명 중 {done}명에서 멈췄습니다 — {call.Error}"; return; }
-                for (int i = 0; i < part.Length; i++)
+                for (int i = 0; i < part.Texts.Count; i++)
                 {
-                    part[i].SetText(texts[i]);
-                    part[i].IsStale = part[i].Edits != edits[i] || (part[i].IsNamed && Common != common);   // 쓰는 사이 바꿨다
+                    var row = ready[part.Start + i];
+                    row.SetText(part.Texts[i]);
+                    row.IsStale = row.Edits != edits[part.Start + i] || (row.IsNamed && Common != common);   // 쓰는 사이 바꿨다
                 }
-                _done = done += part.Length;
+                done += part.Texts.Count;
+                plain += part.Texts.Count(t => t.Plain);
+                if (!IsBusy) return;
+                _done = done;
                 OnPropertyChanged(nameof(TabHeader));
-                plain += texts.Count(t => t.Plain);
-            }
+                Status = $"문장 쓰는 중… {done}/{ready.Count}";
+            });
+            var call = await _host.WriteAsync(specs, IsLonger, (start, texts) => ((IProgress<(int, IReadOnlyList<PersonText>)>)got).Report((start, texts)), cts.Token);
+            if (call.Value is null) { Status = $"{ready.Count}명 중 {done}명에서 멈췄습니다 — {call.Error}"; return; }
+            finished = true;
             Status = $"{done}명의 문장을 만들었습니다" + (plain > 0 ? $" · {plain}명은 모델이 특징을 자꾸 틀려 단순하게 이어 썼습니다([다시 쓰기] 가능)" : "") +
                      (blocked > 0 ? $" · {blocked}줄은 만들 수 없어 건너뜀" : "") + ".";
         }
@@ -288,6 +323,45 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
             _total = 0;
             _finishedUnseen = !IsShown;
             IsBusy = false;
+            if (finished) _korean = FillKoreanAsync();   // 멈췄거나 모델이 꺼졌으면 다음에 쓸 때 함께 채운다
+            else _host.Rest();
+        }
+    }
+
+    /// <summary>뜻이 빈 줄들의 한국어 뜻을 채운다. 문장은 이미 다 있으므로 그동안 저장하거나 고쳐도 된다. 실패해도 문장은 그대로다.</summary>
+    private async Task FillKoreanAsync()
+    {
+        var rows = NamedRows.Concat(MixedRows).Where(r => r.HasText && r.Ko.Length == 0).ToList();
+        var cts = _koreanCts = new CancellationTokenSource();
+        string left = "";
+        try
+        {
+            if (rows.Count == 0) return;
+            KoreanStatus = $"한국어 뜻 채우는 중 0/{rows.Count} — 영어 문장은 지금 저장해도 됩니다";
+            var asked = rows.Select(r => r.En).ToList();
+            int done = 0;
+            var got = new Progress<(int Start, IReadOnlyList<string> Texts)>(part =>
+            {
+                for (int i = 0; i < part.Texts.Count; i++)
+                    if (rows[part.Start + i] is var row && row.En == asked[part.Start + i]) row.Ko = part.Texts[i];   // 그사이 고쳤으면 다른 문장의 뜻이다
+                done += part.Texts.Count;
+                if (KoreanStatus.Length > 0) KoreanStatus = $"한국어 뜻 채우는 중 {done}/{rows.Count} — 영어 문장은 지금 저장해도 됩니다";
+            });
+            var call = await _host.ToKoreanAsync(rows.Select(r => (r.En, r.Role.Length > 0 && English(r.Role) != r.Role ? r.Notes.Prepend($"{English(r.Role)} = {r.Role}").ToList() : r.Notes)).ToList(), (start, texts) => ((IProgress<(int, IReadOnlyList<string>)>)got).Report((start, texts)), cts.Token);
+            if (call.Value is null) left = "한국어 뜻을 다 채우지 못했습니다 — " + call.Error;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            AppLog.Exception("캐릭터 문장의 한국어 뜻을 채우지 못함", ex);
+            left = "한국어 뜻을 다 채우지 못했습니다 — " + ex.Message;
+        }
+        finally
+        {
+            _koreanCts = null;
+            cts.Dispose();
+            KoreanStatus = "";
+            if (left.Length > 0) Status = left;
             _host.Rest();
         }
     }

@@ -98,7 +98,7 @@ public class ChatParallelTests
     {
         Assert.True(ChatParallel.ContextBudget < LlmModel.TextContextSize);
         var args = LlamaServer.BuildArguments(new LlamaServerOptions("s.exe", "m.gguf", null, LlmModel.TextContextSize, true, "log"), 5000);
-        Assert.Contains($"-np {ChatParallel.MaxParallel} -kvu", args);
+        Assert.Contains($"-np {ChatParallel.ServerSlots} -kvu", args);
     }
 
     private static void InterlockedMax(ref int target, int value)

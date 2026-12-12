@@ -18,7 +18,16 @@ public interface ICharacterHost
     bool EnsureModel();
 
     Task<WriterCall<IReadOnlyList<string?>>> ToEnglishAsync(IReadOnlyList<string> texts, CancellationToken ct);
-    Task<WriterCall<IReadOnlyList<PersonText>>> WriteAsync(IReadOnlyList<PersonSpec> people, bool longer, CancellationToken ct);
+
+    /// <param name="got">다 쓴 묶음이 나올 때마다(첫 사람의 차례, 문장들). 부르는 스레드는 정해져 있지 않다.</param>
+    Task<WriterCall<IReadOnlyList<PersonText>>> WriteAsync(IReadOnlyList<PersonSpec> people, bool longer, Action<int, IReadOnlyList<PersonText>> got, CancellationToken ct);
+
+    /// <summary>쓴 문장의 한국어 뜻. 못 옮긴 것은 빈 글.</summary>
+    Task<WriterCall<IReadOnlyList<string>>> ToKoreanAsync(IReadOnlyList<(string En, IReadOnlyList<string> Notes)> sentences, Action<int, IReadOnlyList<string>> got, CancellationToken ct);
+
+    /// <summary>지난번에 켜고 끈 값. 없거나 읽지 못하면 처음 상태.</summary>
+    MixChoices LoadChoices();
+    void SaveChoices(MixChoices choices);
 
     /// <summary>태그의 한국어 설명(도움말). 없으면 빈 글.</summary>
     string KoreanOf(string tag);

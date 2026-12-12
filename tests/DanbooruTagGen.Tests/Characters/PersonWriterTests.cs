@@ -42,6 +42,15 @@ public class PersonWriterTests
     }
 
     [Fact]
+    public void CurlsOfPermedHair_AreNotInvented()
+    {
+        var permed = new PersonSpec("a man", [new(TraitKind.HairStyle, "softly permed hair")], PersonSex.Male);
+        Assert.Empty(PersonCheck.Problems(permed, "a man with softly permed hair that falls in loose curls"));
+        var straight = new PersonSpec("a man", [new(TraitKind.HairStyle, "straight hair")], PersonSex.Male);
+        Assert.Equal(["\"curls\" was not given"], PersonCheck.Problems(straight, "a man with straight hair and loose curls"));
+    }
+
+    [Fact]
     public void Plain_IsReadable_AndPassesItsOwnCheck()
     {
         Assert.Equal("a woman with long red hair, a braided ponytail, yellow eyes, ringed eyes and large breasts", Makima.Plain());
@@ -59,12 +68,47 @@ public class PersonWriterTests
         }
     }
 
+    /// <summary>목록의 값 하나라도 검사에 걸리면 모델이 맞게 써도 늘 다시 묻고 단순한 문장이 된다.</summary>
+    [Fact]
+    public void EveryValue_PassesTheCheck_AndTheGuard()
+    {
+        var wrong = new List<string>();
+        foreach (var sex in new[] { PersonSex.Female, PersonSex.Male })
+            foreach (var kind in MixValues.Kinds)
+                foreach (var v in MixValues.For(kind, sex))
+                {
+                    PersonTrait[] traits = kind is TraitKind.HairColor or TraitKind.HairLength ? [new(kind, v.En), new(TraitKind.EyeColor, "green eyes")]
+                        : kind == TraitKind.EyeColor ? [new(TraitKind.HairColor, "black hair"), new(kind, v.En)]
+                        : [new(TraitKind.HairColor, "blonde hair"), new(TraitKind.EyeColor, "green eyes"), new(kind, v.En)];
+                    if (kind == TraitKind.HairColor) traits = [.. traits, new(TraitKind.HairLength, "very long hair")];
+                    var spec = PersonSpecs.Build(sex, "knight", traits, []);
+                    var plain = spec.Plain();
+                    wrong.AddRange(PersonCheck.Problems(spec, plain).Select(p => $"{v.En}: {p}"));
+                    if (PersonGuard.Repair(plain, out var word) != plain || PersonGuard.Repair(v.Ko, out word) != v.Ko) wrong.Add($"{v.Ko} / {v.En}: {word}");
+                    if (TagKey.Split("name, " + plain).Count() != 1) wrong.Add($"{v.En}: split");
+                    if (kind == TraitKind.Ethnicity && PersonCheck.EthnicityOnly(v.En) != v.En) wrong.Add($"{v.En}: not known as an ethnicity");
+                    // 흰 머리를 주지 않았는데 쓰면 잡혀야 한다
+                    if (kind == TraitKind.HairColor && !v.En.Contains("pale") && !v.En.Contains("silver") && PersonCheck.Problems(spec, plain.Replace("green eyes", "red eyes")).Count == 0) wrong.Add($"{v.En}: hides other colors");
+                }
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        Assert.Equal("very long black hair fading to red tips", PersonSpec.Merged([new(TraitKind.HairColor, "black hair fading to red tips"), new(TraitKind.HairLength, "very long hair")])[0]);
+    }
+
+    [Theory]
+    [InlineData("a woman with black hair fading to red tips", true)]
+    [InlineData("a woman whose jet black hair fades into crimson tips", true)]
+    [InlineData("a woman with black hair", false)]
+    public void TwoColors_AreBothNeeded(string text, bool ok) =>
+        Assert.Equal(ok, PersonCheck.Problems(new PersonSpec("a woman", [new(TraitKind.HairColor, "black hair fading to red tips")], PersonSex.Female), text).Count == 0);
+
     [Theory]
     [InlineData(PersonSex.Female, null, null, "a woman")]
     [InlineData(PersonSex.Male, "Arab", "", "an Arab man")]
     [InlineData(PersonSex.Female, "Russian", "a knight", "a Russian female knight")]
     [InlineData(PersonSex.Female, "Asian", "female knight", "an Asian female knight")]
     [InlineData(PersonSex.Female, null, "elven witch", "an elven witch")]
+    [InlineData(PersonSex.Male, "Ukrainian", null, "a Ukrainian man")]
+    [InlineData(PersonSex.Female, "Uzbek", null, "an Uzbek woman")]
     public void Heads(PersonSex sex, string? ethnicity, string? role, string head) => Assert.Equal(head, PersonSpec.MakeHead(sex, ethnicity, role));
 
     [Fact]
@@ -84,7 +128,7 @@ public class PersonWriterTests
     private const string GoodAnswer = "a woman with long crimson hair woven into a braided ponytail and ringed golden eyes";
 
     private static string Answer(params string[] en) =>
-        JsonSerializer.Serialize(en.Select((e, i) => (Key: $"p{i + 1}", e)).ToDictionary(p => p.Key, p => new { en = p.e, ko = "붉은 머리 여자" }));
+        JsonSerializer.Serialize(en.Select((e, i) => (Key: $"p{i + 1}", e)).ToDictionary(p => p.Key, p => p.e));
 
     [Fact]
     public async Task Writes_RetriesOnlyTheWrongOnes_ThenFallsBackToPlain()
@@ -94,7 +138,7 @@ public class PersonWriterTests
         var texts = await new PersonWriter(chat).WriteAsync([Makima, Makima, Makima], false, default);
         Assert.Equal([false, false, true], texts.Select(t => t.Plain));
         Assert.Equal(GoodAnswer + ", with large breasts", texts[0].En);
-        Assert.EndsWith("큰 가슴", texts[0].Ko);
+        Assert.Equal("", texts[0].Ko);
         Assert.DoesNotContain("breasts", chat.Asks[0].User);
         Assert.Contains("long red hair;", chat.Asks[0].User);
         Assert.Equal(Makima.Plain(), texts[2].En);
@@ -122,6 +166,13 @@ public class PersonWriterTests
         Assert.Equal((GoodAnswer + " like embers, with large breasts", false), (text.En, text.Plain));
     }
 
+    [Theory]
+    [InlineData(",")]
+    [InlineData(", and ")]
+    [InlineData(" and")]
+    public async Task DanglingEnd_IsCut(string tail) =>
+        Assert.Equal(GoodAnswer + ", with large breasts", Assert.Single(await new PersonWriter(new ScriptedChat(ScriptedChat.Ok(Answer(GoodAnswer + tail)))).WriteAsync([Makima], false, default)).En);
+
     [Fact]
     public async Task Unreadable_Answers_BecomePlain()
     {
@@ -134,6 +185,31 @@ public class PersonWriterTests
     {
         var chat = new ScriptedChat(ScriptedChat.Ok(Answer(GoodAnswer + " and a youthful face")));
         Assert.True((await new PersonWriter(chat).WriteAsync([Makima], true, default))[0].Plain);
+    }
+
+    [Fact]
+    public async Task ManyPeople_ComeBackInOrder_ChunkByChunk()
+    {
+        // 사람마다 다른 머리색을 주고, 답에도 그 색을 쓰게 한다
+        string[] colors = ["black", "blue", "green", "white", "pink", "purple", "orange"];
+        var people = colors.Select(c => new PersonSpec("a woman", [new(TraitKind.HairColor, c + " hair")], PersonSex.Female)).ToList();
+        var chat = new ScriptedChat((ask, _) => ScriptedChat.Ok(Answer(ask.User.Split('\n').Where(l => l.StartsWith('p')).Select(l => "a woman with smooth " + l.Split("features: ")[1].Split('.')[0]).ToArray())));
+        var got = new SortedDictionary<int, IReadOnlyList<PersonText>>();
+        var texts = await new PersonWriter(chat).WriteAsync(people, false, default, (start, part) => { lock (got) got[start] = part; });
+        Assert.Equal(colors.Select(c => $"a woman with smooth {c} hair"), texts.Select(t => t.En));
+        Assert.Equal([0, 3, 6], got.Keys);
+        Assert.Equal(texts, got.Values.SelectMany(p => p));
+        Assert.Equal(3, chat.Asks.Count);
+    }
+
+    [Fact]
+    public async Task KoreanMeaning_IsAskedApart_AndSizesAreAddedByTheApp()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"t1":"붉은 머리를 낮게 올린 여자","t2":"sorry","t3":"긴 漢 머리 여자"}"""));
+        var got = await new PersonWriter(chat).ToKoreanAsync([("a woman with red hair, with large breasts", ["a low bun = 낮게 틀어 올린 머리"]), ("a woman", []), ("a man", [])], default);
+        Assert.Equal(["붉은 머리를 낮게 올린 여자, 큰 가슴", "", "긴 머리 여자"], got.Select(g => g.Replace("  ", " ")));
+        Assert.DoesNotContain("breasts", chat.Asks[0].User);
+        Assert.Contains("a low bun = 낮게 틀어 올린 머리", chat.Asks[0].User);
     }
 
     [Fact]

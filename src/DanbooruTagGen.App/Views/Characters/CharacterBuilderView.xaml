@@ -38,6 +38,23 @@
             </Setter>
         </Style>
 
+        <!-- 섞을 값 하나. 사용자가 더한 값에는 지우는 ✕가 붙는다. -->
+        <DataTemplate x:Key="MixValue">
+            <StackPanel Orientation="Horizontal">
+                <ToggleButton Style="{StaticResource Chip}" Content="{Binding Label}" IsChecked="{Binding IsOn}" ToolTip="{Binding Tip}"/>
+                <Button Content="✕" FontSize="9" Padding="4,0" Margin="-2,2,6,2" VerticalAlignment="Center" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Wb.MutedText}"
+                        Command="{Binding RemoveCommand}" ToolTip="직접 더한 이 값을 목록에서 지웁니다" AutomationProperties.Name="직접 더한 값 지우기" Visibility="{Binding IsAdded, Converter={StaticResource BoolToVis}}"/>
+            </StackPanel>
+        </DataTemplate>
+        <Style x:Key="MixValues" TargetType="ItemsControl">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="ItemTemplate" Value="{StaticResource MixValue}"/>
+            <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></Setter.Value></Setter>
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value><Style TargetType="ContentPresenter"><Setter Property="Visibility" Value="{Binding IsShown, Converter={StaticResource BoolToVis}}"/></Style></Setter.Value>
+            </Setter>
+        </Style>
+
         <DataTemplate x:Key="RowTemplate">
             <Border Background="{StaticResource Wb.Surface}" BorderBrush="{StaticResource Wb.PanelBorder}" BorderThickness="1" CornerRadius="4" Padding="8,6" Margin="0,0,6,6">
                 <DockPanel>
@@ -125,7 +142,7 @@
         <!-- 만들기(왼쪽)와 넣기(오른쪽). 좁으면 아랫줄로 내려간다. -->
         <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
             <WrapPanel Margin="0,0,24,4">
-                <Button Content="문장 만들기" Style="{StaticResource Btn}" FontWeight="Bold" Command="{Binding WriteCommand}" ToolTip="체크한 줄 가운데 문장이 없거나 특징이 바뀐 줄을 씁니다. 만드는 동안 다른 탭에서 작업해도 됩니다."/>
+                <Button Content="문장 만들기" Style="{StaticResource Btn}" FontWeight="Bold" Command="{Binding WriteCommand}" ToolTip="체크한 줄 가운데 문장이 없거나 특징이 바뀐 줄을 씁니다. 영어 문장을 먼저 쓰고 한국어 뜻은 이어서 채웁니다. 만드는 동안 다른 탭에서 작업해도 됩니다."/>
                 <Button Content="멈추기" Style="{StaticResource Btn}" Command="{Binding StopCommand}"/>
                 <TextBlock Text="길이" VerticalAlignment="Center" Margin="6,0,6,0"/>
                 <RadioButton Content="길게" IsChecked="{Binding IsLonger}" GroupName="Len" VerticalAlignment="Center" Margin="0,0,8,0"/>
@@ -144,6 +161,8 @@
         </WrapPanel>
         <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
             <ProgressBar DockPanel.Dock="Left" IsIndeterminate="{Binding IsBusy}" Width="60" Height="10" Margin="0,0,8,0" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"/>
+            <TextBlock DockPanel.Dock="Right" Text="{Binding KoreanStatus}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="12,0,0,0"
+                       Visibility="{Binding KoreanStatus, Converter={StaticResource NonEmptyToVis}}"/>
             <TextBlock Text="{Binding Status}" TextWrapping="Wrap" MinHeight="16" AutomationProperties.LiveSetting="Polite"/>
         </DockPanel>
 
@@ -183,37 +202,50 @@
                             <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
                                        Text="세상에 없는 새 인물을 여러 명 만듭니다. 캐릭터 이름은 필요 없습니다 — 어떤 인물인지만 적으세요."/>
                             <TextBlock Text="어떤 인물? (비워도 됨)" FontWeight="Bold"/>
-                            <TextBlock Style="{StaticResource Muted}" Margin="0,2,0,2" Text="예: 여기사  /  차가운 인상의 은발 마녀"/>
-                            <TextBox Text="{Binding Theme, UpdateSourceTrigger=PropertyChanged}" MaxLength="80" Margin="0,2,0,0" AutomationProperties.Name="어떤 인물" ToolTip="적은 특징(은발 등)은 모두에게 고정되고 나머지는 사람마다 다르게 섞입니다. 비우면 그냥 여성 · 남성입니다."/>
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,2,0,2" Text="예: 차가운 인상의 은발 마녀&#x0a;쉼표로 나누면 역할이 여럿입니다: 은발 여기사, 마녀, 궁수"/>
+                            <TextBox Text="{Binding Theme, UpdateSourceTrigger=PropertyChanged}" MaxLength="300" Margin="0,2,0,0" AutomationProperties.Name="어떤 인물" ToolTip="역할이 여럿이면 인원을 고르게 나눕니다. 역할 앞에 적은 특징은 그 역할에만 고정되고(은발 여기사), 특징만 따로 적으면 모두에게 고정됩니다(은발, 여기사, 마녀). 비우면 그냥 여성 · 남성입니다."/>
                             <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                                 <TextBlock Text="인원" VerticalAlignment="Center" Margin="0,0,4,0"/>
                                 <TextBox Text="{Binding CountText, UpdateSourceTrigger=PropertyChanged}" Width="44" MaxLength="3" Margin="0,0,10,0" AutomationProperties.Name="인원"/>
                                 <ComboBox SelectedIndex="{Binding ThemeSexIndex}" Width="64" Margin="0,0,10,0"><ComboBoxItem Content="여성"/><ComboBoxItem Content="남성"/></ComboBox>
                                 <Button Content="조합 만들기" Style="{StaticResource Btn}" FontWeight="Bold" Command="{Binding MixCommand}"/>
                             </StackPanel>
-                            <TextBlock Style="{StaticResource Muted}" Margin="0,6,0,4"
-                                       Text="켠 값끼리 고르게 섞습니다. 하나만 켜면 고정, 다 끄면 뺍니다. 복장을 빼도 '여기사' 같은 말 때문에 그림에 갑옷이 나올 수 있습니다."/>
+                            <TextBlock Text="{Binding KindsTitle}" FontWeight="Bold" Margin="0,10,0,0"/>
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,2,0,4"
+                                       Text="켠 값끼리 고르게 섞습니다. 하나만 켜면 고정, 다 끄면 뺍니다. 여성과 남성은 따로 기억하고, 앱을 껐다 켜도 남습니다."/>
+                            <DockPanel Margin="0,0,4,4">
+                                <TextBlock DockPanel.Dock="Left" Text="값 찾기" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBox Text="{Binding KindSearch, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="값 찾기" ToolTip="예: 땋은, 안경, 갑옷. 찾는 동안 [기본] [모두] [없음]은 보이는 값만 바꿉니다."/>
+                            </DockPanel>
                         </StackPanel>
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <ItemsControl ItemsSource="{Binding Kinds}" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Expander Margin="0,0,4,3">
+                                        <Expander Margin="0,0,4,3" IsExpanded="{Binding IsExpanded}" Visibility="{Binding IsShown, Converter={StaticResource BoolToVis}}">
                                             <Expander.Header>
                                                 <TextBlock><Run Text="{Binding Name, Mode=OneWay}" FontWeight="Bold"/><Run Text="{Binding Summary, StringFormat='  {0}', Mode=OneWay}" Foreground="{StaticResource Wb.MutedText}"/></TextBlock>
                                             </Expander.Header>
                                             <StackPanel Margin="20,2,0,6">
-                                                <ItemsControl ItemsSource="{Binding Values}" Focusable="False">
-                                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate><ToggleButton Style="{StaticResource Chip}" Content="{Binding Label}" IsChecked="{Binding IsOn}" ToolTip="{Binding Tip}"/></DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4" Visibility="{Binding CanSkip, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="붙일 사람" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                    <ComboBox SelectedIndex="{Binding ShareIndex}" Width="104" AutomationProperties.Name="붙일 사람">
+                                                        <ComboBoxItem Content="모두"/><ComboBoxItem Content="절반"/><ComboBoxItem Content="셋에 하나"/><ComboBoxItem Content="열에 하나"/>
+                                                    </ComboBox>
+                                                </StackPanel>
+                                                <ItemsControl ItemsSource="{Binding Usual}" Style="{StaticResource MixValues}"/>
+                                                <StackPanel Visibility="{Binding HasUnusual, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="독특한 것 (처음에는 꺼져 있음)" Style="{StaticResource Muted}" Margin="0,6,0,0"/>
+                                                    <ItemsControl ItemsSource="{Binding Unusual}" Style="{StaticResource MixValues}"/>
+                                                </StackPanel>
+                                                <WrapPanel Margin="0,4,0,0">
+                                                    <Button Content="기본" Style="{StaticResource Btn}" Margin="0,0,4,0" Command="{Binding BasicsCommand}" ToolTip="흔한 값은 모두 켜고 독특한 것은 끕니다."/>
+                                                    <Button Content="모두" Style="{StaticResource Btn}" Margin="0,0,4,0" Command="{Binding AllCommand}"/>
+                                                    <Button Content="없음" Style="{StaticResource Btn}" Margin="0" Command="{Binding NoneCommand}"/>
+                                                </WrapPanel>
                                                 <DockPanel Margin="0,4,0,0">
-                                                    <Button DockPanel.Dock="Right" Content="없음" Style="{StaticResource Btn}" Margin="4,0,0,0" Command="{Binding NoneCommand}"/>
-                                                    <Button DockPanel.Dock="Right" Content="모두" Style="{StaticResource Btn}" Margin="4,0,0,0" Command="{Binding AllCommand}"/>
                                                     <Button DockPanel.Dock="Right" Content="더하기" Style="{StaticResource Btn}" Margin="4,0,0,0" Command="{Binding AddCustomCommand}"/>
-                                                    <TextBox Text="{Binding Custom, UpdateSourceTrigger=PropertyChanged}" MaxLength="80" ToolTip="목록에 없는 값을 직접 더합니다(한국어 가능)." AutomationProperties.Name="직접 더할 값">
+                                                    <TextBox Text="{Binding Custom, UpdateSourceTrigger=PropertyChanged}" MaxLength="200" ToolTip="목록에 없는 값을 직접 더합니다. 쉼표로 여럿, 한국어 가능." AutomationProperties.Name="직접 더할 값">
                                                         <TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding AddCustomCommand}"/></TextBox.InputBindings>
                                                     </TextBox>
                                                 </DockPanel>

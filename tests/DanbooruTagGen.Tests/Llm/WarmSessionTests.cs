@@ -40,6 +40,25 @@ public class WarmSessionTests
         Assert.True(session.IsRunning);
     }
 
+    // 요청 여럿을 한 번에 시켜도, 답이 오고 있으면 시간을 다시 잰다
+    [Fact]
+    public async Task Limit_IsMeasuredAgain_AtEveryAnswer()
+    {
+        await using var session = Session(new Runner(), 400);
+        int done = await session.UseAsync(async (chat, ct) =>
+        {
+            int n = 0;
+            for (; n < 5; n++)
+            {
+                await Task.Delay(150, ct);
+                await chat.AskAsync(new ChatAsk(null, "q", null, 0, 1), ct);
+            }
+            return n;
+        }, CancellationToken.None);
+        Assert.Equal(5, done);
+        await Assert.ThrowsAsync<SessionLostException>(() => session.UseAsync(async (_, ct) => { await Task.Delay(5000, ct); return 1; }, CancellationToken.None));
+    }
+
     [Fact]
     public async Task Use_StartFailure_RethrowsOriginal()
     {

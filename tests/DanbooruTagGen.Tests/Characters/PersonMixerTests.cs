@@ -5,7 +5,7 @@ namespace DanbooruTagGen.Tests.Characters;
 public class PersonMixerTests
 {
     private static IReadOnlyList<MixKind> Defaults(PersonSex sex = PersonSex.Female) =>
-        MixValues.Kinds.Where(MixValues.MixedByDefault).Select(k => new MixKind(k, MixValues.For(k, sex))).ToList();
+        MixValues.Kinds.Where(MixValues.MixedByDefault).Select(k => new MixKind(k, MixValues.For(k, sex).Where(v => !v.Rare).ToList())).ToList();
 
     private static MixKind Kind(TraitKind kind, params string[] values) => new(kind, values.Select(v => new MixValue(v, v)).ToList());
 
@@ -53,8 +53,12 @@ public class PersonMixerTests
     }
 
     [Fact]
-    public void Defaults_AreUnique_AndPassTheGuard()
+    public void Defaults_AreUnique_AndMany()
     {
+        Assert.All(new[] { PersonSex.Female, PersonSex.Male }, sex => Assert.True(MixValues.Kinds.Sum(k => MixValues.For(k, sex).Count) > 600));
+        Assert.DoesNotContain(MixValues.For(TraitKind.HairStyle, PersonSex.Male), v => v.En.Contains("twin braids"));
+        Assert.DoesNotContain(MixValues.For(TraitKind.Outfit, PersonSex.Male), v => v.En.Contains("dress") && !v.En.Contains("dress shirt"));
+        Assert.DoesNotContain(MixValues.For(TraitKind.Face, PersonSex.Female), v => v.En.Contains("beard"));
         foreach (var sex in new[] { PersonSex.Female, PersonSex.Male })
             foreach (var kind in MixValues.Kinds)
             {
@@ -63,6 +67,59 @@ public class PersonMixerTests
                 Assert.Equal(values.Count, values.Select(v => v.En).Distinct().Count());
                 Assert.Equal(values.Count, values.Select(v => v.Ko).Distinct().Count());
             }
+    }
+
+    [Fact]
+    public void Share_LeavesSomePeopleWithout()
+    {
+        var kinds = Defaults().Append(new MixKind(TraitKind.Accessory, MixValues.For(TraitKind.Accessory, PersonSex.Female), 0.5)).ToList();
+        int with = PersonMixer.Mix(kinds, 100, new Random(4)).Count(p => p.Values.ContainsKey(TraitKind.Accessory));
+        Assert.InRange(with, 30, 70);
+    }
+
+    [Fact]
+    public void Commas_AreDifferentRoles_WithTheirOwnTraits()
+    {
+        var plans = ThemeHints.Plans("은발 여기사, 마녀, 엘프 궁수");
+        Assert.Equal(["여기사", "마녀", "엘프 궁수"], plans.Select(p => p.Role));
+        Assert.Equal(["silver hair"], plans[0].Hints.Select(h => h.Value.En));
+        Assert.Empty(plans[1].Hints);
+        Assert.Equal([TraitKind.Species], plans[2].Hints.Select(h => h.Kind));
+
+        var shared = ThemeHints.Plans("은발, 여기사, 금발 마녀");   // 특징만 적은 조각은 모두에게, 역할에 적은 것이 먼저
+        Assert.Equal(["여기사", "마녀"], shared.Select(p => p.Role));
+        Assert.Equal(["silver hair", "golden blonde hair"], shared.Select(p => Assert.Single(p.Hints).Value.En));
+
+        Assert.Equal([""], ThemeHints.Plans("").Select(p => p.Role));
+        Assert.Equal("", Assert.Single(ThemeHints.Plans(" , ")).Role);
+        Assert.Equal("silver hair", Assert.Single(Assert.Single(ThemeHints.Plans("은발")).Hints).Value.En);
+    }
+
+    [Fact]
+    public void Choices_AreKept_AndNewValuesStartAtTheirDefault()
+    {
+        const TraitKind kind = TraitKind.HairStyle;
+        var all = MixValues.For(kind, PersonSex.Female);
+        var old = all.Skip(3).ToList();   // 나중에 세 가지가 늘었다
+        var rare = old.First(v => v.Rare);
+        var mine = new MixValue("달 모양 머리", "달 모양 머리");
+        var saved = KindChoice.From(kind, old, old.Select(v => (v, v == rare || (!v.Rare && v != old[0]))).Append((mine, false)).ToList(), 1);
+        Assert.Equal(2, saved.Changed.Count);
+
+        var choices = new MixChoices { Kinds = { [MixChoices.Key(PersonSex.Female, kind)] = saved } };
+        var json = System.Text.Json.JsonSerializer.Serialize(choices, DanbooruTagGen.Core.Persistence.JsonStore.Options);
+        var back = System.Text.Json.JsonSerializer.Deserialize<MixChoices>(json, DanbooruTagGen.Core.Persistence.JsonStore.Options)!;
+        var got = back.Of(PersonSex.Female, kind).Apply(kind, all);
+        Assert.Equal(all.Count + 1, got.Count);
+        Assert.All(got, g => Assert.Equal(g.Value == rare || (!g.Value.Rare && g.Value != old[0] && g.Value != mine), g.On));
+        Assert.True(got[^1].Added);
+        // 남성 쪽은 그대로
+        Assert.All(back.Of(PersonSex.Male, kind).Apply(kind, MixValues.For(kind, PersonSex.Male)), g => Assert.Equal(!g.Value.Rare, g.On));
+        // 뺀 종류는 값이 늘어도 뺀 채
+        var off = KindChoice.From(kind, old, old.Select(v => (v, false)).ToList(), 1);
+        Assert.DoesNotContain(off.Apply(kind, all), g => g.On);
+        Assert.True(KindChoice.From(TraitKind.Face, MixValues.For(TraitKind.Face, PersonSex.Male), MixValues.For(TraitKind.Face, PersonSex.Male).Select(v => (v, false)).ToList(), 0.5).IsDefault);
+        Assert.DoesNotContain(new MixChoices { Kinds = null! }.Of(PersonSex.Male, TraitKind.Skin).Apply(TraitKind.Skin, MixValues.For(TraitKind.Skin, PersonSex.Male)), g => g.On);
     }
 
     [Fact]

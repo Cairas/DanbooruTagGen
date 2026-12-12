@@ -7,6 +7,7 @@ using DanbooruTagGen.App.Views.Characters;
 using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Characters;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 using DanbooruTagGen.Llm;
@@ -88,12 +89,40 @@ public sealed class CharacterHost : ICharacterHost
     public Task<WriterCall<IReadOnlyList<string?>>> ToEnglishAsync(IReadOnlyList<string> texts, CancellationToken ct) =>
         CallAsync((chat, token) => new PersonWriter(chat, WriterLog.Append).ToEnglishAsync(texts, token), ct);
 
-    public async Task<WriterCall<IReadOnlyList<PersonText>>> WriteAsync(IReadOnlyList<PersonSpec> people, bool longer, CancellationToken ct)
+    public async Task<WriterCall<IReadOnlyList<PersonText>>> WriteAsync(IReadOnlyList<PersonSpec> people, bool longer, Action<int, IReadOnlyList<PersonText>> got, CancellationToken ct)
     {
         WriterLog.Append($"characters write {people.Count} {(longer ? "long" : "normal")}");
-        var call = await CallAsync((chat, token) => new PersonWriter(chat, WriterLog.Append).WriteAsync(people, longer, token), ct);
+        var call = await CallAsync((chat, token) => new PersonWriter(chat, WriterLog.Append).WriteAsync(people, longer, token, got), ct);
         if (call.Value is { } texts) WriterLog.Append($"characters got {texts.Count}, plain {texts.Count(t => t.Plain)}");
         return call;
+    }
+
+    public async Task<WriterCall<IReadOnlyList<string>>> ToKoreanAsync(IReadOnlyList<(string En, IReadOnlyList<string> Notes)> sentences, Action<int, IReadOnlyList<string>> got, CancellationToken ct)
+    {
+        var call = await CallAsync((chat, token) => new PersonWriter(chat, WriterLog.Append).ToKoreanAsync(sentences, token, got), ct);
+        if (call.Value is { } texts) WriterLog.Append($"characters korean {texts.Count}, empty {texts.Count(t => t.Length == 0)}");
+        return call;
+    }
+
+    public MixChoices LoadChoices()
+    {
+        try { return JsonStore.LoadOrDefault(AppPaths.MixChoicesFile, new MixChoices()); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Exception("캐릭터 만들기에서 고른 값을 읽지 못함", ex);
+            return new MixChoices();
+        }
+    }
+
+    public void SaveChoices(MixChoices choices)
+    {
+        if (AppWriteGuard.Frozen) return;   // 백업 복원 후 재시작 중
+        try
+        {
+            AppPaths.EnsureAppDataDir();
+            JsonStore.SaveAtomic(choices, AppPaths.MixChoicesFile);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Exception("캐릭터 만들기에서 고른 값을 저장하지 못함", ex); }
     }
 
     public string KoreanOf(string tag) => _main.TagInfo?.Lookup(tag) is { } t ? (t.Description.Length > 0 ? t.Description : string.Join(", ", t.Aliases.Where(a => a.Any(c => c is >= '가' and <= '힣')).Take(3))) : "";

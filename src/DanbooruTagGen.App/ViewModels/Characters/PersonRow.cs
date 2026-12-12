@@ -56,11 +56,13 @@ public sealed partial class PersonRow : ObservableObject
     }
 
     /// <summary>백지부터의 줄.</summary>
-    public PersonRow(string title, PersonMix mix, PersonSex sex, string role)
+    /// <param name="plan">역할과, 그 역할에 고정한 특징([다시 섞기]도 지킨다).</param>
+    public PersonRow(string title, PersonMix mix, PersonSex sex, RolePlan plan)
     {
+        Fixed = plan.Hints;
         _koreanOf = _ => "";
         _filling = true;
-        (Title, Role, SexIndex) = (title, role, sex == PersonSex.Male ? 1 : 0);
+        (Title, Role, SexIndex) = (title, plan.Role, sex == PersonSex.Male ? 1 : 0);
         _filling = false;
         SetMix(mix);
         IsChecked = true;
@@ -68,6 +70,7 @@ public sealed partial class PersonRow : ObservableObject
 
     public CharacterInput? Input { get; }
     public PersonMix? Mix { get; private set; }
+    public IReadOnlyList<ThemeHint> Fixed { get; } = Array.Empty<ThemeHint>();
     /// <summary>주제에서 특징을 뺀 역할("여기사"). 없으면 빈 글.</summary>
     public string Role { get; } = "";
     public IReadOnlyList<string> Hints { get; } = Array.Empty<string>();
@@ -227,6 +230,9 @@ public sealed partial class PersonRow : ObservableObject
     private void ClearText() => (En, Ko, IsPlain, IsStale) = ("", "", false, false);
 
     internal void SetText(PersonText text) => (En, Ko, IsPlain, IsStale) = (text.En, text.Ko, text.Plain, false);
+
+    /// <summary>한국어 뜻을 옮길 때 쓸 말: 섞은 값은 한국어를 안다("a low bun = 낮게 틀어 올린 머리").</summary>
+    internal IReadOnlyList<string> Notes => IsMixed ? ChosenChips.Where(c => c.Label != c.En).Select(c => $"{c.En} = {c.Label}").ToList() : Array.Empty<string>();
 
     /// <summary>만들 수 없는 까닭이 먼저, 그다음 어떻게 찾았는지.</summary>
     private void Refresh()

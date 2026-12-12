@@ -41,6 +41,7 @@ public static class TraitWords
     [
         ("mole", "점"), ("twin tails", "양갈래 머리"), ("ponytail", "포니테일"), ("braid", "땋은 머리"), ("sidelocks", "옆머리"), ("hair bun", "틀어 올린 머리"), ("bangs", "앞머리"), ("spiky", "삐죽삐죽한"), ("ringed eyes", "고리 무늬 눈"), ("stray strand", "삐친 머리카락"),
         ("ringlet", "돌돌 말린 머리"), ("upturned eyes", "눈꼬리가 올라간 눈"), ("downturned eyes", "눈꼬리가 처진 눈"), ("heavy-lidded", "반쯤 감긴 눈"), ("bob cut", "단발"), ("auburn", "적갈색"), ("amber", "호박색"),
+        ("temples", "관자놀이"), ("cheekbones", "광대뼈"), ("nape", "목덜미"), ("jawline", "턱선"), ("scalp", "두피"), ("collarbone", "쇄골"), ("sheen", "윤기"), ("tousled", "헝클어진"),
     ];
 
     public static string? KoreanOfSize(string english) => english switch

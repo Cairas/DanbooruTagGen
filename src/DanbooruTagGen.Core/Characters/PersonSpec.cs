@@ -16,7 +16,9 @@ public sealed record PersonSpec(string Head, IReadOnlyList<PersonTrait> Traits, 
         if (body.Length == 0) body = male ? "man" : "woman";
         else if (!body.Split(' ', '-').Any(w => GenderWords.Contains(w.ToLowerInvariant()))) body = (male ? "male " : "female ") + body;
         if (ethnicity is { Length: > 0 } && !body.Contains(ethnicity, StringComparison.OrdinalIgnoreCase)) body = ethnicity.Trim() + " " + body;
-        return ("aeiouAEIOU".Contains(body[0]) ? "an " : "a ") + body;
+        // 글자는 모음이지만 "유"로 소리 나는 말(Ukrainian · Eurasian)은 a
+        bool an = "aeiouAEIOU".Contains(body[0]) && !new[] { "uk", "eu", "uni" }.Any(p => body.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+        return (an ? "an " : "a ") + body;
     }
 
     private static readonly HashSet<string> GenderWords = new(StringComparer.Ordinal)
@@ -25,9 +27,9 @@ public sealed record PersonSpec(string Head, IReadOnlyList<PersonTrait> Traits, 
     /// <summary>모델이 두 번 다 틀렸을 때 앱이 특징을 이어 붙인 문장.</summary>
     public string Plain()
     {
-        var items = Merged(Traits.Where(t => t.Kind is not (TraitKind.Outfit or TraitKind.Extra)).ToList());
+        var items = Merged(Traits.Where(t => t.Kind is not (TraitKind.Outfit or TraitKind.Accessory or TraitKind.Extra)).ToList());
         var text = Head + (items.Count > 0 ? " with " + Join(items) : "");
-        var worn = Traits.Where(t => t.Kind == TraitKind.Outfit).Select(t => t.En).ToList();
+        var worn = Traits.Where(t => t.Kind is TraitKind.Outfit or TraitKind.Accessory).Select(t => t.En).ToList();
         if (worn.Count > 0) text += ", wearing " + Join(worn);
         foreach (var extra in Traits.Where(t => t.Kind == TraitKind.Extra)) text += ", " + extra.En;
         return text;
@@ -38,12 +40,13 @@ public sealed record PersonSpec(string Head, IReadOnlyList<PersonTrait> Traits, 
     {
         var items = traits.Select(t => t.En).ToList();
         var length = traits.Where(t => t.Kind == TraitKind.HairLength && t.En.EndsWith(" hair", StringComparison.Ordinal)).ToList();
-        var color = traits.Where(t => t.Kind == TraitKind.HairColor && t.En.EndsWith(" hair", StringComparison.Ordinal)).ToList();
-        if (length.Count == 1 && color.Count > 0)
+        var color = traits.Where(t => t.Kind == TraitKind.HairColor && t.En.Split(' ').Contains("hair")).ToList();
+        if (length.Count == 1 && (color.Count == 1 || color.Count > 1 && color.All(c => c.En.EndsWith(" hair", StringComparison.Ordinal))))
         {
             items.Remove(length[0].En);
             foreach (var c in color) items.Remove(c.En);
-            items.Insert(0, length[0].En[..^"hair".Length] + string.Join(" and ", color.Select(c => c.En[..^" hair".Length])) + " hair");
+            // 색이 하나면 "black hair fading to red tips"처럼 뒤에 말이 더 있을 수 있어 앞에 길이만 붙인다
+            items.Insert(0, length[0].En[..^"hair".Length] + (color.Count == 1 ? color[0].En : string.Join(" and ", color.Select(c => c.En[..^" hair".Length])) + " hair"));
         }
         return items;
     }

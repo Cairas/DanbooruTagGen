@@ -15,7 +15,7 @@ public static class BackupStore
     /// <summary>백업 대상(데이터 폴더 안 파일 이름). 이 목록 밖의 이름은 복원 때도 절대 쓰지 않는다(zip 안 경로 조작 방지).</summary>
     public static readonly IReadOnlyList<string> Files = new[]
     {
-        "settings.json", "pools.json", "recipes.json", "hooks.json", "batch-presets.json", "last-recipe.json",
+        "settings.json", "pools.json", "recipes.json", "hooks.json", "batch-presets.json", "last-recipe.json", "character-mix.json",
     };
 
     public const int KeepDaily = 14;

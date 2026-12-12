@@ -8,7 +8,7 @@ public sealed class SessionLostException(string reason, Exception inner) : Excep
 /// <summary>문장 만들기 창이 열려 있는 동안 언어 모델 서버 하나를 켜 둔다(처음만 수십 초, 그 뒤 요청은 몇 초).
 /// <paramref name="run"/>은 서버를 켜고 일을 시킨 뒤 끄는 함수(앱의 <c>LlmService.RunAsync</c>) — 여기서 시키는 일은
 /// 대화 통로를 내주고 세션이 끝날 때까지 기다리는 것이다. 켜다 실패하면 원래 예외(메모리 부족 등)가 그대로 나간다.
-/// 요청마다 <paramref name="requestLimit"/>을 두고, 넘거나 연결이 끊기면 세션을 끝내고 <see cref="SessionLostException"/>.
+/// 답을 받을 때마다 <paramref name="requestLimit"/>을 다시 재고(요청 여럿을 한 번에 시켜도 된다), 넘거나 연결이 끊기면 세션을 끝내고 <see cref="SessionLostException"/>.
 /// 부르는 쪽이 취소한 것은 세션을 끝내지 않는다.</summary>
 public sealed class WarmSession(Func<Func<ILlmChat, Task<int>>, CancellationToken, Task<int>> run, TimeSpan requestLimit) : IAsyncDisposable
 {
@@ -30,7 +30,7 @@ public sealed class WarmSession(Func<Func<ILlmChat, Task<int>>, CancellationToke
             limit.CancelAfter(requestLimit);
             try
             {
-                return await work(chat, limit.Token).ConfigureAwait(false);
+                return await work(new Answering(chat, () => limit.CancelAfter(requestLimit)), limit.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -48,6 +48,16 @@ public sealed class WarmSession(Func<Func<ILlmChat, Task<int>>, CancellationToke
             }
         }
         finally { _lock.Release(); }
+    }
+
+    private sealed class Answering(ILlmChat chat, Action answered) : ILlmChat
+    {
+        public async Task<ChatReply> AskAsync(ChatAsk ask, CancellationToken ct)
+        {
+            var reply = await chat.AskAsync(ask, ct).ConfigureAwait(false);
+            answered();
+            return reply;
+        }
     }
 
     private async Task<ILlmChat> EnsureStartedAsync(CancellationToken ct)
