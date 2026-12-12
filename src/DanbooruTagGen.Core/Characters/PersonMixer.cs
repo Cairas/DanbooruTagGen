@@ -10,7 +10,7 @@ public sealed record MixKind(TraitKind Kind, IReadOnlyList<MixValue> Values);
 /// <summary>만들 사람 하나의 생김새 조합.</summary>
 public sealed record PersonMix(IReadOnlyDictionary<TraitKind, MixValue> Values)
 {
-    public int DifferenceFrom(PersonMix other, IReadOnlyCollection<TraitKind> mixed) => mixed.Count(k => Values[k] != other.Values[k]);
+    public int DifferenceFrom(PersonMix other, IReadOnlyCollection<TraitKind> mixed) => mixed.Count(k => Values.GetValueOrDefault(k) != other.Values.GetValueOrDefault(k));
 }
 
 /// <summary>특징을 나누는 일은 앱이 한다(설계 2026-12-12): 모델에게 맡기면 비슷한 인물로 쏠린다.

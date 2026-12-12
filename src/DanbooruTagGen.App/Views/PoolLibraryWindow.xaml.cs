@@ -12,6 +12,11 @@ public partial class PoolLibraryWindow : Window
         Strength.Attach(CandidateList, (picked, change, value) => KeepPicked(vm => vm.ChangeStrength(picked, change, value, this)));
     }
 
+    private async void OnBuildCharacters(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is PoolLibraryViewModel vm) await vm.BuildCharactersAsync(this);
+    }
+
     private void OnUndoStrength(object sender, RoutedEventArgs e) => KeepPicked(vm => vm.UndoStrength());
 
     private void OnRemoveCandidates(object sender, RoutedEventArgs e) =>

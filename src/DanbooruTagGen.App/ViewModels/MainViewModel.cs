@@ -817,6 +817,17 @@ public sealed partial class MainViewModel : ObservableObject
         SettingsStore.Save(Settings);
     }
 
+    /// <summary>캐릭터 만들기 창(모달). 문장 분석이 모델을 쓰는 중이면 열지 않는다 — 모델은 한 번에 하나만 켠다.</summary>
+    internal Task OpenCharacterBuilderAsync(System.Windows.Window owner)
+    {
+        if (_llm is null || Workbench is { IsAnalyzing: true })
+        {
+            System.Windows.MessageBox.Show(owner, _llm is null ? "태그 사전을 읽는 중입니다. 잠시 뒤에 열어 주세요." : "작업대가 문장을 분석하는 중입니다. 끝난 뒤에 열어 주세요.", "캐릭터 만들기", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+            return Task.CompletedTask;
+        }
+        return Characters.CharacterHost.OpenAsync(this, _llm, owner);
+    }
+
     private Views.PoolLibraryWindow? _poolLibraryWindow;
 
     [RelayCommand]
