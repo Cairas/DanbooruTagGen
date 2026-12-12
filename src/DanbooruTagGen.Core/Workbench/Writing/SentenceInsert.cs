@@ -18,6 +18,9 @@ public sealed record WriteToAxis(RandomPoolSlot Axis) : WriterTarget;
 /// <summary>새 변주 축(랜덤 풀 — 줄마다 하나). <see cref="Label"/>이 없거나 쓸 수 없으면 "문장".</summary>
 public sealed record WriteToNewAxis(string? Label = null) : WriterTarget;
 
+/// <summary>공용 풀 뒤에 추가한다. 레시피를 바꾸지 않으므로 <see cref="SentenceInsert"/>가 아니라 <see cref="PoolAppend"/>가 넣는다.</summary>
+public sealed record WriteToPool(Pool Pool) : WriterTarget;
+
 /// <summary>넣은 문장 수와, 다른 슬롯들 앞에 새 슬롯이 끼어들었으면 그 자리(화면 상태를 같이 밀어야 한다).</summary>
 public sealed record InsertResult(int Placed, int? ShiftedFrom);
 
@@ -145,7 +148,7 @@ public static class SentenceInsert
             if (!used.Contains($"{baseLabel}{FamilySeparator}{n}")) return $"{baseLabel}{FamilySeparator}{n}";
     }
 
-    private static List<string> Append(IList<string> tags, List<string> texts, double weight)
+    internal static List<string> Append(IList<string> tags, List<string> texts, double weight)
     {
         var placed = new List<string>();
         foreach (var text in texts)

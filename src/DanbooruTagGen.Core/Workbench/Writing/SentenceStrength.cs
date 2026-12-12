@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Workbench.Reading;
 
@@ -8,7 +9,7 @@ namespace DanbooruTagGen.Core.Workbench.Writing;
 /// 랜덤 풀에서 얼마나 자주 뽑히나, 세기는 뽑힌 문장이 그림에 얼마나 세게 먹히나.
 /// 조절 대상은 원문 하나에 문장이 딱 하나인 것(동반 태그·자주도 접두는 그대로 둔다). 태그, 범위 가중치(<c>1.2~1.5</c>),
 /// 문장이 여럿인 묶음은 건드리지 않는다.</summary>
-public static class SentenceStrength
+public static partial class SentenceStrength
 {
     public const double Min = 0.5;
     public const double Max = 2.0;
@@ -52,6 +53,10 @@ public static class SentenceStrength
     /// <summary>원문 안에서 세기를 바꿀 문장 조각: 자리(원문 기준), 길이, 가중치를 뺀 본문, 세기.</summary>
     private readonly record struct Spot(int Start, int Length, string Text, double Weight);
 
+    /// <summary>강조 문법을 여는 괄호: 낱말 시작에서 열리고 <c>\(</c>가 아닌 것.</summary>
+    [GeneratedRegex(@"(?:^|[\s,(\[{|])\(")]
+    private static partial Regex OpensEmphasis();
+
     private static Spot? Find(string raw)
     {
         raw ??= "";
@@ -60,10 +65,12 @@ public static class SentenceStrength
         var body = pick.Explicit ? pick.Body : raw;
         if (body.Contains(TagKey.ImpliesPrefix, StringComparison.OrdinalIgnoreCase)) return null;
 
-        if (body.IndexOf('(') < 0)
+        var bare = body.Trim();
+        if (!OpensEmphasis().IsMatch(bare))
         {
-            var bare = body.Trim();
-            return BundleTags.IsSentence(bare) ? new Spot(offset + body.IndexOf(bare, StringComparison.Ordinal), bare.Length, bare, 1.0) : null;
+            // 이름의 괄호(makima \(chainsaw man\), …)는 강조가 아니다. 짝이 안 맞으면(이모티콘) 감쌀 수 없다.
+            if (bare.Count(c => c == '(') != bare.Count(c => c == ')')) return null;
+            return BundleTags.IsSentence(bare) && TagKey.Split(bare).Count == 1 ? new Spot(offset + body.IndexOf(bare, StringComparison.Ordinal), bare.Length, bare, 1.0) : null;
         }
 
         var sentences = TagKey.SplitList(body).Where(BundleTags.IsSentence).ToList();
@@ -73,7 +80,7 @@ public static class SentenceStrength
     }
 
     /// <summary>조각 전체가 <c>(본문:숫자)</c> 한 겹이면 본문과 숫자.</summary>
-    private static (string Text, double Weight)? Wrapped(string piece)
+    internal static (string Text, double Weight)? Wrapped(string piece)
     {
         if (piece.Length < 3 || piece[0] != '(' || piece[^1] != ')') return null;
         int depth = 0;

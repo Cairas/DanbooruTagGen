@@ -31,8 +31,11 @@ public static partial class WriterContexts
             WriteToNewCard => WriterFocus.Scenes,
             _ => WriterFocus.Request,
         };
+        var existing = Sentences(recipe);
+        if (target is WriteToPool { Pool: var shared })
+            existing = existing.Concat(shared.Candidates.Where(BundleTags.IsSentence).Select(TextOf)).Distinct(StringComparer.Ordinal).ToList();
         if (!showConcept && target is not WriteToPremise)
-            return new WriterContext(recipe.Name, premises, PlainDescription(target), Array.Empty<string>(), Sentences(recipe), ShowConcept: false, subject, scene, focus);
+            return new WriterContext(recipe.Name, premises, PlainDescription(target), Array.Empty<string>(), existing, ShowConcept: false, subject, scene, focus);
         var (description, content) = target switch
         {
             WriteToPremise => ("the premise: one sentence that sets up the whole concept and appears in every prompt", premises),
@@ -42,10 +45,12 @@ public static partial class WriterContexts
             WriteToAxis axis => ($"the variation axis \"{axis.Axis.Label}\": each prompt picks one entry, so every sentence must fit any scene as a small variation",
                                  axis.Axis.Tags.Select(TextOf).ToList()),
             WriteToNewAxis => ("a new variation axis: each prompt picks one entry, so every sentence must fit any scene as a small variation", Array.Empty<string>()),
+            WriteToPool pool => ($"the shared pool \"{pool.Pool.Name}\": each prompt picks one entry, so every sentence must fit any scene as a small variation",
+                                 pool.Pool.Candidates.Select(TextOf).ToList()),
             SpreadCard s => ($"variations of the scene card \"{s.Card.Label}\": each sentence becomes a separate copy of this same moment", Array.Empty<string>()),
             _ => throw new ArgumentOutOfRangeException(nameof(target)),
         };
-        return new WriterContext(recipe.Name, premises, description, content, Sentences(recipe), Subject: subject, Scene: scene, Focus: focus);
+        return new WriterContext(recipe.Name, premises, description, content, existing, Subject: subject, Scene: scene, Focus: focus);
     }
 
     /// <summary>주인공: 고정 태그와 전제에 여자 표시가 있으면 "the woman"(남녀가 함께여도 — 상태·표정 요청은 대개 그쪽), 남자 표시만 있으면 "the man".</summary>
