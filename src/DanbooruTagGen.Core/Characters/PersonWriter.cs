@@ -24,7 +24,7 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
 
     private const string Rules =
         "Rules: each description is ONE flowing English noun phrase, not a list and not several sentences. It must begin with exactly the given opening words. " +
-        "Mention every listed feature of that person and keep colors and lengths exactly as listed. " +
+        "Mention every listed feature of that person, in the order listed, and keep colors and lengths exactly as listed. " +
         "Add nothing that is not listed: no other hair or eye color, no ethnicity, no marks, no body type, no clothing or accessories, no pose, no action, no place, no name, no age or sign of aging beyond the opening words. ";
 
     /// <summary>실측(2026-12-13): 낱말 수만 적으면 8B가 특징을 나열하고 17낱말에서 끝냈다. 무엇을 늘릴지 말해 줘야 길어진다.</summary>
@@ -125,7 +125,7 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
         if (repaired.Any(c => char.IsLetter(c) && c > 'ɏ')) return (null, ["\"en\" must be English"]);
         var problems = PersonCheck.Problems(person, repaired);
         if (problems.Any(p => p != PersonCheck.NoComparison)) return (null, problems);
-        return (new PersonText(person.Head + repaired[person.Head.Length..], "", false, []), problems);
+        return (new PersonText(person.Continue(repaired[person.Head.Length..]), "", false, []), problems);
     }
 
     private static string Key(int n) => $"p{n + 1}";
@@ -135,29 +135,34 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
         "},\"required\":[" + string.Join(",", keys.Select(k => $"\"{k}\"")) + "]}";
 
     /// <summary>쓴 문장의 한국어 뜻. 못 옮긴 것은 빈 글이다(뜻은 없어도 문장은 쓸 수 있다).</summary>
-    /// <param name="sentences">영어 문장과, 들어간 특징의 한국어 말("a low bun = 낮게 틀어 올린 머리").</param>
     /// <param name="got">옮긴 묶음이 나올 때마다(첫 문장의 차례, 뜻들). 부르는 스레드는 정해져 있지 않다.</param>
-    public async Task<IReadOnlyList<string>> ToKoreanAsync(IReadOnlyList<(string En, IReadOnlyList<string> Notes)> sentences, CancellationToken ct, Action<int, IReadOnlyList<string>>? got = null)
+    public async Task<IReadOnlyList<string>> ToKoreanAsync(IReadOnlyList<PersonToKorean> sentences, CancellationToken ct, Action<int, IReadOnlyList<string>>? got = null)
     {
         var parts = sentences.Chunk(KoreanChunk).ToList();
         var asks = parts.Select(KoreanAsk).ToList();
         var texts = await ChatParallel.MapAsync(asks, ChatParallel.Degree(asks, ChatParallel.ServerSlots), async (ask, n, token) =>
         {
             var reply = await chat.AskAsync(ask, token).ConfigureAwait(false);
-            var done = parts[n].Select((p, i) => Korean(Text(reply.Content, $"t{i + 1}"), SizeOf(p.En))).ToList();
+            var done = parts[n].Select((p, i) => Korean(Text(reply.Content, $"t{i + 1}"), SizeOf(p.En)) is var ko && ko.Length > 0 && p.KnowsHead ? $"{p.HeadKo}. {ko}" : ko).ToList();
             got?.Invoke(n * KoreanChunk, done);
             return done;
         }, ct).ConfigureAwait(false);
         return texts.SelectMany(t => t).ToList();
     }
 
-    private static ChatAsk KoreanAsk(IReadOnlyList<(string En, IReadOnlyList<string> Notes)> part)
+    private static ChatAsk KoreanAsk(IReadOnlyList<PersonToKorean> part)
     {
-        var sb = new StringBuilder("Translate each English description of a person into natural, fluent Korean. Keep every feature and color, add nothing, and write only in Hangul. Each translation is one phrase that ends with the person themselves (nationality, then man or woman or the role), never with a verb. Keep each person's gender.\n");
+        var sb = new StringBuilder("Translate each English text about a person's looks into natural, fluent Korean, written only in Hangul. Keep every feature and color, in the same order, and add nothing. " +
+            "Write each translation as one smooth sentence with proper particles and endings, closed with a verb ending in -다, never as a list of separate words. " +
+            "If the text begins with a person (\"a Russian woman with ...\"), begin with that person too and keep their gender; if it begins with \"with\", begin with the looks and do not mention the person.\n");
         for (int n = 0; n < part.Count; n++)
-            sb.AppendLine($"t{n + 1}: {(SizeOf(part[n].En) is { } size ? part[n].En[..^$", with {size}".Length] : part[n].En)}");
-        var notes = part.SelectMany(p => p.Notes.Concat(TraitWords.KoreanHints(p.En))).Distinct().ToList();
-        if (notes.Count > 0) sb.AppendLine("Use these words: " + string.Join(", ", notes) + ".");
+        {
+            var p = part[n];
+            var text = SizeOf(p.En) is { } size ? p.En[..^$", with {size}".Length] : p.En;
+            sb.AppendLine($"t{n + 1}: {(p.KnowsHead ? text[Math.Min(text.Length, p.Head.Length)..].TrimStart(',', ' ') : text)}");
+            var notes = p.Notes.Concat(TraitWords.KoreanHints(p.En)).Distinct().ToList();
+            if (notes.Count > 0) sb.AppendLine($"   words for t{n + 1}: {string.Join(", ", notes)}");
+        }
         sb.AppendLine("Reply with JSON only: {" + string.Join(",", part.Select((_, n) => $"\"t{n + 1}\":\"...\"")) + "}");
         return new ChatAsk(null, sb.ToString(), null, 0.2, 100 + 200 * part.Count, Schema(part.Select((_, n) => $"t{n + 1}"), 400));
     }
@@ -171,7 +176,7 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
         // 한자 · 러시아 글자가 섞여 나올 때가 있다
         var ko = PersonGuard.Repair(SentenceGuard.Clean(string.Concat((raw ?? "").Where(c => !char.IsLetter(c) || c < 'ɐ' || c is >= '가' and <= '힣'))), out _) ?? "";
         if (!ko.Any(c => c is >= '가' and <= '힣')) return "";
-        return size is null ? ko : $"{ko}, {TraitWords.KoreanOfSize(size)}";
+        return size is null ? ko : $"{ko.TrimEnd('.')}, {TraitWords.KoreanOfSize(size)}";
     }
 
     /// <summary>한국어로 적은 특징과 주제를 짧은 영어로. 못 옮긴 것은 null(부르는 쪽이 알린다). 영어는 그대로 돌려준다.</summary>

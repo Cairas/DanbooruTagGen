@@ -229,10 +229,19 @@ public sealed partial class PersonRow : ObservableObject
 
     private void ClearText() => (En, Ko, IsPlain, IsStale) = ("", "", false, false);
 
-    internal void SetText(PersonText text) => (En, Ko, IsPlain, IsStale) = (text.En, text.Ko, text.Plain, false);
+    /// <param name="head">이 문장의 머리와 거기 든 역할(영어). 머리의 한국어는 앱이 안다.</param>
+    internal void SetText(PersonText text, string head, string role)
+    {
+        (En, Ko, IsPlain, IsStale) = (text.En, text.Ko, text.Plain, false);
+        MixValue? Of(TraitKind kind) => ChosenChips.FirstOrDefault(c => c.Kind == kind) is { } c ? new MixValue(c.Label, c.En) : null;
+        (Head, HeadKo) = (head, IsMixed ? PersonKorean.Head(head, Sex, Of(TraitKind.Age), Of(TraitKind.Ethnicity), (role, Role)) : "");
+    }
+
+    internal string Head { get; private set; } = "";
+    internal string HeadKo { get; private set; } = "";
 
     /// <summary>한국어 뜻을 옮길 때 쓸 말: 섞은 값은 한국어를 안다("a low bun = 낮게 틀어 올린 머리").</summary>
-    internal IReadOnlyList<string> Notes => IsMixed ? ChosenChips.Where(c => c.Label != c.En).Select(c => $"{c.En} = {c.Label}").ToList() : Array.Empty<string>();
+    internal IReadOnlyList<string> Notes => IsMixed ? PersonKorean.Notes(ChosenChips.Where(c => HeadKo.Length == 0 || c.Kind is not (TraitKind.Age or TraitKind.Ethnicity)).Select(c => (c.Kind, c.En, c.Label)).ToList()) : Array.Empty<string>();
 
     /// <summary>만들 수 없는 까닭이 먼저, 그다음 어떻게 찾았는지.</summary>
     private void Refresh()

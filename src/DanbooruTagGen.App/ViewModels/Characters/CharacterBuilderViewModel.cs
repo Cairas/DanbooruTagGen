@@ -290,7 +290,7 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
                 for (int i = 0; i < part.Texts.Count; i++)
                 {
                     var row = ready[part.Start + i];
-                    row.SetText(part.Texts[i]);
+                    row.SetText(part.Texts[i], specs[part.Start + i].Head, English(row.Role));
                     row.IsStale = row.Edits != edits[part.Start + i] || (row.IsNamed && Common != common);   // 쓰는 사이 바꿨다
                 }
                 done += part.Texts.Count;
@@ -347,7 +347,7 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
                 done += part.Texts.Count;
                 if (KoreanStatus.Length > 0) KoreanStatus = $"한국어 뜻 채우는 중 {done}/{rows.Count} — 영어 문장은 지금 저장해도 됩니다";
             });
-            var call = await _host.ToKoreanAsync(rows.Select(r => (r.En, r.Role.Length > 0 && English(r.Role) != r.Role ? r.Notes.Prepend($"{English(r.Role)} = {r.Role}").ToList() : r.Notes)).ToList(), (start, texts) => ((IProgress<(int, IReadOnlyList<string>)>)got).Report((start, texts)), cts.Token);
+            var call = await _host.ToKoreanAsync(rows.Select(r => new PersonToKorean(r.En, r.HeadKo.Length == 0 && r.Role.Length > 0 && English(r.Role) != r.Role ? r.Notes.Prepend($"{English(r.Role)} = {r.Role}").ToList() : r.Notes, r.Head, r.HeadKo)).ToList(), (start, texts) => ((IProgress<(int, IReadOnlyList<string>)>)got).Report((start, texts)), cts.Token);
             if (call.Value is null) left = "한국어 뜻을 다 채우지 못했습니다 — " + call.Error;
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { }

@@ -127,6 +127,24 @@ public class PersonWriterTests
         Assert.Contains("\"wrinkles\" was not given", PersonCheck.Problems(man, "a man in his thirties with black hair and fine wrinkles"));
     }
 
+    [Theory]
+    [InlineData("female knight in black armor", "a Korean woman in her late twenties, a knight in black armor")]
+    [InlineData("queen of the elves", "a Korean woman in her late twenties, a queen of the elves")]
+    [InlineData("a woman wearing a red dress", "a Korean woman in her late twenties, wearing a red dress")]
+    [InlineData("black-armored female knight", "a Korean black-armored female knight in her late twenties")]
+    public void LongRole_DoesNotPushTheAgeBack(string role, string head) => Assert.Equal(head, PersonSpec.MakeHead(PersonSex.Female, "Korean", role, "late twenties"));
+
+    [Fact]
+    public async Task LongRole_IsJoinedWithAComma_AndFeaturesKeepOneOrder()
+    {
+        var spec = PersonSpecs.Build(PersonSex.Female, "knight in black armor", [new(TraitKind.Age, "late twenties"), new(TraitKind.Body, "a slender figure"), new(TraitKind.Skin, "fair skin"), new(TraitKind.EyeColor, "blue eyes"), new(TraitKind.HairColor, "silver hair")], []);
+        Assert.Equal(["silver hair", "blue eyes", "fair skin", "a slender figure"], spec.Traits.Select(t => t.En));
+        const string text = "a woman in her late twenties, a knight in black armor, with silver hair, blue eyes, fair skin and a slender figure";
+        Assert.Equal(text, spec.Plain());
+        var got = await new PersonWriter(new ScriptedChat(ScriptedChat.Ok(Answer(text.Replace("armor, with", "armor with"))))).WriteAsync([spec], false, default);
+        Assert.Equal((text, false), (got[0].En, got[0].Plain));
+    }
+
     [Fact]
     public void UserWords_ReplaceTheSameKind()
     {
@@ -222,10 +240,36 @@ public class PersonWriterTests
     public async Task KoreanMeaning_IsAskedApart_AndSizesAreAddedByTheApp()
     {
         var chat = new ScriptedChat(ScriptedChat.Ok("""{"t1":"붉은 머리를 낮게 올린 여자","t2":"sorry","t3":"긴 漢 머리 여자"}"""));
-        var got = await new PersonWriter(chat).ToKoreanAsync([("a woman with red hair, with large breasts", ["a low bun = 낮게 틀어 올린 머리"]), ("a woman", []), ("a man", [])], default);
+        var got = await new PersonWriter(chat).ToKoreanAsync([new("a woman with red hair, with large breasts", ["a low bun = 낮게 틀어 올린 머리"]), new("a woman", []), new("a man", [])], default);
         Assert.Equal(["붉은 머리를 낮게 올린 여자, 큰 가슴", "", "긴 머리 여자"], got.Select(g => g.Replace("  ", " ")));
         Assert.DoesNotContain("breasts", chat.Asks[0].User);
         Assert.Contains("a low bun = 낮게 틀어 올린 머리", chat.Asks[0].User);
+    }
+
+    [Theory]
+    [InlineData("", "", "20대 후반의 한국인 여성")]
+    [InlineData("female knight", "여기사", "20대 후반의 한국인 여기사")]
+    [InlineData("archer", "궁수", "20대 후반의 한국인 여성 궁수")]
+    [InlineData("female knight in black armor", "검은 갑옷을 입은 여기사", "20대 후반의 한국인 여성, 검은 갑옷을 입은 여기사")]
+    [InlineData("witch", "witch", "")]
+    public void KoreanHead_IsWrittenByTheApp(string en, string ko, string expected)
+    {
+        MixValue age = new("20대 후반", "late twenties"), korean = new("한국인", "Korean");
+        Assert.Equal(expected, PersonKorean.Head(PersonSpec.MakeHead(PersonSex.Female, "Korean", en, "late twenties"), PersonSex.Female, age, korean, (en, ko)));
+        Assert.Equal("", PersonKorean.Head("a Russian woman in her late twenties", PersonSex.Female, age, korean, ("", "")));   // 인종을 직접 적었다
+    }
+
+    [Fact]
+    public async Task KoreanHead_IsNotAsked_UnlessTheSentenceWasEdited()
+    {
+        const string head = "a Korean woman in her late twenties", ko = "20대 후반의 한국인 여성";
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"t1":"긴 은발을 지녔다.","t2":"키 큰 여성은 은발이다."}"""));
+        var got = await new PersonWriter(chat).ToKoreanAsync([new(head + " with long silver hair, with large breasts", [], head, ko), new("a tall woman with silver hair", [], head, ko)], default);
+        Assert.Equal([ko + ". 긴 은발을 지녔다, 큰 가슴", "키 큰 여성은 은발이다"], got);
+        Assert.Contains("t1: with long silver hair", chat.Asks[0].User);
+        Assert.Equal(["very long silver hair = 아주 긴 은색 머리", "a languid look = 나른한 인상"],
+            PersonKorean.Notes([(TraitKind.HairColor, "silver hair", "은색 머리"), (TraitKind.HairLength, "very long hair", "아주 긴 머리"), (TraitKind.Look, "a languid look", "나른한"), (TraitKind.Body, "a lean build", "a lean build")]));
+        Assert.Equal(["오만한 인상", "허리가 잘록한 체형", "근육질", "두꺼운 눈꺼풀"], [PersonKorean.Note(TraitKind.Look, "오만한"), PersonKorean.Note(TraitKind.Body, "허리가 잘록한"), PersonKorean.Note(TraitKind.Body, "근육질"), PersonKorean.Note(TraitKind.EyeShape, "두꺼운 눈꺼풀")]);
     }
 
     [Fact]

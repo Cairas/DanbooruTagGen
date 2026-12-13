@@ -23,7 +23,7 @@ public interface ICharacterHost
     Task<WriterCall<IReadOnlyList<PersonText>>> WriteAsync(IReadOnlyList<PersonSpec> people, bool longer, Action<int, IReadOnlyList<PersonText>> got, CancellationToken ct);
 
     /// <summary>쓴 문장의 한국어 뜻. 못 옮긴 것은 빈 글.</summary>
-    Task<WriterCall<IReadOnlyList<string>>> ToKoreanAsync(IReadOnlyList<(string En, IReadOnlyList<string> Notes)> sentences, Action<int, IReadOnlyList<string>> got, CancellationToken ct);
+    Task<WriterCall<IReadOnlyList<string>>> ToKoreanAsync(IReadOnlyList<PersonToKorean> sentences, Action<int, IReadOnlyList<string>> got, CancellationToken ct);
 
     /// <summary>지난번에 켜고 끈 값. 없거나 읽지 못하면 처음 상태.</summary>
     MixChoices LoadChoices();

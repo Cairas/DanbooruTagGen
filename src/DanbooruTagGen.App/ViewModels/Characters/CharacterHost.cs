@@ -97,7 +97,7 @@ public sealed class CharacterHost : ICharacterHost
         return call;
     }
 
-    public async Task<WriterCall<IReadOnlyList<string>>> ToKoreanAsync(IReadOnlyList<(string En, IReadOnlyList<string> Notes)> sentences, Action<int, IReadOnlyList<string>> got, CancellationToken ct)
+    public async Task<WriterCall<IReadOnlyList<string>>> ToKoreanAsync(IReadOnlyList<PersonToKorean> sentences, Action<int, IReadOnlyList<string>> got, CancellationToken ct)
     {
         var call = await CallAsync((chat, token) => new PersonWriter(chat, WriterLog.Append).ToKoreanAsync(sentences, token, got), ct);
         if (call.Value is { } texts) WriterLog.Append($"characters korean {texts.Count}, empty {texts.Count(t => t.Length == 0)}");
