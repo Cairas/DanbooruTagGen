@@ -130,6 +130,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         var leaving = Document.Recipe.Id;
         Document = document;
         ResetViewState();
+        if (leaving != document.Recipe.Id) _thumbCache.Clear();
         AfterChange();
         if (leaving != document.Recipe.Id) ReleaseLeftovers(leaving);
     }
@@ -232,6 +233,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
             ReleaseLeftovers(copy.Id);
             return false;
         }
+        _thumbCache.Clear();   // 썸네일 폴더가 새 Id로 바뀌었다 — 옛 경로로 읽은 것은 다시 쓰지 않는다
         AfterChange();
         ReleaseLeftovers(oldId);
         return true;

@@ -54,5 +54,5 @@ public sealed class WorkbenchMeta
 
     public void Pin(string raw) => PinnedTags.UnionWith(CandidateKeys.Of(raw));
 
-    public bool IsPinned(string raw) => CandidateKeys.Of(raw).Any(PinnedTags.Contains);
+    public bool IsPinned(string raw) => PinnedTags.Count > 0 && CandidateKeys.Of(raw).Any(PinnedTags.Contains);
 }

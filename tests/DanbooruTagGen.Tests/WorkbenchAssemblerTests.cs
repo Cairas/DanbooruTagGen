@@ -177,6 +177,30 @@ public class WorkbenchAssemblerTests
     }
 
     [Fact]
+    public void Resplit_RemovesOnlyTheAnalysisCopy_KeepingAUserDuplicate()
+    {
+        var (r, meta) = ApronInTwoOfThree();
+        WorkbenchAssembler.Resplit(r, meta, new SplitSettings(1.0), Ctx());
+        Card(r, "a").Tags.Add("apron");   // 사용자가 같은 태그를 한 번 더 넣었다
+
+        WorkbenchAssembler.Resplit(r, meta, new SplitSettings(0.5), Ctx());
+        Assert.Contains("apron", FixedOf(r).Tags);
+        Assert.Single(Card(r, "a").Tags, t => t == "apron");
+        Assert.DoesNotContain("apron", Card(r, "b").Tags);
+    }
+
+    [Fact]
+    public void ApplyNew_RecordsEachTagAndColumnOnce()
+    {
+        var meta = Meta(Image("a", ("beach", .9f), ("smile", .9f)), Image("b", ("beach", .9f), ("bedroom", .9f)), Image("c", ("night", .9f)));
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+
+        Assert.Equal(meta.AutoPlaced.Count, meta.AutoPlaced.Select(a => (a.Tag, a.Column)).Distinct().Count());
+        Assert.Single(meta.AutoPlaced, a => a.Tag == "beach");
+    }
+
+    [Fact]
     public void Resplit_ExcludedTrayIsRebuilt_KeepingPinnedEntries()
     {
         var meta = Meta(Image("a", ("long_hair", .9f), ("maid", .9f)));

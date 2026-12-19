@@ -226,12 +226,19 @@ internal sealed class NewAxisTarget : ITagTarget
 /// <summary>장면 카드 하나(대안 그룹).</summary>
 public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
 {
+    /// <summary>카드 보기에서 처음 보이는 태그 수. 넘으면 [+N개 더]로 접는다(태그가 많은 카드가 다음 카드를 밀어내 보기 어려웠다).</summary>
+    internal const int ShownChipLimit = 8;
+
     private readonly WorkbenchViewModel _owner;
     private readonly SceneBundleViewModel _bundle;
     private readonly string _label;
+    private readonly Func<ImageSource?>? _loadThumbnail;
+    private ImageSource? _thumbnail;
+    private bool _thumbnailLoaded;
 
+    /// <param name="loadThumbnail">썸네일 파일이 있으면 그것을 읽는 함수(없으면 null). 화면에 그려지는 카드만 읽게 늦춘다.</param>
     public SceneCardViewModel(WorkbenchViewModel owner, SceneBundleViewModel bundle, int groupIndex, AlternativeGroup group,
-        IReadOnlyList<ChipViewModel> chips, ImageSource? thumbnail, string? imageName, double percent)
+        IReadOnlyList<ChipViewModel> chips, Func<ImageSource?>? loadThumbnail, string? imageName, double percent)
     {
         _owner = owner;
         _bundle = bundle;
@@ -239,7 +246,7 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
         GroupIndex = groupIndex;
         Weight = group.Weight;
         Chips = chips;
-        Thumbnail = thumbnail;
+        _loadThumbnail = loadThumbnail;
         ImageName = imageName;
         Percent = percent;
     }
@@ -250,8 +257,25 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     public int Weight { get; }
     public bool IsOn => Weight > 0;
     public IReadOnlyList<ChipViewModel> Chips { get; }
-    public ImageSource? Thumbnail { get; }
-    public bool HasImage => Thumbnail is not null;
+
+    /// <summary>카드 보기에 보이는 칩: 펼쳤거나 적으면 전부, 아니면 앞의 <see cref="ShownChipLimit"/>개(고른 칩이 뒤에 숨어 있으면 전부).</summary>
+    public IReadOnlyList<ChipViewModel> ShownChips =>
+        !HasMoreChips || IsRowExpanded || Chips.Skip(ShownChipLimit).Any(c => c.IsSelected) ? Chips : Chips.Take(ShownChipLimit).ToList();
+
+    public bool HasMoreChips => Chips.Count > ShownChipLimit;
+    public string MoreChipsText => ShownChips.Count < Chips.Count ? $"+{Chips.Count - ShownChipLimit}개 더 ▾" : "접기 ▴";
+
+    /// <summary>썸네일. 처음 쓸 때 읽는다(카드 수백 장을 다 읽지 않게 — 가상화로 그려지는 카드만 묻는다).</summary>
+    public ImageSource? Thumbnail
+    {
+        get
+        {
+            if (!_thumbnailLoaded) { _thumbnail = _loadThumbnail?.Invoke(); _thumbnailLoaded = true; }
+            return _thumbnail;
+        }
+    }
+
+    public bool HasImage => _loadThumbnail is not null;
     public string? ImageName { get; }
     /// <summary>참고 이미지가 연결된 카드인가(썸네일 파일이 없어도 연결은 있을 수 있다).</summary>
     public bool HasLink => ImageName is not null;
@@ -294,11 +318,23 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     /// 스크롤이 버벅인다). 방금 태그를 넣은 카드는 보드를 다시 만들어도 열린 채로 시작해 이어서 칠 수 있다.</summary>
     [ObservableProperty] private bool _isTagInputOpen;
 
-    /// <summary>목록 보기에서 이 행의 칩을 펼쳤는가(화면 상태 — 보드를 다시 만들어도 유지).</summary>
+    /// <summary>태그를 넣으러 입력칸을 열면 그 카드의 태그를 모두 보인다(새 태그는 끝에 붙어 접힌 쪽에 숨는다).</summary>
+    partial void OnIsTagInputOpenChanged(bool value)
+    {
+        if (value && HasMoreChips && !IsRowExpanded) IsRowExpanded = true;
+    }
+
+    /// <summary>이 카드의 칩을 펼쳤는가 — 목록 보기는 칩 칸을 열고, 카드 보기는 접힌 칩까지 다 보인다(화면 상태 — 보드를 다시 만들어도 유지).</summary>
     public bool IsRowExpanded
     {
         get => _owner.IsRowExpanded(SlotIndex, GroupIndex);
-        set { _owner.RememberRowExpanded(SlotIndex, GroupIndex, value); OnPropertyChanged(); }
+        set
+        {
+            _owner.RememberRowExpanded(SlotIndex, GroupIndex, value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ShownChips));
+            OnPropertyChanged(nameof(MoreChipsText));
+        }
     }
 
     [RelayCommand]

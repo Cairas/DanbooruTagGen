@@ -20,7 +20,6 @@ public sealed partial class WorkbenchViewModel
     private const string HandMovedReason = "손으로 옮김";
     private const string ExistingReason = "기존 레시피";
     private const string SceneLabelBase = "장면";
-    private const int ThumbDecodeWidth = 200;
     private const int MaxSceneWeight = 99;
 
     /// <summary>장면 묶음이 이보다 많은 카드를 가지면 처음부터 목록 보기로 연다(카드가 화면을 다 덮지 않게).</summary>
@@ -36,7 +35,10 @@ public sealed partial class WorkbenchViewModel
     private readonly Dictionary<int, string> _bundleTagBySlot = new();
     /// <summary>묶음 안 스크롤 위치(칸 이름별). 편집마다 보드를 다시 만들어도 보던 자리에 머물게.</summary>
     private readonly Dictionary<(int Slot, string Part), double> _scrollBySlot = new();
+    /// <summary>읽은 썸네일(경로별). 열린 컨셉 것만 둔다 — 다른 컨셉을 열면 비운다(안 비우면 켜 둔 동안 컨셉마다 수십 MB씩 쌓였다).</summary>
     private readonly Dictionary<string, (DateTime Stamp, ImageSource Image)> _thumbCache = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>보드를 다시 그리는 동안만 쓰는 찾기 표(<see cref="RebuildBoard"/>).</summary>
+    private BoardIndex? _boardIndex;
     private (WorkbenchColumn Column, TagLocation? Location, string Raw)? _selected;
     private LocalRecommender? _recommender;
 
@@ -110,6 +112,30 @@ public sealed partial class WorkbenchViewModel
     {
         var recipe = Document.Recipe;
         var meta = Document.Meta;
+        _boardIndex = new BoardIndex(recipe, meta);
+        try { RebuildBoard(recipe, meta, _boardIndex); }
+        finally { _boardIndex = null; }
+    }
+
+    /// <summary>칩·카드마다 목록을 처음부터 훑지 않게(자동 배치 기록 · 이미지 연결 · 이미지 이름) 다시 그릴 때 한 번 만드는 표.
+    /// 카드 수백 장 × 기록 수천 개에서 편집마다 헛돌았다. 고르는 기준은 예전 그대로 "목록에서 처음 맞는 것".</summary>
+    private sealed class BoardIndex
+    {
+        public BoardIndex(Recipe recipe, WorkbenchMeta meta)
+        {
+            foreach (var auto in meta.AutoPlaced) Reasons.TryAdd(auto.Tag, auto.Reason);
+            foreach (var link in meta.SceneLinks)
+                if (SceneLinks.Resolve(recipe, link) is { } card) Links.TryAdd(card, link);
+            foreach (var image in meta.Images) ImageNames.TryAdd(image.Id, image.DisplayName);
+        }
+
+        public Dictionary<string, string> Reasons { get; } = new(StringComparer.Ordinal);
+        public Dictionary<AlternativeGroup, SceneLink> Links { get; } = new(ReferenceEqualityComparer.Instance);
+        public Dictionary<string, string> ImageNames { get; } = new(StringComparer.Ordinal);
+    }
+
+    private void RebuildBoard(Recipe recipe, WorkbenchMeta meta, BoardIndex index)
+    {
         var ctx = Context;
         var rules = _main.Conflicts;
 
@@ -128,7 +154,7 @@ public sealed partial class WorkbenchViewModel
                         f.Tags.Select(t => Chip(t, WorkbenchColumn.Fixed, new TagLocation(i), ctx, rules)).ToList()));
                     break;
                 case AlternativeSlot a:
-                    bundles.Add(BuildBundle(i, altOrdinal++, a, ctx, rules));
+                    bundles.Add(BuildBundle(i, altOrdinal++, a, ctx, rules, index));
                     break;
                 case RandomPoolSlot r:
                     axes.Add(BuildAxis(i, r, ctx, rules, cardIndex));
@@ -183,11 +209,14 @@ public sealed partial class WorkbenchViewModel
 
     private string ReasonFor(string raw)
     {
-        if (Document.Meta.AutoPlaced.FirstOrDefault(a => a.Tag == raw) is { } auto) return auto.Reason;
+        var reason = _boardIndex is { } index
+            ? index.Reasons.GetValueOrDefault(raw)
+            : Document.Meta.AutoPlaced.FirstOrDefault(a => a.Tag == raw)?.Reason;
+        if (reason is not null) return reason;
         return Document.Meta.IsPinned(raw) ? HandMovedReason : ExistingReason;
     }
 
-    private SceneBundleViewModel BuildBundle(int slotIndex, int altOrdinal, AlternativeSlot slot, WorkbenchContext ctx, ConflictRules rules)
+    private SceneBundleViewModel BuildBundle(int slotIndex, int altOrdinal, AlternativeSlot slot, WorkbenchContext ctx, ConflictRules rules, BoardIndex index)
     {
         bool listView = _listViewBySlot.TryGetValue(slotIndex, out var lv) ? lv : slot.Groups.Count > ListViewAbove;
         bool tagsOpen = _tagsOpenBySlot.TryGetValue(slotIndex, out var to) && to;
@@ -197,7 +226,7 @@ public sealed partial class WorkbenchViewModel
         {
             var group = slot.Groups[g];
             var chips = group.Tags.Select(t => Chip(t, WorkbenchColumn.Scene, new TagLocation(slotIndex, g), ctx, rules)).ToList();
-            var (thumb, imageName) = ThumbnailFor(group);
+            var (thumb, imageName) = ThumbnailFor(group, index);
             double percent = total > 0 && group.Weight > 0 ? 100.0 * group.Weight / total : 0;
             var card = new SceneCardViewModel(this, bundle, g, group, chips, thumb, imageName, percent);
             card.IsTagInputOpen = card.FocusKey == TagAutocompleteBox.PendingFocusKey;
@@ -270,13 +299,12 @@ public sealed partial class WorkbenchViewModel
         }).ToList();
     }
 
-    /// <summary>카드에 연결된 이미지의 썸네일. 같은 파일은 다시 읽지 않는다(편집마다 보드를 다시 만들기 때문).</summary>
-    private (ImageSource? Image, string? Name) ThumbnailFor(AlternativeGroup group)
+    /// <summary>카드에 연결된 이미지의 썸네일을 읽는 함수(파일이 없으면 null)와 이미지 이름. 읽기는 카드가 그려질 때로 늦춘다.</summary>
+    private (Func<ImageSource?>? Load, string? Name) ThumbnailFor(AlternativeGroup group, BoardIndex index)
     {
-        var link = LinkOf(group);
-        if (link is null) return (null, null);
-        var name = Document.Meta.Images.FirstOrDefault(i => i.Id == link.ImageId)?.DisplayName ?? "(분석 기록 없음)";
-        return (ThumbnailOf(link.ImageId), name);
+        if (!index.Links.TryGetValue(group, out var link)) return (null, null);
+        var name = index.ImageNames.GetValueOrDefault(link.ImageId) ?? "(분석 기록 없음)";
+        return (ThumbFileOf(link.ImageId) is { } file ? () => LoadThumb(file.Path, file.Stamp) : null, name);
     }
 
     private SceneLink? LinkOf(AlternativeGroup group) =>
@@ -320,13 +348,21 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>분석 이미지의 썸네일(없거나 못 읽으면 null). 같은 파일은 다시 읽지 않는다.</summary>
-    internal ImageSource? ThumbnailOf(string imageId)
+    internal ImageSource? ThumbnailOf(string imageId) => ThumbFileOf(imageId) is { } file ? LoadThumb(file.Path, file.Stamp) : null;
+
+    /// <summary>썸네일 파일 경로와 수정 시각(없으면 null). 파일 확인은 한 번에(편집마다 카드 수만큼 부른다).</summary>
+    private (string Path, DateTime Stamp)? ThumbFileOf(string imageId)
     {
         string path;
         try { path = WorkbenchStore.ThumbPath(AppPaths.WorkbenchDir, Document.Recipe.Id, imageId); }
         catch (ArgumentException) { return null; }
-        if (!File.Exists(path)) return null;
-        var stamp = File.GetLastWriteTimeUtc(path);
+        var file = new FileInfo(path);
+        return file.Exists ? (path, file.LastWriteTimeUtc) : null;
+    }
+
+    /// <summary>썸네일 파일을 저장된 크기 그대로 읽는다(긴 변 256 — 카드 이미지 칸 높이 220보다 크다). 바뀌지 않은 파일은 다시 읽지 않는다.</summary>
+    private ImageSource? LoadThumb(string path, DateTime stamp)
+    {
         if (_thumbCache.TryGetValue(path, out var cached) && cached.Stamp == stamp) return cached.Image;
         try
         {
@@ -335,7 +371,6 @@ public sealed partial class WorkbenchViewModel
             image.UriSource = new Uri(path);
             image.CacheOption = BitmapCacheOption.OnLoad;   // 파일을 붙잡지 않는다(이미지 바꾸기에서 덮어쓴다)
             image.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
-            image.DecodePixelWidth = ThumbDecodeWidth;
             image.EndInit();
             image.Freeze();
             _thumbCache[path] = (stamp, image);

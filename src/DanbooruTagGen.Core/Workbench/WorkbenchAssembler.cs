@@ -16,13 +16,14 @@ public static class WorkbenchAssembler
     /// <summary>분석으로 태어난 컨셉에 판단 결과를 넣는다.</summary>
     public static void ApplyNew(Recipe recipe, WorkbenchMeta meta, IReadOnlyList<TagPlacement> placements, WorkbenchContext ctx)
     {
+        var record = new AutoRecorder(meta);
         var fixedTags = placements.Where(p => p.Column == WorkbenchColumn.Fixed && !meta.IsPinned(p.Tag)).ToList();
         if (fixedTags.Count > 0)
         {
             var target = recipe.Slots.OfType<FixedSlot>().FirstOrDefault();
             if (target is null) recipe.Slots.Insert(0, target = new FixedSlot { Label = FixedLabel });
             foreach (var p in fixedTags)
-                if (AddIfAbsent(target.Tags, p.Tag)) Record(meta, p.Tag, WorkbenchColumn.Fixed, p.Reason);
+                if (AddIfAbsent(target.Tags, p.Tag)) record.Add(p.Tag, WorkbenchColumn.Fixed, p.Reason);
         }
 
         var sceneTags = placements.Where(p => p.Column == WorkbenchColumn.Scene && !meta.IsPinned(p.Tag)).ToList();
@@ -35,10 +36,10 @@ public static class WorkbenchAssembler
             foreach (var p in sceneTags)
                 foreach (var imageId in p.ImageIds)
                     if (cards.TryGetValue(imageId, out var card) && AddIfAbsent(card.Tags, p.Tag))
-                        Record(meta, p.Tag, WorkbenchColumn.Scene, p.Reason);
+                        record.Add(p.Tag, WorkbenchColumn.Scene, p.Reason);
         }
 
-        AddVariation(recipe, meta, placements.Where(p => p.Column == WorkbenchColumn.Variation).Select(p => (p.Tag, p.Group!, p.Reason)), ctx);
+        AddVariation(recipe, meta, record, placements.Where(p => p.Column == WorkbenchColumn.Variation).Select(p => (p.Tag, p.Group!, p.Reason)), ctx);
 
         var excluded = meta.Excluded.Where(e => meta.IsPinned(e.Tag)).ToList();
         excluded.AddRange(placements.Where(p => p.Column == WorkbenchColumn.Excluded && !meta.IsPinned(p.Tag))
@@ -50,6 +51,7 @@ public static class WorkbenchAssembler
     /// 고정 슬롯 어디에도 없는 태그만 카드에 넣는다(설계 판단 규칙 8). <paramref name="altOrdinal"/>가 없는 묶음이면 새 묶음을 만든다.</summary>
     public static void AppendImages(Recipe recipe, WorkbenchMeta meta, IReadOnlyList<AnalyzedImage> images, int altOrdinal, WorkbenchContext ctx)
     {
+        var record = new AutoRecorder(meta);
         float threshold = meta.Settings.Threshold;
         var analyzed = images.SelectMany(img => img.General.Where(kv => kv.Value > threshold).Select(kv => (Image: img, kv.Key))).ToList();
         var fixedRaws = recipe.Slots.OfType<FixedSlot>().SelectMany(s => s.Tags).ToList();
@@ -101,10 +103,10 @@ public static class WorkbenchAssembler
             var cards = CardsFor(recipe, meta, images, altOrdinal);
             foreach (var (img, tag, reason) in sceneWork)
                 if (cards.TryGetValue(img.Id, out var card) && AddIfAbsent(card.Tags, tag))
-                    Record(meta, tag, WorkbenchColumn.Scene, reason);
+                    record.Add(tag, WorkbenchColumn.Scene, reason);
         }
 
-        AddVariation(recipe, meta, variation, ctx);
+        AddVariation(recipe, meta, record, variation, ctx);
 
         foreach (var (tag, (reason, count)) in excludedCounts)
         {
@@ -119,12 +121,16 @@ public static class WorkbenchAssembler
     public static void Resplit(Recipe recipe, WorkbenchMeta meta, SplitSettings settings, WorkbenchContext ctx)
     {
         var linked = meta.SceneLinks.Select(l => SceneLinks.Resolve(recipe, l)).OfType<AlternativeGroup>().Distinct().ToList();
+        // 분석이 넣은 (고정되지 않은) 태그마다, 기록된 수만큼 각 목록에서 앞에서부터 하나씩 걷는다 — 사용자가 같은 태그를 또 넣었으면 그건 남는다.
+        // (기록을 하나씩 돌며 목록마다 지우면 이미지 수백 장에서 기록 × 카드 × 태그만큼 돌아 화면이 멎었다.)
+        var autoCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var auto in meta.AutoPlaced)
+            if (!meta.IsPinned(auto.Tag)) autoCounts[auto.Tag] = autoCounts.GetValueOrDefault(auto.Tag) + 1;
+        if (autoCounts.Count > 0)
         {
-            if (meta.IsPinned(auto.Tag)) continue;
-            foreach (var s in recipe.Slots.OfType<FixedSlot>()) s.Tags.Remove(auto.Tag);
-            foreach (var g in linked) g.Tags.Remove(auto.Tag);
-            foreach (var s in recipe.Slots.OfType<RandomPoolSlot>()) s.Tags.Remove(auto.Tag);
+            foreach (var s in recipe.Slots.OfType<FixedSlot>()) RemoveAuto(s.Tags, autoCounts);
+            foreach (var g in linked) RemoveAuto(g.Tags, autoCounts);
+            foreach (var s in recipe.Slots.OfType<RandomPoolSlot>()) RemoveAuto(s.Tags, autoCounts);
         }
         meta.AutoPlaced.Clear();
         meta.Settings = settings;
@@ -135,6 +141,23 @@ public static class WorkbenchAssembler
         {
             meta.Excluded = meta.Excluded.Where(e => meta.IsPinned(e.Tag)).ToList();
             AppendImages(recipe, meta, meta.Images, 0, ctx);
+        }
+    }
+
+    /// <summary>각 태그를 <paramref name="counts"/>에 적힌 수만큼 앞에서부터 지운다(<see cref="List{T}.Remove"/>를 그만큼 부른 것과 같다).</summary>
+    private static void RemoveAuto(IList<string> tags, IReadOnlyDictionary<string, int> counts)
+    {
+        Dictionary<string, int>? removed = null;
+        for (int i = 0; i < tags.Count;)
+        {
+            var tag = tags[i];
+            int done = removed?.GetValueOrDefault(tag) ?? 0;
+            if (counts.TryGetValue(tag, out int limit) && done < limit)
+            {
+                (removed ??= new Dictionary<string, int>(StringComparer.Ordinal))[tag] = done + 1;
+                tags.RemoveAt(i);
+            }
+            else i++;
         }
     }
 
@@ -162,7 +185,7 @@ public static class WorkbenchAssembler
 
     /// <summary>변주 태그를 분류가 같은 축에 넣는다. 축이 없으면 끝에 새로 만든다(새 축 순서 = <see cref="WorkbenchRules.VariationGroupsInOrder"/>).
     /// 넣을 태그가 없으면 축을 만들지 않는다.</summary>
-    private static void AddVariation(Recipe recipe, WorkbenchMeta meta, IEnumerable<(string Tag, string Group, string Reason)> items, WorkbenchContext ctx)
+    private static void AddVariation(Recipe recipe, WorkbenchMeta meta, AutoRecorder record, IEnumerable<(string Tag, string Group, string Reason)> items, WorkbenchContext ctx)
     {
         var byGroup = items.Where(i => !meta.IsPinned(i.Tag)).GroupBy(i => i.Group).ToDictionary(g => g.Key, g => g.ToList());
         var order = WorkbenchRules.VariationGroupsInOrder.Concat(byGroup.Keys.Except(WorkbenchRules.VariationGroupsInOrder));
@@ -180,7 +203,7 @@ public static class WorkbenchAssembler
             foreach (var (tag, reason) in toAdd)
             {
                 axis.Tags.Add(tag);
-                Record(meta, tag, WorkbenchColumn.Variation, reason);
+                record.Add(tag, WorkbenchColumn.Variation, reason);
             }
         }
     }
@@ -197,9 +220,16 @@ public static class WorkbenchAssembler
         return true;
     }
 
-    private static void Record(WorkbenchMeta meta, string tag, WorkbenchColumn column, string reason)
+    /// <summary>meta.AutoPlaced에 (태그, 칸)이 아직 없을 때만 더한다. 이미 든 것을 집합으로 들고 있다 —
+    /// 넣을 때마다 목록을 훑으면 이미지 수백 장에서 태그 수 × 기록 수만큼 돌았다.</summary>
+    private sealed class AutoRecorder(WorkbenchMeta meta)
     {
-        if (!meta.AutoPlaced.Any(a => a.Tag == tag && a.Column == column)) meta.AutoPlaced.Add(new AutoPlacedTag(tag, column, reason));
+        private readonly HashSet<(string Tag, WorkbenchColumn Column)> _seen = meta.AutoPlaced.Select(a => (a.Tag, a.Column)).ToHashSet();
+
+        public void Add(string tag, WorkbenchColumn column, string reason)
+        {
+            if (_seen.Add((tag, column))) meta.AutoPlaced.Add(new AutoPlacedTag(tag, column, reason));
+        }
     }
 
     private static void Count(Dictionary<string, (string Reason, int Count)> map, string tag, string reason) =>

@@ -1,7 +1,8 @@
 ﻿<UserControl x:Class="DanbooruTagGen.App.Views.RecipeBuilderView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:m="clr-namespace:DanbooruTagGen.Core.Models;assembly=DanbooruTagGen.Core">
+             xmlns:m="clr-namespace:DanbooruTagGen.Core.Models;assembly=DanbooruTagGen.Core"
+             xmlns:wb="clr-namespace:DanbooruTagGen.App.Views.Workbench">
     <!-- Ctrl+Z: 태그·슬롯·그룹 삭제와 구성 교체를 되돌린다. 텍스트 입력칸 안에서는 그 칸의
          글자 되돌리기가 먼저 처리되므로(포커스 요소가 우선) 서로 간섭하지 않는다. -->
     <UserControl.InputBindings>
@@ -290,7 +291,21 @@
                             <TextBlock Text="  — 매 줄 그룹 하나만 통째로 뽑힘" Foreground="Gray" FontSize="11" VerticalAlignment="Center"/>
                             <Button Content="+그룹" Margin="8,0,0,0" Padding="4,0" Click="AddAlternativeGroup_Click"/>
                         </StackPanel>
-                        <ItemsControl ItemsSource="{Binding Groups}" Margin="18,4,0,0">
+                        <!-- 그룹이 수백 개인 컨셉(작업대에서 이미지로 만든 것)도 있어서 보이는 그룹만 만든다(가상화 · 슬롯 안에서 따로 스크롤).
+                             다 만들던 때는 카드 300장 컨셉을 열면 화면이 13초 넘게 멎었다. -->
+                        <ItemsControl ItemsSource="{Binding Groups}" Margin="18,4,0,0" MaxHeight="480"
+                                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
+                            <ItemsControl.Template>
+                                <ControlTemplate TargetType="ItemsControl">
+                                    <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                  Focusable="False" wb:WorkbenchBehaviors.PassesWheelAtEnds="True">
+                                        <ItemsPresenter/>
+                                    </ScrollViewer>
+                                </ControlTemplate>
+                            </ItemsControl.Template>
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border BorderBrush="#CE93D8" BorderThickness="1" CornerRadius="3" Margin="0,0,0,4" Padding="4">
