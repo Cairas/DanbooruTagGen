@@ -32,6 +32,15 @@
         </Setter>
     </Style>
 
+    <!-- 문장 세기(강조 가중치) — 자주도(×N)와 다르다. 세기를 바꿀 수 있는 칩(문장)에만 만든다(칩이 수천 개라 숨겨 두기만 해도 무거웠다). -->
+    <DataTemplate x:Key="Wb.ChipStrengthTemplate" DataType="{x:Type vm:ChipViewModel}">
+        <StackPanel Orientation="Horizontal" ToolTip="세기: 이 문장이 그림에 얼마나 세게 먹히나(강조 가중치). −/+로 0.1씩. 자주도(×N)와는 다릅니다.">
+            <Button Content="−" Command="{Binding WeakerCommand}" Style="{StaticResource Wb.ChipCloseButton}" FontSize="12"/>
+            <TextBlock Text="{Binding StrengthText}" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"/>
+            <Button Content="+" Command="{Binding StrongerCommand}" Style="{StaticResource Wb.ChipCloseButton}" FontSize="12"/>
+        </StackPanel>
+    </DataTemplate>
+
     <DataTemplate DataType="{x:Type vm:ChipViewModel}">
         <Border x:Name="Box" CornerRadius="11" BorderThickness="1" Padding="8,2,4,2" Margin="0,0,4,4" Cursor="Hand"
                 ToolTip="{Binding Tooltip}" wb:WorkbenchBehaviors.IsChipSource="True"
@@ -51,13 +60,8 @@
                 <!-- 변주 축 후보가 켜진 카드에 이미 있거나 카드 태그와 모순일 때(자세한 것은 툴팁) -->
                 <TextBlock Text="⚠" Margin="4,0,0,0" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Wb.Warning}"
                            Visibility="{Binding CardNote, Converter={StaticResource Wb.NonEmptyToVis}}"/>
-                <!-- 문장 세기(강조 가중치) — 자주도(×N)와 다르다 -->
-                <StackPanel x:Name="Strength" Orientation="Horizontal" Margin="4,0,0,0" Visibility="Collapsed"
-                            ToolTip="세기: 이 문장이 그림에 얼마나 세게 먹히나(강조 가중치). −/+로 0.1씩. 자주도(×N)와는 다릅니다.">
-                    <Button Content="−" Command="{Binding WeakerCommand}" Style="{StaticResource Wb.ChipCloseButton}" FontSize="12"/>
-                    <TextBlock Text="{Binding StrengthText}" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"/>
-                    <Button Content="+" Command="{Binding StrongerCommand}" Style="{StaticResource Wb.ChipCloseButton}" FontSize="12"/>
-                </StackPanel>
+                <!-- 문장 세기 칸: 비워 두고(Content 없음 — 칩 템플릿이 자기 자신을 다시 그리지 않게) 문장일 때만 채운다 -->
+                <ContentControl x:Name="Strength" Margin="4,0,0,0" Focusable="False" Visibility="Collapsed"/>
                 <Button Content="✕" Command="{Binding RemoveCommand}" Style="{StaticResource Wb.ChipCloseButton}" ToolTip="지우기"/>
             </StackPanel>
         </Border>
@@ -78,6 +82,8 @@
                 <Setter TargetName="Name" Property="Foreground" Value="{DynamicResource Wb.Excluded.Text}"/>
             </DataTrigger>
             <DataTrigger Binding="{Binding CanAdjustStrength}" Value="True">
+                <Setter TargetName="Strength" Property="ContentTemplate" Value="{StaticResource Wb.ChipStrengthTemplate}"/>
+                <Setter TargetName="Strength" Property="Content" Value="{Binding}"/>
                 <Setter TargetName="Strength" Property="Visibility" Value="Visible"/>
             </DataTrigger>
             <DataTrigger Binding="{Binding PickWeight}" Value="0">

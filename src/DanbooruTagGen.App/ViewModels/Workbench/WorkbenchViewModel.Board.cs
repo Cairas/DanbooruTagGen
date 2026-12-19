@@ -199,7 +199,9 @@ public sealed partial class WorkbenchViewModel
             var chips = group.Tags.Select(t => Chip(t, WorkbenchColumn.Scene, new TagLocation(slotIndex, g), ctx, rules)).ToList();
             var (thumb, imageName) = ThumbnailFor(group);
             double percent = total > 0 && group.Weight > 0 ? 100.0 * group.Weight / total : 0;
-            bundle.Cards.Add(new SceneCardViewModel(this, bundle, g, group, chips, thumb, imageName, percent));
+            var card = new SceneCardViewModel(this, bundle, g, group, chips, thumb, imageName, percent);
+            card.IsTagInputOpen = card.FocusKey == TagAutocompleteBox.PendingFocusKey;
+            bundle.Cards.Add(card);
         }
         if (tagsOpen) bundle.EnsureTags();
         return bundle;

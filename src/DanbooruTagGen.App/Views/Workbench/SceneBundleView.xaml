@@ -13,6 +13,17 @@
             </StackPanel>
         </DataTemplate>
 
+        <!-- 카드의 태그 칸: 처음엔 가벼운 버튼, 누르면 입력칸(입력칸은 무거워서 카드마다 두면 스크롤이 버벅인다) -->
+        <DataTemplate x:Key="CardTagButtonTemplate" DataType="{x:Type vm:SceneCardViewModel}">
+            <Button Content="+ 태그" HorizontalAlignment="Left" MinWidth="110" Padding="6,1" HorizontalContentAlignment="Left"
+                    Foreground="{DynamicResource Wb.MutedText}" wb:WorkbenchBehaviors.OpensTagInput="True"
+                    ToolTip="눌러서 태그를 넣습니다. 영어 앞글자나 한국어 뜻으로 찾습니다."/>
+        </DataTemplate>
+        <DataTemplate x:Key="CardTagInputTemplate" DataType="{x:Type vm:SceneCardViewModel}">
+            <wb:TagAutocompleteBox TagDb="{Binding DataContext.TagDb, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   FocusKey="{Binding FocusKey}" wb:WorkbenchBehaviors.AddsToTarget="True"/>
+        </DataTemplate>
+
         <!-- 장면 카드 하나: 썸네일 · 이름 · 비중 · 칩 · + 태그 -->
         <DataTemplate x:Key="CardTemplate" DataType="{x:Type vm:SceneCardViewModel}">
             <Border x:Name="Card" Width="260" Style="{StaticResource Wb.DropZone}" Margin="0,0,8,8" BorderBrush="{DynamicResource Wb.Scene.Border}">
@@ -57,8 +68,18 @@
                                    ToolTip="이 묶음에서 이 장면이 뽑힐 확률(비중 ÷ 켜진 장면 비중 합)"/>
                     </StackPanel>
                     <ItemsControl ItemsSource="{Binding Chips}" ItemsPanel="{StaticResource Wb.WrapPanel}"/>
-                    <wb:TagAutocompleteBox TagDb="{Binding DataContext.TagDb, RelativeSource={RelativeSource AncestorType=Window}}"
-                                           FocusKey="{Binding FocusKey}" wb:WorkbenchBehaviors.AddsToTarget="True" Margin="0,2,0,0"/>
+                    <ContentControl Content="{Binding}" Focusable="False" Margin="0,2,0,0">
+                        <ContentControl.Style>
+                            <Style TargetType="ContentControl">
+                                <Setter Property="ContentTemplate" Value="{StaticResource CardTagButtonTemplate}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsTagInputOpen}" Value="True">
+                                        <Setter Property="ContentTemplate" Value="{StaticResource CardTagInputTemplate}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ContentControl.Style>
+                    </ContentControl>
                 </StackPanel>
             </Border>
             <DataTemplate.Triggers>
@@ -69,9 +90,34 @@
         </DataTemplate>
         <!-- 묶음 본문: 카드 보기 / 목록 보기. 둘 중 보이는 쪽만 만든다(숨긴 쪽까지 만들면 큰 레시피에서 편집마다 몇 초씩 걸렸다). -->
         <DataTemplate x:Key="CardsViewTemplate" DataType="{x:Type vm:SceneBundleViewModel}">
-            <ItemsControl ItemsSource="{Binding VisibleCards}" ItemTemplate="{StaticResource CardTemplate}" ItemsPanel="{StaticResource Wb.WrapPanel}"/>
-            <!-- 목록 보기: 카드가 많은 묶음용. 한 행 = 켜기 · 이름 · 태그 요약(뜻) · 비중 ± · 확률 · 복제 · ⋯. 행을 누르면 칩을 펼친다. -->
+            <!-- 카드가 수백 장인 묶음도 있어서, 카드를 폭에 맞는 줄로 묶어 보이는 줄만 만든다(가상화 · 묶음 안에서 따로 스크롤).
+                 다 만들던 때는 300장 묶음에서 편집 한 번에 10초 넘게 멎었다. -->
+            <ItemsControl wb:CardRows.Source="{Binding VisibleCards}"
+                          MaxHeight="620" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True"
+                          VirtualizingPanel.CacheLengthUnit="Item" VirtualizingPanel.CacheLength="1">
+                <ItemsControl.Template>
+                    <ControlTemplate TargetType="ItemsControl">
+                        <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      wb:WorkbenchBehaviors.KeepsScroll="cards" wb:WorkbenchBehaviors.PassesWheelAtEnds="True">
+                            <ItemsPresenter/>
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </ItemsControl.Template>
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <ItemsControl ItemsSource="{Binding}" ItemTemplate="{StaticResource CardTemplate}" Focusable="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
         </DataTemplate>
+        <!-- 목록 보기: 카드가 많은 묶음용. 한 행 = 켜기 · 이름 · 태그 요약(뜻) · 비중 ± · 확률 · 복제 · ⋯. 행을 누르면 칩을 펼친다. -->
         <DataTemplate x:Key="ListViewTemplate" DataType="{x:Type vm:SceneBundleViewModel}">
             <!-- 카드가 수십 개인 묶음이 흔해서, 보이는 행만 만든다(가상화 · 묶음 안에서 따로 스크롤). -->
             <ItemsControl x:Name="ListHost" ItemsSource="{Binding VisibleCards}"
@@ -79,7 +125,7 @@
                 <ItemsControl.Template>
                     <ControlTemplate TargetType="ItemsControl">
                         <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                      wb:WorkbenchBehaviors.KeepsScroll="list">
+                                      wb:WorkbenchBehaviors.KeepsScroll="list" wb:WorkbenchBehaviors.PassesWheelAtEnds="True">
                             <ItemsPresenter/>
                         </ScrollViewer>
                     </ControlTemplate>

@@ -290,6 +290,10 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     [RelayCommand]
     private void DecreaseWeight() => _owner.SetGroupWeight(SlotIndex, GroupIndex, Weight - 1);
 
+    /// <summary>카드 보기에서 태그 입력칸을 만들었는가. 처음엔 가벼운 [+ 태그] 버튼만 두고 누르면 입력칸을 만든다(입력칸은 무거워서 카드마다 두면
+    /// 스크롤이 버벅인다). 방금 태그를 넣은 카드는 보드를 다시 만들어도 열린 채로 시작해 이어서 칠 수 있다.</summary>
+    [ObservableProperty] private bool _isTagInputOpen;
+
     /// <summary>목록 보기에서 이 행의 칩을 펼쳤는가(화면 상태 — 보드를 다시 만들어도 유지).</summary>
     public bool IsRowExpanded
     {

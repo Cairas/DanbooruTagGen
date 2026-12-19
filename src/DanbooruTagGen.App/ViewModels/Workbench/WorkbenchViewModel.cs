@@ -109,6 +109,13 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     private void AfterChange()
     {
         Rebuild();
+        RefreshChangeState();
+    }
+
+    /// <summary>저장 여부에 걸린 표시만 맞춘다(변경 수 · 탭 이름 · 명령 상태). 저장은 문서 내용을 바꾸지 않으므로 보드는 다시 만들지 않는다 —
+    /// 카드가 수백 장인 컨셉에서 저장할 때마다 보드 전체를 다시 그려 화면이 십수 초 멎었다.</summary>
+    private void RefreshChangeState()
+    {
         ChangeText = Document.ChangeCount > 0 ? $"· 저장 안 된 변경 {Document.ChangeCount}" : "";
         OnPropertyChanged(nameof(RecipeName));
         OnPropertyChanged(nameof(HasAdultMark));
@@ -243,7 +250,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
             AfterSaved();
             StatusText = bundleStatus ?? $"'{copy.Name}'을(를) 저장했습니다.";
             _main.Status = StatusText;
-            AfterChange();
+            RefreshChangeState();
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)

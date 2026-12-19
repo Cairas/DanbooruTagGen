@@ -45,10 +45,20 @@ public partial class BoardView : UserControl
         if (_revealSource?.TakePendingReveal() is not { } target) return;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
-            if (FindShown(this, target) is not { } element) return;
-            element.BringIntoView();
-            RevealAdorner.Flash(element);
+            if (FindShown(this, target) is { } element) Show(element);
+            // 카드 보기·목록 보기는 보이는 줄만 만든다 — 아직 안 만든 카드면 그 줄을 만들게 한 뒤 다시 찾는다.
+            else if (CardRows.Realize(this, target))
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+                {
+                    if (FindShown(this, target) is { } made) Show(made);
+                });
         });
+    }
+
+    private static void Show(FrameworkElement element)
+    {
+        element.BringIntoView();
+        RevealAdorner.Flash(element);
     }
 
     /// <summary>그 VM을 그린 것 중 가장 바깥(항목 칸)의, 지금 보이는 것. 카드는 격자와 목록 두 벌이 있어 보이는 쪽을 고른다.</summary>

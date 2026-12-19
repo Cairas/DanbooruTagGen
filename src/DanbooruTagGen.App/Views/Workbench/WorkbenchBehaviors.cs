@@ -48,6 +48,35 @@ public static class WorkbenchBehaviors
         };
     }
 
+    // ───── 묶음 안 스크롤이 끝에 닿으면 휠을 보드로 넘긴다 ─────
+
+    /// <summary>묶음 안에서 따로 스크롤하는 칸(카드 보기 · 목록 보기)은 휠을 다 먹어서, 그 위에서는 끝에 닿아도 보드가 내려가지 않았다.
+    /// 더 갈 수 없는 쪽으로 굴리면 바깥 스크롤로 넘긴다.</summary>
+    public static readonly DependencyProperty PassesWheelAtEndsProperty =
+        DependencyProperty.RegisterAttached("PassesWheelAtEnds", typeof(bool), typeof(WorkbenchBehaviors), new PropertyMetadata(false, OnPassesWheelAtEndsChanged));
+
+    public static bool GetPassesWheelAtEnds(DependencyObject d) => (bool)d.GetValue(PassesWheelAtEndsProperty);
+    public static void SetPassesWheelAtEnds(DependencyObject d, bool value) => d.SetValue(PassesWheelAtEndsProperty, value);
+
+    private static void OnPassesWheelAtEndsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not ScrollViewer viewer || e.NewValue is not true) return;
+        viewer.PreviewMouseWheel += (_, args) =>
+        {
+            bool atEnd = args.Delta > 0 ? viewer.VerticalOffset <= 0.5 : viewer.VerticalOffset >= viewer.ScrollableHeight - 0.5;
+            if (!atEnd || OuterScrollOf(viewer) is not { } outer) return;
+            args.Handled = true;
+            outer.RaiseEvent(new MouseWheelEventArgs(args.MouseDevice, args.Timestamp, args.Delta) { RoutedEvent = UIElement.MouseWheelEvent, Source = viewer });
+        };
+    }
+
+    private static ScrollViewer? OuterScrollOf(DependencyObject d)
+    {
+        for (var node = System.Windows.Media.VisualTreeHelper.GetParent(d); node is not null; node = System.Windows.Media.VisualTreeHelper.GetParent(node))
+            if (node is ScrollViewer outer) return outer;
+        return null;
+    }
+
     // ───── 칩(끌기 시작점 + 누르면 선택) ─────
 
     public static readonly DependencyProperty IsChipSourceProperty =
@@ -180,6 +209,25 @@ public static class WorkbenchBehaviors
         box.Committed += (_, raws) =>
         {
             if (box.DataContext is ITagTarget target) WorkbenchOf(box)?.AddTags(target, raws);
+        };
+    }
+
+    // ───── 카드의 [+ 태그] 버튼 → 그 자리에 입력칸을 만들고 커서를 넣는다 ─────
+
+    public static readonly DependencyProperty OpensTagInputProperty =
+        DependencyProperty.RegisterAttached("OpensTagInput", typeof(bool), typeof(WorkbenchBehaviors), new PropertyMetadata(false, OnOpensTagInputChanged));
+
+    public static bool GetOpensTagInput(DependencyObject d) => (bool)d.GetValue(OpensTagInputProperty);
+    public static void SetOpensTagInput(DependencyObject d, bool value) => d.SetValue(OpensTagInputProperty, value);
+
+    private static void OnOpensTagInputChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not ButtonBase button || e.NewValue is not true) return;
+        button.Click += (_, _) =>
+        {
+            if (button.DataContext is not SceneCardViewModel card) return;
+            TagAutocompleteBox.PendingFocusKey = card.FocusKey;   // 새로 생긴 입력칸이 뜨자마자 커서를 가져간다
+            card.IsTagInputOpen = true;
         };
     }
 }
