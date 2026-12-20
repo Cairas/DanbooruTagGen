@@ -103,8 +103,6 @@ public sealed partial class GenerationViewModel : ObservableObject
     [ObservableProperty] private string _seedText = "-1";
     /// <summary>시드 자동일 때 미리보기 시드를 다음 생성에 이어 쓴다(<see cref="SeedCarry"/>).</summary>
     private readonly SeedCarry _seedCarry = new();
-    /// <summary>이번 실행의 시드가 직전 미리보기에서 이어 쓴 것인지(상태 문구용).</summary>
-    private bool _lastSeedCarried;
     partial void OnSeedTextChanged(string value) => _seedCarry.Reset();
     [ObservableProperty] private bool _dedupeWithinLine = true;
     [ObservableProperty] private bool _avoidDuplicateLines = true;
@@ -149,7 +147,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         OutputProfileName = value.Name;
         ProfileModel = value.Model;
         ProfileTokenLimitText = value.TokenLimit > 0 ? value.TokenLimit.ToString() : "";
-        RefreshPreviewPanel();   // 모델·기준이 바뀌면 미리보기의 토큰 수·주황 표시도 바뀐다
+        RecountPreview();   // 모델·기준·품질 태그가 바뀌면 미리보기의 토큰 수·주황 표시도 바뀐다
         _main.Status = $"출력 프로필 '{value.Name}' 적용";
     }
 
@@ -177,7 +175,7 @@ public sealed partial class GenerationViewModel : ObservableObject
     public Core.Tokenization.ModelKind[] ModelKinds { get; } = { Core.Tokenization.ModelKind.IL, Core.Tokenization.ModelKind.Anima };
 
     // 카드의 '토큰 기준'이 곧 지금 적용되는 값 — 바꾸면 미리보기 토큰 수·주황 표시도 바로 바뀐다.
-    partial void OnProfileModelChanged(Core.Tokenization.ModelKind value) => RefreshPreviewPanel();
+    partial void OnProfileModelChanged(Core.Tokenization.ModelKind value) => RecountPreview();
     partial void OnProfileTokenLimitTextChanged(string value) => RefreshPreviewPanel();
 
     /// <summary>쓰기 방식 라디오(덮어쓰기/이어쓰기/새 파일) ↔ <see cref="Mode"/>.</summary>
@@ -252,29 +250,43 @@ public sealed partial class GenerationViewModel : ObservableObject
     }
 
     /// <summary>마지막으로 띄운 결과(미리보기 칸을 다시 그릴 때 — 프로필·품질 태그가 바뀌면 토큰 수가 달라진다).</summary>
-    private IReadOnlyList<RecipeOutput> _lastOutputs = Array.Empty<RecipeOutput>();
+    private IReadOnlyList<MeasuredOutput> _lastOutputs = Array.Empty<MeasuredOutput>();
+    private int _recountVersion;
 
-    /// <summary>미리보기 칸과 토큰 요약을 지금 프로필 기준으로 다시 그린다.</summary>
+    /// <summary>모델이나 품질 태그가 바뀌었을 때: 마지막 결과의 토큰을 백그라운드에서 다시 세고 미리보기 칸을 그린다.
+    /// 세는 데는 2만 줄에 0.5초 안팎이 걸려 화면 스레드에서 하면 그만큼 멈춘다. 프로필 하나를 고르면 여러 값이 잇달아 바뀌므로 마지막 한 번만 센다.</summary>
+    private async void RecountPreview()
+    {
+        int mine = ++_recountVersion;
+        if (_lastOutputs.Count == 0) return;
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+        if (mine != _recountVersion) return;
+        var (source, prefix, model) = (_lastOutputs, CurrentPrefix(), ProfileModel);
+        if (source.Any(o => o.Prefix != prefix || o.Counter.Model != model))
+        {
+            var outputs = await Task.Run(() => MeasureAll(source.Select(o => o.Output).ToList(), prefix, model));
+            if (mine != _recountVersion) return;
+            _lastOutputs = outputs;
+        }
+        RefreshPreviewPanel();
+    }
+
+    /// <summary>미리보기 칸과 토큰 요약을 지금 토큰 기준으로 다시 그린다. 이미 센 수를 기준과 견줄 뿐 다시 세지 않는다.</summary>
     private void RefreshPreviewPanel()
     {
         PreviewLines.Clear();
         if (_lastOutputs.Count == 0) { TokenSummaryText = ""; return; }
-        var (counter, limit) = CurrentTokenRule();
+        int limit = CurrentTokenLimit();
         bool multi = _lastOutputs.Count > 1;
         int perRecipe = multi ? PreviewLinesPerRecipe : PreviewLinesSingle;
-        var allDisplay = new List<string>();
         foreach (var o in _lastOutputs)
         {
-            var display = ApplyQualityTags(o.Result).Lines;
-            allDisplay.AddRange(display);
             if (multi) PreviewLines.Add(new PreviewLine(o.Recipe.Name, "", "", 0, false));
-            foreach (var line in display.Take(perRecipe))
-            {
-                int t = Core.Tokenization.TokenCounters.CountLine(counter, line);
-                PreviewLines.Add(new PreviewLine("", line, line, t, t > limit));
-            }
+            for (int i = 0; i < Math.Min(perRecipe, o.Lines.Count); i++)
+                PreviewLines.Add(new PreviewLine("", o.Lines[i], o.Lines[i], o.Tokens[i], o.Tokens[i] > limit));
         }
-        var len = Core.Output.LineStats.Measure(allDisplay, counter, limit);
+        var len = Core.Output.LineStats.FromTokens(
+            _lastOutputs.SelectMany(o => o.Lines).ToList(), _lastOutputs.SelectMany(o => o.Tokens).ToList(), _lastOutputs[0].Counter, limit);
         TokenSummaryText = len.LineCount == 0 ? "" :
             $"{len.Model} 토큰 평균 {len.TokensAverage:0.#} · 최대 {len.TokensMax}"
             + (len.Model == Core.Tokenization.ModelKind.IL ? $"({len.ChunksMax}청크)" : "")
@@ -301,7 +313,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         // 저장한 프로필을 고른 상태로(같은 값이라 다시 적용해도 그대로) — 다음 실행에도 이 프로필로 시작한다.
         SelectedOutputProfile = profile;
         SaveSettings();
-        _main.Status = $"출력 프로필 '{name}' 저장됨 · {ProfileModel} 기준 {CurrentTokenRule().Limit}";
+        _main.Status = $"출력 프로필 '{name}' 저장됨 · {ProfileModel} 기준 {CurrentTokenLimit()}";
     }
 
     [RelayCommand]
@@ -351,27 +363,16 @@ public sealed partial class GenerationViewModel : ObservableObject
 
     partial void OnResultFilterTextChanged(string value) => ApplyResultFilter();
 
-    private static string NormalizeForSearch(string s) => s.Replace('_', ' ').ToLowerInvariant();
-
     private void ApplyResultFilter()
     {
-        var terms = ResultFilterText.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(NormalizeForSearch).ToList();
-        var include = terms.Where(t => !t.StartsWith('-')).ToList();
-        var exclude = terms.Where(t => t.StartsWith('-') && t.Length > 1).Select(t => t[1..]).ToList();
-        var shown = terms.Count == 0
-            ? _allResults
-            : _allResults.Where(r =>
-            {
-                var text = NormalizeForSearch(r.DisplayText);
-                return include.All(t => text.Contains(t, StringComparison.Ordinal)) && !exclude.Any(t => text.Contains(t, StringComparison.Ordinal));
-            }).ToList();
+        var terms = new SearchTerms(ResultFilterText);
+        var shown = terms.IsEmpty ? _allResults : _allResults.Where(r => terms.Matches(SearchTerms.Normalize(r.DisplayText))).ToList();
         var keep = SelectedResultLine;
         ResultLines = new ObservableCollection<ResultLineItem>(shown);
         SelectedResultLine = keep != null && shown.Contains(keep) ? keep : null;
         int over = shown.Count(r => r.IsOverLimit);
         ResultCountText = _allResults.Count == 0 ? ""
-            : (terms.Count == 0 ? $"{_allResults.Count:N0}줄" : $"{shown.Count:N0}/{_allResults.Count:N0}줄")
+            : (terms.IsEmpty ? $"{_allResults.Count:N0}줄" : $"{shown.Count:N0}/{_allResults.Count:N0}줄")
               + (over > 0 ? $" · 토큰 기준 넘는 줄 {over:N0}" : "");
     }
 
@@ -405,29 +406,26 @@ public sealed partial class GenerationViewModel : ObservableObject
     }
 
     /// <summary>결과 목록을 새로 채운다. 레시피마다 잠근 줄이 앞에 오고(<see cref="RecipeOutput.LockedCount"/>) 새 줄이 뒤에 온다.</summary>
-    private void ShowResults(IReadOnlyList<RecipeOutput> outputs)
+    private void ShowResults(IReadOnlyList<MeasuredOutput> outputs, int limit)
     {
-        var (counter, limit) = CurrentTokenRule();
         var items = new List<ResultLineItem>();
         bool multi = outputs.Count > 1;
         foreach (var o in outputs)
         {
-            var display = ApplyQualityTags(o.Result).Lines;
-            int lineTokens;
             var hits = new Dictionary<int, IReadOnlyList<ConflictHit>>();
             foreach (var c in o.Result.Conflicts) hits[c.LineIndex] = c.Hits;
             for (int j = 0; j < o.Result.Lines.Count; j++)
             {
                 var item = new ResultLineItem(
-                    items.Count + 1, o.LockKey, o.Recipe.Name,
+                    items.Count + 1, o.Output.LockKey, o.Recipe.Name,
                     multi && j == 0 ? $"── {o.Recipe.Name} ──" : "",
-                    o.Result.Lines[j], display[j],
+                    o.Result.Lines[j], o.Lines[j],
                     j < o.Result.LineKeys.Count ? o.Result.LineKeys[j] : "",
                     o.Result.Origins is { } origins && j < origins.Count ? origins[j] : null,
                     hits.GetValueOrDefault(j) ?? Array.Empty<ConflictHit>(),
-                    isLocked: j < o.LockedCount,
-                    tokens: lineTokens = Core.Tokenization.TokenCounters.CountLine(counter, display[j]),
-                    overLimit: lineTokens > limit);
+                    isLocked: j < o.Output.LockedCount,
+                    tokens: o.Tokens[j],
+                    overLimit: o.Tokens[j] > limit);
                 item.PropertyChanged += (_, e) =>
                 {
                     if (e.PropertyName == nameof(ResultLineItem.IsLocked)) RefreshLockedCount();
@@ -440,6 +438,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         ApplyResultFilter();
         _lastOutputs = outputs;
         RefreshPreviewPanel();
+        RecountPreview();   // 뽑는 동안 모델이나 품질 태그를 바꿨으면 지금 설정으로 다시 센다(같으면 그대로)
         PreviewText = string.Join("\n", items.Select(i => i.DisplayText));
         RefreshLockedCount();
     }
@@ -481,7 +480,7 @@ public sealed partial class GenerationViewModel : ObservableObject
             if (e.PropertyName is null) return;
             if (AdvancedProps.Contains(e.PropertyName)) RefreshAdvancedSummary();
             // 품질 태그를 켜고 끄면 실제 출력 줄 길이가 달라진다(글자 하나 칠 때마다 다시 세지는 않는다).
-            if (e.PropertyName == nameof(QualityTagsEnabled)) RefreshPreviewPanel();
+            if (e.PropertyName == nameof(QualityTagsEnabled)) RecountPreview();
             if (e.PropertyName == nameof(LineCount)) RefreshCheckedCount();
         };
     }
@@ -863,13 +862,15 @@ public sealed partial class GenerationViewModel : ObservableObject
         return o;
     }
 
-    /// <summary>이번 호출에 실제로 쓰인 시드. 자동(랜덤) 시드일 때도 결과에 남겨 사용자가
-    /// "정말 매번 다른 시드로 도는지" 눈으로 확인할 수 있게 한다.</summary>
-    private int _lastSeedUsed;
-
     /// <summary>백그라운드로 넘길 작업 스냅샷. 슬롯·풀은 ObservableCollection이라 생성이
     /// 도는 동안 빌더나 라이브러리 창에서 태그를 고치면 백그라운드 읽기와 겹쳐 깨진다 —
-    /// JSON 왕복으로 깊은 복사를 떠서 넘긴다(체크한 레시피만 복사하므로 비용이 제한적).</summary>
+    /// JSON 왕복으로 깊은 복사를 떠서 넘긴다(체크한 레시피만 복사하므로 비용이 제한적).
+    /// <para>출력 설정도 누른 때의 값으로 함께 담는다. 예전엔 다 뽑은 뒤 화면 값을 다시 읽어서, 도는 동안 탭을 옮기면
+    /// "레시피마다 파일 따로"가 풀려 모든 줄이 출력 파일 하나로 들어갔다.</para></summary>
+    /// <param name="Seed">실제로 쓰인 시드. 자동 시드일 때도 결과에 남겨 매번 다른 시드로 도는지 눈으로 확인할 수 있게 한다.</param>
+    /// <param name="SeedCarried">직전 미리보기의 시드를 이어 썼는가(상태 문구용).</param>
+    /// <param name="SkippedHooks">후보가 없어 건너뛴 훅의 이름들. 조용히 빠지면 "훅을 켰는데 왜 안 나오지"가 된다.</param>
+    /// <param name="UsedRecipeIds">"최근 사용"에 남길 레시피(저장 전 새 컨셉이면 null).</param>
     private sealed record GenerationJob(
         IReadOnlyList<Recipe> Recipes,
         IReadOnlyDictionary<string, Pool> Pools,
@@ -878,7 +879,18 @@ public sealed partial class GenerationViewModel : ObservableObject
         int Seed,
         IReadOnlyList<string> LockKeys,
         IReadOnlyList<IReadOnlyList<LockedLine>> Locked,
-        int DroppedLocks);
+        int DroppedLocks,
+        bool SeedCarried,
+        IReadOnlyList<string> SkippedHooks,
+        bool IsMulti,
+        IReadOnlyList<string?> UsedRecipeIds,
+        string QualityPrefix,
+        Core.Tokenization.ModelKind Model,
+        int TokenLimit,
+        string OutputPath,
+        WriteMode Mode,
+        bool InsertBlankLine,
+        bool SplitFiles);
 
     /// <summary>잠근 줄의 스냅샷(백그라운드로 넘기므로 뷰모델 객체 대신 값만).</summary>
     private sealed record LockedLine(string RawText, string LineKey, LineOrigin? Origin, IReadOnlyList<ConflictHit> Hits);
@@ -905,10 +917,6 @@ public sealed partial class GenerationViewModel : ObservableObject
         System.Text.Json.JsonSerializer.Deserialize<Recipe>(
             System.Text.Json.JsonSerializer.Serialize(recipe, JsonStore.Options), JsonStore.Options)!;
 
-    /// <summary>후보가 없어 건너뛴 훅의 이름들. 생성이 끝난 뒤 상태 메시지로 알린다 —
-    /// 조용히 빠지면 "훅을 켰는데 왜 안 나오지"가 된다.</summary>
-    private IReadOnlyList<string> _skippedHooks = Array.Empty<string>();
-
     /// <summary>UI 스레드에서만 할 수 있는 일(슬롯·체크 상태·풀 읽기, 시드 확정)을 먼저 끝내
     /// 백그라운드가 건드릴 게 없는 스냅샷으로 만든다.</summary>
     /// <param name="preview">미리보기면 레시피마다 최대 20줄.</param>
@@ -918,7 +926,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         // 시드를 비워뒀으면(자동) 여기서 직접 하나 뽑아 못박는다 — SystemRandomSource에 null을
         // 넘기면 내부에서 알아서 뽑긴 하지만 그 값을 밖에서 확인할 방법이 없어진다.
         // 자동 시드면 [생성]은 직전 미리보기 시드를 이어 쓴다 — 미리보기에서 본 줄이 파일 앞쪽에 그대로 들어간다.
-        (_lastSeedUsed, _lastSeedCarried) = _seedCarry.Next(opts.Seed, preview, Random.Shared.Next);
+        var (seed, carried) = _seedCarry.Next(opts.Seed, preview, Random.Shared.Next);
         // 마스터 목록을 읽는다. BatchItems는 검색어로 걸러진 표시용이라, 레시피를 체크해 둔 뒤
         // 검색창에 무언가를 입력하면 가려진 항목이 조용히 생성에서 빠졌다(성공으로 끝나므로
         // 눈치채기도 어려웠다). 검색은 "무엇을 보여줄지"만 정해야지 "무엇을 생성할지"를
@@ -949,9 +957,12 @@ public sealed partial class GenerationViewModel : ObservableObject
         foreach (var recipe in recipes)
             foreach (var name in HookApplier.Apply(recipe, hooks, pools))
                 if (!skipped.Contains(name)) skipped.Add(name);
-        _skippedHooks = skipped;
 
-        return new GenerationJob(recipes, pools, opts, lineCounts, _lastSeedUsed, lockKeys, locked, droppedLocks);
+        return new GenerationJob(recipes, pools, opts, lineCounts, seed, lockKeys, locked, droppedLocks, carried, skipped,
+            IsMulti: IsMultiRecipeMode,
+            UsedRecipeIds: IsMultiRecipeMode ? lockKeys : new[] { SingleSourceRecipeId() },
+            QualityPrefix: CurrentPrefix(), Model: ProfileModel, TokenLimit: CurrentTokenLimit(),
+            OutputPath: OutputPath, Mode: Mode, InsertBlankLine: InsertBlankLine, SplitFiles: SplitFilesPerRecipe && IsMultiRecipeMode);
     }
 
     private List<GenerationHook> EnabledHooks() => _main.Hooks.Where(h => h.IsEnabled).OrderBy(h => h.Order).ToList();
@@ -966,11 +977,11 @@ public sealed partial class GenerationViewModel : ObservableObject
         var pools = _main.Pools.ToDictionary(p => p.Id);
         HookApplier.Apply(copy, EnabledHooks(), pools);
         var result = _generator.Generate(copy, pools, CopyWith(opts, count, seed), _main.Conflicts, _main.TagInfo);
-        return (ApplyQualityTags(result).Lines, seed);
+        return (WithPrefix(result.Lines, CurrentPrefix()), seed);
     }
 
     /// <summary>조합이 바닥나 요청보다 적게 뽑은 레시피 요약(상태 메시지 꼬리). 레시피별 경고 문구는 이걸로 대신한다.</summary>
-    private static string ExhaustedNote(GenerationJob job, IReadOnlyList<RecipeOutput> outputs)
+    private static string ExhaustedNote(GenerationJob job, IReadOnlyList<MeasuredOutput> outputs)
     {
         var capped = outputs.Select((o, i) => (o, i)).Where(x => x.o.Result.Exhausted)
             .Select(x => $"{x.o.Recipe.Name}({x.o.Result.Lines.Count}/{job.LineCounts[x.i]})").ToList();
@@ -993,29 +1004,55 @@ public sealed partial class GenerationViewModel : ObservableObject
     }
 
     /// <summary>후보가 없어 건너뛴 훅이 있으면 알린다.</summary>
-    private string SkippedHookNote() =>
-        _skippedHooks.Count == 0 ? "" : $" ⚠ 후보가 없어 건너뛴 훅: {string.Join(", ", _skippedHooks)}";
+    private static string SkippedHookNote(GenerationJob job) =>
+        job.SkippedHooks.Count == 0 ? "" : $" ⚠ 후보가 없어 건너뛴 훅: {string.Join(", ", job.SkippedHooks)}";
 
     /// <summary>레시피 하나의 생성 결과(어느 레시피가 뽑았는지 함께). 레시피별 파일 분리
     /// 출력이 "어느 파일에 무엇을 쓸지" 알려면 합치기 전 단위가 남아 있어야 한다.</summary>
-    private sealed record RecipeOutput(Recipe Recipe, string LockKey, GenerationResult Result, int LockedCount, long ElapsedMs = 0);
+    private sealed record RecipeOutput(Recipe Recipe, string LockKey, GenerationResult Result, int LockedCount);
+
+    /// <summary>결과에 실제로 나갈 줄(품질 태그 포함)과 그 토큰 수를 붙인 것. 한 번만 세어 결과 목록 · 미리보기 칸 · 문제 점검이 같이 쓴다 —
+    /// 예전엔 셋이 화면 스레드에서 따로 세어 2만 줄이면 1초 넘게 멈췄다.</summary>
+    private sealed record MeasuredOutput(
+        RecipeOutput Output, string Prefix, IReadOnlyList<string> Lines, Core.Tokenization.ITokenCounter Counter, IReadOnlyList<int> Tokens)
+    {
+        public Recipe Recipe => Output.Recipe;
+        public GenerationResult Result => Output.Result;
+    }
+
+    private static MeasuredOutput Measure(RecipeOutput output, string prefix, Core.Tokenization.ITokenCounter counter)
+    {
+        var lines = WithPrefix(output.Result.Lines, prefix);
+        var tokens = new int[lines.Count];
+        for (int i = 0; i < tokens.Length; i++) tokens[i] = Core.Tokenization.TokenCounters.CountLine(counter, lines[i]);
+        return new MeasuredOutput(output, prefix, lines, counter, tokens);
+    }
+
+    /// <summary>백그라운드에서 부른다(토크나이저를 처음 읽는 일도 여기서 한다).</summary>
+    private static IReadOnlyList<MeasuredOutput> MeasureAll(IReadOnlyList<RecipeOutput> outputs, string prefix, Core.Tokenization.ModelKind model)
+    {
+        var counter = Core.Tokenization.TokenCounters.For(model, AppPaths.TokenizersDir);
+        var measured = new MeasuredOutput[outputs.Count];
+        Parallel.For(0, outputs.Count, WorkBudget.Options(), i => measured[i] = Measure(outputs[i], prefix, counter));
+        return measured;
+    }
 
     /// <summary>생성 기록을 남긴다(백그라운드 — 실패해도 생성 결과에는 영향 없음, 상태 표시줄에만).</summary>
-    private void SaveGenerationRecord(GenerationJob job, IReadOnlyList<RecipeOutput> outputs)
+    private void SaveGenerationRecord(GenerationJob job, IReadOnlyList<MeasuredOutput> outputs)
     {
         if (AppWriteGuard.Frozen) return;
         var record = new GenerationRecord
         {
             At = DateTime.Now,
             Seed = job.Seed,
-            OutputPath = OutputPath,
-            Mode = Mode.ToString(),
+            OutputPath = job.OutputPath,
+            Mode = job.Mode.ToString(),
             OptionsSummary = $"중복 회피 {(job.Options.AvoidDuplicateLines ? "켬" : "끔")} · 모순 회피 {(job.Options.AvoidConflicts ? "켬" : "끔")}"
                              + $"(로컬 {(job.Options.LocalConflictFiltering ? "켬" : "끔")}) · {(job.Options.Sampling == SamplingMode.Weighted ? "빈도 가중" : "균등")}"
-                             + (QualityTagsEnabled ? " · 품질 태그 붙임" : ""),
+                             + (job.QualityPrefix.Length > 0 ? " · 품질 태그 붙임" : ""),
             Recipes = outputs.Select((o, i) => new GenerationRecordRecipe
             {
-                Id = o.Recipe.Id, Name = o.Recipe.Name, LockKey = o.LockKey, Requested = job.LineCounts[i],
+                Id = o.Recipe.Id, Name = o.Recipe.Name, LockKey = o.Output.LockKey, Requested = job.LineCounts[i],
                 Lines = o.Result.Lines.ToList(), LineKeys = o.Result.LineKeys.ToList(),
             }).ToList(),
         };
@@ -1035,12 +1072,14 @@ public sealed partial class GenerationViewModel : ObservableObject
         new Views.GenerationHistoryWindow(this) { Owner = System.Windows.Application.Current.MainWindow }.Show();
 
     /// <summary>기록을 결과 목록에 다시 띄운다(출처 정보는 없다 — 잠금·다시 뽑기는 된다).</summary>
-    public void LoadGenerationRecord(GenerationRecord record)
+    [RelayCommand]
+    private async Task LoadGenerationRecord(GenerationRecord record)
     {
         var outputs = record.Recipes.Select(r => new RecipeOutput(
             new Recipe { Id = r.Id, Name = r.Name }, r.LockKey,
             new GenerationResult(r.Lines, Array.Empty<string>()) { LineKeys = r.LineKeys }, 0)).ToList();
-        ShowResults(outputs);
+        var (prefix, model) = (CurrentPrefix(), ProfileModel);
+        ShowResults(await Task.Run(() => MeasureAll(outputs, prefix, model)), CurrentTokenLimit());
         ConflictReport = "";
         _main.Status = $"{record.At:MM-dd HH:mm} 생성 기록({outputs.Sum(o => o.Result.Lines.Count)}줄, 시드 {record.Seed})을 목록에 띄웠습니다 — 줄 출처는 기록에 없습니다.";
     }
@@ -1065,18 +1104,17 @@ public sealed partial class GenerationViewModel : ObservableObject
     internal (Core.Tokenization.ITokenCounter Counter, int Limit) CurrentTokenRule()
     {
         // 카드의 '토큰 기준'(보이는 값) 그대로 — 예전엔 고른 저장 프로필에서만 읽어서, 새로 저장했거나 재시작한 뒤엔 IL로 돌아갔다.
-        var model = ProfileModel;
-        var limit = ParsedTokenLimit() is > 0 and var l ? l : Core.Tokenization.TokenCounters.DefaultLimit(model);
-        return (Core.Tokenization.TokenCounters.For(model, AppPaths.TokenizersDir), limit);
+        return (Core.Tokenization.TokenCounters.For(ProfileModel, AppPaths.TokenizersDir), CurrentTokenLimit());
     }
+
+    private int CurrentTokenLimit() => ParsedTokenLimit() is > 0 and var l ? l : Core.Tokenization.TokenCounters.DefaultLimit(ProfileModel);
 
     /// <summary>레시피마다 문제만 잘라(<see cref="Core.Logging.GenerationProblems"/>) 카드 요약을 갱신하고, 일괄 "생성"일 때만 로그에 남긴다.
     /// 미리보기는 몇 줄뿐이라 판단 근거가 약하고 누를 때마다 같은 항목이 쌓여 로그에 남기지 않는다(카드에만 보인다).
     /// 생성도 같은 레시피 내용의 같은 문제는 하루 한 번만 남는다(<see cref="AppLog.Concept"/>).
     /// 문제 레시피 목록([⚠ 지난번 문제만])도 일괄 "생성" 때만 바꾼다.</summary>
-    private void LogProblems(GenerationJob job, IReadOnlyList<RecipeOutput> outputs, bool isPreview)
+    private void LogProblems(GenerationJob job, IReadOnlyList<MeasuredOutput> outputs, bool isPreview)
     {
-        var (counter, limit) = CurrentTokenRule();
         var now = DateTime.Now;
         var all = new List<(Core.Logging.LogEntry Entry, string RepeatKey)>();
         var problemIds = new List<string>();
@@ -1085,8 +1123,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         {
             var o = outputs[i];
             var input = new Core.Logging.GenerationProblemInput(
-                o.Recipe, job.Pools, o.Result, job.LineCounts[i], isPreview, unchecked(job.Seed + i), counter, limit,
-                ApplyQualityTags(o.Result).Lines, now);
+                o.Recipe, job.Pools, o.Result, job.LineCounts[i], isPreview, unchecked(job.Seed + i), o.Counter, job.TokenLimit, o.Lines, now) { OutputTokens = o.Tokens };
             bool problem = false;
             foreach (var e in Core.Logging.GenerationProblems.From(input))
             {
@@ -1109,7 +1146,7 @@ public sealed partial class GenerationViewModel : ObservableObject
             : $"새 문제 {written}건만 로그에 기록(나머지는 오늘 이미 있음)";
         ProblemSummaryText = total == 0 ? "" : $"⚠ 문제 {total}건({string.Join(" · ", parts)}) — {where}";
 
-        if (!isPreview && IsMultiRecipeMode)
+        if (!isPreview && job.IsMulti)
         {
             _problemRecipeIds = problemIds;
             ProblemCountText = problemIds.Count == 0 ? "" : $"⚠ 지난번 문제만 ({problemIds.Count})";
@@ -1140,11 +1177,11 @@ public sealed partial class GenerationViewModel : ObservableObject
     /// <para>레시피끼리는 독립(각자 시드·스냅샷)이라 병렬로 돌린다 — 44팩 × 200줄이 순차 3.5초 → 0.4초(2026-11-12 실측).
     /// 시드는 순번으로 정해지고 결과는 순번 자리에 넣으므로 같은 시드면 순차 실행과 출력이 같다. 오류도
     /// 순차일 때와 같은 것(앞 순번)을 보고하려고 전부 모은 뒤 순번이 가장 앞선 것을 올린다.</para></summary>
-    private List<RecipeOutput> RunJob(GenerationJob job, IProgress<int> progress, CancellationToken token)
+    private List<MeasuredOutput> RunJob(GenerationJob job, IProgress<int> progress, CancellationToken token)
     {
         int count = job.Recipes.Count;
-        var results = new GenerationResult?[count];
-        var elapsed = new long[count];
+        var results = new MeasuredOutput?[count];
+        var counter = Core.Tokenization.TokenCounters.For(job.Model, AppPaths.TokenizersDir);
         var errors = new Exception?[count];
         var linesDone = new int[count];
         var conflicts = _main.Conflicts;
@@ -1166,10 +1203,12 @@ public sealed partial class GenerationViewModel : ObservableObject
                 for (int k = 0; k < linesDone.Length; k++) sum += Volatile.Read(ref linesDone[k]);
                 progress.Report(sum);
             });
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            try { results[i] = Compose(locked, _generator.Generate(job.Recipes[i], job.Pools, opts, conflicts, tagInfo, inner, token)); }
+            try
+            {
+                var result = Compose(locked, _generator.Generate(job.Recipes[i], job.Pools, opts, conflicts, tagInfo, inner, token));
+                results[i] = Measure(new RecipeOutput(job.Recipes[i], job.LockKeys[i], result, locked.Count), job.QualityPrefix, counter);
+            }
             catch (Exception ex) { errors[i] = ex; }
-            elapsed[i] = sw.ElapsedMilliseconds;
         });
 
         token.ThrowIfCancellationRequested();
@@ -1187,8 +1226,7 @@ public sealed partial class GenerationViewModel : ObservableObject
             }
         }
 
-        return Enumerable.Range(0, count)
-            .Select(i => new RecipeOutput(job.Recipes[i], job.LockKeys[i], results[i]!, job.Locked[i].Count, elapsed[i])).ToList();
+        return results.Select(r => r!).ToList();
     }
 
     /// <summary>호출한 스레드에서 바로 콜백하는 진행률 보고기. <see cref="Progress{T}"/>는 만든 스레드의
@@ -1199,8 +1237,8 @@ public sealed partial class GenerationViewModel : ObservableObject
     }
 
     /// <summary>레시피별 결과를 한 덩어리로 잇는다(레시피별로 묶여 순서대로 — 랜덤 셔플 아님).
-    /// 모순 줄 인덱스는 이어붙인 뒤의 전체 위치로 보정하고, 경고에는 어느 레시피인지 붙인다.</summary>
-    private static GenerationResult Merge(IReadOnlyList<RecipeOutput> outputs)
+    /// 줄은 파일에 나가는 그대로(품질 태그 포함). 모순 줄 인덱스는 이어붙인 뒤의 전체 위치로 보정하고, 경고에는 어느 레시피인지 붙인다.</summary>
+    private static GenerationResult Merge(IReadOnlyList<MeasuredOutput> outputs)
     {
         var lines = new List<string>();
         var warnings = new List<string>();
@@ -1210,7 +1248,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         {
             int offset = lines.Count;
             foreach (var c in o.Result.Conflicts) conflicts.Add(c with { LineIndex = c.LineIndex + offset });
-            lines.AddRange(o.Result.Lines);
+            lines.AddRange(o.Lines);
             foreach (var w in o.Result.Warnings)
                 warnings.Add(outputs.Count > 1 ? $"[{o.Recipe.Name}] {w}" : w);
         }
@@ -1226,7 +1264,7 @@ public sealed partial class GenerationViewModel : ObservableObject
 
     /// <summary>스냅샷을 백그라운드에서 돌리고 진행률을 UI로 보고한다. 예전엔 생성이 UI
     /// 스레드에서 통째로 돌아, 레시피 수십 개 × 수백 줄이면 창이 몇 초씩 응답하지 않았다.</summary>
-    private async Task<List<RecipeOutput>> RunInBackgroundAsync(GenerationJob job, CancellationToken token)
+    private async Task<List<MeasuredOutput>> RunInBackgroundAsync(GenerationJob job, CancellationToken token)
     {
         long total = Enumerable.Range(0, job.Recipes.Count).Sum(i => (long)FreshCount(job, i));
         // Progress<T>는 만들어진 스레드(여기선 UI)의 컨텍스트로 콜백을 돌려준다.
@@ -1235,16 +1273,11 @@ public sealed partial class GenerationViewModel : ObservableObject
         return await Task.Run(() => RunJob(job, progress, token), token);
     }
 
-    /// <summary>QualityTagsEnabled가 켜져 있으면 QualityTagsText를 매 줄 맨 앞에 붙인다.
-    /// 줄 수·모순 인덱스는 그대로 두고 텍스트만 바꾸므로 Conflicts의 LineIndex는 영향받지 않는다.</summary>
-    private GenerationResult ApplyQualityTags(GenerationResult result)
-    {
-        if (!QualityTagsEnabled || string.IsNullOrWhiteSpace(QualityTagsText)) return result;
-        var prefix = QualityTagsText.Trim();
-        var prefixed = result.Lines.Select(l => string.IsNullOrEmpty(l) ? l : $"{prefix}, {l}").ToList();
-        return result with { Lines = prefixed };
-    }
+    /// <summary>매 줄 맨 앞에 붙일 품질 태그. 꺼져 있거나 비었으면 빈 문자열.</summary>
+    private string CurrentPrefix() => QualityTagsEnabled ? QualityTagsText.Trim() : "";
 
+    private static IReadOnlyList<string> WithPrefix(IReadOnlyList<string> lines, string prefix) =>
+        prefix.Length == 0 ? lines : lines.Select(l => string.IsNullOrEmpty(l) ? l : $"{prefix}, {l}").ToList();
 
     /// <summary>미리보기 내용을 클립보드로. 읽기 전용 상자에서 드래그로 긁는 것보다 빠르다.</summary>
     [RelayCommand]
@@ -1310,52 +1343,66 @@ public sealed partial class GenerationViewModel : ObservableObject
         if (GenerateCommand.CanBeCanceled) GenerateCommand.Cancel();
     }
 
-    [RelayCommand]
+    /// <summary>미리보기나 생성이 도는 중인가. 둘은 결과 목록 · 시드 · 잠근 줄을 같이 쓰므로 하나씩만 돈다.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(PreviewCommand), nameof(GenerateCommand))]
+    private bool _isRunning;
+
+    private bool CanRun => !IsRunning;
+
+    [RelayCommand(CanExecute = nameof(CanRun))]
     private async Task Preview(CancellationToken token)
     {
         if (MultiModeBlockedWithNoSelection()) return;
+        IsRunning = true;
         try
         {
             var job = BuildJob(preview: true);
             var outputs = await RunInBackgroundAsync(job, token);
-            var result = ApplyQualityTags(Merge(outputs));
-            ShowResults(outputs);
+            var result = Merge(outputs);
+            ShowResults(outputs, job.TokenLimit);
             LogProblems(job, outputs, isPreview: true);
             ConflictReport = BuildConflictReport(result);
-            ResultSummaryText = $"미리보기 {result.Lines.Count:N0}줄 · 시드 {_lastSeedUsed}" + LockNote(job);
+            ResultSummaryText = $"미리보기 {result.Lines.Count:N0}줄 · 시드 {job.Seed}" + LockNote(job);
             AutoOpenResultsIfWanted();
-            var seedNote = $"(시드 {_lastSeedUsed})";
+            var seedNote = $"(시드 {job.Seed})";
             var warns = OtherWarnings(result).ToList();
             _main.Status = (warns.Count > 0 ? string.Join(" / ", warns) : "미리보기 완료")
-                + " " + seedNote + ExhaustedNote(job, outputs) + LockNote(job) + SkippedHookNote();
+                + " " + seedNote + ExhaustedNote(job, outputs) + LockNote(job) + SkippedHookNote(job);
         }
         catch (OperationCanceledException) { _main.Status = "미리보기 취소됨"; }
         // 미리보기의 검증 오류는 상태 표시줄에만(로그엔 [생성] 때 남는다 — 누를 때마다 쌓이지 않게).
         catch (GenerationValidationException ex) { _main.Status = "검증 오류: " + ex.Message; }
-        finally { ProgressText = ""; }
+        finally { ProgressText = ""; IsRunning = false; }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanRun))]
     private async Task Generate(CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(OutputPath)) { _main.Status = "출력 경로를 지정하세요."; return; }
         if (MultiModeBlockedWithNoSelection()) return;
+        IsRunning = true;
+        // "레시피마다 파일 따로"에서 쓰다가 멈추거나 실패했을 때, 어디까지 썼는지 알리려고 센다.
+        int written = 0, fileCount = 1;
+        string WrittenNote() => written == 0 ? "파일은 건드리지 않았습니다." : $"파일 {fileCount}개 중 앞의 {written}개는 이미 썼고 나머지는 그대로입니다.";
         try
         {
             var job = BuildJob(preview: false);
             var outputs = await RunInBackgroundAsync(job, token);
-            var result = ApplyQualityTags(Merge(outputs));
+            var result = Merge(outputs);
 
-            // 파일 쓰기도 백그라운드로. 취소된 뒤엔 아예 쓰지 않는다(파일은 그대로 남는다).
-            var (path, mode, blank) = (OutputPath, Mode, InsertBlankLine);
+            // 파일 쓰기도 백그라운드로. 취소하면 그 뒤 파일은 쓰지 않는다.
+            var (path, mode, blank) = (job.OutputPath, job.Mode, job.InsertBlankLine);
+            ProgressText = "파일에 쓰는 중…";
             string where;
-            if (SplitFilesPerRecipe && IsMultiRecipeMode)
+            if (job.SplitFiles)
             {
                 var folder = Path.GetDirectoryName(path) ?? "";
                 var names = WildcardWriter.ToFileNames(outputs.Select(o => (o.Recipe.Name, o.Recipe.Id)));
                 var files = outputs.Select((o, i) =>
                     (Path: Path.Combine(folder, names[i] + ".txt"),
-                     Lines: ApplyQualityTags(o.Result).Lines)).ToList();
+                     o.Lines)).ToList();
+                fileCount = files.Count;
                 // "새 파일" 모드는 이미 있는 파일에서 예외로 멈춘다 — 쓰는 도중에 걸리면 앞쪽 파일만 써진 반쪽 결과가
                 // 남으므로, 하나라도 겹치면 아무것도 쓰지 않고 알린다.
                 if (mode == WriteMode.New)
@@ -1374,6 +1421,7 @@ public sealed partial class GenerationViewModel : ObservableObject
                     {
                         token.ThrowIfCancellationRequested();
                         WildcardWriter.Write(f.Path, f.Lines, mode, blank);
+                        written++;
                     }
                 }, token);
                 where = $"{files.Count}개 파일 → {folder}";
@@ -1385,38 +1433,42 @@ public sealed partial class GenerationViewModel : ObservableObject
             }
 
             _seedCarry.Written();   // 파일에 썼다 — 다음 생성은 새 시드
-            _main.Settings.LastOutputDir = Path.GetDirectoryName(OutputPath) ?? "";
+            _main.Settings.LastOutputDir = Path.GetDirectoryName(path) ?? "";
             SaveSettings();
             SaveGenerationRecord(job, outputs);
-            _main.MarkRecipesUsed(IsMultiRecipeMode
-                ? _allBatchItems.Where(b => b.IsChecked).Select(b => (string?)b.Recipe.Id)
-                : new[] { SingleSourceRecipeId() });
+            _main.MarkRecipesUsed(job.UsedRecipeIds);
             // 쓴 내용을 목록에도 띄운다 — 예전엔 파일로만 나가서 무엇이 써졌는지 보려면 파일을 열어야 했다.
-            ShowResults(outputs);
+            ShowResults(outputs, job.TokenLimit);
             LogProblems(job, outputs, isPreview: false);
             ConflictReport = BuildConflictReport(result);
             ResultSummaryText = (outputs.Count > 1 ? $"✓ {outputs.Count}개 레시피 " : "✓ ")
-                + $"{result.Lines.Count:N0}줄 → {(SplitFilesPerRecipe && IsMultiRecipeMode ? where : Path.GetFileName(path))} · {ModeText(mode)} · 시드 {_lastSeedUsed}"
-                + (_lastSeedCarried ? "(미리보기 시드 이어 씀)" : "")
+                + $"{result.Lines.Count:N0}줄 → {(job.SplitFiles ? where : Path.GetFileName(path))} · {ModeText(mode)} · 시드 {job.Seed}"
+                + (job.SeedCarried ? "(미리보기 시드 이어 씀)" : "")
                 + LockNote(job);
             AutoOpenResultsIfWanted();
             var warns = OtherWarnings(result).ToList();
-            _main.Status = $"{result.Lines.Count}줄 {Mode} 완료 → {where} (시드 {_lastSeedUsed}"
-                + (_lastSeedCarried ? " · 미리보기 시드 이어 씀)" : ")")
+            _main.Status = $"{result.Lines.Count}줄 {ModeText(mode)} 완료 → {where} (시드 {job.Seed}"
+                + (job.SeedCarried ? " · 미리보기 시드 이어 씀)" : ")")
                 + (warns.Count > 0 ? " (" + string.Join(", ", warns) + ")" : "")
-                + ExhaustedNote(job, outputs) + LockNote(job) + SkippedHookNote();
+                + ExhaustedNote(job, outputs) + LockNote(job) + SkippedHookNote(job);
         }
-        catch (OperationCanceledException) { _main.Status = "생성 취소됨 — 파일은 건드리지 않았습니다."; }
+        catch (OperationCanceledException) { _main.Status = "생성 취소됨 — " + WrittenNote(); }
         catch (GenerationValidationException ex)
         {
             _main.Status = "검증 오류: " + ex.Message;
             AppLog.Program("생성 검증 오류", ex.Message);
         }
-        catch (IOException ex)
+        // 읽기 전용 파일이나 권한이 없는 폴더는 UnauthorizedAccessException으로 온다.
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _main.Status = "파일 오류: " + ex.Message;
+            _main.Status = $"⚠ 파일에 쓰지 못했습니다 — {ex.Message}" + (written > 0 ? " " + WrittenNote() : "");
             AppLog.Exception("파일 쓰기 실패 — " + OutputPath, ex);
         }
-        finally { ProgressText = ""; }
+        finally
+        {
+            if (written > 0) _seedCarry.Written();   // 일부만 썼어도 — 이어쓰기로 다시 하면 같은 줄이 또 들어가지 않게 새 시드로
+            ProgressText = "";
+            IsRunning = false;
+        }
     }
 }

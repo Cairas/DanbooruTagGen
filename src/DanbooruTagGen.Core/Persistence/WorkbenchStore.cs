@@ -44,12 +44,17 @@ public static class WorkbenchStore
     /// <summary>다른 이름으로 저장할 때 meta와 썸네일을 새 Id 폴더로 복사한다. 원본 폴더가 없으면 아무것도 하지 않는다.</summary>
     public static void CopyAll(string root, string fromId, string toId)
     {
-        var from = DirFor(root, fromId);
+        CopyFolder(DirFor(root, fromId), DirFor(root, toId));
+    }
+
+    /// <summary>폴더를 하위 폴더까지 복사한다. 원본이 없으면 아무것도 하지 않는다. <paramref name="keepExisting"/>이면 이미 있는 파일은 그대로 둔다.</summary>
+    internal static void CopyFolder(string from, string to, bool keepExisting = false)
+    {
         if (!Directory.Exists(from)) return;
-        var to = DirFor(root, toId);
         foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
         {
             var dest = Path.Combine(to, Path.GetRelativePath(from, file));
+            if (keepExisting && File.Exists(dest)) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             File.Copy(file, dest, overwrite: true);
         }

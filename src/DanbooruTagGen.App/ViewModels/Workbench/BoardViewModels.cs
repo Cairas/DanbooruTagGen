@@ -2,6 +2,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using DanbooruTagGen.App.Services;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench;
 
@@ -16,10 +17,18 @@ public sealed partial class FixedRowViewModel(WorkbenchViewModel owner, int slot
     public bool Exists => slotIndex >= 0;
     public string CountText => $"{chips.Count}개";
 
+    /// <summary>이 내용으로 다시 만들어도 지금 줄과 똑같은가.</summary>
+    internal bool Shows(string newLabel, bool enabled, IReadOnlyList<ChipViewModel> newChips) =>
+        label == newLabel && isEnabled == enabled && ReferenceEquals(chips, newChips);
+
     public string Label
     {
         get => label;
-        set { if (Exists) owner.RenameSlot(slotIndex, value); }
+        set
+        {
+            if (Exists) owner.RenameSlot(slotIndex, value);
+            OnPropertyChanged();   // 빈 이름처럼 받아들이지 않은 값이면 칸의 글을 되돌린다
+        }
     }
 
     public bool IsEnabled
@@ -44,32 +53,58 @@ public interface IScrollMemory
     void SetScroll(string part, double offset);
 }
 
-/// <summary>장면 묶음 하나(대안 슬롯). 한 줄마다 카드 하나를 통째로 고른다.</summary>
+/// <summary>장면 묶음 하나(대안 슬롯). 한 줄마다 카드 하나를 통째로 고른다.
+/// 편집 뒤에도 같은 묶음이면 이 객체를 그대로 두고 <see cref="Update"/>로 내용만 맞춘다 — 새로 만들면 카드가 수백 장일 때 화면을 통째로 다시 그려 편집마다 0.6초 넘게 멎었다.</summary>
 public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemory
 {
     private readonly WorkbenchViewModel _owner;
-    private readonly string _label;
-    private readonly bool _isEnabled;
+    private string _label = "";
+    private bool _isEnabled = true;
 
-    public SceneBundleViewModel(WorkbenchViewModel owner, int slotIndex, int altOrdinal, string label, bool isEnabled, bool isListView, bool isTagsOpen)
+    public SceneBundleViewModel(WorkbenchViewModel owner, int slotIndex, int altOrdinal, bool isListView, bool isTagsOpen)
     {
         _owner = owner;
         SlotIndex = slotIndex;
         AltOrdinal = altOrdinal;
-        _label = label;
-        _isEnabled = isEnabled;
         _isListView = isListView;
         _isTagsOpen = isTagsOpen;
     }
 
+    /// <summary>문서의 지금 내용에 맞춘다. 바뀐 것만 화면에 알린다.</summary>
+    internal void Update(string label, bool isEnabled, IReadOnlyList<SceneCardViewModel> cards)
+    {
+        if (_label != label) { _label = label; OnPropertyChanged(nameof(Label)); }
+        if (_isEnabled != isEnabled) { _isEnabled = isEnabled; OnPropertyChanged(nameof(IsEnabled)); }
+        Cards = cards;
+        _bundleTags = null;
+        if (IsTagsOpen) EnsureTags();
+        else SelectedTag = null;
+        OnPropertyChanged(nameof(SummaryText));
+        RefreshVisible();
+        RefreshPicked();
+        if (IsStrengthOpen) OnPropertyChanged(nameof(Strength));
+    }
+
+    /// <summary>고정 줄 · 변주 축이 다시 만들어진 뒤: [옮기기 ▾] 메뉴의 자리를 다시 읽게 한다.</summary>
+    internal void RefreshTargets()
+    {
+        if (!IsTagsOpen) return;
+        OnPropertyChanged(nameof(FixedTargets));
+        OnPropertyChanged(nameof(AxisTargets));
+    }
+
     public int SlotIndex { get; }
     public int AltOrdinal { get; }
-    public List<SceneCardViewModel> Cards { get; } = new();
+    public IReadOnlyList<SceneCardViewModel> Cards { get; private set; } = Array.Empty<SceneCardViewModel>();
 
     public string Label
     {
         get => _label;
-        set => _owner.RenameSlot(SlotIndex, value);
+        set
+        {
+            _owner.RenameSlot(SlotIndex, value);
+            OnPropertyChanged();   // 빈 이름처럼 받아들이지 않은 값이면 칸의 글을 되돌린다
+        }
     }
 
     public bool IsEnabled
@@ -102,25 +137,108 @@ public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemo
 
     public StrengthPanelViewModel? Strength => IsStrengthOpen ? _owner.BundleStrength(SlotIndex) : null;
 
-    /// <summary>보이는 카드: 태그 모아 보기에서 태그를 골랐으면 그 태그가 든 카드만.</summary>
-    public IReadOnlyList<SceneCardViewModel> VisibleCards =>
-        IsTagsOpen && SelectedTag is { } tag ? Cards.Where(c => tag.GroupIndexes.Contains(c.GroupIndex)).ToList() : Cards;
+    /// <summary>보이는 카드: 찾기 칸에 맞고, 태그 모아 보기에서 태그를 골랐으면 그 태그가 든 카드만.</summary>
+    public IReadOnlyList<SceneCardViewModel> VisibleCards { get; private set; } = Array.Empty<SceneCardViewModel>();
 
-    public string FilterText => IsTagsOpen && SelectedTag is { } tag
-        ? $"'{tag.Display}' 든 카드 {tag.GroupIndexes.Count}장만 보는 중"
-        : "";
+    public string FilterText { get; private set; } = "";
+
+    /// <summary>카드 찾기: 이름 · 태그 · 뜻에 낱말이 모두 든 카드만 보인다("-낱말"은 빼기).</summary>
+    [ObservableProperty] private string _searchText = "";
+
+    partial void OnSearchTextChanged(string value) => RefreshVisible();
+
+    /// <summary>거르는 것이 바뀌었거나 카드가 바뀌었을 때 보이는 카드를 다시 고른다.</summary>
+    private void RefreshVisible()
+    {
+        var tag = IsTagsOpen ? SelectedTag : null;
+        var terms = new SearchTerms(SearchText);
+        IEnumerable<SceneCardViewModel> shown = Cards;
+        if (tag is not null)
+        {
+            var having = tag.GroupIndexes.ToHashSet();
+            shown = shown.Where(c => having.Contains(c.GroupIndex));
+        }
+        if (!terms.IsEmpty) shown = shown.Where(c => terms.Matches(c.SearchBlob));
+        VisibleCards = tag is null && terms.IsEmpty ? Cards : shown.ToList();
+        FilterText = (tag, terms.IsEmpty) switch
+        {
+            (null, true) => "",
+            (null, false) => $"찾은 카드 {VisibleCards.Count}장만 보는 중",
+            (_, true) => $"'{tag.Display}' 든 카드 {VisibleCards.Count}장만 보는 중",
+            _ => $"'{tag.Display}' 든 카드 중 찾은 {VisibleCards.Count}장만 보는 중",
+        };
+        OnPropertyChanged(nameof(VisibleCards));
+        OnPropertyChanged(nameof(FilterText));
+        OnPropertyChanged(nameof(PickedText));
+    }
+
+    /// <summary>보이는 카드를 거르는 것(찾기 · 고른 태그)을 모두 푼다.</summary>
+    internal void ShowAll()
+    {
+        SearchText = "";
+        ClearTagFilter();
+    }
+
+    // ───── 여러 장 고르기: 고른 카드를 한 번에 켜고 끄고 지운다 ─────
+
+    /// <summary>여러 장 고르기를 켰는가. 켜면 카드마다 고르는 칸이 생긴다. 끄면 고른 것도 푼다.</summary>
+    [ObservableProperty] private bool _isPicking;
+
+    partial void OnIsPickingChanged(bool value)
+    {
+        if (!value) UnpickAll();
+    }
+
+    private IReadOnlyList<int> PickedIndexes => Cards.Where(c => c.IsPicked).Select(c => c.GroupIndex).ToList();
+
+    public bool HasPicked => Cards.Any(c => c.IsPicked);
+
+    public string PickedText
+    {
+        get
+        {
+            int picked = Cards.Count(c => c.IsPicked), hidden = picked - VisibleCards.Count(c => c.IsPicked);
+            return picked == 0 ? "고른 카드가 없습니다" : $"고른 카드 {picked}장" + (hidden > 0 ? $"(그중 {hidden}장은 지금 안 보임)" : "");
+        }
+    }
+
+    internal void RefreshPicked()
+    {
+        OnPropertyChanged(nameof(HasPicked));
+        OnPropertyChanged(nameof(PickedText));
+    }
+
+    [RelayCommand]
+    private void PickVisible()
+    {
+        foreach (var card in VisibleCards) card.IsPicked = true;
+    }
+
+    [RelayCommand]
+    private void UnpickAll()
+    {
+        foreach (var card in Cards) card.IsPicked = false;
+    }
+
+    [RelayCommand]
+    private void TurnOnPicked() => _owner.SetGroupsOn(SlotIndex, AltOrdinal, PickedIndexes, true);
+
+    [RelayCommand]
+    private void TurnOffPicked() => _owner.SetGroupsOn(SlotIndex, AltOrdinal, PickedIndexes, false);
+
+    [RelayCommand]
+    private void DeletePicked() => _owner.DeleteCards(SlotIndex, AltOrdinal, PickedIndexes);
 
     // ───── 태그 모아 보기: 카드마다 따로 든 태그를 묶음 전체로 세어 한 번에 빼거나 옮긴다 ─────
 
     /// <summary>태그 모아 보기를 열었는가(화면 상태 — 작업대가 슬롯마다 기억). 닫으면 카드 거르기도 풀린다(고른 태그는 기억).</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(VisibleCards), nameof(FilterText))]
-    private bool _isTagsOpen;
+    [ObservableProperty] private bool _isTagsOpen;
 
     partial void OnIsTagsOpenChanged(bool value)
     {
         _owner.RememberTagsOpen(SlotIndex, value);
         if (value) EnsureTags();
+        RefreshVisible();
     }
 
     private IReadOnlyList<BundleTagViewModel>? _bundleTags;
@@ -143,8 +261,10 @@ public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemo
         : $"카드 {Cards.Count}장에 든 태그 {BundleTagList.Count}가지(많이 든 순, 문장은 세지 않음). 하나를 누르면 그 태그가 든 카드만 아래에 보이고, 한 번에 빼거나 옮길 수 있습니다. 다시 누르면 풀립니다.";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelectedTag), nameof(VisibleCards), nameof(FilterText))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedTag))]
     private BundleTagViewModel? _selectedTag;
+
+    partial void OnSelectedTagChanged(BundleTagViewModel? value) => RefreshVisible();
 
     public bool HasSelectedTag => SelectedTag is not null;
 
@@ -231,36 +351,120 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
 
     private readonly WorkbenchViewModel _owner;
     private readonly SceneBundleViewModel _bundle;
-    private readonly string _label;
-    private readonly Func<ImageSource?>? _loadThumbnail;
+    private AlternativeGroup? _group;
+    private string _label = "";
+    private CardImage? _image;
     private ImageSource? _thumbnail;
     private bool _thumbnailLoaded;
+    private bool _shownExpanded;
+    private string? _searchBlob;
 
-    /// <param name="loadThumbnail">썸네일 파일이 있으면 그것을 읽는 함수(없으면 null). 화면에 그려지는 카드만 읽게 늦춘다.</param>
-    public SceneCardViewModel(WorkbenchViewModel owner, SceneBundleViewModel bundle, int groupIndex, AlternativeGroup group,
-        IReadOnlyList<ChipViewModel> chips, Func<ImageSource?>? loadThumbnail, string? imageName, double percent)
+    public SceneCardViewModel(WorkbenchViewModel owner, SceneBundleViewModel bundle, int groupIndex)
     {
         _owner = owner;
         _bundle = bundle;
-        _label = group.Label;
         GroupIndex = groupIndex;
+    }
+
+    /// <summary>이 자리 카드의 지금 내용에 맞춘다. 바뀐 것만 화면에 알린다(카드를 새로 만들지 않아 누르던 버튼 · 커서가 그대로 남는다).</summary>
+    internal void Update(AlternativeGroup group, IReadOnlyList<ChipViewModel> chips, CardImage? image, double percent)
+    {
+        if (_group is not null && !ReferenceEquals(_group, group))
+        {
+            // 카드를 지워 다음 카드가 이 자리로 왔거나 되돌렸다 — 앞 카드에 열어 둔 입력칸과 고른 표시를 물려주지 않는다.
+            IsTagInputOpen = false;
+            IsPicked = false;
+        }
+        _group = group;
+        if (_label != group.Label)
+        {
+            _label = group.Label;
+            _searchBlob = null;
+            OnPropertyChanged(nameof(Label));
+        }
+        bool weightChanged = Weight != group.Weight;
         Weight = group.Weight;
-        Chips = chips;
-        _loadThumbnail = loadThumbnail;
-        ImageName = imageName;
-        Percent = percent;
+        if (weightChanged)
+        {
+            OnPropertyChanged(nameof(WeightText));
+            OnPropertyChanged(nameof(IsOn));
+            OnPropertyChanged(nameof(IsOnToggle));
+        }
+        if (weightChanged || Percent != percent)
+        {
+            Percent = percent;
+            OnPropertyChanged(nameof(PercentText));
+        }
+        if (_image != image)
+        {
+            _image = image;
+            _thumbnailLoaded = false;
+            OnPropertyChanged(nameof(Thumbnail));
+            OnPropertyChanged(nameof(HasImage));
+            OnPropertyChanged(nameof(ImageName));
+            OnPropertyChanged(nameof(HasLink));
+        }
+        if (!ReferenceEquals(Chips, chips))
+        {
+            Chips = chips;
+            _searchBlob = null;
+            OnPropertyChanged(nameof(Chips));
+            OnPropertyChanged(nameof(HasMoreChips));
+            OnPropertyChanged(nameof(Summary));
+            OnPropertyChanged(nameof(SummaryTooltip));
+        }
+        if (_shownExpanded != IsRowExpanded)
+        {
+            _shownExpanded = IsRowExpanded;
+            OnPropertyChanged(nameof(IsRowExpanded));
+        }
+        RefreshShownChips();
     }
 
     public int SlotIndex => _bundle.SlotIndex;
     public int AltOrdinal => _bundle.AltOrdinal;
     public int GroupIndex { get; }
-    public int Weight { get; }
+    public int Weight { get; private set; }
     public bool IsOn => Weight > 0;
-    public IReadOnlyList<ChipViewModel> Chips { get; }
+    public IReadOnlyList<ChipViewModel> Chips { get; private set; } = Array.Empty<ChipViewModel>();
+
+    /// <summary>비중 칸의 글. 숫자를 바로 넣을 수 있다(0이면 끄기 — 켤 때 원래 비중으로 돌아온다).</summary>
+    public string WeightText
+    {
+        get => Weight.ToString();
+        set
+        {
+            if (int.TryParse(value.Trim(), out int weight) && weight >= 0)
+            {
+                if (weight == 0) _owner.SetGroupsOn(SlotIndex, AltOrdinal, new[] { GroupIndex }, false);
+                else _owner.SetGroupWeight(SlotIndex, GroupIndex, weight);
+            }
+            OnPropertyChanged();   // 숫자가 아니거나 범위를 넘었으면 칸의 글을 지금 비중으로 되돌린다
+        }
+    }
+
+    /// <summary>여러 장 고르기에서 골랐는가.</summary>
+    [ObservableProperty] private bool _isPicked;
+
+    partial void OnIsPickedChanged(bool value) => _bundle.RefreshPicked();
+
+    /// <summary>카드 찾기가 보는 글: 이름 · 태그 원문 · 뜻.</summary>
+    internal string SearchBlob => _searchBlob ??= SearchTerms.Normalize(
+        string.Join('\n', Chips.SelectMany(c => new[] { c.Raw, c.Meaning }).Prepend(_label)));
 
     /// <summary>카드 보기에 보이는 칩: 펼쳤거나 적으면 전부, 아니면 앞의 <see cref="ShownChipLimit"/>개(고른 칩이 뒤에 숨어 있으면 전부).</summary>
-    public IReadOnlyList<ChipViewModel> ShownChips =>
-        !HasMoreChips || IsRowExpanded || Chips.Skip(ShownChipLimit).Any(c => c.IsSelected) ? Chips : Chips.Take(ShownChipLimit).ToList();
+    public IReadOnlyList<ChipViewModel> ShownChips { get; private set; } = Array.Empty<ChipViewModel>();
+
+    internal void RefreshShownChips()
+    {
+        var shown = !HasMoreChips || IsRowExpanded || Chips.Skip(ShownChipLimit).Any(c => c.IsSelected) ? Chips : Chips.Take(ShownChipLimit).ToList();
+        if (!shown.SequenceEqual(ShownChips))
+        {
+            ShownChips = shown;
+            OnPropertyChanged(nameof(ShownChips));
+        }
+        OnPropertyChanged(nameof(MoreChipsText));
+    }
 
     public bool HasMoreChips => Chips.Count > ShownChipLimit;
     public string MoreChipsText => ShownChips.Count < Chips.Count ? $"+{Chips.Count - ShownChipLimit}개 더 ▾" : "접기 ▴";
@@ -270,16 +474,16 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     {
         get
         {
-            if (!_thumbnailLoaded) { _thumbnail = _loadThumbnail?.Invoke(); _thumbnailLoaded = true; }
+            if (!_thumbnailLoaded) { _thumbnail = _image?.File is { } file ? _owner.LoadThumb(file) : null; _thumbnailLoaded = true; }
             return _thumbnail;
         }
     }
 
-    public bool HasImage => _loadThumbnail is not null;
-    public string? ImageName { get; }
+    public bool HasImage => _image?.File is not null;
+    public string? ImageName => _image?.Name;
     /// <summary>참고 이미지가 연결된 카드인가(썸네일 파일이 없어도 연결은 있을 수 있다).</summary>
     public bool HasLink => ImageName is not null;
-    public double Percent { get; }
+    public double Percent { get; private set; }
     public string PercentText => IsOn ? $"{Percent:0.#}%" : "꺼짐";
     /// <summary>목록 보기 한 줄 요약: 태그 수와 앞의 6개. 나머지는 "외 N개"로 — 접힌 것을 빠진 것으로 오해하지 않게.</summary>
     public string Summary => Chips.Count == 0
@@ -293,14 +497,18 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     public string Label
     {
         get => _label;
-        set => _owner.RenameGroup(SlotIndex, AltOrdinal, GroupIndex, value);
+        set
+        {
+            _owner.RenameGroup(SlotIndex, AltOrdinal, GroupIndex, value);
+            OnPropertyChanged();   // 빈 이름처럼 받아들이지 않은 값이면 칸의 글을 되돌린다
+        }
     }
 
     /// <summary>켜기·끄기(끄기 = 비중 0, 켤 때 원래 비중으로).</summary>
     public bool IsOnToggle
     {
         get => IsOn;
-        set => _owner.SetGroupOn(SlotIndex, AltOrdinal, GroupIndex, value);
+        set => _owner.SetGroupsOn(SlotIndex, AltOrdinal, new[] { GroupIndex }, value);
     }
 
     public WorkbenchColumn Column => WorkbenchColumn.Scene;
@@ -331,9 +539,9 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
         set
         {
             _owner.RememberRowExpanded(SlotIndex, GroupIndex, value);
+            _shownExpanded = value;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(ShownChips));
-            OnPropertyChanged(nameof(MoreChipsText));
+            RefreshShownChips();
         }
     }
 
@@ -372,8 +580,11 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     private Task SpreadScene() => _owner.SpreadCardScene(SlotIndex, GroupIndex);
 
     [RelayCommand]
-    private void Delete() => _owner.DeleteCard(SlotIndex, AltOrdinal, GroupIndex);
+    private void Delete() => _owner.DeleteCards(SlotIndex, AltOrdinal, new[] { GroupIndex });
 }
+
+/// <summary>카드에 연결된 참고 이미지: 이름과 썸네일 파일(경로 · 고친 때, 파일이 없으면 null). 썸네일은 카드가 그려질 때 읽는다.</summary>
+internal sealed record CardImage(string Name, (string Path, DateTime Stamp)? File);
 
 /// <summary>변주 축에 붙은 공용 풀 칩.</summary>
 public sealed partial class PoolChipViewModel(WorkbenchViewModel owner, int slotIndex, string poolId, string name, int count) : ObservableObject
@@ -381,6 +592,9 @@ public sealed partial class PoolChipViewModel(WorkbenchViewModel owner, int slot
     public string Name => name;
     public int Count => count;
     public string CountText => $"후보 {count}";
+    private string PoolId => poolId;
+
+    internal bool Shows(PoolChipViewModel other) => (PoolId, Name, Count) == (other.PoolId, other.Name, other.Count);
 
     [RelayCommand]
     private void Remove() => owner.DetachPool(slotIndex, poolId);
@@ -404,7 +618,17 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
         LocalCopyOrigin = localCopyOrigin;
         _isExpanded = isExpanded;
         CardOverlap = cardOverlap;
+        _look = (slot.Label, slot.IsEnabled, slot.MinCount, slot.MaxCount, slot.ChancePercent, GapWarning);
     }
+
+    /// <summary>만들 때 슬롯에 적혀 있던 값(슬롯은 제자리에서 고쳐지므로 따로 적어 둬야 바뀐 줄을 알아본다).</summary>
+    private readonly (string Label, bool IsEnabled, int Min, int Max, int Chance, string? Gap) _look;
+
+    /// <summary>새로 만든 것과 화면이 똑같은가. 표를 펼친 축은 추천 · 확률이 레시피 전체에 걸려 있어 늘 새로 만든다.</summary>
+    internal bool Shows(VariationAxisRowViewModel fresh) =>
+        !IsExpanded && !fresh.IsExpanded && ReferenceEquals(_slot, fresh._slot) && _look == fresh._look && AxisGroup == fresh.AxisGroup
+        && LocalCopyOrigin == fresh.LocalCopyOrigin && CardOverlap == fresh.CardOverlap && ReferenceEquals(Chips, fresh.Chips)
+        && Pools.Count == fresh.Pools.Count && Pools.Zip(fresh.Pools).All(p => p.First.Shows(p.Second));
 
     public int SlotIndex { get; }
     public string? AxisGroup { get; }
@@ -451,7 +675,11 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
     public string Label
     {
         get => _slot.Label;
-        set => _owner.RenameSlot(SlotIndex, value);
+        set
+        {
+            _owner.RenameSlot(SlotIndex, value);
+            OnPropertyChanged();   // 빈 이름처럼 받아들이지 않은 값이면 칸의 글을 되돌린다
+        }
     }
 
     public bool IsEnabled

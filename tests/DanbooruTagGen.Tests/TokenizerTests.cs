@@ -75,6 +75,22 @@ public class TokenizerTests
         Assert.True(s.IsExact);
     }
 
+    [Theory]
+    [InlineData("aaaa", "", "bb", "cccc")]
+    [InlineData("")]
+    public void StatsFromCountedTokensMatchMeasuringTheLines(params string[] lines)
+    {
+        var counter = new LengthCounter(ModelKind.Anima, exact: false);
+        var tokens = lines.Select(l => TokenCounters.CountLine(counter, l)).ToList();
+        var measured = Core.Output.LineStats.Measure(lines, counter, tokenLimit: 3);
+        var counted = Core.Output.LineStats.FromTokens(lines, tokens, counter, tokenLimit: 3);
+        Assert.Equal(
+            (measured.LineCount, measured.TokensAverage, measured.TokensMax, measured.ChunksMax, measured.MultiChunkLines, measured.TokenLimit, measured.OverLimit, measured.LongestLineIndex),
+            (counted.LineCount, counted.TokensAverage, counted.TokensMax, counted.ChunksMax, counted.MultiChunkLines, counted.TokenLimit, counted.OverLimit, counted.LongestLineIndex));
+        Assert.Equal(ModelKind.Anima, counted.Model);
+        Assert.False(counted.IsExact);
+    }
+
     [Fact]
     public void RecipeCheckShowsBothModels()
     {

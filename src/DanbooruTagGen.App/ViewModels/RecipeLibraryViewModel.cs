@@ -204,7 +204,7 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
     [ObservableProperty] private Recipe? _selectedRecipe;
     /// <summary>Ctrl/Shift로 고른 다중 선택(코드비하인드가 ListBox.SelectedItems에서 옮겨온다).
     /// SelectedRecipe는 그대로 "마지막 포커스 항목" 하나만 가리켜 기존 미리보기·불러오기 동작을
-    /// 그대로 유지한다 — 이건 "일괄 생성으로 보내기"에서만 쓰는 별도 상태.</summary>
+    /// 그대로 유지한다 — 이건 "일괄 생성으로 보내기"·비교·삭제에서만 쓰는 별도 상태.</summary>
     private readonly List<Recipe> _multiSelected = new();
     /// <summary>전체 목록(마스터). 저장/삭제 등 모든 조작은 여기에 하고,
     /// 화면 목록은 필터를 거친 FilteredRecipes가 담당한다.</summary>
@@ -310,13 +310,13 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
         }
     }
 
-    /// <summary>지운 제공 팩 창(다시 넣기).</summary>
+    /// <summary>지운 것 되살리기 창.</summary>
     [RelayCommand]
-    private void ShowDeletedPresets()
+    private void ShowRestoreDeleted()
     {
         var owner = System.Windows.Application.Current.Windows.OfType<System.Windows.Window>().FirstOrDefault(w => w.IsActive)
                     ?? System.Windows.Application.Current.MainWindow;
-        new Views.DeletedPresetsWindow(_main) { Owner = owner }.Show();
+        new Views.RestoreDeletedWindow(_main) { Owner = owner }.Show();
     }
 
     /// <summary>선택 레시피의 버전 목록 창(비교·되돌리기·새 레시피로 복제).</summary>
@@ -1133,19 +1133,11 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
     [RelayCommand]
     private void RemoveSelected()
     {
-        // Pool과 동일한 이유로 확인창을 둔다: 되돌리기가 없고 창을 닫기만 해도 자동 저장된다.
-        if (SelectedRecipe == null) return;
-        var name = SelectedRecipe.Name;
-        var confirm = System.Windows.MessageBox.Show(
-            $"레시피 '{name}' ({SelectedRecipe.Slots.Count}개 슬롯)를 삭제할까요? 되돌릴 수 없습니다.",
-            "레시피 삭제", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
-        if (confirm != System.Windows.MessageBoxResult.Yes) return;
-
-        Recipes.Remove(SelectedRecipe);
-        SyncToMain();
-        RefreshCategories();
-        RefreshFilter();
-        _main.Status = $"레시피 '{name}' 삭제됨";
+        var targets = _multiSelected.Count > 0 ? _multiSelected.ToList()
+            : SelectedRecipe != null ? new List<Recipe> { SelectedRecipe } : new List<Recipe>();
+        if (targets.Count == 0) { _main.Status = "삭제할 레시피를 먼저 선택하세요(Ctrl/Shift로 여러 개 선택 가능)."; return; }
+        SyncToMain();   // 지운 뒤 목록을 다시 읽으므로, 여기서 고친 것을 먼저 반영한다
+        _main.DeleteRecipes(targets, System.Windows.Application.Current.Windows.OfType<Views.RecipeLibraryWindow>().FirstOrDefault());
     }
 
     /// <summary>코드비하인드(RecipeListBox_SelectionChanged)가 Ctrl/Shift 다중 선택을 옮겨줄 때 호출.</summary>

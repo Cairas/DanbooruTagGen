@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.Core.Meaning;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
@@ -213,8 +214,6 @@ public sealed partial class PoolLibraryViewModel : ObservableObject
     [RelayCommand]
     private void RemovePool()
     {
-        // 되돌리기가 없고, 창을 닫기만 해도 자동 저장으로 확정된다 — 공들여 만든 풀이
-        // 실수로 사라지는 걸 막는 마지막 방어선으로 확인창을 둔다.
         if (SelectedPool == null) return;
         var name = SelectedPool.Name;
         var count = SelectedPool.Candidates.Count;
@@ -229,10 +228,11 @@ public sealed partial class PoolLibraryViewModel : ObservableObject
               + (users.Count > 10 ? $"\n· …외 {users.Count - 10}개" : "");
 
         var confirm = System.Windows.MessageBox.Show(
-            $"풀 '{name}' ({count}개 태그)를 삭제할까요? 되돌릴 수 없습니다.{warning}",
+            $"풀 '{name}' ({count}개 태그)를 삭제할까요? {MainViewModel.TrashNote}{warning}",
             "풀 삭제", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
         if (confirm != System.Windows.MessageBoxResult.Yes) return;
 
+        if (!_main.KeepInTrash(() => TrashStore.Put(AppPaths.TrashDir, SelectedPool, DateTime.Now), $"풀 '{name}'", null)) return;
         Pools.Remove(SelectedPool);
         SyncToMain();
         RefreshPoolFilter();

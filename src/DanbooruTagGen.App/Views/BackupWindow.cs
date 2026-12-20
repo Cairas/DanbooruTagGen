@@ -32,7 +32,7 @@ public sealed class BackupWindow : Window
             TextWrapping = TextWrapping.Wrap,
             FontSize = 11,
             Text = $"📅 자동: 그날 첫 실행 때(시딩 전 상태, 최근 {BackupStore.KeepDaily}일)   📌 스냅샷: 프리셋 갱신·제거·복원 직전(최근 {BackupStore.KeepSnapshots}개)\n"
-                 + "레시피·풀·훅·일괄 생성 프리셋·설정(시딩 장부 포함)을 한 묶음으로 되돌립니다.",
+                 + "레시피·풀·훅·일괄 생성 프리셋·설정(시딩 장부 포함)과 작업대 기록(이미지 연결·분석 점수)을 한 묶음으로 되돌립니다. 작업대 썸네일 그림은 들어 있지 않습니다.",
         };
         var restore = new Button { Content = "이 시점으로 복원…", Padding = new Thickness(10, 2, 10, 2), FontWeight = FontWeights.Bold };
         var now = new Button { Content = "지금 백업", Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(6, 0, 0, 0) };
@@ -83,7 +83,13 @@ public sealed class BackupWindow : Window
     private void ShowDetail()
     {
         if (_list.SelectedItem is not Row row) { _detail.Text = ""; return; }
-        try { _detail.Text = "들어 있는 파일: " + string.Join(", ", BackupStore.Contents(row.Entry.Path)); }
+        try
+        {
+            var all = BackupStore.Contents(row.Entry.Path);
+            var files = all.Where(BackupStore.Files.Contains).ToList();
+            _detail.Text = "들어 있는 파일: " + string.Join(", ", files)
+                + (all.Count > files.Count ? $" · 작업대 기록 {all.Count - files.Count}개" : "");
+        }
         catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException) { _detail.Text = "⚠ 이 백업을 읽지 못했습니다: " + ex.Message; }
     }
 }

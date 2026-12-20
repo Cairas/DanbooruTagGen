@@ -12,7 +12,7 @@ using DanbooruTagGen.Core.Workbench;
 namespace DanbooruTagGen.App.ViewModels.Workbench;
 
 /// <summary>컨셉 작업대(메인 창의 한 탭). 레시피의 깊은 복사본(<see cref="WorkbenchDocument"/>)을 고치고, 편집마다 문서에 기록한 뒤 화면을 다시 만든다.
-/// 화면(보드·표·미리보기)의 자식 VM은 문서에서 매번 새로 만든다 — 되돌리기가 레시피 인스턴스를 통째로 바꾸므로 그쪽이 단순하고 틀릴 일이 없다.</summary>
+/// 화면(보드·표·미리보기)의 자식 VM은 편집마다 문서에 다시 맞춘다 — 값은 늘 문서에서 새로 읽고, 보드에서 안 바뀐 줄 · 카드 · 칩은 만들어 둔 VM을 다시 쓴다.</summary>
 public sealed partial class WorkbenchViewModel : ObservableObject
 {
     private const string NewConceptName = "새 컨셉";
@@ -135,41 +135,51 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         if (leaving != document.Recipe.Id) ReleaseLeftovers(leaving);
     }
 
+    /// <summary>지금 문서를 떠나도 되는가: 도는 분석을 마무리하고, 저장 안 된 변경을 묻는다.</summary>
+    private async Task<bool> ReadyToLeaveAsync() => await FinishAnalysisAsync() && ConfirmDiscard();
+
     [RelayCommand]
-    private void New()
+    private async Task New()
     {
-        if (!ConfirmDiscard()) return;
+        if (!await ReadyToLeaveAsync()) return;
         Load(WorkbenchDocument.CreateNew(NewConceptName));
         StatusText = "새 컨셉을 시작했습니다. 참고 이미지를 더하거나 태그를 직접 넣으세요.";
     }
 
     [RelayCommand]
-    private void Open()
+    private async Task Open()
     {
-        if (!ConfirmDiscard()) return;
+        if (!await ReadyToLeaveAsync()) return;
         if (ListPickerWindow.Pick(OwnerWindow, _main.SavedRecipes,
                 r => string.IsNullOrWhiteSpace(r.Category) ? r.Name : $"{r.Name}  ·  {r.Category}", "레시피 열기", "열기") is { } recipe)
             OpenStored(recipe);
     }
 
     /// <summary>바깥(라이브러리 [작업대에서 열기])에서 연다. 저장 안 된 변경이 있으면 먼저 묻는다.</summary>
-    public void RequestOpen(Recipe recipe)
+    public void RequestOpen(Recipe recipe) => OpenRecipeCommand.Execute(recipe);
+
+    [RelayCommand]
+    private async Task OpenRecipe(Recipe recipe)
     {
         if (recipe.Id == Document.Recipe.Id && Document.OriginalJson != null && Document.ChangeCount == 0) return;
-        if (!ConfirmDiscard()) return;
+        if (!await ReadyToLeaveAsync()) return;
         OpenStored(recipe);
     }
 
     private void OpenStored(Recipe stored)
     {
         WorkbenchMeta? meta = null;
-        try { meta = WorkbenchStore.LoadMeta(AppPaths.WorkbenchDir, stored.Id); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        string? problem = null;
+        try
         {
-            StatusText = "⚠ 작업대 기록(이미지 연결)을 읽지 못해 레시피만 엽니다 — " + ex.Message;
+            meta = WorkbenchStore.LoadMeta(AppPaths.WorkbenchDir, stored.Id);
+            if (meta is null && WorkbenchStore.MetaExists(AppPaths.WorkbenchDir, stored.Id)) problem = "기록 파일이 손상됐습니다(사본은 meta.json.bak). [도구 ▾ → 백업·복원]에서 되돌릴 수 있습니다.";
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { problem = ex.Message; }
         Load(WorkbenchDocument.Open(stored, meta));
-        if (meta is null || StatusText.Length == 0) StatusText = $"'{stored.Name}'을(를) 열었습니다.";
+        StatusText = problem is null
+            ? $"'{stored.Name}'을(를) 열었습니다."
+            : $"⚠ '{stored.Name}'의 작업대 기록(이미지 연결)을 읽지 못해 레시피만 열었습니다. 이대로 저장하면 이미지 연결이 사라집니다 — {problem}";
     }
 
     [RelayCommand(CanExecute = nameof(CanUndo))]
@@ -213,6 +223,12 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     /// <summary>새 Id의 레시피로 저장하고, 작업대는 그 새 레시피를 이어서 연다(원래 레시피는 그대로 남는다).</summary>
     private bool TrySaveAs()
     {
+        if (IsAnalyzing)
+        {
+            // 새 Id로 바뀌면 도는 분석의 결과가 들어갈 문서를 잃는다.
+            StatusText = "분석하는 동안에는 다른 이름으로 저장할 수 없습니다. 분석이 끝나거나 멈춘 뒤에 하세요.";
+            return false;
+        }
         if (Views.NamePromptWindow.Ask("다른 이름으로 저장", "새 레시피 이름:", Document.Recipe.Name + " 사본", OwnerWindow) is not { } name) return false;
         var oldId = Document.Recipe.Id;
         var copy = WorkbenchDocument.Clone(Document.Recipe);
@@ -271,6 +287,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     {
         var target = _main.SavedRecipes.FirstOrDefault(r => r.Id == Document.Recipe.Id) ?? Document.Recipe;
         if (!_main.DeleteRecipe(target, OwnerWindow)) return;
+        CancelAnalysis();
         DeleteDraft();
         Load(WorkbenchDocument.CreateNew(NewConceptName));
         try { WorkbenchStore.DeleteAll(AppPaths.WorkbenchDir, target.Id); }

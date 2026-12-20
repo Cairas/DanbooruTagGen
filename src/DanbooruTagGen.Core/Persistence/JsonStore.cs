@@ -88,7 +88,7 @@ public static class JsonStore
         }
     }
 
-    private static string ReadWithRetry(string path)
+    internal static string ReadWithRetry(string path)
     {
         for (int attempt = 1; ; attempt++)
         {

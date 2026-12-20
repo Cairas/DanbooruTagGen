@@ -22,7 +22,7 @@ public partial class TagAutocompleteBox : UserControl
     public static readonly DependencyProperty FocusKeyProperty =
         DependencyProperty.Register(nameof(FocusKey), typeof(string), typeof(TagAutocompleteBox));
 
-    /// <summary>방금 태그를 넣은 칸. 작업대는 편집마다 보드를 다시 만들기 때문에 입력칸이 새로 생긴다 — 새 칸이 이 이름이면 커서를 가져간다.</summary>
+    /// <summary>방금 태그를 넣은 칸. 작업대는 태그가 바뀐 줄을 다시 만들어 입력칸도 새로 생길 수 있다 — 새 칸이 이 이름이면 커서를 가져간다.</summary>
     internal static string? PendingFocusKey;
 
     public TagAutocompleteBox()
@@ -126,6 +126,11 @@ public partial class TagAutocompleteBox : UserControl
         Input.Text = "";
         PendingFocusKey = FocusKey;
         Committed?.Invoke(this, raws);
+        // 입력칸이 새로 생기지 않고 그대로 남았으면(장면 카드) 커서는 이미 여기 있다. 이름을 거두지 않으면 나중에 이 칸이 다시 만들어질 때(스크롤) 커서를 빼앗는다.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+        {
+            if (IsLoaded && PendingFocusKey == FocusKey) PendingFocusKey = null;
+        });
     }
 
     private static string Shorten(string s) => s.Length <= MeaningMaxLength ? s : s[..MeaningMaxLength] + "…";

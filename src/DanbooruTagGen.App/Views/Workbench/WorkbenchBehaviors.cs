@@ -212,6 +212,27 @@ public static class WorkbenchBehaviors
         };
     }
 
+    // ───── 입력칸에서 Enter를 누르면 바로 적용 ─────
+
+    public static readonly DependencyProperty CommitsOnEnterProperty =
+        DependencyProperty.RegisterAttached("CommitsOnEnter", typeof(bool), typeof(WorkbenchBehaviors), new PropertyMetadata(false, OnCommitsOnEnterChanged));
+
+    public static bool GetCommitsOnEnter(DependencyObject d) => (bool)d.GetValue(CommitsOnEnterProperty);
+    public static void SetCommitsOnEnter(DependencyObject d, bool value) => d.SetValue(CommitsOnEnterProperty, value);
+
+    private static void OnCommitsOnEnterChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not TextBox box || e.NewValue is not true) return;
+        box.GotKeyboardFocus += (_, _) => box.Dispatcher.BeginInvoke(box.SelectAll);   // 누르자마자 새 숫자를 칠 수 있게(누른 자리에 커서가 놓인 뒤에)
+        box.KeyDown += (_, args) =>
+        {
+            if (args.Key != Key.Enter) return;
+            box.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+            box.SelectAll();
+            args.Handled = true;
+        };
+    }
+
     // ───── 카드의 [+ 태그] 버튼 → 그 자리에 입력칸을 만들고 커서를 넣는다 ─────
 
     public static readonly DependencyProperty OpensTagInputProperty =

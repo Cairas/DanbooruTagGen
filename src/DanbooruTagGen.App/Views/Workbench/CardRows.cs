@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -6,9 +7,16 @@ using System.Windows.Media;
 namespace DanbooruTagGen.App.Views.Workbench;
 
 /// <summary>카드 보기: 카드를 폭에 맞는 줄로 묶어 ItemsControl에 넘긴다. 줄 단위로 가상화하려고 — 카드를 WrapPanel에 다 두면
-/// 수백 장짜리 묶음에서 편집·저장마다 카드 전부를 새로 만들어 화면이 십수 초씩 멎었다. 줄의 카드 수는 폭이 바뀔 때만 다시 센다.</summary>
+/// 수백 장짜리 묶음에서 편집·저장마다 카드 전부를 새로 만들어 화면이 십수 초씩 멎었다. 줄의 카드 수는 폭이 바뀔 때만 다시 센다.
+/// 카드가 바뀌어도 줄은 그대로 두고 달라진 자리만 갈아 끼운다(<see cref="SyncedItems"/>).</summary>
 public static class CardRows
 {
+    /// <summary>한 줄의 카드들.</summary>
+    private sealed class Row(IEnumerable<object> cards) : ObservableCollection<object>(cards);
+
+    /// <summary>줄 수가 이보다 많이 달라지면(찾기로 거르기 등) 하나씩 빼고 넣지 않고 통째로 바꾼다.</summary>
+    private const int MaxRowChanges = 10;
+
     /// <summary>카드 한 장이 차지하는 폭: 카드 260 + 오른쪽 여백 8(SceneBundleView의 CardTemplate과 맞출 것).</summary>
     private const double SlotWidth = 268;
 
@@ -46,7 +54,15 @@ public static class CardRows
         int columns = ColumnsFor(host);
         _lastColumns = columns;
         host.SetValue(ColumnsProperty, columns);
-        host.ItemsSource = (GetSource(host)?.Cast<object>() ?? Enumerable.Empty<object>()).Chunk(columns).ToList();
+        var wanted = (GetSource(host)?.Cast<object>() ?? Enumerable.Empty<object>()).Chunk(columns).ToList();
+        if (host.ItemsSource is not ObservableCollection<Row> rows || Math.Abs(rows.Count - wanted.Count) > MaxRowChanges)
+        {
+            host.ItemsSource = new ObservableCollection<Row>(wanted.Select(cards => new Row(cards)));
+            return;
+        }
+        while (rows.Count > wanted.Count) rows.RemoveAt(rows.Count - 1);
+        for (int i = 0; i < rows.Count; i++) SyncedItems.TrySync(rows[i], wanted[i]);
+        for (int i = rows.Count; i < wanted.Count; i++) rows.Add(new Row(wanted[i]));
     }
 
     /// <summary>가상화한 칸(카드 보기의 줄 · 목록 보기의 행)에서 아직 안 만든 항목을 만들게 한다. 그 항목을 든 칸이 없으면 false.
@@ -72,7 +88,7 @@ public static class CardRows
     private static int IndexOf(ItemsControl owner, object item)
     {
         for (int i = 0; i < owner.Items.Count; i++)
-            if (ReferenceEquals(owner.Items[i], item) || owner.Items[i] is object[] row && Array.IndexOf(row, item) >= 0) return i;
+            if (ReferenceEquals(owner.Items[i], item) || owner.Items[i] is Row row && row.Contains(item)) return i;
         return -1;
     }
 }

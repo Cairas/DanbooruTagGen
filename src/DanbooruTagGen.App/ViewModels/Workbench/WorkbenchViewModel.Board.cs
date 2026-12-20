@@ -58,8 +58,12 @@ public sealed partial class WorkbenchViewModel
 
     private LocalRecommender Recommender => _recommender ??= new LocalRecommender(_main.Pools, _main.TagDb!, _main.Conflicts);
 
+    /// <summary>다음에 보드를 그릴 때 만들어 둔 줄 · 묶음을 다시 쓰지 않는다(다른 컨셉을 열었거나 슬롯 번호가 밀려 같은 번호가 다른 슬롯일 때).</summary>
+    private bool _boardMoved;
+
     private void ResetViewState()
     {
+        _boardMoved = true;
         _listViewBySlot.Clear();
         _expandedBySlot.Clear();
         _tagsOpenBySlot.Clear();
@@ -90,7 +94,7 @@ public sealed partial class WorkbenchViewModel
     /// <summary>앱이 켜져 있는 동안 가장 느렸던 다시 그리기만 남긴다(고칠 때마다 다시 그리므로).</summary>
     private static readonly SlowRecord SlowRebuilds = new(SlowRebuildMs);
 
-    /// <summary>문서에서 보드·오른쪽 패널 VM을 다시 만든다.</summary>
+    /// <summary>보드·오른쪽 패널 VM을 문서에 맞춘다. 안 바뀐 줄 · 카드 · 칩은 만들어 둔 것을 다시 써서 화면도 바뀐 곳만 다시 그린다.</summary>
     public void Rebuild()
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -139,6 +143,13 @@ public sealed partial class WorkbenchViewModel
         var ctx = Context;
         var rules = _main.Conflicts;
 
+        if (_boardMoved)
+        {
+            FixedRows = Array.Empty<FixedRowViewModel>();
+            SceneBundles = Array.Empty<SceneBundleViewModel>();
+            Axes = Array.Empty<VariationAxisRowViewModel>();
+            _boardMoved = false;
+        }
         var fixedRows = new List<FixedRowViewModel>();
         var bundles = new List<SceneBundleViewModel>();
         var axes = new List<VariationAxisRowViewModel>();
@@ -150,8 +161,7 @@ public sealed partial class WorkbenchViewModel
             switch (recipe.Slots[i])
             {
                 case FixedSlot f:
-                    fixedRows.Add(new FixedRowViewModel(this, i, f.Label, f.IsEnabled,
-                        f.Tags.Select(t => Chip(t, WorkbenchColumn.Fixed, new TagLocation(i), ctx, rules)).ToList()));
+                    fixedRows.Add(BuildFixedRow(i, f, ctx, rules));
                     break;
                 case AlternativeSlot a:
                     bundles.Add(BuildBundle(i, altOrdinal++, a, ctx, rules, index));
@@ -161,18 +171,23 @@ public sealed partial class WorkbenchViewModel
                     break;
             }
         }
-        if (fixedRows.Count == 0) fixedRows.Add(new FixedRowViewModel(this, -1, "고정", true, Array.Empty<ChipViewModel>()));
+        if (fixedRows.Count == 0) fixedRows.Add(FixedRows.FirstOrDefault(r => !r.Exists) ?? new FixedRowViewModel(this, -1, "고정", true, Array.Empty<ChipViewModel>()));
 
         var excludedGroups = meta.Excluded
             .GroupBy(e => e.Reason)
-            .Select(g => new ExcludedGroupViewModel(g.Key,
-                g.Select(e => Chip(e.Tag, WorkbenchColumn.Excluded, null, ctx, rules, e.Reason)).ToList()))
+            .Select(g =>
+            {
+                var old = Excluded.Groups.FirstOrDefault(o => o.Reason == g.Key);
+                var chips = Chips(old?.Chips, g.Select(e => e.Tag).ToList(), WorkbenchColumn.Excluded, null, ctx, rules, reason: g.Key);
+                return old is not null && ReferenceEquals(old.Chips, chips) ? old : new ExcludedGroupViewModel(g.Key, chips);
+            })
             .ToList();
 
         FixedRows = fixedRows;
         SceneBundles = bundles;
         Axes = axes;
-        Excluded = new ExcludedTrayViewModel(excludedGroups);
+        foreach (var bundle in bundles) bundle.RefreshTargets();
+        if (!excludedGroups.SequenceEqual(Excluded.Groups, ReferenceEqualityComparer.Instance)) Excluded = new ExcludedTrayViewModel(excludedGroups);
         Warnings = BuildWarnings(ctx);
         Inspector = BuildInspector(ctx);
 
@@ -192,12 +207,26 @@ public sealed partial class WorkbenchViewModel
     /// <summary>보드 밖 화면(표·미리보기 — Task 12·13)이 문서를 다시 읽는 자리.</summary>
     partial void RebuildExtras();
 
-    private ChipViewModel Chip(string raw, WorkbenchColumn column, TagLocation? location, WorkbenchContext ctx, ConflictRules rules,
-        string? reason = null, string? cardNote = null)
+    /// <summary>한 칸의 칩들. 앞서 만든 칩(<paramref name="old"/>) 중 내용이 같은 것은 그대로 쓰고, 하나도 안 바뀌었으면 목록까지 그대로 돌려준다.</summary>
+    private IReadOnlyList<ChipViewModel> Chips(IReadOnlyList<ChipViewModel>? old, IReadOnlyList<string> raws, WorkbenchColumn column, TagLocation? location,
+        WorkbenchContext ctx, ConflictRules rules, string? reason = null, Func<string, string?>? cardNote = null)
     {
-        var chip = new ChipViewModel(this, raw, column, location, reason ?? ReasonFor(raw), FactsOf(raw, ctx, rules), cardNote);
-        if (_selected is { } s && s.Raw == raw && s.Column == column && s.Location == location) chip.IsSelected = true;
-        return chip;
+        old ??= Array.Empty<ChipViewModel>();
+        bool same = old.Count == raws.Count;
+        var chips = new List<ChipViewModel>(raws.Count);
+        for (int i = 0; i < raws.Count; i++)
+        {
+            var raw = raws[i];
+            var (why, facts, note) = (reason ?? ReasonFor(raw), FactsOf(raw, ctx, rules), cardNote?.Invoke(raw));
+            bool Fits(ChipViewModel c) => c.Shows(raw, column, location, why, facts, note);
+            var chip = i < old.Count && Fits(old[i]) ? old[i] : old.FirstOrDefault(Fits);
+            // 같은 원문이 두 번 든 칸에서 칩 하나를 두 자리에 쓰지 않는다
+            if (chip is null || chips.Contains(chip)) chip = new ChipViewModel(this, raw, column, location, why, facts, note);
+            chip.IsSelected = _selected is { } s && s.Raw == raw && s.Column == column && s.Location == location;
+            same = same && ReferenceEquals(chip, old[i]);
+            chips.Add(chip);
+        }
+        return same ? old : chips;
     }
 
     private ChipFacts FactsOf(string raw, WorkbenchContext ctx, ConflictRules rules)
@@ -216,30 +245,39 @@ public sealed partial class WorkbenchViewModel
         return Document.Meta.IsPinned(raw) ? HandMovedReason : ExistingReason;
     }
 
+    private FixedRowViewModel BuildFixedRow(int slotIndex, FixedSlot slot, WorkbenchContext ctx, ConflictRules rules)
+    {
+        var old = FixedRows.FirstOrDefault(r => r.SlotIndex == slotIndex);
+        var chips = Chips(old?.Chips, slot.Tags, WorkbenchColumn.Fixed, new TagLocation(slotIndex), ctx, rules);
+        return old is not null && old.Shows(slot.Label, slot.IsEnabled, chips) ? old : new FixedRowViewModel(this, slotIndex, slot.Label, slot.IsEnabled, chips);
+    }
+
     private SceneBundleViewModel BuildBundle(int slotIndex, int altOrdinal, AlternativeSlot slot, WorkbenchContext ctx, ConflictRules rules, BoardIndex index)
     {
         bool listView = _listViewBySlot.TryGetValue(slotIndex, out var lv) ? lv : slot.Groups.Count > ListViewAbove;
         bool tagsOpen = _tagsOpenBySlot.TryGetValue(slotIndex, out var to) && to;
-        var bundle = new SceneBundleViewModel(this, slotIndex, altOrdinal, slot.Label, slot.IsEnabled, listView, tagsOpen);
+        var bundle = SceneBundles.FirstOrDefault(b => b.SlotIndex == slotIndex && b.AltOrdinal == altOrdinal && b.IsListView == listView && b.IsTagsOpen == tagsOpen)
+                     ?? new SceneBundleViewModel(this, slotIndex, altOrdinal, listView, tagsOpen);
         int total = slot.Groups.Where(g => g.Weight > 0).Sum(g => g.Weight);
+        var cards = new List<SceneCardViewModel>(slot.Groups.Count);
         for (int g = 0; g < slot.Groups.Count; g++)
         {
             var group = slot.Groups[g];
-            var chips = group.Tags.Select(t => Chip(t, WorkbenchColumn.Scene, new TagLocation(slotIndex, g), ctx, rules)).ToList();
-            var (thumb, imageName) = ThumbnailFor(group, index);
-            double percent = total > 0 && group.Weight > 0 ? 100.0 * group.Weight / total : 0;
-            var card = new SceneCardViewModel(this, bundle, g, group, chips, thumb, imageName, percent);
-            card.IsTagInputOpen = card.FocusKey == TagAutocompleteBox.PendingFocusKey;
-            bundle.Cards.Add(card);
+            var card = g < bundle.Cards.Count ? bundle.Cards[g] : new SceneCardViewModel(this, bundle, g);
+            card.Update(group, Chips(card.Chips, group.Tags, WorkbenchColumn.Scene, new TagLocation(slotIndex, g), ctx, rules), ImageOf(group, index),
+                total > 0 && group.Weight > 0 ? 100.0 * group.Weight / total : 0);
+            if (card.FocusKey == TagAutocompleteBox.PendingFocusKey) card.IsTagInputOpen = true;
+            cards.Add(card);
         }
-        if (tagsOpen) bundle.EnsureTags();
+        bundle.Update(slot.Label, slot.IsEnabled, cards.Count == bundle.Cards.Count ? bundle.Cards : cards);
         return bundle;
     }
 
     private VariationAxisRowViewModel BuildAxis(int slotIndex, RandomPoolSlot slot, WorkbenchContext ctx, ConflictRules rules, CardTagIndex? cardIndex)
     {
-        var chips = slot.Tags.Select(t => Chip(t, WorkbenchColumn.Variation, new TagLocation(slotIndex), ctx, rules,
-            cardNote: slot.IsEnabled && cardIndex is not null ? CardNoteOf(cardIndex, t) : null)).ToList();
+        var old = Axes.FirstOrDefault(a => a.SlotIndex == slotIndex);
+        var chips = Chips(old?.Chips, slot.Tags, WorkbenchColumn.Variation, new TagLocation(slotIndex), ctx, rules,
+            cardNote: slot.IsEnabled && cardIndex is not null ? t => CardNoteOf(cardIndex, t) : null);
         var pools = new[] { slot.PoolId }.Concat(slot.ExtraPoolIds)
             .Where(id => !string.IsNullOrEmpty(id))
             .Select(id => ctx.PoolsById.TryGetValue(id, out var p)
@@ -250,7 +288,8 @@ public sealed partial class WorkbenchViewModel
                     ?? (TagGroupKeywords.All.Contains(slot.Label) ? slot.Label : null);
         Document.Meta.LocalCopyOrigins.TryGetValue(slot.Label, out var origin);
         bool expanded = _expandedBySlot.TryGetValue(slotIndex, out var ex) && ex;
-        return new VariationAxisRowViewModel(this, slotIndex, slot, group, chips, pools, origin, expanded, CardOverlapSummary(chips));
+        var axis = new VariationAxisRowViewModel(this, slotIndex, slot, group, chips, pools, origin, expanded, CardOverlapSummary(chips));
+        return old is not null && old.Shows(axis) ? old : axis;
     }
 
     /// <summary>축 후보가 켜진 카드에 이미 있거나(줄 안 중복 제거로 그 줄에선 아무것도 더하지 못한다) 카드 태그와 모순이면 그 알림. 문장 후보는 보지 않는다.</summary>
@@ -299,13 +338,11 @@ public sealed partial class WorkbenchViewModel
         }).ToList();
     }
 
-    /// <summary>카드에 연결된 이미지의 썸네일을 읽는 함수(파일이 없으면 null)와 이미지 이름. 읽기는 카드가 그려질 때로 늦춘다.</summary>
-    private (Func<ImageSource?>? Load, string? Name) ThumbnailFor(AlternativeGroup group, BoardIndex index)
-    {
-        if (!index.Links.TryGetValue(group, out var link)) return (null, null);
-        var name = index.ImageNames.GetValueOrDefault(link.ImageId) ?? "(분석 기록 없음)";
-        return (ThumbFileOf(link.ImageId) is { } file ? () => LoadThumb(file.Path, file.Stamp) : null, name);
-    }
+    /// <summary>카드에 연결된 참고 이미지. 연결이 없으면 null.</summary>
+    private CardImage? ImageOf(AlternativeGroup group, BoardIndex index) =>
+        index.Links.TryGetValue(group, out var link)
+            ? new CardImage(index.ImageNames.GetValueOrDefault(link.ImageId) ?? "(분석 기록 없음)", ThumbFileOf(link.ImageId))
+            : null;
 
     private SceneLink? LinkOf(AlternativeGroup group) =>
         Document.Meta.SceneLinks.FirstOrDefault(l => ReferenceEquals(SceneLinks.Resolve(Document.Recipe, l), group));
@@ -321,7 +358,7 @@ public sealed partial class WorkbenchViewModel
         int altOrdinal = Document.Recipe.Slots.Take(slotIndex).OfType<AlternativeSlot>().Count();
         ImagePreviewWindow.Browse(OwnerWindow, withImage.Count, start,
             i => CardPreviewOf(slotIndex, withImage[i]),
-            (i, on) => SetGroupOn(slotIndex, altOrdinal, withImage[i], on));
+            (i, on) => SetGroupsOn(slotIndex, altOrdinal, new[] { withImage[i] }, on));
     }
 
     /// <summary>미리보기 한 장: 원본 파일(분석할 때 기록한 경로)이 남아 있으면 원본, 아니면 썸네일.</summary>
@@ -348,7 +385,7 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>분석 이미지의 썸네일(없거나 못 읽으면 null). 같은 파일은 다시 읽지 않는다.</summary>
-    internal ImageSource? ThumbnailOf(string imageId) => ThumbFileOf(imageId) is { } file ? LoadThumb(file.Path, file.Stamp) : null;
+    internal ImageSource? ThumbnailOf(string imageId) => ThumbFileOf(imageId) is { } file ? LoadThumb(file) : null;
 
     /// <summary>썸네일 파일 경로와 수정 시각(없으면 null). 파일 확인은 한 번에(편집마다 카드 수만큼 부른다).</summary>
     private (string Path, DateTime Stamp)? ThumbFileOf(string imageId)
@@ -361,8 +398,9 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>썸네일 파일을 저장된 크기 그대로 읽는다(긴 변 256 — 카드 이미지 칸 높이 220보다 크다). 바뀌지 않은 파일은 다시 읽지 않는다.</summary>
-    private ImageSource? LoadThumb(string path, DateTime stamp)
+    internal ImageSource? LoadThumb((string Path, DateTime Stamp) file)
     {
+        var (path, stamp) = file;
         if (_thumbCache.TryGetValue(path, out var cached) && cached.Stamp == stamp) return cached.Image;
         try
         {
@@ -406,8 +444,14 @@ public sealed partial class WorkbenchViewModel
         {
             // 옮긴 뒤에는 자리가 바뀌었으니 원문으로 다시 찾는다(선택이 칩을 따라가게).
             chip = AllChips().FirstOrDefault(c => c.Raw == s.Raw);
-            if (chip is not null) { chip.IsSelected = true; _selected = (chip.Column, chip.Location, chip.Raw); }
+            if (chip is not null)
+            {
+                chip.IsSelected = true;
+                _selected = (chip.Column, chip.Location, chip.Raw);
+                (TargetOf(chip) as SceneCardViewModel)?.RefreshShownChips();   // 카드는 이미 맞춘 뒤라, 접힌 뒤쪽 칩을 골랐으면 펼쳐 보이게
+            }
         }
+        if (chip is null && Inspector is { Chip: null }) return Inspector;
         if (chip is null) return new TagInspectorViewModel(this, null, Array.Empty<TagSuggestionViewModel>(),
             Array.Empty<MoveTargetOption>(), Array.Empty<MoveTargetOption>(), Array.Empty<MoveTargetOption>());
 
@@ -640,6 +684,7 @@ public sealed partial class WorkbenchViewModel
     /// <summary>슬롯을 넣거나 지워 인덱스가 밀리면 화면 상태(목록 보기·펼침)도 같이 민다.</summary>
     private void ShiftViewState(int fromIndex, int delta)
     {
+        _boardMoved = true;
         _expandedRows.Clear();
         _bundleTagBySlot.Clear();
         _scrollBySlot.Clear();
@@ -661,13 +706,23 @@ public sealed partial class WorkbenchViewModel
         Commit("장면 이름 바꾸기");
     }
 
-    internal void SetGroupOn(int slotIndex, int altOrdinal, int groupIndex, bool on)
+    /// <summary>카드들을 한 번에 켜거나 끈다(되돌리기 한 번). 이미 그런 카드는 건너뛴다.</summary>
+    internal void SetGroupsOn(int slotIndex, int altOrdinal, IReadOnlyList<int> groupIndexes, bool on)
     {
-        var group = ((AlternativeSlot)Document.Recipe.Slots[slotIndex]).Groups[groupIndex];
-        if ((group.Weight > 0) == on) return;
-        var key = SceneGroups.Key(altOrdinal, groupIndex);
-        if (on) SceneGroups.Enable(group, key, Document.Meta);
-        else SceneGroups.Disable(group, key, Document.Meta);
+        var groups = ((AlternativeSlot)Document.Recipe.Slots[slotIndex]).Groups;
+        var targets = groupIndexes.Where(g => (groups[g].Weight > 0) != on).ToList();
+        if (targets.Count == 0)
+        {
+            if (groupIndexes.Count > 1) StatusText = $"고른 카드 {groupIndexes.Count}장은 이미 모두 {(on ? "켜져" : "꺼져")} 있습니다.";
+            return;
+        }
+        foreach (int g in targets)
+        {
+            var key = SceneGroups.Key(altOrdinal, g);
+            if (on) SceneGroups.Enable(groups[g], key, Document.Meta);
+            else SceneGroups.Disable(groups[g], key, Document.Meta);
+        }
+        if (groupIndexes.Count > 1) StatusText = $"카드 {targets.Count}장을 {(on ? "켰습니다" : "껐습니다")}(Ctrl+Z로 되돌릴 수 있습니다).";
         Commit(on ? "장면 켜기" : "장면 끄기");
     }
 
@@ -690,14 +745,19 @@ public sealed partial class WorkbenchViewModel
         Commit("장면 복제");
     }
 
-    internal void DeleteCard(int slotIndex, int altOrdinal, int groupIndex)
+    /// <summary>카드들을 한 번에 지운다(되돌리기 한 번). 뒤 번호부터 지워야 앞 번호가 밀리지 않는다.</summary>
+    internal void DeleteCards(int slotIndex, int altOrdinal, IReadOnlyList<int> groupIndexes)
     {
+        if (groupIndexes.Count == 0) return;
         var slot = (AlternativeSlot)Document.Recipe.Slots[slotIndex];
-        var label = slot.Groups[groupIndex].Label;
-        slot.Groups.RemoveAt(groupIndex);
-        SceneLinks.OnGroupRemoved(Document.Meta, altOrdinal, groupIndex);
+        var what = groupIndexes.Count == 1 ? $"장면 '{slot.Groups[groupIndexes[0]].Label}'을(를)" : $"장면 {groupIndexes.Count}장을";
+        foreach (int g in groupIndexes.OrderDescending())
+        {
+            slot.Groups.RemoveAt(g);
+            SceneLinks.OnGroupRemoved(Document.Meta, altOrdinal, g);
+        }
         _expandedRows.Clear();
-        StatusText = $"장면 '{label}'을(를) 지웠습니다(Ctrl+Z로 되돌릴 수 있습니다).";
+        StatusText = $"{what} 지웠습니다(Ctrl+Z로 되돌릴 수 있습니다).";
         Commit("장면 지우기");
     }
 

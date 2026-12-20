@@ -167,7 +167,7 @@
                 </TextBlock>
             </DockPanel>
             <wb:StrengthPanelView DataContext="{Binding FixedStrength}"/>
-            <ItemsControl ItemsSource="{Binding FixedRows}" ItemTemplate="{StaticResource FixedRowTemplate}"/>
+            <ItemsControl wb:SyncedItems.Source="{Binding FixedRows}" ItemTemplate="{StaticResource FixedRowTemplate}"/>
 
             <!-- ④ 장면 -->
             <DockPanel>
@@ -179,7 +179,7 @@
             </DockPanel>
             <TextBlock Text="장면 묶음이 없습니다. 참고 이미지를 더하거나 [+ 빈 장면]·[+ 장면 묶음]으로 만드세요." Foreground="{DynamicResource Wb.MutedText}"
                        Visibility="{Binding HasNoSceneBundle, Converter={StaticResource BoolToVis}}" Margin="0,0,0,8"/>
-            <ItemsControl ItemsSource="{Binding SceneBundles}">
+            <ItemsControl wb:SyncedItems.Source="{Binding SceneBundles}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <wb:SceneBundleView/>
@@ -201,7 +201,7 @@
             </DockPanel>
             <TextBlock Text="변주 축이 없습니다. [+ 축 추가]로 만드세요." Foreground="{DynamicResource Wb.MutedText}"
                        Visibility="{Binding HasNoAxis, Converter={StaticResource BoolToVis}}" Margin="0,0,0,8"/>
-            <ItemsControl ItemsSource="{Binding Axes}" ItemTemplate="{StaticResource AxisRowTemplate}"/>
+            <ItemsControl wb:SyncedItems.Source="{Binding Axes}" ItemTemplate="{StaticResource AxisRowTemplate}"/>
 
             <!-- ⑥ 제외 -->
             <Border DataContext="{Binding Excluded}" Style="{StaticResource Wb.DropZone}" BorderBrush="{DynamicResource Wb.Excluded.Border}" Margin="0,12,0,0">

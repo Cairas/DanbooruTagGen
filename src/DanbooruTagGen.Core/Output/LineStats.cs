@@ -63,6 +63,29 @@ public static class LineStats
         Measure(lines, DefaultBudget, lookup, line => Tokenization.TokenCounters.CountLine(counter, line), tokenLimit)
             with { Model = counter.Model, IsExact = counter.IsExact };
 
+    /// <summary>이미 센 토큰 수(줄마다 하나)로 길이만 요약한다 — 생성한 줄을 화면마다 다시 세지 않으려고. 태그 수 · 문장 단어 수 칸은 0으로 둔다.</summary>
+    public static LineLengthStats FromTokens(IReadOnlyList<string> lines, IReadOnlyList<int> tokens, Tokenization.ITokenCounter counter, int tokenLimit)
+    {
+        int count = 0, over = 0, longest = -1, max = 0, multiChunk = 0;
+        long total = 0;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[i])) continue;
+            int t = tokens[i];
+            count++;
+            total += t;
+            if (t > max || longest < 0) { max = Math.Max(max, t); longest = i; }
+            if (tokenLimit > 0 && t > tokenLimit) over++;
+            if (ChunksOf(t) > 1) multiChunk++;
+        }
+        return new LineLengthStats(count, 0, 0, 0, 0, DefaultBudget)
+        {
+            TokensAverage = count == 0 ? 0 : Math.Round((double)total / count, 1),
+            TokensMax = max, ChunksMax = ChunksOf(max), MultiChunkLines = multiChunk,
+            TokenLimit = tokenLimit, OverLimit = over, LongestLineIndex = longest, Model = counter.Model, IsExact = counter.IsExact,
+        };
+    }
+
     private static LineLengthStats Measure(IReadOnlyList<string> lines, int budget, ITagLookup? lookup, Func<string, int> countTokens, int tokenLimit)
     {
         int count = 0, min = int.MaxValue, max = 0, over = 0, overLimit = 0, longest = -1;

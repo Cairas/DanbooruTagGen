@@ -23,6 +23,7 @@ public partial class App : Application
 
         try
         {
+            if (!Services.StartupDataCheck.Run()) { Shutdown(); return; }
             var vm = new MainViewModel();
             var window = new MainWindow { DataContext = vm };
             window.Show();

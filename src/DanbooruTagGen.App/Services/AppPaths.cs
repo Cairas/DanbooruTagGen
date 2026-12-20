@@ -128,7 +128,10 @@ public static class AppPaths
     public static string GenerationHistoryDir => Path.Combine(AppDataDir, "generations");
 
     /// <summary>컨셉 작업대 부가 파일(레시피별 meta.json·썸네일, 임시 저장) — Core.Persistence.WorkbenchStore.</summary>
-    public static string WorkbenchDir => Path.Combine(AppDataDir, "workbench");
+    public static string WorkbenchDir => Path.Combine(AppDataDir, Core.Persistence.BackupStore.WorkbenchFolder);
+
+    /// <summary>지운 레시피 · 풀 보관함 — Core.Persistence.TrashStore.</summary>
+    public static string TrashDir => Path.Combine(AppDataDir, "trash");
 
     /// <summary>태그 분석 모델(1 GB 넘음). 로밍 프로필에 실리면 안 되므로 AppData가 아니라 LocalAppData에 둔다.</summary>
     public static string ModelsDir { get; } = Path.Combine(

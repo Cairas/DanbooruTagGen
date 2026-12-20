@@ -18,6 +18,22 @@ public static class BackupStore
         "settings.json", "pools.json", "recipes.json", "hooks.json", "batch-presets.json", "last-recipe.json", "character-mix.json",
     };
 
+    /// <summary>컨셉 작업대 부가 파일 폴더 이름(데이터 폴더 안). 백업에는 레시피마다의 기록(meta.json — 이미지 연결 · 분석 점수)만 넣는다.
+    /// 썸네일은 수백 장이면 수십 MB라 날마다 14벌씩 쌓을 수 없다 — 레시피를 지울 때 보관함(<see cref="TrashStore"/>)에 남긴다.</summary>
+    public const string WorkbenchFolder = "workbench";
+    private const string WorkbenchMeta = "meta.json";
+
+    /// <summary>zip 안 이름이 "workbench/레시피Id/meta.json"이면 그 Id(폴더 이름으로 쓸 수 없는 Id는 거른다 — 경로 조작 방지).</summary>
+    private static string? WorkbenchIdOf(string entryName)
+    {
+        var parts = entryName.Split('/');
+        if (parts.Length != 3 || parts[0] != WorkbenchFolder || parts[2] != WorkbenchMeta) return null;
+        return parts[1].Trim().Length == 0 || parts[1].Contains("..", StringComparison.Ordinal) || parts[1].IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            ? null : parts[1];
+    }
+
+    private static bool IsKnown(string entryName) => Files.Contains(entryName) || WorkbenchIdOf(entryName) is not null;
+
     public const int KeepDaily = 14;
     public const int KeepSnapshots = 10;
 
@@ -54,8 +70,16 @@ public static class BackupStore
         try
         {
             using (var zip = ZipFile.Open(tmp, ZipArchiveMode.Create))
+            {
                 foreach (var file in present)
                     zip.CreateEntryFromFile(file, Path.GetFileName(file), CompressionLevel.Optimal);
+                // 점수 기록은 크고(이미지 수백 장이면 수 MB) 앱을 켤 때 만드는 백업이라 빠른 압축으로.
+                var workbench = Path.Combine(dataDir, WorkbenchFolder);
+                if (Directory.Exists(workbench))
+                    foreach (var dir in Directory.EnumerateDirectories(workbench))
+                        if (Path.Combine(dir, WorkbenchMeta) is var meta && File.Exists(meta))
+                            zip.CreateEntryFromFile(meta, $"{WorkbenchFolder}/{Path.GetFileName(dir)}/{WorkbenchMeta}", CompressionLevel.Fastest);
+            }
             File.Move(tmp, path, overwrite: true);
             return true;
         }
@@ -93,11 +117,11 @@ public static class BackupStore
     public static IReadOnlyList<string> Contents(string zipPath)
     {
         using var zip = ZipFile.OpenRead(zipPath);
-        return zip.Entries.Select(e => e.FullName).Where(n => Files.Contains(n)).ToList();
+        return zip.Entries.Select(e => e.FullName).Where(IsKnown).ToList();
     }
 
     /// <summary>백업을 데이터 폴더에 되돌린다. 백업에 든 파일만 바꾸고(없는 파일은 지금 것을 그대로 둔다), 파일마다 임시 이름으로
-    /// 풀었다가 바꿔 끼운다. 대상 목록(<see cref="Files"/>) 밖의 항목은 무시한다. 반환: 되돌린 파일 수.</summary>
+    /// 풀었다가 바꿔 끼운다. 대상 목록(<see cref="Files"/> · 작업대 기록) 밖의 항목은 무시한다. 반환: 되돌린 파일 수.</summary>
     public static int Restore(string zipPath, string dataDir)
     {
         Directory.CreateDirectory(dataDir);
@@ -105,8 +129,9 @@ public static class BackupStore
         int n = 0;
         foreach (var entry in zip.Entries)
         {
-            if (!Files.Contains(entry.FullName)) continue;
-            var target = Path.Combine(dataDir, entry.FullName);
+            if (!IsKnown(entry.FullName)) continue;
+            var target = Path.Combine(dataDir, entry.FullName.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             var tmp = target + ".restore-tmp";
             entry.ExtractToFile(tmp, overwrite: true);
             File.Move(tmp, target, overwrite: true);

@@ -128,9 +128,50 @@ public sealed partial class WorkbenchViewModel
             : 0;
 
     [RelayCommand]
-    private void CancelAnalysis() => _analysisCts?.Cancel();
+    private void CancelAnalysis()
+    {
+        if (_analysisCts is not { } cts) return;
+        AnalysisText = "멈추는 중…";
+        cts.Cancel();
+    }
 
-    private async Task AnalyzeFilesAsync(IReadOnlyList<string> paths, int altOrdinal)
+    /// <summary>지금 도는 분석(분석 → 결과 넣기까지). 없으면 끝난 일.</summary>
+    private Task _analysisWork = Task.CompletedTask;
+
+    /// <summary>멈추라고 한 뒤 끝나기를 기다리는 중인가.</summary>
+    internal bool IsStoppingAnalysis { get; private set; }
+
+    private const string AlreadyAnalyzing = "이미 분석 중입니다. 끝난 뒤에 다시 하세요.";
+
+    /// <summary>분석 하나를 시작한다. 이미 도는 것이 있으면 시작하지 않고 알린다.</summary>
+    private Task StartAnalysisWork(Func<Task> work)
+    {
+        if (!IsAnalyzing) return _analysisWork = work();
+        StatusText = AlreadyAnalyzing;
+        return Task.CompletedTask;
+    }
+
+    /// <summary>분석하는 동안 문서를 떠나려 할 때([새로] · [열기] · 앱 닫기): 멈추고 끝난 것까지 넣을지 묻는다. 예전엔 묻지 않고 떠나서
+    /// 그때까지 분석한 것이 모두 사라졌다. 떠나도 되면 true — 그때는 분석이 끝나 있고 결과도 문서에 들어가 있다.</summary>
+    internal async Task<bool> FinishAnalysisAsync()
+    {
+        if (!IsAnalyzing) return true;
+        int choice = ChoiceDialog.Ask(OwnerWindow, "컨셉 작업대",
+            $"지금 분석하는 중입니다({AnalysisText}).\n\n멈추면 지금까지 끝난 것만 작업대에 넣고 계속합니다.", cancelIndex: 1, "멈추고 계속", "돌아가기");
+        if (choice != 0) return false;
+        IsStoppingAnalysis = true;
+        try
+        {
+            CancelAnalysis();
+            await Task.WhenAny(_analysisWork);   // 실패해도 여기서는 던지지 않는다 — 분석을 시작한 쪽이 알린다
+        }
+        finally { IsStoppingAnalysis = false; }
+        return true;
+    }
+
+    private Task AnalyzeFilesAsync(IReadOnlyList<string> paths, int altOrdinal) => StartAnalysisWork(() => AnalyzeFilesCoreAsync(paths, altOrdinal));
+
+    private async Task AnalyzeFilesCoreAsync(IReadOnlyList<string> paths, int altOrdinal)
     {
         var result = await RunAnalysisAsync(paths);
         if (result is not { } r) return;
@@ -151,7 +192,7 @@ public sealed partial class WorkbenchViewModel
     /// <summary>모델 준비 → 이미지마다 차례로 분석 + 썸네일. 화면은 막지 않는다. 결과를 넣을 수 없게 됐으면(다른 레시피를 열었거나 창을 닫음) null.</summary>
     private async Task<AnalysisResult?> RunAnalysisAsync(IReadOnlyList<string> paths)
     {
-        if (IsAnalyzing) { StatusText = "이미 분석 중입니다. 끝난 뒤에 다시 하세요."; return null; }
+        if (IsAnalyzing) { StatusText = AlreadyAnalyzing; return null; }
         if (!ModelSetupDialog.EnsureReady(OwnerWindow, _tagger)) { StatusText = "태그 분석 모델이 준비되지 않아 분석하지 않았습니다."; return null; }
 
         var recipeId = Document.Recipe.Id;
@@ -241,9 +282,10 @@ public sealed partial class WorkbenchViewModel
 
     /// <summary>카드 ⋯ [이미지 바꾸기…]: 새 이미지를 분석해 이 카드에 잇고, 예전 이미지가 넣은 태그를 걷어 다시 나눈다.
     /// 연결이 없던 카드면 그냥 붙인다.</summary>
-    internal async Task ReplaceCardImageAsync(int slotIndex, int groupIndex)
+    internal Task ReplaceCardImageAsync(int slotIndex, int groupIndex) => StartAnalysisWork(() => ReplaceCardImageCoreAsync(slotIndex, groupIndex));
+
+    private async Task ReplaceCardImageCoreAsync(int slotIndex, int groupIndex)
     {
-        if (IsAnalyzing) { StatusText = "이미 분석 중입니다. 끝난 뒤에 다시 하세요."; return; }
         var dialog = new OpenFileDialog { Title = "이 장면의 참고 이미지 고르기", Filter = ImageFilter };
         if (dialog.ShowDialog(OwnerWindow) != true) return;
         if (Document.Recipe.Slots[slotIndex] is not AlternativeSlot slot || groupIndex >= slot.Groups.Count) return;
@@ -435,7 +477,7 @@ public sealed partial class WorkbenchViewModel
     // ───────────── 남은 썸네일 정리 ─────────────
 
     /// <summary>문서를 내려놓을 때(다른 레시피 열기 · 새로 · 창 닫기 · 다른 이름으로 저장한 뒤 예전 Id):
-    /// 저장된 기록이 가리키는 썸네일만 남긴다. 라이브러리에 없는 레시피(저장 안 한 새 컨셉)면 폴더째 지운다.
+    /// 저장된 기록이 가리키는 썸네일만 남긴다. 라이브러리에 없는 레시피(저장 안 한 새 컨셉 · 지운 레시피 — 사본이 보관함에 있다)면 폴더째 지운다.
     /// 임시 저장본이 그 레시피를 가리키거나(복원에 필요) 기록이 손상돼 읽을 수 없으면 건드리지 않는다.</summary>
     private void ReleaseLeftovers(string recipeId)
     {
@@ -443,19 +485,21 @@ public sealed partial class WorkbenchViewModel
         try
         {
             if (WorkbenchStore.LoadDraft(root)?.Recipe.Id == recipeId) return;
-            var keep = new List<string>();
-            if (_main.SavedRecipes.Any(r => r.Id == recipeId))
-            {
-                var meta = WorkbenchStore.LoadMeta(root, recipeId);
-                if (meta is null && WorkbenchStore.MetaExists(root, recipeId)) return;
-                if (meta is not null) keep.AddRange(meta.Images.Select(i => i.Id));
-            }
-            WorkbenchStore.PruneThumbnails(root, recipeId, keep);
+            if (_main.SavedRecipes.All(r => r.Id != recipeId)) { WorkbenchStore.DeleteAll(root, recipeId); return; }
+            var meta = WorkbenchStore.LoadMeta(root, recipeId);
+            if (meta is null && WorkbenchStore.MetaExists(root, recipeId)) return;
+            WorkbenchStore.PruneThumbnails(root, recipeId, meta?.Images.Select(i => i.Id).ToList() ?? new List<string>());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             AppLog.Exception("작업대 남은 썸네일 정리 실패", ex);
         }
+    }
+
+    /// <summary>라이브러리에서 지운 레시피의 부가 파일을 지운다(사본이 보관함에 있다). 지금 열려 있는 레시피는 건드리지 않는다 — 내려놓을 때 정리된다.</summary>
+    internal void DropFilesOf(string recipeId)
+    {
+        if (Document.Recipe.Id != recipeId) ReleaseLeftovers(recipeId);
     }
 
     /// <summary>창을 닫았거나 다른 레시피를 열어 넣지 못한 분석 결과: 그 썸네일을 지우고, 이미 내려놓은 레시피의 폴더도 다시 정리한다

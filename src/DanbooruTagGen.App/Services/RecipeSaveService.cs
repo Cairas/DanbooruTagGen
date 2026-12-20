@@ -32,7 +32,7 @@ public sealed class RecipeSaveService(MainViewModel main)
                 if (File.Exists(path)) File.Copy(path, path + ".bak", overwrite: true);
                 JsonStore.SaveAtomic(recipe, path);
             }
-            catch (IOException ex) { failures.Add($"{path} ({ex.Message})"); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failures.Add($"{path} ({ex.Message})"); }
         }
         return failures.Count == 0
             ? $"📦 '{recipe.Name}' 수정을 번들 소스에도 저장했습니다({targets.Count}곳, .bak 백업 남김)."

@@ -57,7 +57,7 @@
                     Background="#1F6FEB" Foreground="White"
                     ToolTip="파일에 씁니다. 📌 잠근 줄은 결과에 그대로 들어가고 나머지 줄 수만큼만 새로 뽑습니다."/>
             <Button Content="■ 취소" Command="{Binding CancelCommand}" Margin="8,0,0,0" Padding="6,0"
-                    Visibility="{Binding ProgressText, Converter={StaticResource NonEmptyToVis}}"/>
+                    Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}"/>
         </StackPanel>
         <TextBlock DockPanel.Dock="Top" Text="{Binding ProgressText}" FontSize="11" Foreground="#555"
                    Visibility="{Binding ProgressText, Converter={StaticResource NonEmptyToVis}}"/>

@@ -55,6 +55,8 @@ public sealed class Settings
     public bool MainWindowMaximized { get; set; }
     public double MainLeftColumnWidth { get; set; }
     public double MainRightColumnWidth { get; set; }
+    /// <summary>작업대 탭에서 오른쪽 생성 칸을 접어 둘지.</summary>
+    public bool FoldGenerationInWorkbench { get; set; }
 
     /// <summary>매 줄 맨 앞에 품질/안전 등급 태그를 붙일지. 기본 꺼짐 — 이미 자기만의
     /// 품질 태그를 ComfyUI 쪽에서 따로 쓰는 사용자를 위한 옵트인. 이 기능이 있는 이유는

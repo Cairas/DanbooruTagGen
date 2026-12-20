@@ -73,6 +73,37 @@ public sealed class BackupStoreTests : IDisposable
     }
 
     [Fact]
+    public void BackupKeepsWorkbenchRecordsButNotThumbnailsOrDrafts()
+    {
+        var dir = Path.Combine(Data, "workbench", "r1");
+        Directory.CreateDirectory(Path.Combine(dir, "thumbs"));
+        File.WriteAllText(Path.Combine(dir, "meta.json"), "{\"v\":1}");
+        File.WriteAllText(Path.Combine(dir, "thumbs", "i.jpg"), "jpg");
+        File.WriteAllText(Path.Combine(Data, "workbench", "draft.json"), "{}");
+        var snap = BackupStore.CreateSnapshot(Data, Backups, "x", Now)!;
+        Assert.Equal(new[] { "recipes.json", "settings.json", "workbench/r1/meta.json" }, BackupStore.Contents(snap).Order());
+
+        Directory.Delete(dir, recursive: true);   // 컨셉을 지워 폴더가 없어도 되돌아온다
+        Assert.Equal(3, BackupStore.Restore(snap, Data));
+        Assert.Equal("{\"v\":1}", File.ReadAllText(Path.Combine(dir, "meta.json")));
+    }
+
+    [Theory]
+    [InlineData("workbench/../meta.json")]
+    [InlineData("workbench/a/b/meta.json")]
+    [InlineData("workbench/r1/other.json")]
+    [InlineData("workbench//meta.json")]
+    public void RestoreIgnoresOddWorkbenchPaths(string name)
+    {
+        Directory.CreateDirectory(Backups);
+        var zipPath = Path.Combine(Backups, "snap_2026-11-20_000000_odd.zip");
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        using (var w = new StreamWriter(zip.CreateEntry(name).Open())) w.Write("bad");
+        Assert.Equal(0, BackupStore.Restore(zipPath, Data));
+        Assert.False(File.Exists(Path.Combine(Data, "meta.json")));
+    }
+
+    [Fact]
     public void RestoreIgnoresEntriesOutsideTheWhitelist()
     {
         Directory.CreateDirectory(Backups);

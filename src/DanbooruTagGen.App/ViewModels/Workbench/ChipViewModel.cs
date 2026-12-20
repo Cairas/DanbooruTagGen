@@ -61,6 +61,10 @@ public sealed partial class ChipViewModel : ObservableObject
         CardNote = cardNote;
     }
 
+    /// <summary>이 내용으로 다시 만들어도 지금 칩과 똑같은가 — 그러면 만들어 둔 칩을 다시 쓴다(고른 표시는 따로 맞춘다).</summary>
+    internal bool Shows(string raw, WorkbenchColumn column, TagLocation? location, string reason, ChipFacts facts, string? cardNote) =>
+        Raw == raw && Column == column && Location == location && Reason == reason && ReferenceEquals(_facts, facts) && CardNote == cardNote;
+
     public string Raw { get; }
     public WorkbenchColumn Column { get; }
     public TagLocation? Location { get; }

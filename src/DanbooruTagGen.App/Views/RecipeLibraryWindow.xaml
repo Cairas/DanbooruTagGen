@@ -17,10 +17,11 @@
                         ToolTip="지금 레시피 빌더의 슬롯 구성을 새 이름으로 저장합니다."/>
                 <Button Content="복제" Command="{Binding DuplicateSelectedCommand}" Padding="6,1" Margin="0,0,4,2"
                         ToolTip="선택한 레시피를 통째로 복제해 바로 옆에 '(사본)'으로 추가합니다."/>
-                <Button Content="삭제" Command="{Binding RemoveSelectedCommand}" Padding="6,1" Margin="0,0,4,2"/>
+                <Button Content="삭제" Command="{Binding RemoveSelectedCommand}" Padding="6,1" Margin="0,0,4,2"
+                        ToolTip="고른 레시피를 지웁니다(Ctrl/Shift로 여러 개). 30일 동안 [🗑 지운 것 되살리기]에 남습니다."/>
                 <Button Content="저장" Command="{Binding SaveCommand}" Padding="6,1" Margin="0,0,4,2"/>
-                <Button Content="🗑 지운 제공 팩" Command="{Binding ShowDeletedPresetsCommand}" Padding="6,1" Margin="0,0,0,2"
-                        ToolTip="한 번 들어왔다가 지운 제공 팩(번들엔 아직 있음)을 보고 다시 넣습니다. 지운 팩은 저절로는 다시 안 들어옵니다."/>
+                <Button Content="🗑 지운 것 되살리기" Command="{Binding ShowRestoreDeletedCommand}" Padding="6,1" Margin="0,0,0,2"
+                        ToolTip="지운 레시피와 풀(30일), 지운 제공 팩을 보고 다시 넣습니다."/>
             </WrapPanel>
             <!-- 전체 검사: 없는 태그(오탈자)와 상대 없는 행위 태그를 라이브러리 전체에서 찾는다.
                  예전엔 tools/*.py를 따로 돌려야만 알 수 있었다. 결과는 아래 목록에 문제 팩만. -->

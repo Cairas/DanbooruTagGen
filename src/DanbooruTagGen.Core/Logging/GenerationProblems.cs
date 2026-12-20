@@ -19,7 +19,11 @@ public sealed record GenerationProblemInput(
     ITokenCounter Counter,
     int TokenLimit,
     IReadOnlyList<string> OutputLines,
-    DateTime At);
+    DateTime At)
+{
+    /// <summary><see cref="OutputLines"/>의 토큰 수를 이미 셌으면 그 값(줄마다 하나). 없으면 여기서 센다.</summary>
+    public IReadOnlyList<int>? OutputTokens { get; init; }
+}
 
 /// <summary>생성 결과에서 **문제가 있는 부분만** 잘라 로그 항목으로 만든다(컨셉 제작 문제 파악용). 문제가 없으면 빈 목록.
 /// 레시피당 최대 네 항목: 조합 바닥(계산식) · 중복 줄 · 모순 남은 줄(원문·규칙·출처, 최대 <see cref="MaxConflictLines"/>줄) · 토큰 기준 초과(한 줄).</summary>
@@ -73,7 +77,9 @@ public static class GenerationProblems
 
         if (input.TokenLimit > 0 && input.OutputLines.Count > 0)
         {
-            var len = LineStats.Measure(input.OutputLines, input.Counter, input.TokenLimit);
+            var len = input.OutputTokens is { } tokens
+                ? LineStats.FromTokens(input.OutputLines, tokens, input.Counter, input.TokenLimit)
+                : LineStats.Measure(input.OutputLines, input.Counter, input.TokenLimit);
             if (len.OverLimit > 0)
                 entries.Add(Entry(TooLong,
                     $"{len.Model} 최대 {len.TokensMax}토큰 · 기준 {len.TokenLimit} 넘는 줄 {len.OverLimit}/{len.LineCount} · 가장 긴 줄 #{len.LongestLineIndex + 1}"

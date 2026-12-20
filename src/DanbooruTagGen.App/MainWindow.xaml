@@ -19,7 +19,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- 툴바: 글자 있는 버튼만. 가끔 쓰는 것(로그·백업·지운 제공 팩·생성 기록·개발 모드)은 [도구 ▾] 하나로 모은다. -->
+        <!-- 툴바: 글자 있는 버튼만. 가끔 쓰는 것(로그·백업·되살리기·생성 기록·개발 모드)은 [도구 ▾] 하나로 모은다. -->
         <ToolBarTray Grid.Row="0">
             <ToolBar>
                 <Button Content="레시피 라이브러리" Command="{Binding OpenRecipeLibraryCommand}" Margin="4,2"
@@ -40,7 +40,8 @@
                         <MenuItem Header="로그…" Command="{Binding OpenLogCommand}"
                                   ToolTip="프로그램 문제·컨셉 제작 문제만 잘라 남긴 로그(최근 7일)."/>
                         <MenuItem Header="백업·복원…" Command="{Binding OpenBackupsCommand}"/>
-                        <MenuItem Header="지운 제공 팩…" Command="{Binding OpenDeletedPresetsCommand}"/>
+                        <MenuItem Header="지운 것 되살리기…" Command="{Binding OpenRestoreDeletedCommand}"
+                                  ToolTip="지운 레시피와 풀(30일), 지운 제공 팩을 다시 넣습니다."/>
                         <MenuItem Header="생성 기록…" Command="{Binding Generation.ShowGenerationHistoryCommand}"/>
                         <Separator/>
                         <MenuItem Header="개발 모드 (다음 실행부터)" IsCheckable="True" IsChecked="{Binding DevModeSetting}"
@@ -51,6 +52,8 @@
                                   Visibility="{Binding LastSyncText, Converter={StaticResource NonEmptyToVis}}"/>
                     </MenuItem>
                 </Menu>
+                <ToggleButton x:Name="FoldGeneration" Content="생성 칸 접기" Margin="4,2" Visibility="Collapsed" Click="OnFoldGeneration"
+                              ToolTip="작업대 탭에서 오른쪽 생성 칸을 접어 작업대를 넓게 씁니다. 다시 누르면 펼칩니다(다음에 켤 때도 그대로)."/>
             </ToolBar>
         </ToolBarTray>
 

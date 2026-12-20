@@ -34,9 +34,9 @@ public sealed class GenerationHistoryWindow : Window
         };
         var load = new Button { Content = "목록에 다시 띄우기", Padding = new Thickness(10, 2, 10, 2), FontWeight = FontWeights.Bold };
         var seed = new Button { Content = "이 시드로 맞추기", Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(6, 0, 0, 0) };
-        load.Click += (_, _) => { if (Selected() is { } r) _generation.LoadGenerationRecord(r); };
+        load.Click += (_, _) => { if (Selected() is { } r) _generation.LoadGenerationRecordCommand.Execute(r); };
         seed.Click += (_, _) => { if (Selected() is { } r) _generation.UseSeed(r.Seed); };
-        _list.MouseDoubleClick += (_, _) => { if (Selected() is { } r) _generation.LoadGenerationRecord(r); };
+        _list.MouseDoubleClick += (_, _) => { if (Selected() is { } r) _generation.LoadGenerationRecordCommand.Execute(r); };
         _list.SelectionChanged += (_, _) => ShowDetail();
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };

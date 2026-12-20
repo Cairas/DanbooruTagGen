@@ -37,10 +37,10 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>레시피 편집 탭으로(불러오기·컨셉 빌더 보내기 뒤).</summary>
     public void ShowEditTab() => SelectedTabIndex = 1;
 
-    /// <summary>지운 제공 팩 창(도구 ▾).</summary>
+    /// <summary>지운 것 되살리기 창(도구 ▾).</summary>
     [RelayCommand]
-    private void OpenDeletedPresets() =>
-        new Views.DeletedPresetsWindow(this) { Owner = System.Windows.Application.Current.MainWindow }.Show();
+    private void OpenRestoreDeleted() =>
+        new Views.RestoreDeletedWindow(this) { Owner = System.Windows.Application.Current.MainWindow }.Show();
 
     private Views.LogWindow? _logWindow;
 
@@ -124,6 +124,8 @@ public sealed partial class MainViewModel : ObservableObject
         // 문제 로그: 7일 지난 파일을 지우고, 쓰기 실패는 상태 표시줄로.
         AppLog.Log.Prune(DateTime.Now);
         AppLog.WriteFailed += message => Status = message;
+        try { TrashStore.Prune(AppPaths.TrashDir, DateTime.Now); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Exception("지운 것 보관함 정리 실패", ex); }
         Settings = SettingsStore.Load();
         Pools = PoolStore.Load(AppPaths.PoolsFile);
         SavedRecipes = RecipeLibraryStore.Load(AppPaths.RecipesFile);
@@ -196,8 +198,14 @@ public sealed partial class MainViewModel : ObservableObject
     /// 파일을 되돌리고 → 쓰기를 얼린 채(AppWriteGuard) 앱을 다시 시작한다. 메모리의 옛 상태로 다시 덮어쓰지 않으려고 재시작한다.</summary>
     public void RestoreBackup(BackupEntry entry)
     {
+        if (Workbench is { IsAnalyzing: true })
+        {
+            System.Windows.MessageBox.Show("컨셉 작업대에서 분석하는 중입니다. 분석이 끝나거나 멈춘 뒤에 복원하세요 — 지금 복원하면 분석한 것이 사라집니다.", "백업 복원",
+                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+            return;
+        }
         var ok = System.Windows.MessageBox.Show(
-            $"{entry.Time:yyyy-MM-dd HH:mm} · {entry.Label}\n\n이 시점의 레시피·풀·훅·설정으로 되돌리고 앱을 다시 시작합니다.\n" +
+            $"{entry.Time:yyyy-MM-dd HH:mm} · {entry.Label}\n\n이 시점의 레시피·풀·훅·설정·작업대 기록으로 되돌리고 앱을 다시 시작합니다.\n" +
             "지금 상태는 '복원 전' 백업으로 먼저 남겨 두므로, 잘못 골랐으면 그걸로 다시 되돌릴 수 있습니다.\n\n계속할까요?",
             "백업 복원", System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning);
         if (ok != System.Windows.MessageBoxResult.OK) return;
@@ -244,25 +252,73 @@ public sealed partial class MainViewModel : ObservableObject
         return bundled.Recipes.Where(r => seeded.Contains(r.Id) && !present.Contains(r.Id) && !presentNames.Contains(r.Name)).ToList();
     }
 
-    /// <summary>지운 제공 팩을 다시 넣는다(목록 맨 뒤, 🆕 표시). 장부는 그대로(이미 시딩된 것).</summary>
-    public int RestoreBundledRecipes(IEnumerable<Recipe> recipes)
+    /// <summary>지울 때 묻는 창에 붙이는 말.</summary>
+    internal static readonly string TrashNote = $"{TrashStore.KeepDays}일 동안 [도구 ▾ → 지운 것 되살리기]에서 되살릴 수 있습니다.";
+
+    /// <summary>지우기 전에 보관함에 넣는다. 넣지 못하면 그래도 지울지 묻는다. 지워도 되면 true.</summary>
+    internal bool KeepInTrash(Action put, string what, System.Windows.Window? owner)
     {
-        int n = 0;
-        var now = DateTime.Now;
-        foreach (var r in recipes)
+        try { put(); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            if (SavedRecipes.Any(s => s.Id == r.Id)) continue;
+            AppLog.Exception("지운 것 보관 실패", ex);
+            return Views.Workbench.ChoiceDialog.Ask(owner, "보관하지 못함",
+                $"{what}을(를) 보관함에 넣지 못했습니다 — {ex.Message}\n\n그래도 지우면 되살릴 수 없습니다.", 1, "그래도 지우기", "취소") == 0;
+        }
+    }
+
+    /// <summary>지운 것을 다시 넣는다(목록 맨 뒤, 레시피는 🆕 표시). 보관함 항목은 작업대 기록 · 이미지까지 되돌린다. 제공 팩의 장부는 그대로다(이미 시딩된 것).</summary>
+    public void RestoreDeleted(IReadOnlyList<TrashEntry> entries, IReadOnlyList<Recipe> bundled)
+    {
+        int recipes = 0, pools = 0, present = 0;
+        var done = new List<TrashEntry>();
+        var now = DateTime.Now;
+        bool Add(Recipe r)
+        {
+            if (SavedRecipes.Any(s => s.Id == r.Id)) { present++; return false; }
             SavedRecipes.Add(r);
             Settings.RecipeChangeMarks[r.Id] = new RecipeChangeMark { Kind = RecipeChangeKind.New, At = now };
-            n++;
+            recipes++;
+            return true;
         }
-        if (n == 0) return 0;
-        SaveRecipeLibrary();
-        SettingsStore.Save(Settings);
+        try
+        {
+            foreach (var entry in entries)
+            {
+                if (entry.Item.Recipe is { } recipe)
+                {
+                    if (!Add(recipe)) continue;
+                    TrashStore.RestoreWorkbenchFiles(entry, AppPaths.WorkbenchDir);
+                }
+                else if (entry.Item.Pool is { } pool)
+                {
+                    if (Pools.Any(p => p.Id == pool.Id)) { present++; continue; }
+                    Pools.Add(pool);
+                    pools++;
+                }
+                done.Add(entry);
+            }
+            foreach (var r in bundled) Add(r);
+            if (recipes > 0) SaveRecipeLibrary();
+            if (pools > 0) SavePools();
+            SettingsStore.Save(Settings);
+            foreach (var entry in done) TrashStore.Remove(entry);   // 저장이 끝난 뒤에 — 저장하지 못했으면 보관함에 남는다
+            Status = $"되살렸습니다 — 레시피 {recipes}개(라이브러리에 🆕로 표시) · 풀 {pools}개."
+                + (present > 0 ? $" {present}개는 이미 목록에 있어 건너뛰었습니다." : "");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            AppLog.Exception("지운 것 되살리기 실패", ex);
+            Status = "⚠ 되살리다 문제가 생겼습니다 — " + ex.Message;
+        }
         RecipeLibrary?.Refresh();
         Generation?.RefreshBatchRecipes();
-        Status = $"지운 제공 팩 {n}개를 다시 넣었습니다(라이브러리에 🆕로 표시).";
-        return n;
+        Workbench?.DeleteCommand.NotifyCanExecuteChanged();
+        if (pools == 0) return;
+        PoolLibrary?.Refresh();
+        RecipeBuilder?.RefreshPools();
+        RecipeBuilder?.RefreshConflicts();
+        Workbench?.OnPoolsChanged();
     }
 
     /// <summary>레시피를 썼다(생성·불러오기) — 라이브러리 "최근 사용순" 정렬용. 설정은 앱을 닫을 때 저장된다.</summary>
@@ -573,28 +629,40 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>레시피 하나를 확인 뒤 라이브러리에서 지운다. 일괄 생성 목록 우클릭과 컨셉 작업대 [삭제]가 쓴다.
     /// 라이브러리 창이 열려 있어도 다시 읽혀 지운 레시피를 되살리지 않는다(<see cref="UpsertRecipe"/>와 같은 이유).
     /// 지웠으면 true, 취소했거나 이미 없으면 false.</summary>
-    public bool DeleteRecipe(Recipe recipe, System.Windows.Window? owner)
+    public bool DeleteRecipe(Recipe recipe, System.Windows.Window? owner) => DeleteRecipes(new[] { recipe }, owner);
+
+    private const int ListedWhenDeleting = 10;
+
+    /// <summary><see cref="DeleteRecipe"/>의 여러 개판(레시피 라이브러리에서 Ctrl/Shift로 고른 것 전부). 확인은 한 번만 묻고, 보관함에 넣은 뒤 지운다.</summary>
+    public bool DeleteRecipes(IReadOnlyList<Recipe> recipes, System.Windows.Window? owner)
     {
-        int i = SavedRecipes.FindIndex(r => r.Id == recipe.Id);
-        if (i < 0)
+        var ids = recipes.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+        var targets = SavedRecipes.Where(r => ids.Contains(r.Id)).ToList();
+        if (targets.Count == 0)
         {
-            Status = $"레시피 '{recipe.Name}'는 이미 라이브러리에 없습니다.";
+            Status = recipes.Count == 1 ? $"레시피 '{recipes[0].Name}'는 이미 라이브러리에 없습니다." : "고른 레시피가 이미 라이브러리에 없습니다.";
             return false;
         }
-        var undo = IsBundled(recipe.Id) ? "[도구 ▾ → 지운 제공 팩]에서 되살릴 수 있습니다." : "되돌릴 수 없습니다.";
-        var message = $"레시피 '{recipe.Name}'를 삭제할까요? {undo}";
+        var what = targets.Count == 1 ? $"레시피 '{targets[0].Name}'" : $"레시피 {targets.Count}개";
+        var message = targets.Count == 1
+            ? $"{what}를 삭제할까요?\n\n{TrashNote}"
+            : $"{what}를 삭제할까요?\n\n· {string.Join("\n· ", targets.Take(ListedWhenDeleting).Select(r => r.Name))}"
+              + (targets.Count > ListedWhenDeleting ? $"\n· … 외 {targets.Count - ListedWhenDeleting}개" : "") + $"\n\n{TrashNote}";
         var answer = owner is null
             ? System.Windows.MessageBox.Show(message, "레시피 삭제", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning)
             : System.Windows.MessageBox.Show(owner, message, "레시피 삭제", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
         if (answer != System.Windows.MessageBoxResult.Yes) return false;
 
-        SavedRecipes.RemoveAt(i);
+        var now = DateTime.Now;
+        if (!KeepInTrash(() => { foreach (var r in targets) TrashStore.Put(AppPaths.TrashDir, r, AppPaths.WorkbenchDir, now); }, what, owner)) return false;
+        SavedRecipes.RemoveAll(r => ids.Contains(r.Id));
         SaveRecipeLibrary();
+        foreach (var r in targets) Workbench?.DropFilesOf(r.Id);
         Generation?.RefreshBatchRecipes();
         RecipeLibrary?.Refresh();
         // 작업대에 열린 컨셉을 일괄 목록에서 지웠으면 작업대 [삭제]를 끈다(저장하면 "다른 곳에서 지워졌습니다"를 묻는다).
         Workbench?.DeleteCommand.NotifyCanExecuteChanged();
-        Status = $"레시피 '{recipe.Name}' 삭제됨";
+        Status = $"{what} 삭제됨 — [도구 ▾ → 지운 것 되살리기]에 {TrashStore.KeepDays}일 동안 남습니다.";
         return true;
     }
     public void SaveHooks() { if (!AppWriteGuard.Frozen) HookStore.Save(Hooks, AppPaths.HooksFile); }
@@ -883,6 +951,14 @@ public sealed partial class MainViewModel : ObservableObject
         SelectedTabIndex = WorkbenchTabIndex;
         System.Windows.Application.Current.MainWindow?.Activate();
         if (recipe != null) workbench.RequestOpen(recipe);
+    }
+
+    /// <summary>앱을 닫기 전: 작업대가 분석 중이면 그 탭을 보여 주고, 멈춰서 끝난 것까지 넣을지 묻는다. 닫기를 계속해도 되면 true.</summary>
+    public async Task<bool> FinishWorkbenchAnalysisAsync()
+    {
+        if (Workbench is not { IsAnalyzing: true } workbench) return true;
+        SelectedTabIndex = WorkbenchTabIndex;
+        return await workbench.FinishAnalysisAsync();
     }
 
     /// <summary>앱을 닫기 전: 작업대에 저장 안 된 변경이 있으면 그 탭을 보여 주고 [저장 / 버리기 / 취소]를 묻는다. 닫아도 되면 true.</summary>

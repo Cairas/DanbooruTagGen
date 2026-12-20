@@ -19,9 +19,10 @@ public sealed partial class WorkbenchViewModel
     private sealed record TextResult(StoryFacts? Facts, IReadOnlyList<PremiseCandidate> Premises, Dictionary<string, SceneLine> Lines);
 
     [RelayCommand]
-    private async Task ReadSentences()
+    private Task ReadSentences() => StartAnalysisWork(ReadSentencesCoreAsync);
+
+    private async Task ReadSentencesCoreAsync()
     {
-        if (IsAnalyzing) { StatusText = "이미 분석 중입니다. 끝난 뒤에 다시 하세요."; return; }
         if (!HasImages) { StatusText = "먼저 참고 이미지를 넣으세요."; return; }
         if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) { StatusText = "언어 모델이 준비되지 않아 문장 분석을 하지 않았습니다."; return; }
 

@@ -56,7 +56,7 @@ public sealed partial class WorkbenchViewModel
     {
         if (SceneBundles.FirstOrDefault(b => b.SlotIndex == slotIndex) is not { } bundle) return null;
         var card = bundle.Cards.FirstOrDefault(c => c.GroupIndex == groupIndex);
-        if (card is not null && !bundle.VisibleCards.Contains(card)) bundle.ClearTagFilterCommand.Execute(null);
+        if (card is not null && !bundle.VisibleCards.Contains(card)) bundle.ShowAll();
         return card;
     }
 
