@@ -50,6 +50,10 @@ dotnet run --project src/DanbooruTagGen.App
 평소에는 저장소 폴더의 `DanbooruTagGen.exe`를 더블클릭해 실행한다. Release 빌드를 여는 작은 실행기라 `Build.cmd`로
 빌드하기만 하면 새 버전이 열린다(앱은 먼저 닫는다). 실행기도 Release 빌드 때 저장소 폴더로 복사된다(git에는 올리지 않는다).
 
+`Build.cmd`는 빌드하기 전에 화면 점검(`tests/DanbooruTagGen.ScreenCheck`)을 돌린다. 임시 폴더에 만든 큰 가짜 자료로 주요 화면을
+화면 밖에서 열어 보고, 오래 멈추거나 목록을 통째로 그리는 곳이 있으면 빌드를 멈춘다(앱은 이전 빌드 그대로 열린다).
+새 화면이나 목록을 만들면 그 프로젝트의 `Checks*.cs`에 한 줄 더한다.
+
 ## 데이터에 관하여
 
 이 저장소에는 **태그 사전(`data/*.csv`)만** 들어 있다.

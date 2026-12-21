@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 화면 점검: 큰 가짜 자료로 실제 화면을 화면 밖에서 열어 보고, 멈추거나 목록을 통째로 그리면 실패한다(종료 코드 1).
+       Build.cmd가 앱을 새 빌드로 바꾸기 전에 돌린다. 구성은 Check — 앱도 bin\Check에 따로 만들어져 쓰던 빌드를 건드리지 않는다. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PlatformTarget>x64</PlatformTarget>
+    <TieredPGO>false</TieredPGO>
+    <Configurations>Debug;Release;Check</Configurations>
+    <!-- 앱은 exe 위치에서 저장소를 찾는다(AppPaths.RepoRoot). 폴더 깊이가 앱과 달라야 저장소 자료를 잡지 않는다. -->
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DanbooruTagGen.App\DanbooruTagGen.App.csproj" />
+  </ItemGroup>
+
+</Project>
