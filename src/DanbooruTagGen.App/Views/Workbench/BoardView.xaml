@@ -133,6 +133,26 @@
                 </DockPanel>
             </Border>
 
+            <!-- 이미지를 넣은 뒤: 건너뛴 똑같은 그림 · 거의 같은 그림 -->
+            <Border Background="{DynamicResource Wb.Fixed.Fill}" BorderBrush="{DynamicResource Wb.Fixed.Border}" BorderThickness="1"
+                    CornerRadius="4" Padding="8,4" Margin="0,4,0,0" Visibility="{Binding HasSkippedSame, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="닫기" Command="{Binding DismissSkippedSameCommand}" Padding="8,1" Margin="6,0,0,0"/>
+                    <Button DockPanel.Dock="Right" Content="그래도 넣기" Command="{Binding AddSkippedSameCommand}" IsEnabled="{Binding IsIdle}" Padding="8,1" Margin="8,0,0,0"
+                            ToolTip="건너뛴 그림도 분석해서 장면 카드로 더합니다."/>
+                    <TextBlock Text="{Binding SkippedSameText}" Foreground="{DynamicResource Wb.Fixed.Text}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
+            <Border Background="{DynamicResource Wb.Fixed.Fill}" BorderBrush="{DynamicResource Wb.Fixed.Border}" BorderThickness="1"
+                    CornerRadius="4" Padding="8,4" Margin="0,4,0,0" Visibility="{Binding HasSimilar, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="닫기" Command="{Binding DismissSimilarCommand}" Padding="8,1" Margin="6,0,0,0"
+                            ToolTip="나중에 도구줄의 [비슷한 그림 찾기…]로 다시 볼 수 있습니다."/>
+                    <Button DockPanel.Dock="Right" Content="비교해서 빼기…" Command="{Binding FindSimilarCommand}" IsEnabled="{Binding IsIdle}" Padding="8,1" Margin="8,0,0,0"/>
+                    <TextBlock Text="{Binding SimilarText}" Foreground="{DynamicResource Wb.Fixed.Text}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
+
             <!-- 경고 줄 -->
             <ItemsControl ItemsSource="{Binding Warnings}" Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVis}}" Margin="0,4,0,4">
                 <ItemsControl.ItemTemplate>

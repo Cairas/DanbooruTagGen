@@ -88,6 +88,7 @@ public sealed partial class WorkbenchViewModel
         OnPropertyChanged(nameof(OrphanCount));
         OnPropertyChanged(nameof(HasOrphans));
         OnPropertyChanged(nameof(OrphanText));
+        RefreshSimilarNotice();
         OnPropertyChanged(nameof(SelectedRatio));
         OnPropertyChanged(nameof(SelectedThreshold));
         if (_draftsEnabled && !_closed && Document.ChangeCount > 0) Restart(ref _draftTimer, DraftDelay, SaveDraft);
@@ -171,13 +172,16 @@ public sealed partial class WorkbenchViewModel
 
     private Task AnalyzeFilesAsync(IReadOnlyList<string> paths, int altOrdinal) => StartAnalysisWork(() => AnalyzeFilesCoreAsync(paths, altOrdinal));
 
-    /// <summary>분석해서 넣는다. 끝나길 기다리지 않고 끝난 그림부터 화면에 채운다(<see cref="ImagePlacer"/>).</summary>
-    internal async Task AnalyzeFilesCoreAsync(IReadOnlyList<string> paths, int altOrdinal)
+    /// <summary>분석해서 넣는다. 끝나길 기다리지 않고 끝난 그림부터 화면에 채운다(<see cref="ImagePlacer"/>).
+    /// 이미 있는 것과 똑같은 그림은 건너뛰고, 다 넣은 뒤 거의 같은 그림이 있는지 뒤에서 찾는다. <paramref name="allowSame"/>이면 둘 다 하지 않는다.</summary>
+    internal async Task AnalyzeFilesCoreAsync(IReadOnlyList<string> paths, int altOrdinal, bool allowSame = false)
     {
         var placer = new ImagePlacer(this, altOrdinal);
-        var result = await RunAnalysisAsync(paths, placer);
+        var result = await RunAnalysisAsync(paths, placer, allowSame);
         if (result is not { } r) return;
-        StatusText = Summary(r.Images.Count, r.Failures, r.Cancelled);
+        StatusText = Summary(r.Images.Count, r.Failures, r.Same.Count, r.Cancelled);
+        ShowSkippedSame(r.Same, altOrdinal);
+        if (r.Images.Count > 0 && !allowSame) SimilarSearch = NoticeSimilarAsync(r.Images.Select(i => i.Id).ToHashSet(StringComparer.Ordinal));
         ReportFailures(r.Failures);
     }
 
@@ -250,11 +254,13 @@ public sealed partial class WorkbenchViewModel
             || System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.TextBox { IsReadOnly: false, Text.Length: > 0 };
     }
 
-    private sealed record AnalysisResult(List<AnalyzedImage> Images, List<string> Failures, bool Cancelled);
+    /// <param name="Same">똑같은 그림이 이미 있어 건너뛴 파일.</param>
+    private sealed record AnalysisResult(List<AnalyzedImage> Images, List<string> Failures, List<string> Same, bool Cancelled);
 
     /// <summary>모델 준비 → 이미지마다 차례로 분석 + 썸네일. 원본은 한 번만 읽고, 분석하는 동안 다음 그림을 미리 읽어 둔다. 화면은 막지 않는다.
-    /// <paramref name="placer"/>를 주면 끝나는 대로 작업대에 넣는다. 결과를 넣을 수 없게 됐으면(다른 레시피를 열었거나 창을 닫음) null.</summary>
-    private async Task<AnalysisResult?> RunAnalysisAsync(IReadOnlyList<string> paths, ImagePlacer? placer = null)
+    /// <paramref name="placer"/>를 주면 끝나는 대로 작업대에 넣고, <paramref name="allowSame"/>이 아니면 이미 있는 것과 똑같은 그림은 분석하지 않고 건너뛴다.
+    /// 결과를 넣을 수 없게 됐으면(다른 레시피를 열었거나 창을 닫음) null.</summary>
+    private async Task<AnalysisResult?> RunAnalysisAsync(IReadOnlyList<string> paths, ImagePlacer? placer = null, bool allowSame = false)
     {
         if (IsAnalyzing) { StatusText = AlreadyAnalyzing; return null; }
         if (!ModelSetupDialog.EnsureReady(OwnerWindow, _tagger)) { StatusText = "태그 분석 모델이 준비되지 않아 분석하지 않았습니다."; return null; }
@@ -262,6 +268,8 @@ public sealed partial class WorkbenchViewModel
         var recipeId = Document.Recipe.Id;
         var images = new List<AnalyzedImage>();
         var failures = new List<string>();
+        var same = new List<string>();
+        var known = placer is null || allowSame ? null : Document.Meta.Images.Select(i => i.PixelHash).OfType<string>().ToHashSet(StringComparer.Ordinal);
         bool cancelled = false;
         string? modelProblem = null;
         using var cts = new CancellationTokenSource();
@@ -269,7 +277,7 @@ public sealed partial class WorkbenchViewModel
         IsAnalyzing = true;
         using var job = _main.Progress.Begin(WorkKind.ImageImport, "이미지 분석", CancelAnalysisCommand);
         job.Phase("이미지 분석", paths.Count);
-        Task<PixelBuffer>? ahead = null;
+        Task<(PixelBuffer Pixels, string Hash)>? ahead = null;
         try
         {
             for (int i = 0; i < paths.Count; i++)
@@ -280,12 +288,15 @@ public sealed partial class WorkbenchViewModel
                 {
                     var reading = ahead ?? ReadPicture(path, cts.Token);
                     ahead = i + 1 < paths.Count ? ReadPicture(paths[i + 1], cts.Token) : null;
-                    var pixels = await reading;
+                    var (pixels, hash) = await reading;
+                    if (known?.Contains(hash) == true) { same.Add(path); continue; }
                     var image = await _tagger.AnalyzeAsync(path, pixels, cts.Token);
+                    image.PixelHash = hash;
                     image.SourcePath = Path.GetFullPath(path);   // 문장 분석이 원본 해상도로 다시 읽는다
                     var thumb = WorkbenchStore.ThumbPath(AppPaths.WorkbenchDir, recipeId, image.Id);
                     await Task.Run(() => ImageLoader.SaveThumbnail(pixels, path, thumb), cts.Token);
                     images.Add(image);
+                    known?.Add(hash);
                     OnPropertyChanged(nameof(DeviceText));
                     placer?.PlaceSoon(images);
                 }
@@ -334,20 +345,25 @@ public sealed partial class WorkbenchViewModel
             StatusText = "분석하는 동안 다른 레시피를 열어서 결과를 넣지 않았습니다.";
             return null;
         }
-        return new AnalysisResult(images, failures, cancelled);
+        return new AnalysisResult(images, failures, same, cancelled);
     }
 
-    /// <summary>그림을 뒤에서 읽는다. 기다리지 않고 버려도(멈춤) 오류가 떠돌지 않게 한다.</summary>
-    private static Task<PixelBuffer> ReadPicture(string path, CancellationToken ct)
+    /// <summary>그림을 뒤에서 읽고 지문을 낸다. 기다리지 않고 버려도(멈춤) 오류가 떠돌지 않게 한다.</summary>
+    private static Task<(PixelBuffer Pixels, string Hash)> ReadPicture(string path, CancellationToken ct)
     {
-        var reading = Task.Run(() => ImageLoader.Decode(path), ct);
+        var reading = Task.Run(() =>
+        {
+            var pixels = ImageLoader.Decode(path);
+            return (pixels, SimilarPictures.Fingerprint(pixels.Width, pixels.Height, pixels.Bgra));
+        }, ct);
         reading.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         return reading;
     }
 
-    private static string Summary(int done, IReadOnlyList<string> failures, bool cancelled)
+    private static string Summary(int done, IReadOnlyList<string> failures, int same, bool cancelled)
     {
         var text = done > 0 ? $"이미지 {done}장을 분석해 넣었습니다." : "분석해 넣은 이미지가 없습니다.";
+        if (same > 0) text += $" 똑같은 그림 {same}장은 건너뛰었습니다.";
         if (failures.Count > 0) text += $" {failures.Count}장 실패.";
         if (cancelled) text += " 도중에 멈췄습니다(끝난 것만 넣었습니다).";
         return text;

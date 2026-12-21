@@ -75,6 +75,8 @@ public sealed partial class WorkbenchViewModel
         _strengthOpenBySlot.Clear();
         _pickedForStrength.Clear();
         _selected = null;
+        DismissSkippedSame();
+        _similar = Array.Empty<SimilarGroup>();   // 알림은 곧이어 화면을 맞출 때 사라진다
     }
 
     internal void RememberListView(int slotIndex, bool value) => _listViewBySlot[slotIndex] = value;

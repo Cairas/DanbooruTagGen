@@ -18,6 +18,9 @@ public sealed class AnalyzedImage
     /// 이 기능 전에 분석한 이미지는 비어 있다.</summary>
     public string? SourcePath { get; set; }
 
+    /// <summary>그림 내용(픽셀)의 지문. 똑같은 그림을 다시 넣을 때 알아본다. 이 기능 전에 분석한 이미지는 비어 있다.</summary>
+    public string? PixelHash { get; set; }
+
     /// <summary>언어 모델이 이 이미지를 읽은 결과. 아직 안 읽었으면 null.</summary>
     public ImageReading? Reading { get; set; }
 }

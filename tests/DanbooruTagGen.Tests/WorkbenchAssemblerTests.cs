@@ -2,6 +2,7 @@ using System.Text.Json;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
+using DanbooruTagGen.Core.Workbench.Reading;
 using static DanbooruTagGen.Tests.TagJudgeTests;
 
 namespace DanbooruTagGen.Tests;
@@ -147,6 +148,100 @@ public class WorkbenchAssemblerTests
         Assert.Contains("apron", FixedOf(r).Tags);
         Assert.DoesNotContain("apron", Card(r, "a").Tags);
         Assert.Equal(3, SceneOf(r).Groups.Count);
+    }
+
+    private static WorkbenchMeta ThreePlaces() => Meta(
+        Image("a", ("maid", .9f), ("beach", .9f)), Image("b", ("maid", .9f), ("bedroom", .9f)), Image("c", ("maid", .9f), ("night", .9f)));
+
+    private static HashSet<string> Ids(WorkbenchMeta meta, params string[] names) =>
+        meta.Images.Where(i => names.Contains(i.DisplayName)).Select(i => i.Id).ToHashSet();
+
+    [Fact]
+    public void RemoveImages_TakesTheirCardsToo_AndKeepsTheOthersLinked()
+    {
+        var meta = ThreePlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        var b = meta.Images[1].Id;
+        meta.AutoSentences.Add(new AutoSentence(b, "a sentence", "문장"));
+        meta.KeptTogether[b] = 1;
+        Card(r, "c").Tags.Add("sunset");   // 사용자가 넣은 것은 남아야 한다
+
+        WorkbenchAssembler.RemoveImages(r, meta, Ids(meta, "b"), Ctx());
+
+        Assert.Equal(["a", "c"], SceneOf(r).Groups.Select(g => g.Label));
+        Assert.Equal(["a", "c"], meta.Images.Select(i => i.DisplayName));
+        Assert.Empty(SceneLinks.Orphans(r, meta));
+        Assert.Contains("night", Card(r, "c").Tags);
+        Assert.Contains("sunset", Card(r, "c").Tags);
+        Assert.Equal(["maid"], FixedOf(r).Tags);
+        Assert.Empty(meta.AutoSentences);
+        Assert.Empty(meta.KeptTogether);
+    }
+
+    [Fact]
+    public void RemoveImages_DoesNotMakeCardsForPicturesWhoseCardWasDeleted()
+    {
+        var meta = ThreePlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        SceneOf(r).Groups.RemoveAt(0);
+        SceneLinks.OnGroupRemoved(meta, 0, 0);
+
+        WorkbenchAssembler.RemoveImages(r, meta, Ids(meta, "b"), Ctx());
+
+        Assert.Equal(["c"], SceneOf(r).Groups.Select(g => g.Label));
+        Assert.Equal(["a"], SceneLinks.Orphans(r, meta).Select(i => i.DisplayName));
+    }
+
+    [Fact]
+    public void RemoveImages_InAnOpenedRecipe_LeavesTheUsersOwnPartsAlone()
+    {
+        var r = new Recipe();
+        r.Slots.Add(new FixedSlot { Label = "기본", Tags = { "1girl" } });
+        r.Slots.Add(new AlternativeSlot { Label = "내 장면", Groups = { new AlternativeGroup { Label = "직접", Weight = 2, Tags = { "apron" } } } });
+        var images = ThreePlaces().Images;
+        var meta = new WorkbenchMeta();
+        WorkbenchAssembler.AddAnalyzed(r, meta, images, 0, Ctx());
+        Assert.Equal(["직접", "a", "b", "c"], SceneOf(r).Groups.Select(g => g.Label));
+
+        WorkbenchAssembler.RemoveImages(r, meta, Ids(meta, "a", "c"), Ctx());
+
+        Assert.Equal(["직접", "b"], SceneOf(r).Groups.Select(g => g.Label));
+        Assert.Equal(["apron"], Card(r, "직접").Tags);
+        Assert.Equal(["1girl"], FixedOf(r).Tags);
+        Assert.Equal(["bedroom", "maid"], Card(r, "b").Tags.Order());
+        Assert.Empty(SceneLinks.Orphans(r, meta));
+    }
+
+    [Fact]
+    public void RemoveImages_KeepsACardThatAnotherPictureStillUses()
+    {
+        var meta = ThreePlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        meta.SceneLinks[1] = meta.SceneLinks[1] with { GroupIndex = 0, GroupLabel = "a" };   // b도 a 카드에 붙였다
+
+        WorkbenchAssembler.RemoveImages(r, meta, Ids(meta, "a"), Ctx());
+
+        Assert.Contains(SceneOf(r).Groups, g => g.Label == "a");
+        Assert.Equal(["b", "c"], meta.Images.Select(i => i.DisplayName));
+        Assert.Empty(SceneLinks.Orphans(r, meta));
+    }
+
+    [Fact]
+    public void RemoveImages_AllOfThem_LeavesNoCardsAndNoAutoTags()
+    {
+        var meta = ThreePlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+
+        WorkbenchAssembler.RemoveImages(r, meta, Ids(meta, "a", "b", "c"), Ctx());
+
+        Assert.Empty(SceneOf(r).Groups);
+        Assert.Empty(FixedOf(r).Tags);
+        Assert.Empty(meta.Images);
+        Assert.Empty(meta.SceneLinks);
     }
 
     [Fact]

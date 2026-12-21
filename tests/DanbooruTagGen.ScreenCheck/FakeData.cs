@@ -104,21 +104,25 @@ internal sealed class FakeData
         foreach (var tag in _names.Skip(200).Take(300)) axis.Tags.Add(tag);
         document.Recipe.Slots.Add(axis);
         WorkbenchStore.SaveMeta(AppPaths.WorkbenchDir, CardsId, document.Meta);
-        var thumb = Picture(256, 340);
-        foreach (var image in document.Meta.Images)
+        for (int i = 0; i < document.Meta.Images.Count; i++)
         {
-            var path = WorkbenchStore.ThumbPath(AppPaths.WorkbenchDir, CardsId, image.Id);
+            var path = WorkbenchStore.ThumbPath(AppPaths.WorkbenchDir, CardsId, document.Meta.Images[i].Id);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllBytes(path, thumb);
+            File.WriteAllBytes(path, Picture(i / 2, 256, 340));   // 두 장씩 같은 그림
         }
         return document.Recipe;
     }
 
-    /// <summary>단색에 가까운 JPEG 한 장.</summary>
-    public static byte[] Picture(int width, int height)
+    /// <summary>색 바둑판 JPEG 한 장. <paramref name="seed"/>가 같으면 크기가 달라도 같은 그림이다.</summary>
+    public static byte[] Picture(int seed, int width, int height)
     {
+        const int blocks = 12;
+        var colors = new byte[blocks * blocks * 3];
+        new Random(seed).NextBytes(colors);
         var pixels = new byte[width * height * 3];
-        for (int i = 0; i < pixels.Length; i++) pixels[i] = (byte)(i / 3 % width * 255 / width);
+        for (int y = 0, at = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                for (int c = 0; c < 3; c++) pixels[at++] = colors[(y * blocks / height * blocks + x * blocks / width) * 3 + c];
         var encoder = new JpegBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr24, null, pixels, width * 3)));
         using var stream = new MemoryStream();

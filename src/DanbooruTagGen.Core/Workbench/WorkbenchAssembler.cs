@@ -14,7 +14,7 @@ public static class WorkbenchAssembler
     private const string NoGroupText = "기타";
 
     /// <summary>분석으로 태어난 컨셉에 판단 결과를 넣는다.</summary>
-    public static void ApplyNew(Recipe recipe, WorkbenchMeta meta, IReadOnlyList<TagPlacement> placements, WorkbenchContext ctx)
+    public static void ApplyNew(Recipe recipe, WorkbenchMeta meta, IReadOnlyList<TagPlacement> placements, WorkbenchContext ctx, bool newCards = true)
     {
         var record = new AutoRecorder(meta);
         var fixedTags = placements.Where(p => p.Column == WorkbenchColumn.Fixed && !meta.IsPinned(p.Tag)).ToList();
@@ -30,9 +30,9 @@ public static class WorkbenchAssembler
         if (sceneTags.Count > 0)
         {
             int altOrdinal = 0;
-            if (!recipe.Slots.OfType<AlternativeSlot>().Any())
+            if (newCards && !recipe.Slots.OfType<AlternativeSlot>().Any())
                 recipe.Slots.Insert(AfterLast<FixedSlot>(recipe), new AlternativeSlot { Label = SceneLabel });
-            var cards = CardsFor(recipe, meta, meta.Images, altOrdinal);
+            var cards = CardsFor(recipe, meta, meta.Images, altOrdinal, newCards);
             foreach (var p in sceneTags)
                 foreach (var imageId in p.ImageIds)
                     if (cards.TryGetValue(imageId, out var card) && AddIfAbsent(card.Tags, p.Tag))
@@ -57,7 +57,7 @@ public static class WorkbenchAssembler
 
     /// <summary>기존 레시피에 이미지를 더한다. 이미지마다 장면 카드 하나. 이미 있는 고정·축 구성은 다시 나누지 않고,
     /// 고정 슬롯 어디에도 없는 태그만 카드에 넣는다(설계 판단 규칙 8). <paramref name="altOrdinal"/>가 없는 묶음이면 새 묶음을 만든다.</summary>
-    public static void AppendImages(Recipe recipe, WorkbenchMeta meta, IReadOnlyList<AnalyzedImage> images, int altOrdinal, WorkbenchContext ctx)
+    public static void AppendImages(Recipe recipe, WorkbenchMeta meta, IReadOnlyList<AnalyzedImage> images, int altOrdinal, WorkbenchContext ctx, bool newCards = true)
     {
         var record = new AutoRecorder(meta);
         float threshold = meta.Settings.Threshold;
@@ -102,13 +102,13 @@ public static class WorkbenchAssembler
 
         if (images.Count > 0)
         {
-            if (recipe.Slots.OfType<AlternativeSlot>().ElementAtOrDefault(altOrdinal) is null || altOrdinal < 0)
+            if (newCards && (recipe.Slots.OfType<AlternativeSlot>().ElementAtOrDefault(altOrdinal) is null || altOrdinal < 0))
             {
                 altOrdinal = recipe.Slots.OfType<AlternativeSlot>().Count();
                 int at = altOrdinal > 0 ? AfterLast<AlternativeSlot>(recipe) : AfterLast<FixedSlot>(recipe);
                 recipe.Slots.Insert(at, new AlternativeSlot { Label = UniqueSlotLabel(recipe, SceneLabel) });
             }
-            var cards = CardsFor(recipe, meta, images, altOrdinal);
+            var cards = CardsFor(recipe, meta, images, altOrdinal, newCards);
             foreach (var (img, tag, reason) in sceneWork)
                 if (cards.TryGetValue(img.Id, out var card) && AddIfAbsent(card.Tags, tag))
                     record.Add(tag, WorkbenchColumn.Scene, reason);
@@ -124,9 +124,35 @@ public static class WorkbenchAssembler
         }
     }
 
+    /// <summary>그림을 그 장면 카드째 빼고, 남은 그림으로 다시 나눈다. 여러 장을 한꺼번에 뺀다. 남는 그림과 함께 쓰는 카드는 그대로 두고,
+    /// 카드가 없던 그림에 카드를 새로 만들지 않는다 — 빼라고 했는데 카드가 늘면 안 된다.</summary>
+    public static void RemoveImages(Recipe recipe, WorkbenchMeta meta, IReadOnlySet<string> imageIds, WorkbenchContext ctx)
+    {
+        var links = meta.SceneLinks.Select(l => (Link: l, Card: SceneLinks.Resolve(recipe, l))).Where(x => x.Card is not null).ToList();
+        var staying = links.Where(x => !imageIds.Contains(x.Link.ImageId)).Select(x => x.Card!).ToHashSet(ReferenceEqualityComparer.Instance);
+        var leaving = links.Where(x => imageIds.Contains(x.Link.ImageId) && !staying.Contains(x.Card!)).Select(x => x.Card!).ToHashSet(ReferenceEqualityComparer.Instance);
+        int altOrdinal = 0;
+        foreach (var bundle in recipe.Slots.OfType<AlternativeSlot>())
+        {
+            for (int g = bundle.Groups.Count - 1; g >= 0; g--)
+            {
+                if (!leaving.Contains(bundle.Groups[g])) continue;
+                bundle.Groups.RemoveAt(g);
+                SceneLinks.OnGroupRemoved(meta, altOrdinal, g);
+            }
+            altOrdinal++;
+        }
+        meta.SceneLinks.RemoveAll(l => imageIds.Contains(l.ImageId));
+        meta.Images.RemoveAll(i => imageIds.Contains(i.Id));
+        meta.AutoSentences.RemoveAll(s => s.ImageId is { } id && imageIds.Contains(id));
+        foreach (var id in imageIds) meta.KeptTogether.Remove(id);
+        Resplit(recipe, meta, meta.Settings, ctx, newCards: false);
+    }
+
     /// <summary>기준을 바꿔 저장해 둔 점수로 다시 나눈다. 분석이 넣은 태그만 걷어 내고 다시 넣는다 —
     /// 사용자가 옮기거나 넣은 태그는 그대로다. 비게 된 슬롯은 지우지 않는다(사용자가 만든 슬롯일 수 있다).</summary>
-    public static void Resplit(Recipe recipe, WorkbenchMeta meta, SplitSettings settings, WorkbenchContext ctx)
+    /// <param name="newCards">카드에 연결되지 않은 그림에 카드를 만들어 줄지.</param>
+    public static void Resplit(Recipe recipe, WorkbenchMeta meta, SplitSettings settings, WorkbenchContext ctx, bool newCards = true)
     {
         var linked = meta.SceneLinks.Select(l => SceneLinks.Resolve(recipe, l)).OfType<AlternativeGroup>().Distinct().ToList();
         // 분석이 넣은 (고정되지 않은) 태그마다, 기록된 수만큼 각 목록에서 앞에서부터 하나씩 걷는다 — 사용자가 같은 태그를 또 넣었으면 그건 남는다.
@@ -144,11 +170,11 @@ public static class WorkbenchAssembler
         meta.Settings = settings;
 
         if (meta.AnalysisBorn)
-            ApplyNew(recipe, meta, TagJudge.Judge(meta.Images, settings, ctx.Lookup, ctx.AppearanceKeys), ctx);
+            ApplyNew(recipe, meta, TagJudge.Judge(meta.Images, settings, ctx.Lookup, ctx.AppearanceKeys), ctx, newCards);
         else
         {
             meta.Excluded = meta.Excluded.Where(e => meta.IsPinned(e.Tag)).ToList();
-            AppendImages(recipe, meta, meta.Images, 0, ctx);
+            AppendImages(recipe, meta, meta.Images, 0, ctx, newCards);
         }
     }
 
@@ -171,9 +197,9 @@ public static class WorkbenchAssembler
 
     /// <summary>이미지 Id → 그 이미지의 카드. 연결이 있으면 그 카드(다른 묶음이어도), 연결이 없으면 대상 묶음에 새 카드를 만든다.
     /// 연결이 있는데 못 찾으면(다른 곳에서 이름을 바꿈 등) 새로 만들지 않는다 — 카드가 겹치지 않게 "연결 없음"으로 남겨 사용자가 붙인다.</summary>
-    private static Dictionary<string, AlternativeGroup> CardsFor(Recipe recipe, WorkbenchMeta meta, IEnumerable<AnalyzedImage> images, int altOrdinal)
+    private static Dictionary<string, AlternativeGroup> CardsFor(Recipe recipe, WorkbenchMeta meta, IEnumerable<AnalyzedImage> images, int altOrdinal, bool newCards)
     {
-        var alt = recipe.Slots.OfType<AlternativeSlot>().ElementAt(altOrdinal);
+        var alt = newCards ? recipe.Slots.OfType<AlternativeSlot>().ElementAt(altOrdinal) : null;
         var cards = new Dictionary<string, AlternativeGroup>(StringComparer.Ordinal);
         foreach (var img in images)
         {
@@ -183,6 +209,7 @@ public static class WorkbenchAssembler
                 if (links.Select(l => SceneLinks.Resolve(recipe, l)).FirstOrDefault(g => g is not null) is { } found) cards[img.Id] = found;
                 continue;
             }
+            if (alt is null) continue;
             var card = new AlternativeGroup { Label = img.DisplayName, Weight = 1 };
             alt.Groups.Add(card);
             meta.SceneLinks.Add(new SceneLink(altOrdinal, alt.Groups.Count - 1, card.Label, img.Id));

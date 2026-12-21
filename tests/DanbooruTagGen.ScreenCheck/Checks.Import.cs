@@ -60,7 +60,61 @@ internal static partial class Checks
             && workbench.Document.Meta.Images.Count == first + more, $"카드 {Cards()}장 · 그림 {workbench.Document.Meta.Images.Count}장");
         Expect("진행 표시를 끄면 안 보임", strips == 0);
 
+        await workbench.SimilarSearch;
+        Expect("서로 다른 그림을 비슷하다고 알리지 않음", !workbench.HasSimilar && !workbench.HasSkippedSame, workbench.SimilarText);
+
+        await RepeatsAsync(workbench, files);
         await ReadingAsync(workbench);
+    }
+
+    /// <summary>똑같은 그림은 건너뛰고, 거의 같은 그림은 찾아서 고른 것만 카드째 뺀다.</summary>
+    private static async Task RepeatsAsync(WorkbenchViewModel workbench, IReadOnlyList<string> files)
+    {
+        Section("겹치는 그림");
+        int Cards() => workbench.SceneBundles.Sum(b => b.Cards.Count);
+        int Images() => workbench.Document.Meta.Images.Count;
+        int cards = Cards(), steps = workbench.Document.ChangeCount;
+
+        await Do("똑같은 그림 3장 다시 넣기", () => workbench.AnalyzeFilesCoreAsync(files.Take(3).ToList(), 0), _window);
+        Expect("건너뛰고 알림", Cards() == cards && workbench.Document.ChangeCount == steps && workbench.HasSkippedSame && workbench.SkippedSameText.Contains("3장"), workbench.SkippedSameText);
+        await Do("그래도 넣기", () => workbench.AddSkippedSameCommand.ExecuteAsync(null), _window);
+        Expect("넣고 알림이 사라짐", Cards() == cards + 3 && !workbench.HasSkippedSame, $"{Cards()}장");
+
+        var small = Enumerable.Range(10, 2).Select(i =>
+        {
+            var path = Path.Combine(Path.GetDirectoryName(files[0])!, $"작은 그림 {i:000}.jpg");
+            File.WriteAllBytes(path, FakeData.Picture(i, 600, 800));
+            return path;
+        }).ToList();
+        await Do("크기만 다른 그림 2장 넣기", () => workbench.AnalyzeFilesCoreAsync(small, 0), _window);
+        await workbench.SimilarSearch;
+        Expect("방금 넣은 것이 든 묶음만 알림", workbench.HasSimilar && workbench.SimilarText.Contains("2묶음(4장)"), workbench.SimilarText);
+        workbench.UndoCommand.Execute(null);
+        Expect("되돌리면 알림도 사라짐", !workbench.HasSimilar);
+        workbench.RedoCommand.Execute(null);
+
+        int before = Images();
+        var groups = (await workbench.SearchSimilarAsync(workbench.Document.Meta.KeptTogether))!;
+        Expect("앞에 넣은 똑같은 것까지 모두 찾음", groups.Count == 5 && groups.All(g => g.AllSame && g.Pictures.Count == 2), $"{groups.Count}묶음");
+        var choice = await ChooseAsync(workbench.SimilarWindow(groups), null);
+        await Do("고른 5장 빼기", () => workbench.ApplySimilarAsync(choice), _window);
+        Expect("그림과 카드가 함께 빠짐", Images() == before - 5 && Cards() == cards && !workbench.HasOrphans && !workbench.HasSimilar, $"그림 {Images()}장 · 카드 {Cards()}장");
+        workbench.UndoCommand.Execute(null);
+        Expect("되돌리기 한 번에 돌아옴", Images() == before && Cards() == cards + 5);
+
+        choice = await ChooseAsync(workbench.SimilarWindow(groups), "KeepAll");
+        await Do("모두 남기기", () => workbench.ApplySimilarAsync(choice), _window);
+        Expect("남긴 것은 다시 찾지 않음", Images() == before && (await workbench.SearchSimilarAsync(workbench.Document.Meta.KeptTogether))!.Count == 0);
+    }
+
+    /// <summary>견주는 창을 띄워 <paramref name="button"/>(있으면)과 끝내기 버튼을 누르고, 고른 것을 돌려준다.</summary>
+    private static async Task<SimilarChoice> ChooseAsync(SimilarPicturesWindow window, string? button)
+    {
+        void Press(string name) => ((Button)window.FindName(name)).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        await Do("견주는 창 열기", OffScreen(window, 920, 760).Show, window);
+        if (button is not null) Press(button);
+        Press("Finish");
+        return window.Choice!;
     }
 
     private static async Task ReadingAsync(WorkbenchViewModel workbench)
@@ -101,17 +155,14 @@ internal static partial class Checks
         public void Dispose() => _timer.Stop();
     }
 
+
     private static List<string> Pictures(int count)
     {
         var folder = Path.Combine(AppPaths.AppDataDir, "pictures");
         Directory.CreateDirectory(folder);
-        var bytes = FakeData.Picture(1200, 1600);
-        return Enumerable.Range(0, count).Select(i =>
-        {
-            var path = Path.Combine(folder, $"그림 {i:000}.jpg");
-            File.WriteAllBytes(path, bytes);
-            return path;
-        }).ToList();
+        var paths = Enumerable.Range(0, count).Select(i => Path.Combine(folder, $"그림 {i:000}.jpg")).ToList();
+        Parallel.For(0, count, i => File.WriteAllBytes(paths[i], FakeData.Picture(i, 1200, 1600)));
+        return paths;
     }
 
     /// <summary>모델 대신 정해진 점수를 돌려준다.</summary>

@@ -65,6 +65,9 @@ public sealed class WorkbenchMeta
     /// <summary>거의 같은 장면 찾기에서 사용자가 괜찮다고 한 카드 짝(<see cref="SameScenes.OkKey"/>). <see cref="ClashOk"/>와 같은 규칙.</summary>
     public HashSet<string> SameSceneOk { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>비슷하지만 함께 남기기로 한 그림(이미지 Id → 묶음 번호). 번호가 같은 그림끼리는 비슷하다고 다시 알리지 않는다.</summary>
+    public Dictionary<string, int> KeptTogether { get; set; } = new(StringComparer.Ordinal);
+
     public void Pin(string raw) => PinnedTags.UnionWith(CandidateKeys.Of(raw));
 
     public bool IsPinned(string raw) => PinnedTags.Count > 0 && CandidateKeys.Of(raw).Any(PinnedTags.Contains);

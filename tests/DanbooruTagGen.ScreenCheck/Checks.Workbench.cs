@@ -5,6 +5,8 @@ namespace DanbooruTagGen.ScreenCheck;
 
 internal static partial class Checks
 {
+    private static IReadOnlyList<SimilarGroup>? _similar;
+
     private static async Task WorkbenchAsync()
     {
         Section($"컨셉 작업대: 이미지 {FakeData.Cards}장");
@@ -45,6 +47,13 @@ internal static partial class Checks
 
         await Do("저장", () => workbench.SaveCommand.Execute(null), _window);
         Expect("저장됨", workbench.Document.ChangeCount == 0);
+
+        await Do("비슷한 그림 찾기", async () => _similar = await workbench.SearchSimilarAsync(workbench.Document.Meta.KeptTogether), _window);
+        Expect("두 장씩 묶음", _similar!.Count == FakeData.Cards / 2, $"{_similar.Count}묶음");
+        var pictures = OffScreen(workbench.SimilarWindow(_similar), 920, 760);
+        await Do($"견주는 창: {_similar.Count}묶음", pictures.Show, pictures);
+        await Do("끝까지 내리기", () => Find<ScrollViewer>(pictures).First(s => s.ScrollableHeight > 1000).ScrollToEnd(), pictures);
+        pictures.Close();
 
         const int edits = 100;
         GC.Collect();

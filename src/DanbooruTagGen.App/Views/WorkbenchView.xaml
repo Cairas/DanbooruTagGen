@@ -79,6 +79,8 @@
                                ToolTip="태그 분석 점수가 이 값 이상인 태그만 씁니다. 낮추면 더 많이, 높이면 확실한 것만."/>
                     <ComboBox ItemsSource="{Binding ThresholdChoices}" SelectedItem="{Binding SelectedThreshold}" DisplayMemberPath="Text"
                               IsEnabled="{Binding IsIdle}" MinWidth="80"/>
+                    <Button Content="비슷한 그림 찾기…" Command="{Binding FindSimilarCommand}" IsEnabled="{Binding IsIdle}" Margin="10,0,0,0" Padding="8,2"
+                            ToolTip="크기나 화질만 다른 그림, 표정이나 손처럼 조금만 다른 그림을 찾아 견줘 보고 뺍니다."/>
                 </StackPanel>
             </WrapPanel>
         </Border>
