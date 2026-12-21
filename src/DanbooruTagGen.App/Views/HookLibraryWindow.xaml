@@ -24,71 +24,81 @@
                    Text="아직 훅이 없습니다. 아래 '+ 훅 추가'로 만들어 보세요 — 예: 맨 앞에 광원 축 랜덤 1개, 맨 뒤에 화풍 고정 태그."
                    Visibility="{Binding HasNoHooks, Converter={StaticResource BoolToVis}}"/>
 
-        <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,6,0,0">
-            <ItemsControl ItemsSource="{Binding Hooks}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border BorderBrush="#DDDDDD" BorderThickness="1" Margin="0,0,0,6" Padding="6">
-                            <StackPanel>
-                                <DockPanel>
-                                    <!-- 처음엔 작은 ✕였는데 이름칸에 바짝 붙어 있어 삭제 수단이 있는 줄도
-                                         몰랐다는 피드백을 받았다 — 글자 라벨 + 여백으로 분리했다. -->
-                                    <Button DockPanel.Dock="Right" Content="삭제" FontSize="11" Padding="8,1"
-                                            Margin="8,0,0,0" Foreground="#B71C1C" ToolTip="이 훅을 삭제합니다"
-                                            Command="{Binding DataContext.RemoveHookCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                            CommandParameter="{Binding}"/>
-                                    <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsEnabled}" Margin="0,0,6,0"
-                                              VerticalAlignment="Center" ToolTip="이 훅을 생성에 적용할지"/>
-                                    <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
-                                             ToolTip="훅 이름 — 슬롯 라벨로도 쓰입니다"/>
-                                </DockPanel>
+        <!-- 보이는 훅만 만든다(가상화). 훅 하나가 입력칸 여남은 개라, 다 만들면 100개에서 창 여는 데 1초 가까이 걸렸다. -->
+        <ItemsControl ItemsSource="{Binding Hooks}" Margin="0,6,0,0"
+                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
+            <ItemsControl.Template>
+                <ControlTemplate TargetType="ItemsControl">
+                    <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                        <ItemsPresenter/>
+                    </ScrollViewer>
+                </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border BorderBrush="#DDDDDD" BorderThickness="1" Margin="0,0,0,6" Padding="6">
+                        <StackPanel>
+                            <DockPanel>
+                                <!-- 처음엔 작은 ✕였는데 이름칸에 바짝 붙어 있어 삭제 수단이 있는 줄도
+                                     몰랐다는 피드백을 받았다 — 글자 라벨 + 여백으로 분리했다. -->
+                                <Button DockPanel.Dock="Right" Content="삭제" FontSize="11" Padding="8,1"
+                                        Margin="8,0,0,0" Foreground="#B71C1C" ToolTip="이 훅을 삭제합니다"
+                                        Command="{Binding DataContext.RemoveHookCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding}"/>
+                                <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsEnabled}" Margin="0,0,6,0"
+                                          VerticalAlignment="Center" ToolTip="이 훅을 생성에 적용할지"/>
+                                <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="훅 이름 — 슬롯 라벨로도 쓰입니다"/>
+                            </DockPanel>
 
-                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                    <TextBlock Text="종류:" VerticalAlignment="Center" FontSize="11" Margin="0,0,4,0"/>
-                                    <RadioButton Content="랜덤" IsChecked="{Binding IsRandom}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                    <RadioButton Content="고정" IsChecked="{Binding IsFixed}" VerticalAlignment="Center"
-                                                 ToolTip="후보 태그를 전부 항상 붙입니다(참조 풀을 걸면 그 풀의 후보를 모두 펼쳐 넣습니다)."/>
-                                    <TextBlock Text="  매줄" VerticalAlignment="Center" FontSize="11"
-                                               Visibility="{Binding IsRandom, Converter={StaticResource BoolToVis}}"/>
-                                    <TextBox Text="{Binding MinCount}" Width="30" Margin="4,0" FontSize="11"
-                                             Visibility="{Binding IsRandom, Converter={StaticResource BoolToVis}}"/>
-                                    <TextBlock Text="~" VerticalAlignment="Center" FontSize="11"
-                                               Visibility="{Binding IsRandom, Converter={StaticResource BoolToVis}}"/>
-                                    <TextBox Text="{Binding MaxCount}" Width="30" Margin="4,0" FontSize="11"
-                                             Visibility="{Binding IsRandom, Converter={StaticResource BoolToVis}}"/>
-                                    <TextBlock Text="개" VerticalAlignment="Center" FontSize="11"
-                                               Visibility="{Binding IsRandom, Converter={StaticResource BoolToVis}}"/>
-                                </StackPanel>
-
-                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                    <TextBlock Text="위치:" VerticalAlignment="Center" FontSize="11" Margin="0,0,4,0"/>
-                                    <RadioButton Content="맨 앞" IsChecked="{Binding PlaceFront}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                    <RadioButton Content="맨 뒤" IsChecked="{Binding PlaceBack}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                    <RadioButton Content="N번째" IsChecked="{Binding PlaceAtIndex}" VerticalAlignment="Center"/>
-                                    <TextBox Text="{Binding Index}" Width="34" Margin="4,0" FontSize="11"
-                                             IsEnabled="{Binding PlaceAtIndex}"
-                                             ToolTip="0이 맨 앞. 레시피의 슬롯 수보다 크면 맨 뒤로 보정됩니다."/>
-                                    <TextBlock Text="  순서" VerticalAlignment="Center" FontSize="11"/>
-                                    <TextBox Text="{Binding Order}" Width="34" Margin="4,0" FontSize="11"
-                                             ToolTip="같은 위치를 노리는 훅끼리의 앞뒤(작을수록 앞)"/>
-                                </StackPanel>
-
-                                <DockPanel Margin="0,4,0,0">
-                                    <TextBlock DockPanel.Dock="Left" Text="참조 풀:" VerticalAlignment="Center" FontSize="11" Margin="0,0,4,0"/>
-                                    <Button DockPanel.Dock="Right" Content="해제" FontSize="11" Padding="6,0" Margin="4,0,0,0"
-                                            Command="{Binding ClearPoolCommand}"
-                                            ToolTip="풀 참조를 없애고 직접 입력 태그만 씁니다."/>
-                                    <ComboBox ItemsSource="{Binding Pools}" SelectedItem="{Binding SelectedPool}"
-                                              DisplayMemberPath="Name" FontSize="11"/>
-                                </DockPanel>
-
-                                <TextBox Text="{Binding TagsText, UpdateSourceTrigger=LostFocus}" Margin="0,4,0,0" FontSize="11"
-                                         ToolTip="직접 입력 태그(쉼표로 여러 개). 참조 풀의 후보와 합쳐져 하나의 후보군이 됩니다.&#x0a;가중치: (tag:1.3) 고정 · (tag:1.1~1.3) 매 줄 범위 안에서 무작위"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <TextBlock Text="종류:" VerticalAlignment="Center" FontSize="11" Margin="0,0,4,0"/>
+                                <RadioButton Content="랜덤" IsChecked="{Binding IsRandom}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                <RadioButton Content="고정" IsChecked="{Binding IsFixed}" VerticalAlignment="Center"
+                                             ToolTip="후보 태그를 전부 항상 붙입니다(참조 풀을 걸면 그 풀의 후보를 모두 펼쳐 넣습니다)."/>
+                                <TextBlock Text="  매줄" VerticalAlignment="Center" FontSize="11"
+                                           Visibility="{Binding IsRandom, Converter={StaticResource BoolToVis}}"/>
+                                <TextBox Text="{Binding MinCount}" Width="30" Margin="4,0" FontSize="11"
+                                         Visibility="{Binding IsRandom, Converter={StaticResource BoolToVis}}"/>
+                                <TextBlock Text="~" VerticalAlignment="Center" FontSize="11"
+                                           Visibility="{Binding IsRandom, Converter={StaticResource BoolToVis}}"/>
+                                <TextBox Text="{Binding MaxCount}" Width="30" Margin="4,0" FontSize="11"
+                                         Visibility="{Binding IsRandom, Converter={StaticResource BoolToVis}}"/>
+                                <TextBlock Text="개" VerticalAlignment="Center" FontSize="11"
+                                           Visibility="{Binding IsRandom, Converter={StaticResource BoolToVis}}"/>
                             </StackPanel>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <TextBlock Text="위치:" VerticalAlignment="Center" FontSize="11" Margin="0,0,4,0"/>
+                                <RadioButton Content="맨 앞" IsChecked="{Binding PlaceFront}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                <RadioButton Content="맨 뒤" IsChecked="{Binding PlaceBack}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                <RadioButton Content="N번째" IsChecked="{Binding PlaceAtIndex}" VerticalAlignment="Center"/>
+                                <TextBox Text="{Binding Index}" Width="34" Margin="4,0" FontSize="11"
+                                         IsEnabled="{Binding PlaceAtIndex}"
+                                         ToolTip="0이 맨 앞. 레시피의 슬롯 수보다 크면 맨 뒤로 보정됩니다."/>
+                                <TextBlock Text="  순서" VerticalAlignment="Center" FontSize="11"/>
+                                <TextBox Text="{Binding Order}" Width="34" Margin="4,0" FontSize="11"
+                                         ToolTip="같은 위치를 노리는 훅끼리의 앞뒤(작을수록 앞)"/>
+                            </StackPanel>
+
+                            <DockPanel Margin="0,4,0,0">
+                                <TextBlock DockPanel.Dock="Left" Text="참조 풀:" VerticalAlignment="Center" FontSize="11" Margin="0,0,4,0"/>
+                                <Button DockPanel.Dock="Right" Content="해제" FontSize="11" Padding="6,0" Margin="4,0,0,0"
+                                        Command="{Binding ClearPoolCommand}"
+                                        ToolTip="풀 참조를 없애고 직접 입력 태그만 씁니다."/>
+                                <ComboBox ItemsSource="{Binding Pools}" SelectedItem="{Binding SelectedPool}"
+                                          DisplayMemberPath="Name" FontSize="11"/>
+                            </DockPanel>
+
+                            <TextBox Text="{Binding TagsText, UpdateSourceTrigger=LostFocus}" Margin="0,4,0,0" FontSize="11"
+                                     ToolTip="직접 입력 태그(쉼표로 여러 개). 참조 풀의 후보와 합쳐져 하나의 후보군이 됩니다.&#x0a;가중치: (tag:1.3) 고정 · (tag:1.1~1.3) 매 줄 범위 안에서 무작위"/>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
     </DockPanel>
 </Window>

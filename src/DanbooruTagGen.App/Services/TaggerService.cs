@@ -8,8 +8,8 @@ namespace DanbooruTagGen.App.Services;
 
 /// <summary>작업대의 태그 분석. 모델 받기·지정. 세션(로드에 수 초, 메모리·VRAM 1~2 GB)은 분석할 때 읽고,
 /// 한 번의 분석(여러 장)이 끝나면 작업대가 <see cref="ReleaseSession"/>으로 바로 내려놓는다.
-/// 이미지는 한 번에 하나씩 분석한다(세션을 여러 스레드가 같이 부르지 않게).</summary>
-public sealed class TaggerService : IDisposable
+/// 이미지는 한 번에 하나씩 분석한다(세션을 여러 스레드가 같이 부르지 않게). virtual은 화면 점검이 모델 없이 돌려 보려는 것이다.</summary>
+public class TaggerService : IDisposable
 {
     private readonly string _modelsDir;
     private readonly Settings _settings;
@@ -29,7 +29,7 @@ public sealed class TaggerService : IDisposable
     public string ModelPath => NonEmpty(_settings.TaggerModelPath) ?? Path.Combine(DownloadFolder, TaggerModel.ModelFileName);
     public string LabelsPath => NonEmpty(_settings.TaggerLabelsPath) ?? Path.Combine(DownloadFolder, TaggerModel.LabelsFileName);
 
-    public bool ModelReady => File.Exists(ModelPath) && File.Exists(LabelsPath);
+    public virtual bool ModelReady => File.Exists(ModelPath) && File.Exists(LabelsPath);
 
     /// <summary>"DirectML" 또는 "CPU"(세션을 내려놓은 뒤에도 마지막 값). 아직 한 번도 분석하지 않았으면 null.</summary>
     public string? ExecutionProvider => _tagger?.ExecutionProvider ?? _lastExecutionProvider;
@@ -57,7 +57,8 @@ public sealed class TaggerService : IDisposable
         _ = ResetSessionAsync();
     }
 
-    public async Task<AnalyzedImage> AnalyzeAsync(string imagePath, CancellationToken ct)
+    /// <summary>읽어 둔 그림(<see cref="ImageLoader.Decode"/>) 한 장을 분석한다.</summary>
+    public virtual async Task<AnalyzedImage> AnalyzeAsync(string imagePath, PixelBuffer pixels, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await _gate.WaitAsync(ct);
@@ -65,8 +66,6 @@ public sealed class TaggerService : IDisposable
         {
             return await Task.Run(() =>
             {
-                ct.ThrowIfCancellationRequested();
-                var pixels = ImageLoader.Decode(imagePath);
                 ct.ThrowIfCancellationRequested();
                 ImageTagScores scores;
                 try

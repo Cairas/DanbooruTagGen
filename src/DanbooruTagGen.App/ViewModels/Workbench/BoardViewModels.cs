@@ -14,6 +14,7 @@ public sealed partial class FixedRowViewModel(WorkbenchViewModel owner, int slot
 {
     public int SlotIndex => slotIndex;
     public IReadOnlyList<ChipViewModel> Chips => chips;
+    public int ShownChips { get => owner.ShownChipsOf(slotIndex); set => owner.RememberShownChips(slotIndex, value); }
     public bool Exists => slotIndex >= 0;
     public string CountText => $"{chips.Count}개";
 
@@ -76,8 +77,9 @@ public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemo
         if (_label != label) { _label = label; OnPropertyChanged(nameof(Label)); }
         if (_isEnabled != isEnabled) { _isEnabled = isEnabled; OnPropertyChanged(nameof(IsEnabled)); }
         Cards = cards;
+        var oldTags = _bundleTags;
         _bundleTags = null;
-        if (IsTagsOpen) EnsureTags();
+        if (IsTagsOpen) EnsureTags(oldTags);
         else SelectedTag = null;
         OnPropertyChanged(nameof(SummaryText));
         RefreshVisible();
@@ -247,13 +249,52 @@ public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemo
     public IReadOnlyList<BundleTagViewModel> BundleTagList => _bundleTags ?? Array.Empty<BundleTagViewModel>();
 
     /// <summary>태그 목록을 만들고 기억해 둔 선택을 되살린다. 보드를 만들 때(열려 있으면)와 처음 열 때 부른다.</summary>
-    internal void EnsureTags()
+    /// <param name="old">앞서 만든 목록. 내용이 같은 태그는 그대로 다시 쓴다(화면도 바뀐 것만 다시 그린다).</param>
+    internal void EnsureTags(IReadOnlyList<BundleTagViewModel>? old = null)
     {
         if (_bundleTags is not null) return;
-        _bundleTags = _owner.BuildBundleTags(this);
+        _bundleTags = _owner.BuildBundleTags(this, old);
         SelectedTag = _bundleTags.FirstOrDefault(t => t.IsSelected);
-        OnPropertyChanged(nameof(BundleTagList));
         OnPropertyChanged(nameof(TagsHeader));
+        RefreshShownTags();
+    }
+
+    /// <summary>한 번에 보이는 태그 수. 카드 수백 장이면 태그가 천 가지를 넘어, 다 만들면 여는 데 2초씩 걸렸다.</summary>
+    private const int TagPage = 150;
+    private int _tagLimit = TagPage;
+
+    /// <summary>화면에 보이는 태그: 찾기 칸에 맞는 것 중 앞의 몇 개. 고른 태그는 뒤에 있어도 보인다.</summary>
+    public IReadOnlyList<BundleTagViewModel> ShownTags { get; private set; } = Array.Empty<BundleTagViewModel>();
+
+    /// <summary>[N개 더 보기] 글. 남은 것이 없으면 빈 글(버튼도 숨는다).</summary>
+    public string MoreTagsText { get; private set; } = "";
+
+    /// <summary>태그 찾기: 이름 · 뜻에 낱말이 모두 든 태그만 보인다("-낱말"은 빼기).</summary>
+    [ObservableProperty] private string _tagSearchText = "";
+
+    partial void OnTagSearchTextChanged(string value)
+    {
+        _tagLimit = TagPage;
+        RefreshShownTags();
+    }
+
+    [RelayCommand]
+    private void ShowMoreTags()
+    {
+        _tagLimit += TagPage;
+        RefreshShownTags();
+    }
+
+    private void RefreshShownTags()
+    {
+        var terms = new SearchTerms(TagSearchText);
+        var found = terms.IsEmpty ? BundleTagList : BundleTagList.Where(t => terms.Matches(SearchTerms.Normalize($"{t.Display} {t.Meaning}"))).ToList();
+        var shown = found.Take(_tagLimit).ToList();
+        if (SelectedTag is { } selected && !shown.Contains(selected)) shown.Add(selected);
+        ShownTags = shown;
+        MoreTagsText = found.Count > _tagLimit ? $"{found.Count - _tagLimit:N0}가지 더 보기" : "";
+        OnPropertyChanged(nameof(ShownTags));
+        OnPropertyChanged(nameof(MoreTagsText));
     }
 
     public string TagsHeader => BundleTagList.Count == 0
@@ -316,6 +357,10 @@ public sealed partial class BundleTagViewModel(SceneBundleViewModel bundle, stri
     IReadOnlyList<int> groupIndexes, int onCount, string cardNames) : ObservableObject
 {
     private readonly int count = groupIndexes.Count;
+
+    /// <summary>새로 만든 것과 화면 · 동작이 똑같은가.</summary>
+    internal bool Shows(BundleTagViewModel fresh) =>
+        Display == fresh.Display && Meaning == fresh.Meaning && CardsText == fresh.CardsText && GroupIndexes.SequenceEqual(fresh.GroupIndexes);
 
     public string Key => key;
     public IReadOnlyList<int> GroupIndexes => groupIndexes;
@@ -624,9 +669,9 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
     /// <summary>만들 때 슬롯에 적혀 있던 값(슬롯은 제자리에서 고쳐지므로 따로 적어 둬야 바뀐 줄을 알아본다).</summary>
     private readonly (string Label, bool IsEnabled, int Min, int Max, int Chance, string? Gap) _look;
 
-    /// <summary>새로 만든 것과 화면이 똑같은가. 표를 펼친 축은 추천 · 확률이 레시피 전체에 걸려 있어 늘 새로 만든다.</summary>
+    /// <summary>새로 만든 것과 화면이 똑같은가. 펼친 표는 레시피 전체에 걸려 있어(추천) 따로 본다(<see cref="WorkbenchViewModel.BuildTable"/>).</summary>
     internal bool Shows(VariationAxisRowViewModel fresh) =>
-        !IsExpanded && !fresh.IsExpanded && ReferenceEquals(_slot, fresh._slot) && _look == fresh._look && AxisGroup == fresh.AxisGroup
+        IsExpanded == fresh.IsExpanded && ReferenceEquals(_slot, fresh._slot) && _look == fresh._look && AxisGroup == fresh.AxisGroup
         && LocalCopyOrigin == fresh.LocalCopyOrigin && CardOverlap == fresh.CardOverlap && ReferenceEquals(Chips, fresh.Chips)
         && Pools.Count == fresh.Pools.Count && Pools.Zip(fresh.Pools).All(p => p.First.Shows(p.Second));
 
@@ -634,6 +679,7 @@ public sealed partial class VariationAxisRowViewModel : ObservableObject, ITagTa
     public string? AxisGroup { get; }
     public string AxisGroupText => AxisGroup is null ? "" : $"({AxisGroup})";
     public IReadOnlyList<ChipViewModel> Chips { get; }
+    public int ShownChips { get => _owner.ShownChipsOf(SlotIndex); set => _owner.RememberShownChips(SlotIndex, value); }
     public IReadOnlyList<PoolChipViewModel> Pools { get; }
     public string? LocalCopyOrigin { get; }
     public string LocalCopyText => LocalCopyOrigin is null ? "" : $"「{LocalCopyOrigin}」에서 만든 전용 사본";
@@ -751,4 +797,9 @@ public sealed record MoveTargetOption(string Text, ITagTarget Target);
 public sealed record FixButtonViewModel(string Label, IAsyncRelayCommand Command);
 
 /// <summary>보드 경고 줄 한 항목. 기존 경고는 버튼 없이, 다양성 안내는 고치기 버튼과 함께.</summary>
-public sealed record BoardWarningViewModel(string Text, IReadOnlyList<FixButtonViewModel> Fixes);
+public sealed record BoardWarningViewModel(string Text, IReadOnlyList<FixButtonViewModel> Fixes, int SlotIndex = -1)
+{
+    /// <summary>화면에 보이는 것과 버튼이 하는 일이 같은가(명령 객체는 매번 새것이라 record 비교로는 늘 다르다).</summary>
+    public bool SameAs(BoardWarningViewModel other) =>
+        Text == other.Text && SlotIndex == other.SlotIndex && Fixes.Select(f => f.Label).SequenceEqual(other.Fixes.Select(f => f.Label));
+}

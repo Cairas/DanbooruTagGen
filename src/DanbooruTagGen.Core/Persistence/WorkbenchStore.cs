@@ -27,6 +27,19 @@ public static class WorkbenchStore
     public static WorkbenchMeta? LoadMeta(string root, string recipeId) =>
         JsonStore.LoadOrDefault<WorkbenchMeta?>(Path.Combine(DirFor(root, recipeId), MetaFileName), null);
 
+    private sealed record ImageHead(string? Id);
+    private sealed record MetaHead(List<ImageHead>? Images);
+    private sealed record RecipeHead(string? Id);
+    private sealed record DraftHead(RecipeHead? Recipe);
+
+    /// <summary>기록에 든 이미지의 Id만 읽는다(이미지마다 점수 수백 개는 건너뛴다 — 문서를 내려놓을 때마다 읽으므로). 없거나 읽을 수 없으면 null.</summary>
+    public static IReadOnlyList<string>? LoadImageIds(string root, string recipeId) =>
+        JsonStore.LoadOrDefault<MetaHead?>(Path.Combine(DirFor(root, recipeId), MetaFileName), null)?.Images?.Select(i => i.Id).OfType<string>().ToList();
+
+    /// <summary>임시 저장본이 어느 레시피의 것인지만 읽는다. 없거나 읽을 수 없으면 null.</summary>
+    public static string? LoadDraftRecipeId(string root) =>
+        JsonStore.LoadOrDefault<DraftHead?>(Path.Combine(root, DraftFileName), null)?.Recipe?.Id;
+
     /// <summary>meta 파일이 있는가(읽을 수 있는지와 별개 — 손상돼서 <see cref="LoadMeta"/>가 null이어도 true).</summary>
     public static bool MetaExists(string root, string recipeId) =>
         File.Exists(Path.Combine(DirFor(root, recipeId), MetaFileName));

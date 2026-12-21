@@ -30,6 +30,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="DanbooruTagGen.ScreenCheck" />
+  </ItemGroup>
+
+  <!-- 화면 점검용 구성(Check, Build.cmd)에는 자료를 복사하지 않는다 — 점검은 가짜 자료만 쓴다. -->
+  <ItemGroup Condition="'$(Configuration)' != 'Check'">
     <Content Include="..\..\data\*.csv" Link="data\%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

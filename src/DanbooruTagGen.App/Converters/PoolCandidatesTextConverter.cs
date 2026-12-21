@@ -13,6 +13,12 @@ namespace DanbooruTagGen.App.Converters;
 /// 라이브러리 창을 따로 열어야 했다 — 여기서 바로 후보를 훑어볼 수 있게(수정은 풀 라이브러리에서만).</summary>
 public sealed class PoolCandidatesTextConverter : IMultiValueConverter
 {
+    /// <summary>글 한 덩어리에 적는 후보 수. 수천 개를 다 적으면 그 글을 배치하는 데만 1초 가까이 걸린다.</summary>
+    private const int MaxShown = 200;
+
+    internal static string Joined(ICollection<string> candidates) =>
+        string.Join(", ", candidates.Take(MaxShown)) + (candidates.Count > MaxShown ? $" … 외 {candidates.Count - MaxShown:N0}개" : "");
+
     public object? Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
         var poolId = values.Length > 0 ? values[0] as string : null;
@@ -24,13 +30,13 @@ public sealed class PoolCandidatesTextConverter : IMultiValueConverter
         if (!string.IsNullOrEmpty(poolId))
         {
             var pool = poolList.FirstOrDefault(p => p.Id == poolId);
-            if (pool != null) lines.Add($"풀 '{pool.Name}' 후보 {pool.Candidates.Count}개: {string.Join(", ", pool.Candidates)}");
+            if (pool != null) lines.Add($"풀 '{pool.Name}' 후보 {pool.Candidates.Count}개: {Joined(pool.Candidates)}");
         }
         if (extraPoolIds != null)
             foreach (var id in extraPoolIds.Cast<string>())
             {
                 var pool = poolList.FirstOrDefault(p => p.Id == id);
-                if (pool != null) lines.Add($"풀 '{pool.Name}' 후보 {pool.Candidates.Count}개: {string.Join(", ", pool.Candidates)}");
+                if (pool != null) lines.Add($"풀 '{pool.Name}' 후보 {pool.Candidates.Count}개: {Joined(pool.Candidates)}");
             }
         return string.Join("\n", lines);
     }

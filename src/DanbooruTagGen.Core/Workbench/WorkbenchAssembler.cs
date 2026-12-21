@@ -47,6 +47,14 @@ public static class WorkbenchAssembler
         meta.Excluded = excluded;
     }
 
+    /// <summary>분석이 끝난 이미지를 넣는다: 분석으로 태어난 컨셉이면 모든 이미지로 다시 나누고, 연 레시피면 새 이미지만 카드로 더한다.</summary>
+    public static void AddAnalyzed(Recipe recipe, WorkbenchMeta meta, IReadOnlyList<AnalyzedImage> images, int altOrdinal, WorkbenchContext ctx)
+    {
+        meta.Images.AddRange(images);
+        if (meta.AnalysisBorn) Resplit(recipe, meta, meta.Settings, ctx);
+        else AppendImages(recipe, meta, images, altOrdinal, ctx);
+    }
+
     /// <summary>기존 레시피에 이미지를 더한다. 이미지마다 장면 카드 하나. 이미 있는 고정·축 구성은 다시 나누지 않고,
     /// 고정 슬롯 어디에도 없는 태그만 카드에 넣는다(설계 판단 규칙 8). <paramref name="altOrdinal"/>가 없는 묶음이면 새 묶음을 만든다.</summary>
     public static void AppendImages(Recipe recipe, WorkbenchMeta meta, IReadOnlyList<AnalyzedImage> images, int altOrdinal, WorkbenchContext ctx)

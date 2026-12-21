@@ -24,10 +24,13 @@ public static class ImageLoader
 
     public static PixelBuffer Decode(string path) => Guard(path, () => ToBuffer(Open(path, MaxDecodeLongSide)));
 
-    /// <summary>썸네일(JPEG). 투명한 부분은 흰색으로 채운다 — JPEG에는 알파가 없어 그대로 두면 검게 나온다.</summary>
-    public static void SaveThumbnail(string sourcePath, string destJpg, int longSide = 256) => Guard(sourcePath, () =>
+    /// <summary>썸네일(JPEG). 태그 분석에 쓰려고 이미 읽은 그림을 줄여 쓴다 — 원본을 두 번 풀면 큰 그림 수백 장에서 그만큼 오래 걸린다.</summary>
+    public static void SaveThumbnail(PixelBuffer picture, string sourcePath, string destJpg, int longSide = 256) => Guard(sourcePath, () =>
     {
-        var encoder = Jpeg(sourcePath, longSide, ThumbJpegQuality);
+        BitmapSource bitmap = OnWhite(picture);
+        double scale = (double)longSide / Math.Max(picture.Width, picture.Height);
+        if (scale < 1) bitmap = new TransformedBitmap(bitmap, new ScaleTransform(Math.Max(scale, 1.0 / picture.Width), Math.Max(scale, 1.0 / picture.Height)));
+        var encoder = Encoder(bitmap, ThumbJpegQuality);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destJpg))!);
         var tmp = destJpg + ".tmp";
         using (var stream = File.Create(tmp)) encoder.Save(stream);
@@ -38,17 +41,21 @@ public static class ImageLoader
     /// <summary>언어 모델에 줄 그림(JPEG 바이트). 긴 변 1600px — 만화 대사를 읽을 만큼 크고, 모델 입력은 작게.</summary>
     public static byte[] EncodeJpeg(string path, int maxLongSide = 1600, int quality = 88) => Guard(path, () =>
     {
-        var encoder = Jpeg(path, maxLongSide, quality);
+        var encoder = Encoder(OnWhite(ToBuffer(Open(path, maxLongSide))), quality);
         using var stream = new MemoryStream();
         encoder.Save(stream);
         return stream.ToArray();
     });
 
-    /// <summary>줄여 읽고 투명한 부분은 흰색으로 채운 JPEG 인코더 — JPEG에는 알파가 없어 그대로 두면 검게 나온다.</summary>
-    private static JpegBitmapEncoder Jpeg(string path, int longSide, int quality)
+    /// <summary>투명한 부분을 흰색으로 채운다 — JPEG에는 알파가 없어 그대로 두면 검게 나온다.</summary>
+    private static BitmapSource OnWhite(PixelBuffer picture)
     {
-        var flat = TaggerPreprocessor.CompositeOnWhite(ToBuffer(Open(path, longSide)));
-        var bitmap = BitmapSource.Create(flat.Width, flat.Height, 96, 96, PixelFormats.Bgra32, null, flat.Bgra, flat.Width * 4);
+        var flat = TaggerPreprocessor.CompositeOnWhite(picture);
+        return BitmapSource.Create(flat.Width, flat.Height, 96, 96, PixelFormats.Bgra32, null, flat.Bgra, flat.Width * 4);
+    }
+
+    private static JpegBitmapEncoder Encoder(BitmapSource bitmap, int quality)
+    {
         var encoder = new JpegBitmapEncoder { QualityLevel = quality };
         encoder.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(bitmap, PixelFormats.Bgr24, null, 0)));
         return encoder;

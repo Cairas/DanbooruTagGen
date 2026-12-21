@@ -8,6 +8,7 @@ using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
+using DanbooruTagGen.Tagging;
 using Microsoft.Win32;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
@@ -42,7 +43,6 @@ public sealed partial class WorkbenchViewModel
     /// <summary>[문장 분석]을 누를 수 있을 때: 분석 중이 아니고 이미지가 있다.</summary>
     public bool CanReadSentences => IsIdle && HasImages;
 
-    [ObservableProperty] private double _analysisProgress;
     [ObservableProperty] private string _analysisText = "";
 
     /// <summary>상태 줄 오른쪽: 분석이 실제로 도는 장치(첫 분석 뒤에 알 수 있다).</summary>
@@ -171,26 +171,90 @@ public sealed partial class WorkbenchViewModel
 
     private Task AnalyzeFilesAsync(IReadOnlyList<string> paths, int altOrdinal) => StartAnalysisWork(() => AnalyzeFilesCoreAsync(paths, altOrdinal));
 
-    private async Task AnalyzeFilesCoreAsync(IReadOnlyList<string> paths, int altOrdinal)
+    /// <summary>분석해서 넣는다. 끝나길 기다리지 않고 끝난 그림부터 화면에 채운다(<see cref="ImagePlacer"/>).</summary>
+    internal async Task AnalyzeFilesCoreAsync(IReadOnlyList<string> paths, int altOrdinal)
     {
-        var result = await RunAnalysisAsync(paths);
+        var placer = new ImagePlacer(this, altOrdinal);
+        var result = await RunAnalysisAsync(paths, placer);
         if (result is not { } r) return;
-        if (r.Images.Count > 0)
-        {
-            var meta = Document.Meta;
-            meta.Images.AddRange(r.Images);
-            if (meta.AnalysisBorn) WorkbenchAssembler.Resplit(Document.Recipe, meta, meta.Settings, Context);
-            else WorkbenchAssembler.AppendImages(Document.Recipe, meta, r.Images, altOrdinal, Context);
-            Commit($"이미지 {r.Images.Count}장 분석");
-        }
         StatusText = Summary(r.Images.Count, r.Failures, r.Cancelled);
         ReportFailures(r.Failures);
     }
 
+    /// <summary>끝난 그림을 몇 초마다 작업대에 채운다. 넣을 때마다 "넣기 전" 상태에서 지금까지 끝난 그림을 모두 다시 넣어 앞의 것을 갈아 끼우므로,
+    /// 마지막 모습이 한꺼번에 넣은 것과 같고 되돌리기도 한 번이다. 그 사이 사용자가 고쳤으면 고친 것 위에 새로 끝난 그림만 더한다(되돌리기 단계가 나뉜다).
+    /// 나누는 계산은 뒤에서 하고 화면은 결과만 받는다.</summary>
+    private sealed class ImagePlacer(WorkbenchViewModel owner, int altOrdinal)
+    {
+        private static readonly TimeSpan Every = TimeSpan.FromSeconds(2);
+        /// <summary>화면을 다시 만드는 데 걸린 시간의 이만큼은 쉰다 — 카드가 수백 장이어도 화면이 바쁜 때가 열에 하나를 넘지 않게.</summary>
+        private const int RestTimes = 10;
+
+        private readonly string _recipeId = owner.Document.Recipe.Id;
+        private WorkbenchDocument _document = owner.Document;
+        private readonly List<(int Step, HashSet<string> Ids)> _steps = new();
+        private readonly System.Diagnostics.Stopwatch _sinceLast = System.Diagnostics.Stopwatch.StartNew();
+        private TimeSpan _wait = Every;
+        private Task _placing = Task.CompletedTask;
+
+        private bool Usable => !owner._closed && owner.Document.Recipe.Id == _recipeId;
+
+        /// <summary>때가 됐고 사용자가 무엇을 하는 중이 아니면 뒤에서 넣기 시작한다(기다리지 않는다).</summary>
+        public void PlaceSoon(IReadOnlyList<AnalyzedImage> finished)
+        {
+            if (_sinceLast.Elapsed < _wait || !_placing.IsCompleted || IsUserBusy()) return;
+            _placing = PlaceAsync(finished.ToList(), waitForUser: true);
+        }
+
+        /// <summary>끝난 것을 모두 넣는다. 만드는 사이 사용자가 고쳤으면 고친 것 위에 다시 만든다.</summary>
+        public async Task PlaceAllAsync(IReadOnlyList<AnalyzedImage> finished)
+        {
+            await _placing;
+            while (Usable && !await PlaceAsync(finished, waitForUser: false)) { }
+        }
+
+        /// <summary>넣었거나 넣을 것이 없으면 true, 그 사이 문서가 바뀌어 못 넣었으면 false.</summary>
+        private async Task<bool> PlaceAsync(IReadOnlyList<AnalyzedImage> finished, bool waitForUser)
+        {
+            var document = owner.Document;
+            if (!ReferenceEquals(document, _document)) _steps.Clear();   // 같은 레시피를 다시 열었다 — 단계 번호가 처음부터다
+            _document = document;
+            int top = _steps.Count > 0 ? _steps[^1].Step : 0;
+            bool swap = document.CanReplace(top);
+            var placed = _steps.Where(s => document.Has(s.Step) && !(swap && s.Step == top)).SelectMany(s => s.Ids).ToHashSet(StringComparer.Ordinal);
+            if (!swap) placed.UnionWith(document.Meta.Images.Select(i => i.Id));
+            var batch = finished.Where(i => !placed.Contains(i.Id)).ToList();
+            if (batch.Count == 0 || (swap && batch.Count == _steps[^1].Ids.Count)) return true;
+
+            var ctx = owner.Context with { PoolsById = owner._main.PoolSnapshot() };
+            var make = document.Prepare($"이미지 {batch.Count}장 분석", (recipe, meta) => WorkbenchAssembler.AddAnalyzed(recipe, meta, batch, altOrdinal, ctx), top);
+            var made = await Task.Run(make);
+            if (!Usable) return true;
+            if (waitForUser && IsUserBusy()) return false;   // 만드는 사이 글을 치기 시작했다 — 다음 차례에
+            if (!ReferenceEquals(owner.Document, document) || document.Apply(made) is not { } step) return false;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            if (swap) _steps.RemoveAt(_steps.Count - 1);
+            _steps.Add((step, batch.Select(i => i.Id).ToHashSet(StringComparer.Ordinal)));
+            owner.AfterChange();
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);   // 화면 배치까지 잰다
+            _wait = TimeSpan.FromTicks(Math.Max(Every.Ticks, watch.Elapsed.Ticks * RestTimes));
+            _sinceLast.Restart();
+            return true;
+        }
+
+        /// <summary>글을 치는 중 · 끌거나 누르고 있음 · 메뉴나 대화 상자가 열림. 이때 화면을 다시 만들면 치던 글이나 고르던 것이 사라진다.</summary>
+        private static bool IsUserBusy() =>
+            System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed
+            || System.Windows.Input.Mouse.Captured is not null
+            || System.Windows.Interop.ComponentDispatcher.IsThreadModal
+            || System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.TextBox { IsReadOnly: false, Text.Length: > 0 };
+    }
+
     private sealed record AnalysisResult(List<AnalyzedImage> Images, List<string> Failures, bool Cancelled);
 
-    /// <summary>모델 준비 → 이미지마다 차례로 분석 + 썸네일. 화면은 막지 않는다. 결과를 넣을 수 없게 됐으면(다른 레시피를 열었거나 창을 닫음) null.</summary>
-    private async Task<AnalysisResult?> RunAnalysisAsync(IReadOnlyList<string> paths)
+    /// <summary>모델 준비 → 이미지마다 차례로 분석 + 썸네일. 원본은 한 번만 읽고, 분석하는 동안 다음 그림을 미리 읽어 둔다. 화면은 막지 않는다.
+    /// <paramref name="placer"/>를 주면 끝나는 대로 작업대에 넣는다. 결과를 넣을 수 없게 됐으면(다른 레시피를 열었거나 창을 닫음) null.</summary>
+    private async Task<AnalysisResult?> RunAnalysisAsync(IReadOnlyList<string> paths, ImagePlacer? placer = null)
     {
         if (IsAnalyzing) { StatusText = AlreadyAnalyzing; return null; }
         if (!ModelSetupDialog.EnsureReady(OwnerWindow, _tagger)) { StatusText = "태그 분석 모델이 준비되지 않아 분석하지 않았습니다."; return null; }
@@ -203,21 +267,27 @@ public sealed partial class WorkbenchViewModel
         using var cts = new CancellationTokenSource();
         _analysisCts = cts;
         IsAnalyzing = true;
+        using var job = _main.Progress.Begin(WorkKind.ImageImport, "이미지 분석", CancelAnalysisCommand);
+        job.Phase("이미지 분석", paths.Count);
+        Task<PixelBuffer>? ahead = null;
         try
         {
             for (int i = 0; i < paths.Count; i++)
             {
                 var path = paths[i];
                 AnalysisText = $"분석 중 {i + 1}/{paths.Count} — {Path.GetFileName(path)}";
-                AnalysisProgress = (double)i / paths.Count;
                 try
                 {
-                    var image = await _tagger.AnalyzeAsync(path, cts.Token);
+                    var reading = ahead ?? ReadPicture(path, cts.Token);
+                    ahead = i + 1 < paths.Count ? ReadPicture(paths[i + 1], cts.Token) : null;
+                    var pixels = await reading;
+                    var image = await _tagger.AnalyzeAsync(path, pixels, cts.Token);
                     image.SourcePath = Path.GetFullPath(path);   // 문장 분석이 원본 해상도로 다시 읽는다
                     var thumb = WorkbenchStore.ThumbPath(AppPaths.WorkbenchDir, recipeId, image.Id);
-                    await Task.Run(() => ImageLoader.SaveThumbnail(path, thumb), cts.Token);
+                    await Task.Run(() => ImageLoader.SaveThumbnail(pixels, path, thumb), cts.Token);
                     images.Add(image);
                     OnPropertyChanged(nameof(DeviceText));
+                    placer?.PlaceSoon(images);
                 }
                 catch (ImageLoadException ex) { failures.Add($"{ex.FileName} — {ex.Reason}"); }
                 catch (TaggerModelException ex)
@@ -232,20 +302,25 @@ public sealed partial class WorkbenchViewModel
                     AppLog.Exception($"작업대 이미지 분석 실패: {Path.GetFileName(path)}", ex);
                     failures.Add($"{Path.GetFileName(path)} — {ex.Message}");
                 }
+                finally { job.Report(i + 1); }
             }
         }
         catch (OperationCanceledException) { cancelled = true; }
         catch (ObjectDisposedException) when (_closed) { cancelled = true; }   // 분석 중에 창을 닫음
         finally
         {
-            _analysisCts = null;
-            IsAnalyzing = false;
-            AnalysisText = "";
-            AnalysisProgress = 0;
-            // 분석은 가끔 짧게 쓰므로 끝나면 바로 내려놓는다 — 세션이 VRAM(GPU 메모리) 1~2 GB를 계속 차지하지 않게.
-            _tagger.ReleaseSession();
+            try { if (placer is not null) await placer.PlaceAllAsync(images); }
+            finally
+            {
+                _analysisCts = null;
+                IsAnalyzing = false;
+                AnalysisText = "";
+                job.Dispose();   // 뒤에 확인 창이 뜰 수 있다 — 끝난 일을 도는 것처럼 두지 않는다
+                // 분석은 가끔 짧게 쓰므로 끝나면 바로 내려놓는다 — 세션이 VRAM(GPU 메모리) 1~2 GB를 계속 차지하지 않게.
+                _tagger.ReleaseSession();
+            }
         }
-        if (_closed) { DiscardResults(recipeId, images); return null; }
+        if (_closed) { DiscardUnplaced(recipeId, images); return null; }
         if (modelProblem is not null)
         {
             StatusText = "태그 분석 모델을 쓰지 못해 분석을 멈췄습니다 — " + modelProblem;
@@ -255,11 +330,19 @@ public sealed partial class WorkbenchViewModel
         }
         if (Document.Recipe.Id != recipeId)
         {
-            DiscardResults(recipeId, images);
+            DiscardUnplaced(recipeId, images);
             StatusText = "분석하는 동안 다른 레시피를 열어서 결과를 넣지 않았습니다.";
             return null;
         }
         return new AnalysisResult(images, failures, cancelled);
+    }
+
+    /// <summary>그림을 뒤에서 읽는다. 기다리지 않고 버려도(멈춤) 오류가 떠돌지 않게 한다.</summary>
+    private static Task<PixelBuffer> ReadPicture(string path, CancellationToken ct)
+    {
+        var reading = Task.Run(() => ImageLoader.Decode(path), ct);
+        reading.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        return reading;
     }
 
     private static string Summary(int done, IReadOnlyList<string> failures, bool cancelled)
@@ -430,23 +513,35 @@ public sealed partial class WorkbenchViewModel
         _draftsEnabled = true;
     }
 
-    private void SaveDraft()
+    /// <summary>뒤에서 쓰고 있는 임시 저장. 실패하면 그 까닭, 됐으면 null. 예외를 던지지 않는다.</summary>
+    private Task<string?> _draftWrite = Task.FromResult<string?>(null);
+
+    /// <summary>읽은 그림이 아직 되돌리기 단계로 남지 않았다(문장 분석이 도는 중) — 다른 변경이 없어도 임시 저장한다.</summary>
+    private bool _hasLooseReadings;
+
+    /// <summary>지금 내용을 찍어 뒤에서 쓴다 — 이미지 수백 장 컨셉은 쓰는 데 수백 ms라, 편집할 때마다 화면이 멈칫했다.
+    /// 앞의 것을 아직 쓰고 있으면 조금 뒤에 다시 한다(차례가 뒤집혀 옛 내용이 남지 않게).</summary>
+    private async void SaveDraft()
     {
-        if (_closed || Document.ChangeCount == 0) return;
-        try
+        if (_closed || !_draftsEnabled || AppWriteGuard.Frozen || (Document.ChangeCount == 0 && !_hasLooseReadings)) return;
+        if (!_draftWrite.IsCompleted) { Restart(ref _draftTimer, DraftDelay, SaveDraft); return; }
+        var build = Document.CaptureDraft();
+        var write = _draftWrite = Task.Run(() =>
         {
-            WorkbenchStore.SaveDraft(AppPaths.WorkbenchDir,
-                new WorkbenchDraft(WorkbenchDocument.Clone(Document.Recipe), Document.Meta, Document.OriginalJson));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            StatusText = "⚠ 임시 저장 실패 — " + ex.Message;
-        }
+            try { WorkbenchStore.SaveDraft(AppPaths.WorkbenchDir, build()); return null; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ex.Message; }
+            catch (Exception ex) { AppLog.Exception("작업대 임시 저장 실패", ex); return ex.Message; }
+        });
+        if (await write is { } problem && !_closed) StatusText = "⚠ 임시 저장 실패 — " + problem;
     }
+
+    /// <summary>쓰고 있는 임시 저장이 끝나길 기다린다. 그 파일을 읽거나 지우기 전, 앱을 닫기 전에 부른다.</summary>
+    internal void WaitForDraftWrite() => _draftWrite.Wait();
 
     private void DeleteDraft()
     {
         _draftTimer?.Stop();
+        WaitForDraftWrite();
         try { WorkbenchStore.DeleteDraft(AppPaths.WorkbenchDir); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -469,6 +564,7 @@ public sealed partial class WorkbenchViewModel
         _analysisCts?.Cancel();
         StopBackgroundWork();
         _draftTimer?.Stop();
+        WaitForDraftWrite();
         if (AppWriteGuard.Frozen) return;
         if (Document.ChangeCount == 0) DeleteDraft();
         ReleaseLeftovers(Document.Recipe.Id);
@@ -482,13 +578,14 @@ public sealed partial class WorkbenchViewModel
     private void ReleaseLeftovers(string recipeId)
     {
         var root = AppPaths.WorkbenchDir;
+        WaitForDraftWrite();
         try
         {
-            if (WorkbenchStore.LoadDraft(root)?.Recipe.Id == recipeId) return;
+            if (WorkbenchStore.LoadDraftRecipeId(root) == recipeId) return;
             if (_main.SavedRecipes.All(r => r.Id != recipeId)) { WorkbenchStore.DeleteAll(root, recipeId); return; }
-            var meta = WorkbenchStore.LoadMeta(root, recipeId);
-            if (meta is null && WorkbenchStore.MetaExists(root, recipeId)) return;
-            WorkbenchStore.PruneThumbnails(root, recipeId, meta?.Images.Select(i => i.Id).ToList() ?? new List<string>());
+            var ids = WorkbenchStore.LoadImageIds(root, recipeId);
+            if (ids is null && WorkbenchStore.MetaExists(root, recipeId)) return;
+            WorkbenchStore.PruneThumbnails(root, recipeId, ids?.ToList() ?? new List<string>());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -503,10 +600,11 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>창을 닫았거나 다른 레시피를 열어 넣지 못한 분석 결과: 그 썸네일을 지우고, 이미 내려놓은 레시피의 폴더도 다시 정리한다
-    /// (분석이 끝나기 전에 정리가 먼저 돌았을 수 있다).</summary>
-    private void DiscardResults(string recipeId, IEnumerable<AnalyzedImage> images)
+    /// (분석이 끝나기 전에 정리가 먼저 돌았을 수 있다). 작업대에 이미 넣은 그림은 임시 저장본이 가리키므로 남긴다.</summary>
+    private void DiscardUnplaced(string recipeId, IEnumerable<AnalyzedImage> images)
     {
-        DeleteThumbnails(recipeId, images);
+        var placed = Document.Recipe.Id == recipeId ? Document.Meta.Images.Select(i => i.Id).ToHashSet(StringComparer.Ordinal) : new HashSet<string>();
+        DeleteThumbnails(recipeId, images.Where(i => !placed.Contains(i.Id)));
         ReleaseLeftovers(recipeId);
     }
 

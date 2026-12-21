@@ -69,6 +69,7 @@ public sealed partial class WorkbenchViewModel
         _tagsOpenBySlot.Clear();
         _bundleTagBySlot.Clear();
         _scrollBySlot.Clear();
+        _shownChipsBySlot.Clear();
         _expandedRows.Clear();
         _pickedRows.Clear();
         _strengthOpenBySlot.Clear();
@@ -87,6 +88,11 @@ public sealed partial class WorkbenchViewModel
 
     internal double ScrollOf(int slotIndex, string part) => _scrollBySlot.TryGetValue((slotIndex, part), out var v) ? v : 0;
     internal void RememberScroll(int slotIndex, string part, double offset) => _scrollBySlot[(slotIndex, part)] = offset;
+
+    /// <summary>[더 보기]로 늘려 둔 칩 수(고정 줄 · 변주 축). 편집으로 줄을 새로 만들어도 다시 접히지 않게.</summary>
+    private readonly Dictionary<int, int> _shownChipsBySlot = new();
+    internal int ShownChipsOf(int slotIndex) => _shownChipsBySlot.GetValueOrDefault(slotIndex);
+    internal void RememberShownChips(int slotIndex, int count) => _shownChipsBySlot[slotIndex] = count;
 
     /// <summary>보드 다시 그리기가 이보다 오래 걸리면(뷰모델 + 화면 배치) 프로그램 로그에 남긴다 — 장면이 많은 컨셉에서 버벅이는지 보려고.</summary>
     private const long SlowRebuildMs = 300;
@@ -319,24 +325,29 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>태그 모아 보기 목록(<see cref="SceneBundleViewModel.EnsureTags"/>).</summary>
-    internal IReadOnlyList<BundleTagViewModel> BuildBundleTags(SceneBundleViewModel bundle)
+    internal IReadOnlyList<BundleTagViewModel> BuildBundleTags(SceneBundleViewModel bundle, IReadOnlyList<BundleTagViewModel>? old = null)
     {
         if (bundle.SlotIndex >= Document.Recipe.Slots.Count || Document.Recipe.Slots[bundle.SlotIndex] is not AlternativeSlot slot)
             return Array.Empty<BundleTagViewModel>();
         var ctx = Context;
         var rules = _main.Conflicts;
         _bundleTagBySlot.TryGetValue(bundle.SlotIndex, out var selectedKey);
+        var oldByKey = (old ?? Array.Empty<BundleTagViewModel>()).ToDictionary(t => t.Key, StringComparer.Ordinal);
         return BundleTags.Of(slot).Select(tag =>
         {
             var facts = FactsOf(tag.Raw, ctx, rules);
-            var names = string.Join(", ", tag.GroupIndexes.Select(g => slot.Groups[g].Label));
+            var names = string.Join(", ", tag.GroupIndexes.Take(MaxTagCardNames).Select(g => slot.Groups[g].Label))
+                        + (tag.GroupIndexes.Count > MaxTagCardNames ? $" 외 {tag.GroupIndexes.Count - MaxTagCardNames}장" : "");
             int on = tag.GroupIndexes.Count(g => slot.Groups[g].Weight > 0);
-            return new BundleTagViewModel(bundle, tag.Key, facts.Display, facts.Meaning, tag.GroupIndexes, on, names)
-            {
-                IsSelected = tag.Key == selectedKey,
-            };
+            var fresh = new BundleTagViewModel(bundle, tag.Key, facts.Display, facts.Meaning, tag.GroupIndexes, on, names);
+            var shown = oldByKey.TryGetValue(tag.Key, out var known) && known.Shows(fresh) ? known : fresh;
+            shown.IsSelected = tag.Key == selectedKey;
+            return shown;
         }).ToList();
     }
+
+    /// <summary>태그 설명에 적는 카드 이름 수(카드 수백 장에 든 태그면 이름만으로 화면을 덮는다).</summary>
+    private const int MaxTagCardNames = 30;
 
     /// <summary>카드에 연결된 참고 이미지. 연결이 없으면 null.</summary>
     private CardImage? ImageOf(AlternativeGroup group, BoardIndex index) =>
@@ -430,8 +441,9 @@ public sealed partial class WorkbenchViewModel
         if (WorkbenchWarnings.ExpressionOverlap(recipe, ctx))
             list.Add(new("장면 카드에 표정이 있는데 켜진 표정 축도 있습니다 — 한 줄에 표정이 겹쳐 얼굴이 뭉개질 수 있습니다.", none));
         // 다양성 안내(설계 2026-12-08): 레시피 모양만 보고, 고치기 버튼과 함께
-        foreach (var hint in VarietyCheck.Hints(recipe)) list.Add(new(hint.Text, FixButtons(hint)));
-        return list;
+        foreach (var hint in VarietyCheck.Hints(recipe)) list.Add(new(hint.Text, FixButtons(hint), hint.SlotIndex));
+        // 그대로면 앞의 목록을 돌려준다 — 줄을 새로 만들면 높이를 다시 재느라 보드 전체 배치가 한 번 더 돈다.
+        return list.Count == Warnings.Count && list.Zip(Warnings).All(p => p.First.SameAs(p.Second)) ? Warnings : list;
     }
 
     private TagInspectorViewModel BuildInspector(WorkbenchContext ctx)
@@ -501,9 +513,7 @@ public sealed partial class WorkbenchViewModel
     /// <summary>성인 태그가 레시피나 분석 결과에 하나라도 있으면 성인 추천도 보인다.</summary>
     internal bool AllowNsfw(IEnumerable<string> recipeRaws, WorkbenchContext ctx)
     {
-        float threshold = Document.Meta.Settings.Threshold;
-        var analyzed = Document.Meta.Images.SelectMany(i => i.General.Where(kv => kv.Value > threshold).Select(kv => kv.Key));
-        return LocalRecommender.HasNsfw(recipeRaws.Concat(analyzed), ctx.Lookup);
+        return LocalRecommender.HasNsfw(recipeRaws.Concat(ImageTags.Tags), ctx.Lookup);
     }
 
     // ───────────── 편집 ─────────────
@@ -685,6 +695,7 @@ public sealed partial class WorkbenchViewModel
         _expandedRows.Clear();
         _bundleTagBySlot.Clear();
         _scrollBySlot.Clear();
+        _shownChipsBySlot.Clear();
         foreach (var map in new[] { _listViewBySlot, _expandedBySlot, _tagsOpenBySlot, _strengthOpenBySlot })
         {
             var moved = map.Where(kv => kv.Key >= fromIndex).ToList();

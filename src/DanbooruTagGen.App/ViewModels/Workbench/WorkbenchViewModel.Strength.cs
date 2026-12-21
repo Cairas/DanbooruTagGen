@@ -112,6 +112,7 @@ public sealed partial class WorkbenchViewModel
     internal void ChangeBoardStrength(string place, IReadOnlyList<StrengthRow> rows, StrengthChange change, double value)
     {
         var plans = new List<StrengthPlan>();
+        var changed = new HashSet<string>(StringComparer.Ordinal);   // 자동 배치 기록은 끝에 한 번만 훑어 뺀다(카드 수백 장이면 기록이 수천 개다)
         foreach (var at in rows.GroupBy(r => r.At))
         {
             if (RecipeEdits.TagsAt(Document.Recipe, at.Key) is not { } tags) continue;
@@ -123,11 +124,12 @@ public sealed partial class WorkbenchViewModel
             foreach (var edit in plan.Edits)
             {
                 Document.Meta.Pin(edit.New);
-                Document.Meta.AutoPlaced.RemoveAll(a => a.Tag == edit.Old);
+                changed.Add(edit.Old);
                 if (_selected is { } chip && chip.Location == at.Key && chip.Raw == edit.Old) _selected = (chip.Column, chip.Location, edit.New);
                 if (wanted is not null && _pickedForStrength.Remove((at.First().Owner, edit.Old))) _pickedForStrength.Add((at.First().Owner, edit.New));
             }
         }
+        Document.Meta.AutoPlaced.RemoveAll(a => changed.Contains(a.Tag));
         var total = BulkStrength.Sum(plans);
         var report = $"{place}: {BulkStrength.Report(total)}";
         if (total.Edits.Count == 0) { StatusText = report; return; }

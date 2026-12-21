@@ -17,6 +17,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- 툴바: 글자 있는 버튼만. 가끔 쓰는 것(로그·백업·되살리기·생성 기록·개발 모드)은 [도구 ▾] 하나로 모은다. -->
@@ -43,6 +44,17 @@
                         <MenuItem Header="지운 것 되살리기…" Command="{Binding OpenRestoreDeletedCommand}"
                                   ToolTip="지운 레시피와 풀(30일), 지운 제공 팩을 다시 넣습니다."/>
                         <MenuItem Header="생성 기록…" Command="{Binding Generation.ShowGenerationHistoryCommand}"/>
+                        <MenuItem Header="진행 표시" ItemsSource="{Binding Progress.Choices}"
+                                  ToolTip="오래 걸리는 일(5초 이상)의 진행을 창 아래에 보일지 종류마다 정합니다. 꺼도 일은 그대로 됩니다.">
+                            <MenuItem.ItemContainerStyle>
+                                <Style TargetType="MenuItem">
+                                    <Setter Property="Header" Value="{Binding Name}"/>
+                                    <Setter Property="IsCheckable" Value="True"/>
+                                    <Setter Property="IsChecked" Value="{Binding IsOn}"/>
+                                    <Setter Property="StaysOpenOnClick" Value="True"/>
+                                </Style>
+                            </MenuItem.ItemContainerStyle>
+                        </MenuItem>
                         <Separator/>
                         <MenuItem Header="개발 모드 (다음 실행부터)" IsCheckable="True" IsChecked="{Binding DevModeSetting}"
                                   Visibility="{Binding DevModeAvailable, Converter={StaticResource BoolToVis}}"
@@ -94,8 +106,36 @@
             <ContentControl x:Name="GenerationHost" Grid.Column="2" Content="{Binding Generation}"/>
         </Grid>
 
+        <!-- 오래 걸리는 일의 진행(짧은 일은 안 나온다). 움직이는 그림 없이 막대 길이만 바꾼다 — 켜 두어도 일이 느려지지 않게. -->
+        <ItemsControl x:Name="ProgressStrip" Grid.Row="2" ItemsSource="{Binding Progress.Shown}" Focusable="False">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Background="#EEF5FC" BorderBrush="#C5DAF0" BorderThickness="0,1,0,0" Padding="10,4">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="멈추기" Command="{Binding StopCommand}" Padding="10,1"
+                                    Visibility="{Binding CanStop, Converter={StaticResource BoolToVis}}" ToolTip="멈춥니다. 이미 끝난 것은 남습니다."/>
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <ProgressBar Value="{Binding Fraction, Mode=OneWay}" Maximum="1" Width="220" Height="8" Margin="12,0,0,0" VerticalAlignment="Center"
+                                         Visibility="{Binding IsCounted, Converter={StaticResource BoolToVis}}">
+                                <ProgressBar.Template>
+                                    <ControlTemplate TargetType="ProgressBar">
+                                        <Border x:Name="PART_Track" Background="#D5E3F1" CornerRadius="4">
+                                            <Border x:Name="PART_Indicator" Background="#3B82C4" CornerRadius="4" HorizontalAlignment="Left"/>
+                                        </Border>
+                                    </ControlTemplate>
+                                </ProgressBar.Template>
+                            </ProgressBar>
+                            <TextBlock Text="{Binding CountText}" Margin="12,0,0,0" VerticalAlignment="Center"
+                                       Visibility="{Binding CountText, Converter={StaticResource NonEmptyToVis}}"/>
+                            <TextBlock Text="{Binding TimeText}" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#555"/>
+                        </DockPanel>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
         <!-- 상태 표시줄: 상태 문장 한 줄 + 번들 읽기 실패(빨강, 고칠 때까지)만. -->
-        <StatusBar Grid.Row="2">
+        <StatusBar Grid.Row="3">
             <StatusBar.ItemsPanel>
                 <ItemsPanelTemplate><DockPanel LastChildFill="True"/></ItemsPanelTemplate>
             </StatusBar.ItemsPanel>

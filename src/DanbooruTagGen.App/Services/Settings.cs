@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using DanbooruTagGen.Core.Output;
 
 namespace DanbooruTagGen.App.Services;
@@ -48,13 +49,17 @@ public sealed class Settings
     /// <summary>출력 프로필(모델별 출력 설정 묶음).</summary>
     public List<OutputProfile> OutputProfiles { get; set; } = new();
     /// <summary>메인 창 위치·크기·최대화와 좌우 칸 너비(0 이하 = 아직 저장 안 됨 → XAML 기본값).</summary>
+    [JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)]   // NaN은 그냥은 못 써서, 처음 켠 컴퓨터에서 설정 저장이 실패했다
     public double MainWindowLeft { get; set; } = double.NaN;
+    [JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)]
     public double MainWindowTop { get; set; } = double.NaN;
     public double MainWindowWidth { get; set; }
     public double MainWindowHeight { get; set; }
     public bool MainWindowMaximized { get; set; }
     public double MainLeftColumnWidth { get; set; }
     public double MainRightColumnWidth { get; set; }
+    /// <summary>진행 표시를 꺼 둔 일(<see cref="ViewModels.WorkKind"/> 이름). 기본은 모두 켬.</summary>
+    public List<string> HiddenProgress { get; set; } = new();
     /// <summary>작업대 탭에서 오른쪽 생성 칸을 접어 둘지.</summary>
     public bool FoldGenerationInWorkbench { get; set; }
 

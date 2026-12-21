@@ -35,11 +35,12 @@ public static class BundleTags
     public static IReadOnlyList<BundleTag> Of(AlternativeSlot slot)
     {
         var byKey = new Dictionary<string, (List<int> Groups, Dictionary<string, int> Raws, List<string> RawOrder)>(StringComparer.Ordinal);
+        var keyOfRaw = new Dictionary<string, string>(StringComparer.Ordinal);   // 같은 글이 카드마다 되풀이되므로 한 번만 쪼갠다. 세지 않는 것은 빈 글
         for (int g = 0; g < slot.Groups.Count; g++)
             foreach (var raw in slot.Groups[g].Tags)
             {
-                if (string.IsNullOrWhiteSpace(raw) || IsSentence(raw)) continue;
-                var key = KeyOf(raw);
+                if (!keyOfRaw.TryGetValue(raw, out var key))
+                    keyOfRaw[raw] = key = string.IsNullOrWhiteSpace(raw) || IsSentence(raw) ? "" : KeyOf(raw);
                 if (key.Length == 0) continue;
                 if (!byKey.TryGetValue(key, out var entry))
                     byKey[key] = entry = (new List<int>(), new Dictionary<string, int>(StringComparer.Ordinal), new List<string>());

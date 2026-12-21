@@ -119,14 +119,19 @@
             <Grid>
                 <TextBlock Text="미리보기·생성 결과가 여기에 몇 줄 나옵니다." Foreground="#999" Margin="6" FontSize="11"
                            Visibility="{Binding PreviewLines.Count, Converter={StaticResource ZeroToVis}}"/>
-                <ItemsControl ItemsSource="{Binding PreviewLines}" FontFamily="Consolas, Malgun Gothic" FontSize="11" Margin="4,2">
+                <!-- 레시피를 수백 개 체크하면 줄이 수천 개라 보이는 줄만 만든다(가상화). 다 만들던 때는 진행률 글자가 바뀔 때마다 1초씩 멎었다. -->
+                <ItemsControl ItemsSource="{Binding PreviewLines}" FontFamily="Consolas, Malgun Gothic" FontSize="11" Margin="4,2"
+                              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
                     <ItemsControl.Template>
                         <ControlTemplate TargetType="ItemsControl">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                 <ItemsPresenter/>
                             </ScrollViewer>
                         </ControlTemplate>
                     </ItemsControl.Template>
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Grid>

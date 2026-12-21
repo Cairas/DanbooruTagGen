@@ -5,12 +5,12 @@ namespace DanbooruTagGen.App.Services;
 /// <summary>앱이 쓰는 모든 경로의 단일 출처.</summary>
 public static class AppPaths
 {
-    public static string DataDir { get; } =
+    public static string DataDir { get; private set; } =
         Path.Combine(Path.GetDirectoryName(Environment.ProcessPath)!, "data");
 
     /// <summary>로드 순서(별칭 합집합 병합): 다국어본 → 영어 보강 → 품질태그 → 한국어 보강.
     /// ko-aliases.csv는 마지막에 두어 기존 태그에 한국어 별칭을 더한다.</summary>
-    public static IReadOnlyList<string> BundledCsvFiles { get; } = new[]
+    public static IReadOnlyList<string> BundledCsvFiles => new[]
     {
         Path.Combine(DataDir, "danbooru_tags.csv"),
         Path.Combine(DataDir, "danbooru.csv"),
@@ -92,7 +92,7 @@ public static class AppPaths
         .DefaultIfEmpty(DateTime.MinValue)
         .Max();
 
-    public static string AppDataDir { get; } = Path.Combine(
+    public static string AppDataDir { get; private set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "DanbooruTagGen");
 
@@ -134,19 +134,30 @@ public static class AppPaths
     public static string TrashDir => Path.Combine(AppDataDir, "trash");
 
     /// <summary>태그 분석 모델(1 GB 넘음). 로밍 프로필에 실리면 안 되므로 AppData가 아니라 LocalAppData에 둔다.</summary>
-    public static string ModelsDir { get; } = Path.Combine(
+    public static string ModelsDir { get; private set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DanbooruTagGen", "models");
 
     /// <summary>뜻 비교 색인(태그 약 3만 개의 뜻 벡터, 약 30MB). 다시 만들 수 있는 것이라 모델처럼 LocalAppData에 둔다.</summary>
-    public static string MeaningDir { get; } = Path.Combine(
+    public static string MeaningDir { get; private set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DanbooruTagGen", "embeddings");
 
     /// <summary>받은 캐릭터 자료(약 52MB, 다시 받을 수 있다) — 캐릭터 만들기.</summary>
-    public static string CharactersDir { get; } = Path.Combine(
+    public static string CharactersDir { get; private set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DanbooruTagGen", "characters");
 
     /// <summary>어린 쪽 표시가 있지만 원작에 성인 모습이 있는 캐릭터 목록 — 사용자가 적은 성인 때 외형으로만 만든다.</summary>
     public static string CharacterAdultsFile => Path.Combine(DataDir, "character-adults.csv");
 
     public static void EnsureAppDataDir() => Directory.CreateDirectory(AppDataDir);
+
+    /// <summary>화면 점검(tests/DanbooruTagGen.ScreenCheck)만 부른다: 모든 자료 폴더를 <paramref name="root"/> 아래로 옮긴다 —
+    /// 점검이 사용자의 레시피 · 풀 · 설정을 읽거나 쓰지 않게. 다른 코드가 경로를 읽기 전에 가장 먼저 불러야 한다.</summary>
+    internal static void MoveTo(string root)
+    {
+        DataDir = Path.Combine(root, "data");
+        AppDataDir = Path.Combine(root, "user");
+        ModelsDir = Path.Combine(root, "models");
+        MeaningDir = Path.Combine(root, "embeddings");
+        CharactersDir = Path.Combine(root, "characters");
+    }
 }

@@ -75,6 +75,15 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _isLoading = true;
 
     public Settings Settings { get; }
+
+    /// <summary>오래 걸리는 일의 진행 표시(창 아래 한 곳).</summary>
+    public WorkProgressViewModel Progress { get; }
+
+    private void SaveProgressSettings()
+    {
+        try { SettingsStore.Save(Settings); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Status = "⚠ 설정을 저장하지 못했습니다 — " + ex.Message; }
+    }
     public List<Pool> Pools { get; private set; } = new();
     /// <summary>이름 붙여 저장한 레시피(슬롯 구성 전체) 프리셋 목록 — RecipeBuilder가 관리하는
     /// "마지막 작업 상태" 하나짜리 자동저장(LastRecipeFile)과는 별개로, Pool처럼 여러 개를
@@ -83,6 +92,14 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>생성 직전에 레시피에 끼워 넣는 사용자 정의 슬롯들. 레시피·풀과 달리 생성할
     /// 때만 합쳐지고 레시피 자체에는 남지 않는다.</summary>
     public List<GenerationHook> Hooks { get; private set; } = new();
+
+    /// <summary>다른 스레드로 넘길 풀 목록. 후보까지 베껴 두어, 도는 동안 풀을 고쳐도 읽던 목록이 바뀌지 않는다.</summary>
+    internal Dictionary<string, Pool> PoolSnapshot() =>
+        Pools.ToDictionary(p => p.Id, p => new Pool { Id = p.Id, Name = p.Name, Candidates = new(p.Candidates) });
+
+    /// <summary>다른 스레드로 넘길 훅 목록(깊은 복사 — <see cref="PoolSnapshot"/>과 같은 까닭).</summary>
+    internal List<GenerationHook> HookSnapshot() =>
+        System.Text.Json.JsonSerializer.Deserialize<List<GenerationHook>>(System.Text.Json.JsonSerializer.Serialize(Hooks, JsonStore.Options), JsonStore.Options)!;
 
     /// <summary>일괄 생성 선택 조합 프리셋. 훅과는 독립적으로 저장·불러오기한다.</summary>
     public List<BatchSelectionPreset> BatchPresets { get; private set; } = new();
@@ -127,6 +144,7 @@ public sealed partial class MainViewModel : ObservableObject
         try { TrashStore.Prune(AppPaths.TrashDir, DateTime.Now); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Exception("지운 것 보관함 정리 실패", ex); }
         Settings = SettingsStore.Load();
+        Progress = new WorkProgressViewModel(Settings, SaveProgressSettings);
         Pools = PoolStore.Load(AppPaths.PoolsFile);
         SavedRecipes = RecipeLibraryStore.Load(AppPaths.RecipesFile);
         Hooks = HookStore.Load(AppPaths.HooksFile);
@@ -220,6 +238,7 @@ public sealed partial class MainViewModel : ObservableObject
                 System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
             return;
         }
+        Workbench?.WaitForDraftWrite();   // 뒤에서 쓰던 임시 저장이 방금 되돌린 파일을 덮지 않게
         AppWriteGuard.Freeze();
         try { BackupStore.Restore(entry.Path, AppPaths.AppDataDir); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.IO.InvalidDataException)

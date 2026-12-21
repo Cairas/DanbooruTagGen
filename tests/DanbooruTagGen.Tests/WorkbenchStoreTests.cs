@@ -150,9 +150,25 @@ public sealed class WorkbenchStoreTests : IDisposable
         Assert.Equal(WorkbenchDocument.Serialize(draft.Recipe), WorkbenchDocument.Serialize(back.Recipe));
         Assert.Equal(draft.OriginalJson, back.OriginalJson);
         Assert.Equal(draft.Meta.SceneLinks, back.Meta.SceneLinks);
+        Assert.Equal(draft.Recipe.Id, WorkbenchStore.LoadDraftRecipeId(_root));
         WorkbenchStore.DeleteDraft(_root);
+        Assert.Null(WorkbenchStore.LoadDraftRecipeId(_root));
         Assert.Null(WorkbenchStore.LoadDraft(_root));
         WorkbenchStore.DeleteDraft(_root); // 없어도 조용히
+    }
+
+    [Fact]
+    public void LoadImageIds_ReadsOnlyIds_AndTellsMissingFromEmpty()
+    {
+        Assert.Null(WorkbenchStore.LoadImageIds(_root, "r"));
+        var meta = SampleMeta();
+        WorkbenchStore.SaveMeta(_root, "r", meta);
+        Assert.NotEmpty(meta.Images);
+        Assert.Equal(meta.Images.Select(i => i.Id), WorkbenchStore.LoadImageIds(_root, "r"));
+        WorkbenchStore.SaveMeta(_root, "r", new WorkbenchMeta());
+        Assert.Empty(WorkbenchStore.LoadImageIds(_root, "r")!);
+        File.WriteAllText(Path.Combine(WorkbenchStore.DirFor(_root, "r"), "meta.json"), "{ broken");
+        Assert.Null(WorkbenchStore.LoadImageIds(_root, "r"));   // 손상 — 썸네일을 지우면 안 된다
     }
 
     [Fact]

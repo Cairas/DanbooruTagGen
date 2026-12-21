@@ -116,7 +116,7 @@
                  다 만들던 때는 300장 묶음에서 편집 한 번에 10초 넘게 멎었다. -->
             <!-- 높이는 보드의 보이는 높이에 맞춘다(묶음 머리줄 자리만 남긴다). -->
             <ItemsControl wb:CardRows.Source="{Binding VisibleCards}"
-                          MaxHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}, Converter={StaticResource ViewportFit}, ConverterParameter=70}"
+                          MaxHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}, Converter={StaticResource ViewportFit}, ConverterParameter=70, FallbackValue=300}"
                           VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True"
                           VirtualizingPanel.CacheLengthUnit="Item" VirtualizingPanel.CacheLength="1">
                 <ItemsControl.Template>
@@ -145,7 +145,7 @@
         <DataTemplate x:Key="ListViewTemplate" DataType="{x:Type vm:SceneBundleViewModel}">
             <!-- 카드가 수십 개인 묶음이 흔해서, 보이는 행만 만든다(가상화 · 묶음 안에서 따로 스크롤). -->
             <ItemsControl x:Name="ListHost" wb:SyncedItems.Source="{Binding VisibleCards}"
-                          MaxHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}, Converter={StaticResource ViewportFit}, ConverterParameter=70}"
+                          MaxHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}, Converter={StaticResource ViewportFit}, ConverterParameter=70, FallbackValue=300}"
                           VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
                 <ItemsControl.Template>
                     <ControlTemplate TargetType="ItemsControl">
@@ -252,33 +252,44 @@
         <DataTemplate x:Key="BundleTagsTemplate" DataType="{x:Type vm:SceneBundleViewModel}">
             <Border Background="{DynamicResource Wb.Canvas}" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
                 <StackPanel>
-                    <TextBlock Text="{Binding TagsHeader}" FontSize="11" Foreground="{DynamicResource Wb.MutedText}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <DockPanel Margin="0,0,0,6">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="10,0,0,0">
+                            <TextBlock Text="태그 찾기" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}" Margin="0,0,4,0"/>
+                            <TextBox Text="{Binding TagSearchText, UpdateSourceTrigger=PropertyChanged, Delay=150}" Width="150"
+                                     ToolTip="이름 · 뜻에 낱말이 모두 든 태그만 보입니다(-낱말은 빼기)."/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding TagsHeader}" FontSize="11" Foreground="{DynamicResource Wb.MutedText}" TextWrapping="Wrap"/>
+                    </DockPanel>
                     <ScrollViewer MaxHeight="190" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                   wb:WorkbenchBehaviors.KeepsScroll="tags">
-                        <ItemsControl ItemsSource="{Binding BundleTagList}" ItemsPanel="{StaticResource Wb.WrapPanel}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate DataType="{x:Type vm:BundleTagViewModel}">
-                                    <Border x:Name="Box" CornerRadius="11" BorderThickness="1" Padding="8,2" Margin="0,0,4,4" Cursor="Hand"
-                                            Background="{DynamicResource Wb.Scene.Fill}" BorderBrush="{DynamicResource Wb.Scene.Border}" ToolTip="{Binding CardsText}">
-                                        <Border.InputBindings>
-                                            <MouseBinding MouseAction="LeftClick" Command="{Binding SelectCommand}"/>
-                                        </Border.InputBindings>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Display}" Foreground="{DynamicResource Wb.Scene.Text}" VerticalAlignment="Center"/>
-                                            <TextBlock Text="{Binding Meaning}" Margin="5,0,0,0" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"
-                                                       Visibility="{Binding Meaning, Converter={StaticResource NonEmptyToVis}}"/>
-                                            <TextBlock Text="{Binding CountText}" Margin="6,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                            <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Wb.Selected}"/>
-                                            <Setter TargetName="Box" Property="BorderThickness" Value="2"/>
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <StackPanel>
+                            <ItemsControl wb:SyncedItems.Source="{Binding ShownTags}" ItemsPanel="{StaticResource Wb.WrapPanel}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type vm:BundleTagViewModel}">
+                                        <Border x:Name="Box" CornerRadius="11" BorderThickness="1" Padding="8,2" Margin="0,0,4,4" Cursor="Hand"
+                                                Background="{DynamicResource Wb.Scene.Fill}" BorderBrush="{DynamicResource Wb.Scene.Border}" ToolTip="{Binding CardsText}">
+                                            <Border.InputBindings>
+                                                <MouseBinding MouseAction="LeftClick" Command="{Binding SelectCommand}"/>
+                                            </Border.InputBindings>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Display}" Foreground="{DynamicResource Wb.Scene.Text}" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding Meaning}" Margin="5,0,0,0" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}"
+                                                           Visibility="{Binding Meaning, Converter={StaticResource NonEmptyToVis}}"/>
+                                                <TextBlock Text="{Binding CountText}" Margin="6,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Wb.Selected}"/>
+                                                <Setter TargetName="Box" Property="BorderThickness" Value="2"/>
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Content="{Binding MoreTagsText}" Command="{Binding ShowMoreTagsCommand}" Padding="8,1" HorizontalAlignment="Left"
+                                    Visibility="{Binding MoreTagsText, Converter={StaticResource NonEmptyToVis}}"/>
+                        </StackPanel>
                     </ScrollViewer>
                     <Border BorderBrush="{DynamicResource Wb.Scene.Border}" BorderThickness="0,1,0,0" Padding="0,6,0,0" Margin="0,4,0,0"
                             Visibility="{Binding HasSelectedTag, Converter={StaticResource BoolToVis}}">

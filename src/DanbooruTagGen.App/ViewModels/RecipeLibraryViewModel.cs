@@ -54,7 +54,7 @@ public sealed partial class SlotPreviewViewModel : ObservableObject
     public System.Collections.ObjectModel.ObservableCollection<string> InlineTags { get; }
     public bool HasPool => _pools.Count > 0;
     public string PoolTagsText => _pools.Count == 0 ? "" : string.Join("\n",
-        _pools.Select(p => $"풀 '{p.Name}' 후보(수정은 풀 라이브러리에서): {string.Join(", ", p.Candidates)}"));
+        _pools.Select(p => $"풀 '{p.Name}' 후보(수정은 풀 라이브러리에서): {Converters.PoolCandidatesTextConverter.Joined(p.Candidates)}"));
 
     /// <summary>랜덤 슬롯일 때만 min/max 편집칸을 보여준다(고정/대안 슬롯엔 개수 개념이 없음).</summary>
     public bool IsRandomPool => _slot is RandomPoolSlot;
@@ -834,19 +834,45 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
         if (ShowFavoritesOnly) RefreshFilter();
     }
 
-    /// <summary>선택 레시피의 검증 결과를 다시 계산한다. 사전에 없는 태그와 상대 없는 행위
-    /// 태그를 잡는다 — 예전엔 tools/*.py를 따로 돌려야만 알 수 있었다.</summary>
-    private void RefreshValidation()
-    {
-        if (SelectedRecipe == null) { ValidationText = ""; return; }
-        var issues = ValidateRecipe(SelectedRecipe);
-        ValidationText = issues.Count == 0 ? "" : "⚠ " + string.Join("\n⚠ ", issues.Select(i => i.Message));
-    }
+    /// <summary>지적을 이만큼만 적는다. 그 뒤는 수만 알린다(수백 줄이면 창을 덮고, 비슷한 태그를 찾는 데만 몇 초씩 걸렸다).</summary>
+    private const int MaxIssuesShown = 30;
 
-    /// <summary>켜 둔 생성 훅도 함께 검사한다 — 생성할 때 훅이 슬롯으로 끼워지므로 실제 출력과 같은 대상을 본다.</summary>
-    private IReadOnlyList<Core.Generation.ValidationIssue> ValidateRecipe(Recipe recipe) =>
-        Core.Generation.RecipeValidator.Validate(
-            recipe, _main.Pools.ToDictionary(p => p.Id), _main.TagInfo, Suggest, _main.Hooks, _main.Requires, _main.Conflicts);
+    /// <summary>검증이 이보다 오래 걸리면 "검증 중…"이라고 알린다(대개는 그 전에 끝나 깜빡이지 않는다).</summary>
+    private static readonly TimeSpan ValidationNoticeAfter = TimeSpan.FromMilliseconds(400);
+
+    /// <summary>검증을 새로 시작할 때마다 오르는 번호. 그사이 다른 레시피를 골랐으면 늦게 온 결과를 버린다.</summary>
+    private int _validation;
+
+    /// <summary>선택 레시피의 검증 결과를 다시 계산한다. 사전에 없는 태그와 상대 없는 행위
+    /// 태그를 잡는다 — 예전엔 tools/*.py를 따로 돌려야만 알 수 있었다. 고르자마자 다음 것을 고를 수 있게 뒤에서 돌린다.
+    /// 켜 둔 생성 훅도 함께 검사한다 — 생성할 때 훅이 슬롯으로 끼워지므로 실제 출력과 같은 대상을 본다.</summary>
+    private async void RefreshValidation()
+    {
+        int mine = ++_validation;
+        ValidationText = "";
+        if (SelectedRecipe is not { } selected) return;
+        try
+        {
+            var (recipe, pools, hooks) = (Clone(selected), _main.PoolSnapshot(), _main.HookSnapshot());
+            var (tags, requires, conflicts) = (_main.TagInfo, _main.Requires, _main.Conflicts);
+            var work = Task.Run(() =>
+            {
+                int asked = 0;
+                IReadOnlyList<string> SuggestShown(string tag) => asked++ < MaxIssuesShown ? Suggest(tag) : Array.Empty<string>();
+                var issues = Core.Generation.RecipeValidator.Validate(recipe, pools, tags, SuggestShown, hooks, requires, conflicts);
+                return issues.Count == 0 ? "" : "⚠ " + string.Join("\n⚠ ", issues.Take(MaxIssuesShown).Select(i => i.Message))
+                    + (issues.Count > MaxIssuesShown ? $"\n… 외 {issues.Count - MaxIssuesShown:N0}건" : "");
+            });
+            if (await Task.WhenAny(work, Task.Delay(ValidationNoticeAfter)) != work && mine == _validation) ValidationText = "검증 중…";
+            var text = await work;
+            if (mine == _validation) ValidationText = text;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Exception("레시피 검증 실패", ex);
+            if (mine == _validation) ValidationText = "⚠ 검증하지 못했습니다(로그에 남김) — " + ex.Message;
+        }
+    }
 
     /// <summary>오탈자와 비슷한 실제 태그 이름 3개까지. 태그 DB가 아직 없으면 빈 목록.</summary>
     private IReadOnlyList<string> Suggest(string tag) =>
@@ -859,9 +885,9 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
     private async Task AuditAll(CancellationToken token)
     {
         var snapshot = Recipes.ToList();
-        var pools = _main.Pools.ToDictionary(p => p.Id);
+        var pools = _main.PoolSnapshot();
         var lookup = _main.TagInfo;
-        var hooks = _main.Hooks.ToList();   // 백그라운드에서 읽으므로 사본
+        var hooks = _main.HookSnapshot();   // 백그라운드에서 읽으므로 사본
         var requires = _main.Requires;
         var conflicts = _main.Conflicts;
         AuditRows.Clear();

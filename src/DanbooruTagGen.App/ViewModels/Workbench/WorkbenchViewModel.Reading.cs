@@ -17,6 +17,9 @@ public sealed partial class WorkbenchViewModel
 {
     private const int MaxListedMissing = 5;
 
+    /// <summary>그림을 이만큼 읽을 때마다 읽은 것을 기록에 넣고 임시 저장한다 — 300장이면 한 시간 넘게 걸려, 도중에 꺼지면 다 잃었다.</summary>
+    internal const int StoreEvery = 20;
+
     private sealed record TextResult(StoryFacts? Facts, IReadOnlyList<PremiseCandidate> Premises, Dictionary<string, SceneLine> Lines);
 
     [RelayCommand]
@@ -47,16 +50,17 @@ public sealed partial class WorkbenchViewModel
         using var cts = new CancellationTokenSource();
         _analysisCts = cts;
         IsAnalyzing = true;
-        var status = new Progress<string>(s => AnalysisText = s);
+        using var job = _main.Progress.Begin(WorkKind.SentenceReading, "문장 분석 준비", CancelAnalysisCommand);
+        var status = new Progress<string>(s => { AnalysisText = s; job.Phase(s); });
         try
         {
             if (plan.ToRead.Count > 0)
-                stopped = await RunLlmAsync(LlmPhase.Pages, chat => ReadPagesAsync(chat, plan.ToRead, threshold, readings, failures, cts.Token), status, cts.Token);
+                stopped = await RunLlmAsync(LlmPhase.Pages, chat => ReadPagesAsync(chat, plan.ToRead, threshold, readings, failures, job, cts.Token), status, cts.Token);
             if (stopped is null)
             {
                 var pages = Pages(plan, readings);
                 if (pages.Count == 0) stopped = "읽은 그림이 없습니다";
-                else stopped = await RunLlmAsync(LlmPhase.Text, async chat => text = await (separate ? ComposePicturesAsync(chat, pages, cts.Token) : ComposeAsync(chat, pages, cts.Token)), status, cts.Token);
+                else stopped = await RunLlmAsync(LlmPhase.Text, async chat => text = await (separate ? ComposePicturesAsync(chat, pages, job, cts.Token) : ComposeAsync(chat, pages, job, cts.Token)), status, cts.Token);
             }
         }
         catch (OperationCanceledException) { stopped = "멈췄습니다"; }
@@ -65,8 +69,9 @@ public sealed partial class WorkbenchViewModel
         {
             _analysisCts = null;
             IsAnalyzing = false;
+            _hasLooseReadings = false;
             AnalysisText = "";
-            AnalysisProgress = 0;
+            job.Dispose();   // 뒤에 확인 창이 뜬다 — 끝난 일을 도는 것처럼 두지 않는다
         }
 
         if (_closed) return;
@@ -122,16 +127,20 @@ public sealed partial class WorkbenchViewModel
         }
     }
 
-    /// <summary>1단계: 그림마다 원본을 줄여 JPEG로 → 태그 힌트와 함께 읽는다. 읽은 것은 바로 <paramref name="readings"/>에(멈춰도 남게).</summary>
-    private async Task ReadPagesAsync(ILlmChat chat, IReadOnlyList<AnalyzedImage> images, float threshold,
-        Dictionary<string, ImageReading> readings, List<string> failures, CancellationToken ct)
+    /// <summary>1단계: 그림마다 원본을 줄여 JPEG로 → 태그 힌트와 함께 읽는다. 읽은 것은 바로 <paramref name="readings"/>에(멈춰도 남게),
+    /// <see cref="StoreEvery"/>장마다 기록에도(앱이 꺼져도 남게).</summary>
+    internal async Task ReadPagesAsync(ILlmChat chat, IReadOnlyList<AnalyzedImage> images, float threshold,
+        Dictionary<string, ImageReading> readings, List<string> failures, WorkJobViewModel job, CancellationToken ct)
     {
         var reader = new SentenceReading(chat);
+        var recipeId = Document.Recipe.Id;
+        job.Phase("그림 읽기", images.Count);
         for (int i = 0; i < images.Count; i++)
         {
             var image = images[i];
+            job.Report(i);
+            if (i > 0 && i % StoreEvery == 0) KeepReadings(recipeId, readings);
             AnalysisText = $"그림 읽는 중 {i + 1}/{images.Count} — {image.DisplayName}";
-            AnalysisProgress = (double)i / images.Count;
             byte[] jpeg;
             try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
             catch (ImageLoadException ex) { failures.Add($"{ex.FileName} — {ex.Reason}"); continue; }
@@ -139,6 +148,15 @@ public sealed partial class WorkbenchViewModel
             if (reading is null) failures.Add($"{image.DisplayName} — 모델의 답을 읽지 못했습니다");
             else readings[image.Id] = reading;
         }
+        KeepReadings(recipeId, readings);
+    }
+
+    /// <summary>지금까지 읽은 것을 이미지 기록에 넣고 뒤에서 임시 저장한다. 되돌리기 단계는 만들지 않는다(끝날 때 한 번).</summary>
+    private void KeepReadings(string recipeId, IReadOnlyDictionary<string, ImageReading> readings)
+    {
+        if (_closed || Document.Recipe.Id != recipeId || StoreReadings(readings) == 0) return;
+        _hasLooseReadings = true;
+        SaveDraft();
     }
 
     /// <summary>줄거리에 쓸 쪽: 이번에 읽은 것 + 전에 읽어 둔 것(쪽 순서).</summary>
@@ -151,16 +169,16 @@ public sealed partial class WorkbenchViewModel
             .ToList();
 
     /// <summary>2단계: 사실 → 전제 후보 → 카드에 연결된 쪽마다 장면 문장. 장면 문장의 맥락에는 첫 후보를 준다(고르기 전이라).</summary>
-    private async Task<TextResult> ComposeAsync(ILlmChat chat, IReadOnlyList<PageNote> pages, CancellationToken ct)
+    private async Task<TextResult> ComposeAsync(ILlmChat chat, IReadOnlyList<PageNote> pages, WorkJobViewModel job, CancellationToken ct)
     {
         var reader = new SentenceReading(chat);
         AnalysisText = "줄거리 정리 중";
-        AnalysisProgress = 0;
+        job.Phase("줄거리 정리");
         var facts = await reader.FactsAsync(pages, ct);
         var premises = facts is null ? Array.Empty<PremiseCandidate>() : await reader.PremisesAsync(facts, ct);
         var context = premises.FirstOrDefault()?.En ?? "";
         var linked = LinkedPages(pages);
-        var results = await reader.LinesAsync(context, linked, LineProgress(linked.Count), ct);
+        var results = await reader.LinesAsync(context, linked, LineProgress(linked.Count, job), ct);
         var lines = new Dictionary<string, SceneLine>(StringComparer.Ordinal);
         for (int i = 0; i < linked.Count; i++)
             if (results[i] is { } line) lines[linked[i].ImageId] = line;
@@ -168,10 +186,10 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>2단계(서로 다른 그림): 줄거리와 전제를 묻지 않고 카드에 연결된 그림마다 한 문장. 답을 못 읽은 그림은 빈 문장으로 남겨 확인 창에서 알린다.</summary>
-    private async Task<TextResult> ComposePicturesAsync(ILlmChat chat, IReadOnlyList<PageNote> pages, CancellationToken ct)
+    private async Task<TextResult> ComposePicturesAsync(ILlmChat chat, IReadOnlyList<PageNote> pages, WorkJobViewModel job, CancellationToken ct)
     {
         var linked = LinkedPages(pages);
-        var results = await new SentenceReading(chat).PictureLinesAsync(linked, LineProgress(linked.Count), ct);
+        var results = await new SentenceReading(chat).PictureLinesAsync(linked, LineProgress(linked.Count, job), ct);
         var lines = linked.Select((p, i) => (p.ImageId, Line: results[i] ?? new SceneLine(true, "", "")))
             .ToDictionary(x => x.ImageId, x => x.Line, StringComparer.Ordinal);
         return new TextResult(null, Array.Empty<PremiseCandidate>(), lines);
@@ -185,10 +203,10 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>쪽끼리는 기대지 않아 한꺼번에 묻는다(서버의 처리 칸 수만큼). 끝난 수만 보인다 — 끝나는 순서가 섞인다.</summary>
-    private IProgress<int> LineProgress(int total)
+    private IProgress<int> LineProgress(int total, WorkJobViewModel job)
     {
         AnalysisText = $"장면 문장 0/{total}";
-        AnalysisProgress = 0;
+        job.Phase("장면 문장 쓰기", total);
         var shownGate = new object();
         int shown = 0;
         return new Progress<int>(n =>
@@ -199,7 +217,7 @@ public sealed partial class WorkbenchViewModel
                 shown = n;
             }
             AnalysisText = $"장면 문장 {n}/{total}";
-            AnalysisProgress = (double)n / Math.Max(1, total);
+            job.Report(n);
         });
     }
 

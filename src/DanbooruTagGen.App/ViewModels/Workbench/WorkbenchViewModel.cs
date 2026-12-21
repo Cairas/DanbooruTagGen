@@ -18,7 +18,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     private const string NewConceptName = "새 컨셉";
 
     private readonly MainViewModel _main;
-    private readonly TaggerService _tagger;
+    private TaggerService _tagger;
     private readonly LlmService _llm;
 
     public WorkbenchViewModel(MainViewModel main, TaggerService tagger, LlmService llm)
@@ -44,7 +44,8 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     public TagDatabase? TagDb => _main.TagDb;
 
     internal MainViewModel Main => _main;
-    internal TaggerService Tagger => _tagger;
+    /// <summary>태그 분석. 화면 점검만 바꿔 끼운다(모델 없이 돌리려고).</summary>
+    internal TaggerService Tagger { get => _tagger; set => _tagger = value; }
     internal LlmService Llm => _llm;
 
     [ObservableProperty] private string _changeText = "";
@@ -136,7 +137,12 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     }
 
     /// <summary>지금 문서를 떠나도 되는가: 도는 분석을 마무리하고, 저장 안 된 변경을 묻는다.</summary>
-    private async Task<bool> ReadyToLeaveAsync() => await FinishAnalysisAsync() && ConfirmDiscard();
+    private async Task<bool> ReadyToLeaveAsync()
+    {
+        if (!IsOpening) return await FinishAnalysisAsync() && ConfirmDiscard();
+        StatusText = "앞에 고른 레시피를 여는 중입니다. 열린 뒤에 다시 하세요.";
+        return false;
+    }
 
     [RelayCommand]
     private async Task New()
@@ -152,7 +158,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         if (!await ReadyToLeaveAsync()) return;
         if (ListPickerWindow.Pick(OwnerWindow, _main.SavedRecipes,
                 r => string.IsNullOrWhiteSpace(r.Category) ? r.Name : $"{r.Name}  ·  {r.Category}", "레시피 열기", "열기") is { } recipe)
-            OpenStored(recipe);
+            await OpenStoredAsync(recipe);
     }
 
     /// <summary>바깥(라이브러리 [작업대에서 열기])에서 연다. 저장 안 된 변경이 있으면 먼저 묻는다.</summary>
@@ -163,20 +169,42 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     {
         if (recipe.Id == Document.Recipe.Id && Document.OriginalJson != null && Document.ChangeCount == 0) return;
         if (!await ReadyToLeaveAsync()) return;
-        OpenStored(recipe);
+        await OpenStoredAsync(recipe);
     }
 
-    private void OpenStored(Recipe stored)
+    /// <summary>레시피를 여는 중인가. 이때 화면은 누를 수 없다 — 곧 바뀔 문서를 고치면 그 편집이 사라진다.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEdit))]
+    private bool _isOpening;
+
+    public bool CanEdit => !IsOpening;
+
+    /// <summary>기록(이미지마다 점수 수백 개)을 읽고 문서를 만드는 것은 뒤에서 하고, 다 되면 화면을 바꾼다.</summary>
+    private async Task OpenStoredAsync(Recipe stored)
     {
-        WorkbenchMeta? meta = null;
-        string? problem = null;
+        var copy = WorkbenchDocument.Clone(stored);   // 뒤에서 읽는 동안 저장본이 바뀌어도 섞이지 않게
+        string? problem;
+        WorkbenchDocument document;
+        IsOpening = true;
         try
         {
-            meta = WorkbenchStore.LoadMeta(AppPaths.WorkbenchDir, stored.Id);
-            if (meta is null && WorkbenchStore.MetaExists(AppPaths.WorkbenchDir, stored.Id)) problem = "기록 파일이 손상됐습니다(사본은 meta.json.bak). [도구 ▾ → 백업·복원]에서 되돌릴 수 있습니다.";
+            using var job = _main.Progress.Begin(WorkKind.RecipeOpening, $"'{stored.Name}' 여는 중");
+            (document, problem) = await Task.Run(() =>
+            {
+                WorkbenchMeta? meta = null;
+                string? trouble = null;
+                try
+                {
+                    meta = WorkbenchStore.LoadMeta(AppPaths.WorkbenchDir, copy.Id);
+                    if (meta is null && WorkbenchStore.MetaExists(AppPaths.WorkbenchDir, copy.Id)) trouble = "기록 파일이 손상됐습니다(사본은 meta.json.bak). [도구 ▾ → 백업·복원]에서 되돌릴 수 있습니다.";
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { trouble = ex.Message; }
+                return (WorkbenchDocument.Open(copy, meta), trouble);
+            });
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { problem = ex.Message; }
-        Load(WorkbenchDocument.Open(stored, meta));
+        finally { IsOpening = false; }
+        if (_closed) return;
+        Load(document);
         StatusText = problem is null
             ? $"'{stored.Name}'을(를) 열었습니다."
             : $"⚠ '{stored.Name}'의 작업대 기록(이미지 연결)을 읽지 못해 레시피만 열었습니다. 이대로 저장하면 이미지 연결이 사라집니다 — {problem}";
@@ -199,7 +227,10 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     private bool CanRedo() => Document.CanRedo;
 
     [RelayCommand]
-    private void Save() => TrySave();
+    private void Save()
+    {
+        if (!IsOpening) TrySave();   // 여는 중에는 곧 사라질 앞 문서다
+    }
 
     /// <summary>저장. 연 뒤에 저장본이 다른 곳에서 바뀌었으면(라이브러리 편집·프리셋 갱신·MCP 반영) 말없이 덮지 않고 묻는다.</summary>
     internal bool TrySave()

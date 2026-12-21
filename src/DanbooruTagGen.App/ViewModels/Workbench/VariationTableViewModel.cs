@@ -27,6 +27,10 @@ public sealed partial class CandidateRowViewModel : ObservableObject
         Weight = PickWeights.Get(raw);
     }
 
+    /// <summary>새로 만든 줄과 화면이 똑같은가(확률은 따로 재서 넣으므로 보지 않는다).</summary>
+    internal bool Shows(CandidateRowViewModel fresh) =>
+        Raw == fresh.Raw && Meaning == fresh.Meaning && Source == fresh.Source && FromPool == fresh.FromPool;
+
     public string Raw { get; }
     public string Display { get; }
     public string Meaning { get; }
@@ -67,7 +71,8 @@ public sealed partial class PoolSuggestionViewModel(VariationTableViewModel tabl
     private void Attach() => table.AttachSuggestedPool(suggestion.Pool.Id);
 }
 
-/// <summary>변주 축 하나의 펼친 표(랜덤·다양성 편집). 보드를 다시 만들 때마다 새로 만든다 — 상태는 문서와 작업대 VM에 있다.</summary>
+/// <summary>변주 축 하나의 펼친 표(랜덤·다양성 편집). 보드를 다시 만들 때마다 새로 만들어 보고, 달라진 것이 없으면 있던 표를 그대로 둔다
+/// — 상태는 문서와 작업대 VM에 있다.</summary>
 public sealed partial class VariationTableViewModel : IScrollMemory
 {
     private readonly WorkbenchViewModel _owner;
@@ -79,6 +84,15 @@ public sealed partial class VariationTableViewModel : IScrollMemory
         Slot = slot;
         LocalCopyBanner = localCopyBanner;
     }
+
+    /// <summary>새로 만든 표와 화면이 똑같은가.</summary>
+    internal bool Shows(VariationTableViewModel fresh) =>
+        SlotIndex == fresh.SlotIndex && ReferenceEquals(Slot, fresh.Slot) && LocalCopyBanner == fresh.LocalCopyBanner && SuggestionHeader == fresh.SuggestionHeader
+        && Same(Rows, fresh.Rows, (a, b) => a.Shows(b)) && Same(TagSuggestions, fresh.TagSuggestions, (a, b) => a.Tooltip == b.Tooltip)
+        && Same(PoolSuggestions, fresh.PoolSuggestions, (a, b) => a.Text == b.Text && a.Tooltip == b.Tooltip);
+
+    private static bool Same<T>(IReadOnlyList<T> a, IReadOnlyList<T> b, Func<T, T, bool> same) =>
+        a.Count == b.Count && Enumerable.Range(0, a.Count).All(i => same(a[i], b[i]));
 
     public int SlotIndex { get; }
     internal RandomPoolSlot Slot { get; }

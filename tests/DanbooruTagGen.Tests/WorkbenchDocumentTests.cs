@@ -204,4 +204,178 @@ public class WorkbenchDocumentTests
         Assert.False(doc.StoredChanged(null));
         Assert.NotEqual(WorkbenchDocument.CreateNew("b").Recipe.Id, doc.Recipe.Id);
     }
+
+    private static AnalyzedImage Image(string id, params string[] tags) =>
+        new() { Id = id, DisplayName = id + ".png", General = tags.ToDictionary(t => t, _ => 0.9f) };
+
+    /// <summary>찍는 형식에서 빠지는 칸이 없어야 한다 — 빠지면 되돌릴 때 말없이 사라진다. 새 칸이 생겨도 잡히게 저장 형식끼리 견준다.</summary>
+    [Fact]
+    public void Undo_RestoresEverythingThatIsSaved()
+    {
+        var meta = new WorkbenchMeta
+        {
+            AnalysisBorn = true, Images = { Image("i1", "smile"), Image("i2", "maid") }, SceneLinks = { new SceneLink(0, 1, "두 배", "i1") },
+            AutoPlaced = { new AutoPlacedTag("smile", WorkbenchColumn.Fixed, "이유") }, PinnedTags = { "maid" }, Excluded = { new ExcludedTag("hat", "손으로 뺌", 1) },
+            Settings = new SplitSettings { FixedRatio = 1, Threshold = 0.4f }, DisabledGroupWeights = { ["0/0"] = 3 },
+            LocalCopyOrigins = { ["포즈"] = "풀" }, ImagesKind = ImagesKind.Separate, AutoSentences = { new DanbooruTagGen.Core.Workbench.Reading.AutoSentence("i1", "a quiet room", "조용한 방") }, ClashOk = { "a" }, SameSceneOk = { "b" },
+        };
+        meta.Images[0].SourcePath = "C:/a.png";
+        var doc = WorkbenchDocument.Open(Everything(), meta);
+        var (recipe, before) = (WorkbenchDocument.Serialize(doc.Recipe), Json(doc.Meta));
+
+        doc.Recipe.Slots.Clear();
+        doc.Meta.Images.Clear();
+        doc.Meta.PinnedTags.Clear();
+        doc.Commit("다 지우기");
+        doc.Undo();
+
+        Assert.Equal(recipe, WorkbenchDocument.Serialize(doc.Recipe));
+        Assert.Equal(before, Json(doc.Meta));
+        doc.Redo();
+        Assert.Empty(doc.Meta.Images);
+    }
+
+    private static string Json(WorkbenchMeta meta) => System.Text.Json.JsonSerializer.Serialize(meta, JsonStore.Options);
+
+    [Fact]
+    public void Undo_KeepsWhatWasReadFromPictures()
+    {
+        var doc = WorkbenchDocument.Open(Everything(), new WorkbenchMeta { Images = { Image("i1", "smile") } });
+        Fixed(doc).Tags.Add("apron");
+        doc.Commit("태그 추가");
+        var reading = new DanbooruTagGen.Core.Workbench.Reading.ImageReading();
+        doc.Meta.Images[0].Reading = reading;
+
+        doc.Undo();
+
+        Assert.Same(reading, doc.Meta.Images[0].Reading);
+    }
+
+    /// <summary>끝나는 대로 넣기: 지금까지 끝난 것 전부를 "넣기 전"에서부터 다시 넣는다.</summary>
+    private static int Put(WorkbenchDocument doc, int replace, params string[] tags) =>
+        doc.Apply(doc.Prepare("넣기", (recipe, _) => { foreach (var t in tags) recipe.Slots.OfType<FixedSlot>().First().Tags.Add(t); }, replace)())!.Value;
+
+    [Fact]
+    public void Apply_ReplacingItsOwnStep_StaysOneUndo()
+    {
+        var doc = WorkbenchDocument.Open(Everything(), null);
+        var before = WorkbenchDocument.Serialize(doc.Recipe);
+
+        int first = Put(doc, 0, "a1");
+        int second = Put(doc, first, "a1", "a2");
+
+        Assert.NotEqual(first, second);
+        Assert.Equal(new[] { "a1", "a2" }, Fixed(doc).Tags.TakeLast(2));
+        Assert.Equal(1, Fixed(doc).Tags.Count(t => t == "a1"));
+        Assert.Equal(1, doc.ChangeCount);
+        Assert.False(doc.Has(first));
+        Assert.True(doc.Has(second));
+        doc.Undo();
+        Assert.Equal(before, WorkbenchDocument.Serialize(doc.Recipe));
+        Assert.Equal(0, doc.ChangeCount);
+        Assert.False(doc.CanUndo);
+        Assert.False(doc.Has(second));
+        doc.Redo();
+        Assert.Contains("a2", Fixed(doc).Tags);
+    }
+
+    [Fact]
+    public void Apply_AfterAnotherEdit_IsANewStepOnTop()
+    {
+        var doc = WorkbenchDocument.Open(Everything(), null);
+        int first = Put(doc, 0, "a1");
+        Fixed(doc).Tags.Add("mine");
+        doc.Commit("그 사이 편집");
+
+        Assert.False(doc.CanReplace(first));
+        Put(doc, first, "a2");
+
+        Assert.Equal(new[] { "a1", "mine", "a2" }, Fixed(doc).Tags.TakeLast(3));
+        Assert.Equal(3, doc.ChangeCount);
+        Assert.True(doc.Has(first));
+        doc.Undo();
+        Assert.Equal(new[] { "a1", "mine" }, Fixed(doc).Tags.TakeLast(2));
+    }
+
+    [Fact]
+    public void Apply_RefusesWhenTheDocumentMovedWhileMaking()
+    {
+        var doc = WorkbenchDocument.Open(Everything(), null);
+        var made = doc.Prepare("넣기", (recipe, _) => ((FixedSlot)recipe.Slots[0]).Tags.Add("late"))();
+        Fixed(doc).Tags.Add("mine");
+        doc.Commit("그 사이 편집");
+        Assert.Null(doc.Apply(made));
+        Assert.DoesNotContain("late", Fixed(doc).Tags);
+
+        int step = Put(doc, 0, "b1");
+        var swap = doc.Prepare("넣기", (recipe, _) => ((FixedSlot)recipe.Slots[0]).Tags.Add("late"), step)();
+        doc.MarkSaved();   // 그 상태로 저장했으면 갈아 끼우지 않는다 — 저장한 상태로 돌아갈 수 있어야 한다
+        Assert.Null(doc.Apply(swap));
+        Assert.Equal(0, doc.ChangeCount);
+        Put(doc, step, "b2");
+        Assert.Equal(1, doc.ChangeCount);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ImagesPutInBatches_GiveTheSameConceptAsAllAtOnce(bool analysisBorn)
+    {
+        var images = Enumerable.Range(0, 9)
+            .Select(i => Image("i" + i, "smile", i % 2 == 0 ? "white shirt" : "apron", "tag " + i, i < 3 ? "beach" : "bedroom")).ToList();
+        var ctx = new WorkbenchContext(TagJudgeTests.Lookup(), new HashSet<string>(), new Dictionary<string, Pool>());
+        WorkbenchDocument Start() => analysisBorn ? WorkbenchDocument.CreateNew("시험") : WorkbenchDocument.Open(Everything(), null);
+        void Add(Recipe recipe, WorkbenchMeta meta, int count) => WorkbenchAssembler.AddAnalyzed(recipe, meta, images.Take(count).ToList(), 0, ctx);
+
+        var once = Start();
+        once.Recipe.Id = "same";
+        Add(once.Recipe, once.Meta, 9);
+        var stepwise = Start();
+        stepwise.Recipe.Id = "same";
+        stepwise.MarkSaved();
+        stepwise.Commit("이름");
+        int step = 0;
+        foreach (int count in new[] { 2, 3, 7, 9 })
+            step = stepwise.Apply(stepwise.Prepare("이미지", (r, m) => Add(r, m, count), step)())!.Value;
+
+        Assert.Equal(WorkbenchDocument.Serialize(once.Recipe), WorkbenchDocument.Serialize(stepwise.Recipe));
+        Assert.Equal(once.Meta.SceneLinks, stepwise.Meta.SceneLinks);
+        Assert.Equal(once.Meta.AutoPlaced, stepwise.Meta.AutoPlaced);
+        Assert.Equal(once.Meta.Excluded, stepwise.Meta.Excluded);
+        Assert.Equal(2, stepwise.ChangeCount);
+    }
+
+    [Fact]
+    public void CaptureDraft_IsNotAffectedByLaterEdits()
+    {
+        var doc = WorkbenchDocument.Open(Everything(), new WorkbenchMeta { Images = { Image("i1", "smile") } });
+        Fixed(doc).Tags.Add("apron");
+        doc.Commit("태그 추가");
+        var build = doc.CaptureDraft();
+        Fixed(doc).Tags.Add("later");
+        doc.Meta.Images.Clear();
+
+        var draft = build();
+
+        Assert.Contains("apron", ((FixedSlot)draft.Recipe.Slots[0]).Tags);
+        Assert.DoesNotContain("later", ((FixedSlot)draft.Recipe.Slots[0]).Tags);
+        Assert.Single(draft.Meta.Images);
+        Assert.Equal(doc.OriginalJson, draft.OriginalJson);
+    }
+
+    [Fact]
+    public void ImageTagIndex_FindsImagesByAnySpelling()
+    {
+        var images = new List<AnalyzedImage> { Image("a", "white shirt", "smile"), Image("b", "smile"), Image("c", "white_shirt") };
+        images[1].General["blush"] = 0.2f;
+        var index = new ImageTagIndex(images, 0.35f);
+
+        Assert.Equal(new[] { 0, 2 }, index.ImagesWith("(white shirt:1.2)"));
+        Assert.Equal(new[] { 0, 1, 2 }, index.ImagesWith("2::smile, white_shirt"));
+        Assert.Empty(index.ImagesWith("blush"));
+        Assert.DoesNotContain("blush", index.Tags);
+        Assert.True(index.IsFor(images.ToList(), 0.35f));
+        Assert.False(index.IsFor(images, 0.1f));
+        Assert.False(index.IsFor(images.Take(2).ToList(), 0.35f));
+    }
 }

@@ -948,7 +948,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         int previewEach = sources.Count > 1 ? PreviewLinesPerRecipe : PreviewLinesSingle;
         var lineCounts = sources.Select((s, i) => RunLineCounts.Total(s.Lines, locked[i].Count, preview, previewEach)).ToList();
 
-        var pools = _main.Pools.ToDictionary(p => p.Id);
+        var pools = _main.PoolSnapshot();
 
         // 훅은 복사본에만 끼운다 — 원본 레시피는 절대 건드리지 않는다. 일괄·단일 두 경로가
         // 모두 여기를 지나므로 훅은 자동으로 양쪽(미리보기 포함)에 적용된다.
@@ -969,15 +969,18 @@ public sealed partial class GenerationViewModel : ObservableObject
 
     /// <summary>레시피 하나를 생성 카드와 똑같이(옵션·켜진 훅·품질 태그, 시드는 카드 칸 — 비었으면 무작위) <paramref name="count"/>줄 뽑는다.
     /// 라이브러리 "샘플 미리보기"용 — 예전엔 따로 정한 기본값(균등 추첨·자동 정렬 끔·훅 없음)이라 카드 미리보기·실제 파일과 다르게 나왔다.</summary>
-    internal (IReadOnlyList<string> Lines, int Seed) SampleLines(Recipe recipe, int count)
+    internal (IReadOnlyList<string> Lines, int Seed) SampleLines(Recipe recipe, int count) => CaptureSampler(recipe, count)();
+
+    /// <summary><see cref="SampleLines"/>를 나눈 것: 읽을 것(설정 · 레시피 · 풀 · 훅)만 지금 베껴 두고 뽑는 일을 돌려준다. 돌려준 일은 다른 스레드에서 해도 된다.</summary>
+    internal Func<(IReadOnlyList<string> Lines, int Seed)> CaptureSampler(Recipe recipe, int count)
     {
         var opts = BuildOptions();
         int seed = opts.Seed ?? Random.Shared.Next();
         var copy = Clone(recipe);
-        var pools = _main.Pools.ToDictionary(p => p.Id);
+        var pools = _main.PoolSnapshot();
         HookApplier.Apply(copy, EnabledHooks(), pools);
-        var result = _generator.Generate(copy, pools, CopyWith(opts, count, seed), _main.Conflicts, _main.TagInfo);
-        return (WithPrefix(result.Lines, CurrentPrefix()), seed);
+        var (rules, tags, prefix) = (_main.Conflicts, _main.TagInfo, CurrentPrefix());
+        return () => (WithPrefix(_generator.Generate(copy, pools, CopyWith(opts, count, seed), rules, tags).Lines, prefix), seed);
     }
 
     /// <summary>조합이 바닥나 요청보다 적게 뽑은 레시피 요약(상태 메시지 꼬리). 레시피별 경고 문구는 이걸로 대신한다.</summary>

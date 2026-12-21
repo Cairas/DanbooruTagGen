@@ -41,7 +41,7 @@ public sealed partial class WorkbenchViewModel
     partial void RebuildExtras()
     {
         foreach (var axis in Axes)
-            if (axis.IsExpanded) axis.Table = BuildTable(axis);
+            if (axis.IsExpanded) axis.Table = BuildTable(axis, axis.Table as VariationTableViewModel);
         _localCopyBanner = null;   // 한 번 보였으면 끝(되돌리기·다음 편집 뒤에는 안 보인다)
         Restart(ref _rateTimer, RateDelay, ComputeRates);
         Preview.IsStale = true;
@@ -67,6 +67,7 @@ public sealed partial class WorkbenchViewModel
     {
         _rateTimer?.Stop();
         _previewTimer?.Stop();
+        _previewGeneration++;
         _rateGeneration++;
     }
 
@@ -79,7 +80,8 @@ public sealed partial class WorkbenchViewModel
         Restart(ref _rateTimer, TimeSpan.FromMilliseconds(1), ComputeRates);
     }
 
-    internal VariationTableViewModel BuildTable(VariationAxisRowViewModel axis)
+    /// <param name="shown">지금 화면에 있는 표. 새로 만든 것과 똑같으면 이것을 그대로 돌려준다(화면도 다시 그리지 않는다).</param>
+    private VariationTableViewModel BuildTable(VariationAxisRowViewModel axis, VariationTableViewModel? shown = null)
     {
         var ctx = Context;
         var slot = (RandomPoolSlot)Document.Recipe.Slots[axis.SlotIndex];
@@ -91,12 +93,15 @@ public sealed partial class WorkbenchViewModel
         var slotPools = new[] { slot.PoolId }.Concat(slot.ExtraPoolIds)
             .Where(id => !string.IsNullOrEmpty(id) && ctx.PoolsById.ContainsKey(id))
             .Select(id => ctx.PoolsById[id]).ToList();
+        var poolOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var pool in slotPools)
+            foreach (var c in pool.Candidates) poolOf.TryAdd(c, pool.Name);
         table.Rows = candidates.Select(c =>
         {
             var tag = CandidateKeys.Of(c).Select(ctx.Lookup.Lookup).FirstOrDefault(t => t is not null);
             bool fromPool = !direct.Contains(c);
             var source = fromPool
-                ? $"공용 풀 「{slotPools.FirstOrDefault(p => p.Candidates.Contains(c))?.Name ?? "?"}」"
+                ? $"공용 풀 「{poolOf.GetValueOrDefault(c, "?")}」"
                 : ImageSourceOf(c) ?? "직접";
             return new CandidateRowViewModel(table, c, ChipViewModel.ShortMeaning(tag), source, fromPool);
         }).ToList();
@@ -109,35 +114,38 @@ public sealed partial class WorkbenchViewModel
             table.TagSuggestions = Recommender.SuggestTags(group, CandidateKeys.Collect(raws), fixedTags, allowNsfw)
                 .Select(t => new TagSuggestionViewModel(this, axis, t)).ToList();
             var attached = slotPools.Select(p => p.Id).ToHashSet();
-            table.PoolSuggestions = Recommender.SuggestPools(group, AnalyzedKeys(), allowNsfw)
+            table.PoolSuggestions = Recommender.SuggestPools(group, ImageTags.Keys, allowNsfw)
                 .Where(s => !attached.Contains(s.Pool.Id)).Take(3)
                 .Select(s => new PoolSuggestionViewModel(table, s)).ToList();
             table.SuggestionHeader = $"'{group}' 추천 — 누르면 이 축에 넣습니다";
         }
         else table.SuggestionHeader = "분류를 몰라 추천이 없습니다(축 이름을 분류 이름으로 하거나 태그를 넣으면 생깁니다).";
-        return table;
+        return shown is not null && shown.Shows(table) ? shown : table;
+    }
+
+    private ImageTagIndex? _imageTags;
+
+    /// <summary>분석 이미지의 태그 찾기 표. 이미지나 확신도 기준이 바뀌었을 때만 새로 만든다.</summary>
+    private ImageTagIndex ImageTags
+    {
+        get
+        {
+            var (images, threshold) = (Document.Meta.Images, Document.Meta.Settings.Threshold);
+            return _imageTags is { } index && index.IsFor(images, threshold) ? index : _imageTags = new ImageTagIndex(images, threshold);
+        }
     }
 
     /// <summary>이 후보가 나온 참고 이미지 번호("이미지 ①③"). 분석 이미지에 없으면 null.</summary>
     private string? ImageSourceOf(string raw)
     {
-        var keys = CandidateKeys.Of(raw).ToHashSet(StringComparer.Ordinal);
-        var images = Document.Meta.Images;
-        float threshold = Document.Meta.Settings.Threshold;
-        var marks = new List<string>();
-        for (int i = 0; i < images.Count; i++)
-            if (images[i].General.Any(kv => kv.Value > threshold && keys.Contains(TagKey.KeyOf(kv.Key))))
-                marks.Add(i < 20 ? ((char)('①' + i)).ToString() : $"({i + 1})");
-        return marks.Count == 0 ? null : "이미지 " + string.Concat(marks);
+        var found = ImageTags.ImagesWith(raw);
+        if (found.Count == 0) return null;
+        return "이미지 " + string.Concat(found.Take(MaxSourceMarks).Select(i => i < 20 ? ((char)('①' + i)).ToString() : $"({i + 1})"))
+               + (found.Count > MaxSourceMarks ? $" 외 {found.Count - MaxSourceMarks}장" : "");
     }
 
-    /// <summary>분석 이미지에서 확신도 기준을 넘은 태그 키.</summary>
-    private HashSet<string> AnalyzedKeys()
-    {
-        float threshold = Document.Meta.Settings.Threshold;
-        return Document.Meta.Images.SelectMany(i => i.General.Where(kv => kv.Value > threshold).Select(kv => TagKey.KeyOf(kv.Key)))
-            .ToHashSet(StringComparer.Ordinal);
-    }
+    /// <summary>출처 칸에 적는 이미지 번호 수(칸이 좁아 그보다 많으면 어차피 안 보인다).</summary>
+    private const int MaxSourceMarks = 30;
 
     /// <summary>후보 켜기·자주도. 공용 풀 후보면 먼저 이 축을 레시피 전용 사본으로 바꾼다(공용 풀은 다른 레시피도 쓰므로 고치지 않는다).</summary>
     internal void SetCandidateWeight(int slotIndex, string raw, int weight)
@@ -184,22 +192,27 @@ public sealed partial class WorkbenchViewModel
         if (plan.Edits.Count == 0) { StatusText = report; return; }
 
         string? origin = null;
-        if (plan.Edits.Any(e => !slot.Tags.Contains(e.Old)))
+        var direct = slot.Tags.ToHashSet(StringComparer.Ordinal);
+        if (plan.Edits.Any(e => !direct.Contains(e.Old)))
         {
             origin = LocalCopy.MakeLocal(slot, pools);
             if (origin is null) return;
             Document.Meta.LocalCopyOrigins[slot.Label] = origin;
             _localCopyBanner = (slotIndex, $"이 축이 이 컨셉 전용 사본이 되었습니다 · 공용 풀 「{origin}」은 그대로입니다.");
         }
+        // 후보 · 자동 배치 기록이 수천 개라, 고칠 때마다 처음부터 훑지 않는다
+        var at = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int i = 0; i < slot.Tags.Count; i++) at.TryAdd(slot.Tags[i], i);
+        var changed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (_, old, edited) in plan.Edits)
         {
-            int i = slot.Tags.IndexOf(old);
-            if (i < 0) continue;
+            if (!at.TryGetValue(old, out int i)) continue;
             slot.Tags[i] = edited;
             Document.Meta.Pin(edited);
-            Document.Meta.AutoPlaced.RemoveAll(a => a.Tag == old);
+            changed.Add(old);
             if (_selected is { } chip && chip.Location == new TagLocation(slotIndex) && chip.Raw == old) _selected = (chip.Column, chip.Location, edited);
         }
+        Document.Meta.AutoPlaced.RemoveAll(a => changed.Contains(a.Tag));
         if (pickedSet is not null)
         {
             var renamed = plan.Edits.ToDictionary(e => e.Old, e => e.New, StringComparer.Ordinal);
@@ -348,7 +361,7 @@ public sealed partial class WorkbenchViewModel
         if (tables.Count == 0) return;
         int generation = ++_rateGeneration;
         var copy = WorkbenchDocument.Clone(Document.Recipe);
-        var pools = _main.Pools.ToDictionary(p => p.Id);
+        var pools = _main.PoolSnapshot();
         var options = _main.Generation?.SnapshotOptions() ?? new GenerationOptions();
         options.LineCount = 1;
         var tagInfo = _main.TagInfo;
@@ -381,54 +394,80 @@ public sealed partial class WorkbenchViewModel
 
     // ───────────── 미리보기 ─────────────
 
-    /// <summary>지금 레시피로 몇 줄 뽑고 조합 수 · 모순 · 토큰 · 검증을 다시 잰다. 편집이 멎고 400ms 뒤, 또는 [다시 뽑기].</summary>
-    internal void RefreshPreview()
+    /// <summary>미리보기 한 번의 결과.</summary>
+    private sealed record PreviewResult(string Combinations, string Conflicts, string Validation, string ValidationDetail,
+        IReadOnlyList<PreviewLineViewModel> Lines, string Error, string Tokens);
+
+    private const int MaxPreviewIssues = 12;
+
+    /// <summary>미리보기를 새로 시작할 때마다 오르는 번호. 그사이 또 고쳤으면 늦게 온 결과를 버린다.</summary>
+    private int _previewGeneration;
+
+    /// <summary>지금 레시피로 몇 줄 뽑고 조합 수 · 모순 · 토큰 · 검증을 다시 잰다. 편집이 멎고 400ms 뒤, 또는 [다시 뽑기].
+    /// 읽을 것만 베껴 두고 뒤에서 돈다 — 화면에서 돌던 때는 카드 300장 컨셉에서 편집마다 0.5초 넘게 멎었다.</summary>
+    internal async void RefreshPreview()
     {
-        var p = Preview;
-        var recipe = WorkbenchDocument.Clone(Document.Recipe);
-        var pools = _main.Pools.ToDictionary(x => x.Id);
-
-        p.CombinationText = $"조합 {VarietyAnalyzer.ComputeAllCombinations(recipe.Slots, pools):N0}가지";
-        p.ConflictText = RecipeBuilderViewModel.ConflictWarningFor(recipe.Slots, pools, _main.Conflicts).Text;
-        var issues = RecipeValidator.Validate(recipe, pools, _main.TagInfo, hooks: _main.Hooks, requires: _main.Requires, conflicts: _main.Conflicts);
-        p.ValidationText = issues.Count == 0 ? "검증: 문제 없음" : $"검증: {issues.Count}건 — 저장은 됩니다";
-        p.ValidationDetail = string.Join("\n", issues.Take(12).Select(i => "· " + i.Message)) + (issues.Count > 12 ? $"\n… 외 {issues.Count - 12}건" : "");
-
-        if (_main.Generation is not { } gen) { p.Lines = Array.Empty<PreviewLineViewModel>(); p.ErrorText = "생성 설정을 아직 읽지 못했습니다."; }
-        else if (!recipe.Slots.Any(s => s.IsEnabled)) { p.Lines = Array.Empty<PreviewLineViewModel>(); p.ErrorText = "켜진 슬롯이 없습니다."; p.TokenText = ""; }
-        else
+        int generation = ++_previewGeneration;
+        PreviewResult result;
+        try
         {
-            try
+            var (recipe, pools, hooks) = (WorkbenchDocument.Clone(Document.Recipe), _main.PoolSnapshot(), _main.HookSnapshot());
+            var (tags, requires, conflicts) = (_main.TagInfo, _main.Requires, _main.Conflicts);
+            var gen = _main.Generation;
+            bool anySlotOn = recipe.Slots.Any(s => s.IsEnabled);
+            var sample = gen is not null && anySlotOn ? gen.CaptureSampler(recipe, PreviewLineCount) : null;
+            var rule = gen?.CurrentTokenRule();
+            result = await Task.Run(() =>
             {
-                var (lines, _) = gen.SampleLines(recipe, PreviewLineCount);
-                var (counter, limit) = gen.CurrentTokenRule();
-                var rows = lines.Select(l =>
-                {
-                    int t = Core.Tokenization.TokenCounters.CountLine(counter, l);
-                    return new PreviewLineViewModel(l, t, t > limit);
-                }).ToList();
-                p.Lines = rows;
-                p.ErrorText = rows.Count == 0 ? "뽑힌 줄이 없습니다(조합이 바닥났거나 모순 회피로 전부 걸렸습니다)." : "";
-                p.TokenText = rows.Count == 0 ? "" : $"토큰 평균 {rows.Average(r => r.Tokens):0} · 최대 {rows.Max(r => r.Tokens)} / 기준 {limit}";
-            }
-            catch (Exception ex) when (ex is GenerationValidationException or InvalidOperationException)
-            {
-                p.Lines = Array.Empty<PreviewLineViewModel>();
-                p.ErrorText = "뽑을 수 없음 — " + ex.Message;
-                p.TokenText = "";
-            }
-            catch (Exception ex)
-            {
-                // 편집할 때마다 저절로 도는 화면이라, 예상 못 한 오류도 오류 창을 연달아 띄우지 않고 여기 적고 로그에 남긴다.
-                Services.AppLog.Exception("작업대 미리보기 실패", ex);
-                p.Lines = Array.Empty<PreviewLineViewModel>();
-                p.ErrorText = "미리보기 오류(로그에 남김) — " + ex.Message;
-                p.TokenText = "";
-            }
+                var issues = RecipeValidator.Validate(recipe, pools, tags, hooks: hooks, requires: requires, conflicts: conflicts);
+                var (lines, error, tokens) = sample is null
+                    ? (Array.Empty<PreviewLineViewModel>(), gen is null ? "생성 설정을 아직 읽지 못했습니다." : "켜진 슬롯이 없습니다.", "")
+                    : PreviewLinesOf(sample, rule!.Value.Counter, rule.Value.Limit);
+                return new PreviewResult(
+                    $"조합 {VarietyAnalyzer.ComputeAllCombinations(recipe.Slots, pools):N0}가지",
+                    RecipeBuilderViewModel.ConflictWarningFor(recipe.Slots, pools, conflicts).Text,
+                    issues.Count == 0 ? "검증: 문제 없음" : $"검증: {issues.Count}건 — 저장은 됩니다",
+                    string.Join("\n", issues.Take(MaxPreviewIssues).Select(i => "· " + i.Message)) + (issues.Count > MaxPreviewIssues ? $"\n… 외 {issues.Count - MaxPreviewIssues}건" : ""),
+                    lines, error, tokens);
+            });
         }
-
+        catch (Exception ex)
+        {
+            // 편집할 때마다 저절로 도는 화면이라, 예상 못 한 오류도 오류 창을 연달아 띄우지 않고 여기 적고 로그에 남긴다.
+            Services.AppLog.Exception("작업대 미리보기 실패", ex);
+            result = new PreviewResult("", "", "", "", Array.Empty<PreviewLineViewModel>(), "미리보기 오류(로그에 남김) — " + ex.Message, "");
+        }
+        if (generation != _previewGeneration) return;
+        var p = Preview;
+        p.CombinationText = result.Combinations;
+        p.ConflictText = result.Conflicts;
+        p.ValidationText = result.Validation;
+        p.ValidationDetail = result.ValidationDetail;
+        p.Lines = result.Lines;
+        p.ErrorText = result.Error;
+        p.TokenText = result.Tokens;
         p.BackgroundSuggestions = Document.Meta.Images.Count == 1 ? BackgroundSuggestions() : Array.Empty<BackgroundSuggestionViewModel>();
         p.IsStale = false;
+    }
+
+    private static (PreviewLineViewModel[] Lines, string Error, string Tokens) PreviewLinesOf(
+        Func<(IReadOnlyList<string> Lines, int Seed)> sample, Core.Tokenization.ITokenCounter counter, int limit)
+    {
+        try
+        {
+            var rows = sample().Lines.Select(l =>
+            {
+                int t = Core.Tokenization.TokenCounters.CountLine(counter, l);
+                return new PreviewLineViewModel(l, t, t > limit);
+            }).ToArray();
+            return rows.Length == 0
+                ? (rows, "뽑힌 줄이 없습니다(조합이 바닥났거나 모순 회피로 전부 걸렸습니다).", "")
+                : (rows, "", $"토큰 평균 {rows.Average(r => r.Tokens):0} · 최대 {rows.Max(r => r.Tokens)} / 기준 {limit}");
+        }
+        catch (Exception ex) when (ex is GenerationValidationException or InvalidOperationException)
+        {
+            return (Array.Empty<PreviewLineViewModel>(), "뽑을 수 없음 — " + ex.Message, "");
+        }
     }
 
     /// <summary>참고 이미지가 한 장일 때: 그 이미지의 배경 태그와 겹치는 배경 풀(이미 쓰는 풀은 뺀다).</summary>
@@ -436,7 +475,7 @@ public sealed partial class WorkbenchViewModel
     {
         var ctx = Context;
         var used = Document.Recipe.Slots.OfType<RandomPoolSlot>().SelectMany(r => new[] { r.PoolId }.Concat(r.ExtraPoolIds)).ToHashSet();
-        return Recommender.SuggestPools("배경", AnalyzedKeys(), AllowNsfw(AllRecipeRaws(ctx).ToList(), ctx))
+        return Recommender.SuggestPools("배경", ImageTags.Keys, AllowNsfw(AllRecipeRaws(ctx).ToList(), ctx))
             .Where(s => !used.Contains(s.Pool.Id) && s.Overlap > 0).Take(3)
             .Select(s => new BackgroundSuggestionViewModel(this, s)).ToList();
     }

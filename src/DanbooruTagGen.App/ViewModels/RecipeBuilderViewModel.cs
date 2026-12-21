@@ -304,6 +304,8 @@ public sealed partial class RecipeBuilderViewModel : ObservableObject
         ConflictWarning = text;
     }
 
+    private const int MaxShownConflicts = 8;
+
     /// <summary>슬롯 구성의 모순 판정과 경고 문구(작업대 미리보기도 같은 판정을 쓴다). 규칙이 비었으면 빈 결과.
     /// 슬롯 단위로 넘겨 MaxCount를 반영한다: MaxCount=1인 풀 안의 상호배타 태그(예: 시선
     /// 풀의 looking_up/looking_down)는 하나만 뽑히므로 서로 충돌로 잡히지 않는다.
@@ -314,9 +316,10 @@ public sealed partial class RecipeBuilderViewModel : ObservableObject
         if (rules.Count == 0) return ("", Array.Empty<Core.Generation.RecipeConflict>());
         var hits = rules.AnalyzeRecipe(Core.Generation.SlotSpec.FromSlots(slots, poolsById));
         if (hits.Count == 0) return ("", hits);
-        var parts = hits.Select(h =>
+        // 늘 나는 것부터 몇 건만 — 후보가 수천 개면 수백 건이라 글이 화면을 덮어 정작 고칠 슬롯이 안 보였다.
+        var parts = hits.OrderBy(h => h.Severity == Core.Generation.ConflictSeverity.Definite ? 0 : 1).Take(MaxShownConflicts).Select(h =>
             $"[{(h.Severity == Core.Generation.ConflictSeverity.Definite ? "항상" : "가끔")}] {h.Label}: {string.Join(" + ", h.Tags)}");
-        return ("⚠ 모순 " + string.Join("  /  ", parts), hits);
+        return ("⚠ 모순 " + string.Join("  /  ", parts) + (hits.Count > MaxShownConflicts ? $"  … 외 {hits.Count - MaxShownConflicts}건" : ""), hits);
     }
 
     /// <summary>[지표 재기]: 지금 구성(저장 안 된 것 그대로)을 생성 카드 설정·선택 출력 프로필의 토큰 기준으로 한 번 잰다.
@@ -327,7 +330,7 @@ public sealed partial class RecipeBuilderViewModel : ObservableObject
         if (_main.Generation is not { } gen) return;
         if (Slots.Count == 0 || Slots.All(s => !s.IsEnabled)) { _main.Status = "잴 슬롯이 없습니다."; return; }
         var recipe = Services.RecipeMeasure.Clone(BuildRecipe());
-        var pools = _main.Pools.ToDictionary(p => p.Id);
+        var pools = _main.PoolSnapshot();
         var opts = gen.SnapshotOptions();
         var (counter, limit) = gen.CurrentTokenRule();
         var (rules, tags) = (_main.Conflicts, _main.TagInfo);
