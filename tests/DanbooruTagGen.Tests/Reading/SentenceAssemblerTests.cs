@@ -219,6 +219,76 @@ public class SentenceAssemblerTests
         Assert.Equal(1, scenes.Groups[0].Weight);
     }
 
+    private static SentencePlan ClearPlan() => new(Array.Empty<PremiseCandidate>(), new Dictionary<string, SceneLine>(), new HashSet<string>()) { ClearPremises = true };
+
+    [Fact]
+    public void Apply_ClearPremises_RemovesAutoOnes_AndTheEmptySlot()
+    {
+        var (recipe, meta, fixedSlot, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Premises("p1", "p2"));
+        var result = SentenceAssembler.Apply(recipe, meta, ClearPlan());
+        Assert.Equal(new Slot[] { fixedSlot, scenes }, recipe.Slots);
+        Assert.DoesNotContain(meta.AutoSentences, a => a.ImageId is null);
+        Assert.Equal((2, 0), (result.PremisesRemoved, result.PremisesLeft));
+
+        SentenceAssembler.Apply(recipe, meta, Plan("one", ("i1", "l")));
+        SentenceAssembler.Apply(recipe, meta, ClearPlan());
+        Assert.Equal(new[] { "a" }, fixedSlot.Tags);
+        Assert.Equal(new[] { "(l:1.7)", "x" }, scenes.Groups[0].Tags);   // 장면 문장은 그대로
+    }
+
+    [Fact]
+    public void Apply_ClearPremises_KeepsEditedOnes_AndCountsThem()
+    {
+        var (recipe, meta, _, _) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Premises("p1", "p2"));
+        PremiseSlot(recipe).Tags[1] = "(my own:1.3)";
+        var result = SentenceAssembler.Apply(recipe, meta, ClearPlan());
+        Assert.Equal(new[] { "(my own:1.3)" }, PremiseSlot(recipe).Tags);
+        Assert.Equal((1, 1), (result.PremisesRemoved, result.PremisesLeft));
+    }
+
+    // 전제가 하나면 고정 칸에 들어간다 — 거기서 고친 것도 남은 것으로 알린다
+    [Fact]
+    public void Apply_ClearPremises_EditedInFixedSlot_Counted()
+    {
+        var (recipe, meta, fixedSlot, _) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Premises("a woman who works in an office"));
+        fixedSlot.Tags[0] = "(a woman who works in a small library:1.3)";
+        var result = SentenceAssembler.Apply(recipe, meta, ClearPlan());
+        Assert.Equal(2, fixedSlot.Tags.Count);
+        Assert.Equal((0, 1), (result.PremisesRemoved, result.PremisesLeft));
+    }
+
+    [Fact]
+    public void Apply_ClearPremises_NothingToClear_LeavesRecipeAlone()
+    {
+        var (recipe, meta, _, _) = Setup();
+        recipe.Slots.Add(new RandomPoolSlot { Label = SentenceAssembler.PremiseLabel });   // 사용자가 비워 둔 칸
+        var result = SentenceAssembler.Apply(recipe, meta, ClearPlan());
+        Assert.Equal(3, recipe.Slots.Count);
+        Assert.Equal((0, 0), (result.PremisesRemoved, result.PremisesLeft));
+    }
+
+    // 만화처럼 읽었을 때 "이야기 쪽"이라고 꺼진 카드만 되돌린다. 문장이 들어간 뒤 꺼진 카드는 사용자가 끈 것이다.
+    [Fact]
+    public void CardsOffAsStory_OnlyOffCardsWithoutSentence()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SceneGroups.Disable(scenes.Groups[1], SceneGroups.Key(0, 1), meta);
+        Assert.Empty(SentenceAssembler.CardsOffAsStory(recipe, meta));   // 문장 분석을 한 적이 없다 — 사용자가 끈 것
+
+        SentenceAssembler.Apply(recipe, meta, Plan("p", ("i1", "l")));
+        SceneGroups.Disable(scenes.Groups[0], SceneGroups.Key(0, 0), meta);
+        var off = SentenceAssembler.CardsOffAsStory(recipe, meta);
+        Assert.Equal(new[] { "i2" }, off);
+
+        var plan = new SentencePlan(Array.Empty<PremiseCandidate>(), new Dictionary<string, SceneLine>(), new HashSet<string>()) { EnableImageIds = off };
+        Assert.Equal(1, SentenceAssembler.Apply(recipe, meta, plan).CardsEnabled);
+        Assert.Equal(3, scenes.Groups[1].Weight);
+        Assert.Equal(0, scenes.Groups[0].Weight);
+    }
+
     [Fact]
     public void Weighted_InvariantCulture()
     {
@@ -242,6 +312,7 @@ public class SentenceAssemblerTests
             meta.AutoSentences.Add(new AutoSentence(null, "(p:1.3)", "전제"));
             meta.Images[0].SourcePath = @"C:\pages\000001.webp";
             meta.Images[0].Reading = new ImageReading { Text = { "대사" }, Scene = "s", AdultFixed = true };
+            meta.ImagesKind = ImagesKind.Separate;
             WorkbenchStore.SaveMeta(root, "r", meta);
             var back = WorkbenchStore.LoadMeta(root, "r")!;
             Assert.Equal(meta.AutoSentences, back.AutoSentences);
@@ -249,6 +320,7 @@ public class SentenceAssemblerTests
             Assert.Equal(new[] { "대사" }, back.Images[0].Reading!.Text);
             Assert.True(back.Images[0].Reading!.AdultFixed);
             Assert.Null(back.Images[1].Reading);
+            Assert.Equal(ImagesKind.Separate, back.ImagesKind);
         }
         finally
         {

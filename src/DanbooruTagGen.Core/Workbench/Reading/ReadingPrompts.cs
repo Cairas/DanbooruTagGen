@@ -99,6 +99,20 @@ public static class ReadingPrompts
         }
         """;
 
+    // 서로 다른 그림: 전제가 따로 없으니 누구인지 · 차림 · 장소까지 이 한 문장에 담는다(시험 60장: 옷·인물 58, 장소 58, 행동 60).
+    // 머리 · 눈은 캐릭터 쪽에서 정하므로 빼라고 한다. "누구와 있는지"를 물으면 혼자인 그림마다 "alone"이 붙고(20장 중 7),
+    // 혼자면 쓰지 말라고 하면 더 늘었다(15) — 보이는 사람 모두를 쓰라고만 한다(0).
+    private const string PictureAsk = """
+        The picture stands on its own; it has nothing to do with any other picture.
+        picture: @SCENE@
+
+        Reply with JSON only:
+        {
+         "line": "ONE English sentence (max 40 words) telling an image generator what to draw: who she is and what she wears or does not wear, everyone in the picture, what they are doing and their pose, where, and her expression. Only things that can be seen. Do not mention hair colour, hair style or eye colour, the drawing style or the light. No abstract or moral words. No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age.",
+         "line_ko": "the same sentence in Korean"
+        }
+        """;
+
     private const string KoreanAsk = """
         Translate the text below into natural Korean. Keep the meaning and add nothing. Reply with JSON only:
         {"korean": "the Korean translation, one plain string"}
@@ -126,6 +140,9 @@ public static class ReadingPrompts
     public static string ToKorean(string text) => KoreanAsk.Replace("@TEXT@", text);
 
     public static string Premise(string factsJson) => PremiseAsk.Replace("@FACTS@", factsJson);
+
+    /// <summary>서로 다른 그림 한 장의 문장. 다른 그림 · 전제 · 대사는 보이지 않는다.</summary>
+    public static string Picture(string scene) => PictureAsk.Replace("@SCENE@", scene);
 
     public static string Line(string premise, string text, string scene) => LineAsk
         .Replace("@PREMISE@", premise)

@@ -1,6 +1,6 @@
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
-/// <summary>문장 분석의 질문 순서: 쪽 읽기(그림) → 사실 묻기(글) → 전제 후보 → 장면 문장.
+/// <summary>문장 분석의 질문 순서: 쪽 읽기(그림) → 사실 묻기(글) → 전제 후보 → 장면 문장. 서로 다른 그림이면 쪽 읽기 → 그림마다 한 문장.
 /// 한 번에 전제를 물으면 흔들려서(실험) 작게 나눠 묻는다. 모델은 <see cref="ILlmChat"/> 뒤에 있어 가짜로 시험한다.
 /// 금지어는 지시로 막고, 나오면 한 번 다시 묻고, 그래도 있으면 고치거나(<see cref="SentenceGuard.Repair"/>) 그 문장을 버린다.</summary>
 public sealed class SentenceReading(ILlmChat chat)
@@ -110,21 +110,48 @@ public sealed class SentenceReading(ILlmChat chat)
 
     /// <summary>쪽마다 장면 문장(<see cref="LineAsync"/>)을 한꺼번에 묻는다 — 쪽끼리는 기대지 않는다. 결과는 <paramref name="pages"/> 순서,
     /// <paramref name="done"/>에는 끝난 수를 알린다(끝나는 순서는 섞인다).</summary>
-    public async Task<IReadOnlyList<SceneLine?>> LinesAsync(string premise, IReadOnlyList<PageNote> pages, IProgress<int>? done, CancellationToken ct)
+    public Task<IReadOnlyList<SceneLine?>> LinesAsync(string premise, IReadOnlyList<PageNote> pages, IProgress<int>? done, CancellationToken ct) =>
+        EachAsync(pages, p => LinePrompt(premise, p), LineTokens, (p, token) => LineAsync(premise, p, token), done, ct);
+
+    /// <summary>서로 다른 그림: 줄거리도 전제도 묻지 않고 그림마다 혼자서 온전한 문장 하나. 순서와 <paramref name="done"/>은 <see cref="LinesAsync"/>와 같다.
+    /// 쓸 문장을 못 받은 그림은 빈 문장(답을 아예 못 읽었으면 null).</summary>
+    public Task<IReadOnlyList<SceneLine?>> PictureLinesAsync(IReadOnlyList<PageNote> pages, IProgress<int>? done, CancellationToken ct) =>
+        EachAsync(pages, p => ReadingPrompts.Picture(p.Reading.Scene), PictureTokens, PictureLineAsync, done, ct);
+
+    private async Task<SceneLine?> PictureLineAsync(PageNote page, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(page.Reading.Scene)) return new SceneLine(true, "", "");   // 설명이 없으면 지어낼 뿐이다
+        var prompt = ReadingPrompts.Picture(page.Reading.Scene);
+        SceneLine? line = null;
+        foreach (var temperature in new[] { 0.3, 0.6 })
+        {
+            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, PictureTokens), ct).ConfigureAwait(false);
+            if (ReadingParser.Picture(reply.Content) is not { } parsed) continue;
+            if (line is null || parsed.En.Length > 0) line = parsed;
+            if (parsed.En.Length > 0 && !HasBanned(parsed.En, parsed.Ko)) break;
+        }
+        if (line is null) return null;
+        var en = SentenceGuard.Repair(SentenceGuard.Clean(line.En));
+        return string.IsNullOrEmpty(en) ? new SceneLine(true, "", "") : new SceneLine(true, en, SentenceGuard.Repair(SentenceGuard.Clean(line.Ko)) ?? "");
+    }
+
+    private static async Task<IReadOnlyList<SceneLine?>> EachAsync(IReadOnlyList<PageNote> pages, Func<PageNote, string> prompt, int tokens,
+        Func<PageNote, CancellationToken, Task<SceneLine?>> ask, IProgress<int>? done, CancellationToken ct)
     {
         // 가장 큰 쪽의 질문으로 동시 개수를 정한다(재시도는 그 요청 안에서 차례로).
-        int largest = pages.Select(p => ChatParallel.Cost(new ChatAsk(null, LinePrompt(premise, p), null, 0, LineTokens))).DefaultIfEmpty(0).Max();
+        int largest = pages.Select(p => ChatParallel.Cost(new ChatAsk(null, prompt(p), null, 0, tokens))).DefaultIfEmpty(0).Max();
         var gate = new object();
         int finished = 0;
         return await ChatParallel.MapAsync(pages, ChatParallel.Degree(largest), async (page, _, token) =>
         {
-            var line = await LineAsync(premise, page, token).ConfigureAwait(false);
+            var line = await ask(page, token).ConfigureAwait(false);
             lock (gate) done?.Report(++finished);
             return line;
         }, ct).ConfigureAwait(false);
     }
 
     private const int LineTokens = 200;
+    private const int PictureTokens = 260;   // 전제 몫까지 담아 문장이 길다
 
     private static string LinePrompt(string premise, PageNote page) =>
         ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), page.Reading.Scene);

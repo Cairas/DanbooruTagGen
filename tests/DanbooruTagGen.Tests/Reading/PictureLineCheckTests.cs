@@ -1,0 +1,62 @@
+using DanbooruTagGen.Core.Workbench;
+using DanbooruTagGen.Core.Workbench.Reading;
+
+namespace DanbooruTagGen.Tests.Reading;
+
+public class PictureLineCheckTests
+{
+    private const string Good = "A woman baker in a white apron kneads dough on a steel counter in a small kitchen";
+
+    private static AnalyzedImage Image(string id, params (string Tag, float Score)[] tags) =>
+        new() { Id = id, DisplayName = id + ".png", General = tags.ToDictionary(t => t.Tag, t => t.Score) };
+
+    private static IReadOnlyList<string> One(string en, params (string Tag, float Score)[] tags) =>
+        PictureLineCheck.Find(new[] { (Image("a", tags), en) })["a"];
+
+    [Fact]
+    public void GoodLine_NothingToCheck() => Assert.Empty(PictureLineCheck.Find(new[] { (Image("a"), Good) }));
+
+    [Fact]
+    public void NoLine_Flagged() => Assert.Equal(new[] { PictureLineCheck.NoLine }, One(""));
+
+    [Fact]
+    public void SameSentence_FlaggedOnEach_WithTheOthersName()
+    {
+        var found = PictureLineCheck.Find(new[] { (Image("a"), Good), (Image("b"), Good.ToUpperInvariant() + " "), (Image("c"), Good + " at night") });
+        Assert.Equal(new[] { "b.png와(과) 문장이 똑같음" }, found["a"]);
+        Assert.Equal(new[] { "a.png와(과) 문장이 똑같음" }, found["b"]);
+        Assert.False(found.ContainsKey("c"));   // 비슷한 것은 표시하지 않는다 — 다른 그림을 같다고 보지 않게
+    }
+
+    [Fact]
+    public void SameSentence_ThreeOrMore_SaysHowMany()
+    {
+        var found = PictureLineCheck.Find(new[] { (Image("a"), Good), (Image("b"), Good), (Image("c"), Good) });
+        Assert.Equal(new[] { "b.png 외 1장과 문장이 똑같음" }, found["a"]);
+    }
+
+    [Theory]
+    [InlineData("A woman smiles", PictureLineCheck.TooShort)]
+    [InlineData("A woman with long blonde hair reads a book in a library", PictureLineCheck.HairOrEyes)]
+    [InlineData("A green-eyed woman reads a thick book in a library", PictureLineCheck.HairOrEyes)]
+    [InlineData("A woman reads a book in a library, her ponytail over one shoulder", PictureLineCheck.HairOrEyes)]
+    public void Doubts_Found(string en, string reason) => Assert.Equal(new[] { reason }, One(en));
+
+    [Theory]
+    [InlineData("A woman in a blue dress sleeps on a bench, eyes closed, near a park gate")]
+    [InlineData("A woman in a blue dress ties her hair in front of a mirror in a bathroom")]
+    public void HairOrEyes_WithoutColourOrStyle_IsFine(string en) => Assert.Empty(PictureLineCheck.Find(new[] { (Image("a"), en) }));
+
+    [Fact]
+    public void TooLong_Flagged() => Assert.Equal(new[] { PictureLineCheck.TooLong }, One(string.Join(' ', Enumerable.Repeat("word", 61))));
+
+    [Fact]
+    public void Man_OnlyInSentence_Flagged()
+    {
+        const string en = "A woman pours coffee for a man in a grey suit in a small cafe";
+        Assert.Equal(new[] { PictureLineCheck.ManNotTagged }, One(en, ("1girl", 0.99f), ("cup", 0.8f)));
+        Assert.Empty(PictureLineCheck.Find(new[] { (Image("a", ("1girl", 0.99f), ("1boy", 0.2f)), en) }));
+        Assert.Empty(PictureLineCheck.Find(new[] { (Image("a", ("1girl", 0.99f), ("dark-skinned_male", 0.3f)), en) }));
+        Assert.Empty(PictureLineCheck.Find(new[] { (Image("a"), en) }));   // 점수가 없으면 판단하지 않는다
+    }
+}

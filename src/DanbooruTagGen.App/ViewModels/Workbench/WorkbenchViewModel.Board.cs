@@ -367,21 +367,18 @@ public sealed partial class WorkbenchViewModel
         var group = ((AlternativeSlot)Document.Recipe.Slots[slotIndex]).Groups[groupIndex];
         var link = LinkOf(group);
         var image = link is null ? null : Document.Meta.Images.FirstOrDefault(i => i.Id == link.ImageId);
-        string? path = image?.SourcePath is { } source && File.Exists(source) ? source : null;
-        bool fromThumb = false;
-        if (path is null && link is not null)
-        {
-            try
-            {
-                var thumb = WorkbenchStore.ThumbPath(AppPaths.WorkbenchDir, Document.Recipe.Id, link.ImageId);
-                if (File.Exists(thumb)) { path = thumb; fromThumb = true; }
-            }
-            catch (ArgumentException) { }
-        }
+        var (path, fromThumb) = link is null ? (null, false) : ImageFileOf(link.ImageId);
         var ctx = Context;
         var tags = string.Join(", ", group.Tags.Where(t => !BundleTags.IsSentence(t)).Select(t => FactsOf(t, ctx, _main.Conflicts).Display));
         var title = image is null ? group.Label : $"{group.Label} — {image.DisplayName}";
         return new CardPreview(title, path, fromThumb, group.Weight > 0, tags.Length > 0 ? tags : "태그 없음");
+    }
+
+    /// <summary>크게 볼 파일: 원본(분석할 때 기록한 경로)이 남아 있으면 원본, 아니면 썸네일. 둘 다 없으면 null.</summary>
+    private (string? Path, bool FromThumbnail) ImageFileOf(string imageId)
+    {
+        if (Document.Meta.Images.FirstOrDefault(i => i.Id == imageId)?.SourcePath is { } source && File.Exists(source)) return (source, false);
+        return ThumbFileOf(imageId) is { } thumb ? (thumb.Path, true) : (null, false);
     }
 
     /// <summary>분석 이미지의 썸네일(없거나 못 읽으면 null). 같은 파일은 다시 읽지 않는다.</summary>

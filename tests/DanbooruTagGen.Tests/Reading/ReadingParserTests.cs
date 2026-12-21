@@ -83,6 +83,7 @@ public class ReadingParserTests
                  {
                      ReadingPrompts.Page(hints), ReadingPrompts.Page(null), ReadingPrompts.Facts("[1] a", false), ReadingPrompts.Facts("[1] a", true),
                      ReadingPrompts.ChunkSummary("[1] a"), ReadingPrompts.Premise("{}"), ReadingPrompts.Line("pr", "", "sc"),
+                     ReadingPrompts.Picture("sc"),
                  })
             Assert.DoesNotContain("@", p);
         Assert.Contains("large breasts", ReadingPrompts.Page(hints));

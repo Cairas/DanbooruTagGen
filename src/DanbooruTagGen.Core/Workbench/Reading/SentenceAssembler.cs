@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
@@ -8,15 +9,30 @@ namespace DanbooruTagGen.Core.Workbench.Reading;
 /// <see cref="Text"/>는 넣은 문자열 그대로(<c>"(문장:1.7)"</c>) — 다시 돌릴 때 사용자가 고쳤는지를 이것과 같은지로 본다.</summary>
 public sealed record AutoSentence(string? ImageId, string Text, string Ko);
 
-/// <summary>넣을 것. <see cref="Premises"/>가 비어 있으면 전제는 건드리지 않는다("전제 빼고 넣기").
-/// <see cref="Lines"/>는 이미지 Id → 장면 문장, <see cref="DisableImageIds"/>는 끌 카드의 이미지(이야기 쪽).</summary>
-public sealed record SentencePlan(IReadOnlyList<PremiseCandidate> Premises, IReadOnlyDictionary<string, SceneLine> Lines, IReadOnlySet<string> DisableImageIds);
+/// <summary>넣을 것. <see cref="Premises"/>가 비어 있으면 전제는 건드리지 않는다("전제 빼고 넣기") — <see cref="ClearPremises"/>면 걷어 낸다.
+/// <see cref="Lines"/>는 이미지 Id → 장면 문장, <see cref="DisableImageIds"/>는 끌 카드의 이미지(이야기 쪽 · 뺀 그림).</summary>
+public sealed record SentencePlan(IReadOnlyList<PremiseCandidate> Premises, IReadOnlyDictionary<string, SceneLine> Lines, IReadOnlySet<string> DisableImageIds)
+{
+    /// <summary>서로 다른 그림: 전에 자동으로 넣은 전제를 걷어 낸다. 고친 것과 직접 넣은 것은 남긴다.</summary>
+    public bool ClearPremises { get; init; }
 
-public sealed record SentenceApplyResult(int PremisesPlaced, int LinesPlaced, int LinesKeptByUser, int CardsDisabled);
+    /// <summary>다시 켤 카드의 이미지(<see cref="SentenceAssembler.CardsOffAsStory"/>).</summary>
+    public IReadOnlySet<string> EnableImageIds { get; init; } = new HashSet<string>();
+}
+
+public sealed record SentenceApplyResult(int PremisesPlaced, int LinesPlaced, int LinesKeptByUser, int CardsDisabled)
+{
+    public int PremisesRemoved { get; init; }
+
+    /// <summary>전제를 걷어 낸 뒤 남은 것(고친 것 · 직접 넣은 것) — 여전히 모든 줄에 붙는다.</summary>
+    public int PremisesLeft { get; init; }
+
+    public int CardsEnabled { get; init; }
+}
 
 /// <summary>전제와 장면 문장을 레시피에 넣는다. 전제가 하나면 첫 고정 슬롯 맨 앞(없으면 고정 슬롯을 만든다),
 /// 여럿이면 줄마다 하나를 뽑는 "전제" 칸(고정 슬롯 바로 앞)에. 장면 문장은 그 이미지에 연결된 카드 맨 앞.
-/// 다시 돌릴 때 사용자가 고친 문장은 건드리지 않는다.</summary>
+/// 다시 돌릴 때 사용자가 고친 문장은 건드리지 않는다. 서로 다른 그림이면 전제 없이 장면 문장만 넣는다.</summary>
 public static class SentenceAssembler
 {
     public const double PremiseWeight = 1.3;
@@ -28,6 +44,7 @@ public static class SentenceAssembler
 
     public static SentenceApplyResult Apply(Recipe recipe, WorkbenchMeta meta, SentencePlan plan)
     {
+        int removed = plan.ClearPremises ? RemoveAutoPremises(recipe, meta) : 0;
         int premises = PlacePremises(recipe, meta, plan.Premises);
         var (placed, kept) = PlaceLines(recipe, meta, plan.Lines);
         int disabled = 0;
@@ -38,7 +55,53 @@ public static class SentenceAssembler
                     SceneGroups.Disable(group, key, meta);
                     disabled++;
                 }
-        return new SentenceApplyResult(premises, placed, kept, disabled);
+        int enabled = 0;
+        foreach (var imageId in plan.EnableImageIds)
+            foreach (var (group, key) in Cards(recipe, meta, imageId))
+                if (group.Weight == 0)
+                {
+                    SceneGroups.Enable(group, key, meta);
+                    enabled++;
+                }
+        return new SentenceApplyResult(premises, placed, kept, disabled)
+        {
+            PremisesRemoved = removed,
+            PremisesLeft = plan.ClearPremises ? PremisesIn(recipe) : 0,
+            CardsEnabled = enabled,
+        };
+    }
+
+    /// <summary>한 작품으로 읽었을 때 "이야기 쪽"이라고 꺼진 것으로 보이는 카드의 이미지: 꺼져 있고, 문장 분석을 했는데도 그 그림의 자동 문장이 없다.
+    /// 문장이 들어간 뒤 꺼진 카드는 사용자가 끈 것이라 넣지 않는다.</summary>
+    public static IReadOnlySet<string> CardsOffAsStory(Recipe recipe, WorkbenchMeta meta)
+    {
+        if (meta.AutoSentences.Count == 0) return new HashSet<string>();
+        var written = meta.AutoSentences.Select(a => a.ImageId).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        return meta.SceneLinks.Select(l => l.ImageId).Distinct(StringComparer.Ordinal)
+            .Where(id => !written.Contains(id) && Cards(recipe, meta, id).Any(c => c.Group.Weight == 0 && meta.DisabledGroupWeights.ContainsKey(c.Key)))
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>지금 레시피에 있는 전제 수: "전제" 칸의 것 + 고정 칸의 전제 문장(하나뿐이면 고정 칸에 넣는다).</summary>
+    private static int PremisesIn(Recipe recipe) =>
+        recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.Label == PremiseLabel).Sum(s => s.Tags.Count)
+        + recipe.Slots.OfType<FixedSlot>().Sum(s => s.Tags.Count(SentenceInsert.IsPremiseRaw));
+
+    /// <summary>기록해 둔 그대로 남아 있는 자동 전제를 모두 뺀다. 그 때문에 빈 "전제" 칸은 칸째 없앤다. 뺀 수.</summary>
+    private static int RemoveAutoPremises(Recipe recipe, WorkbenchMeta meta)
+    {
+        var old = meta.AutoSentences.Where(a => a.ImageId is null).Select(a => a.Text).ToHashSet(StringComparer.Ordinal);
+        meta.AutoSentences.RemoveAll(a => a.ImageId is null);
+        int removed = 0;
+        foreach (var (slot, tags) in TagLists(recipe).ToList())
+        {
+            int before = tags.Count;
+            for (int i = tags.Count - 1; i >= 0; i--)
+                if (old.Contains(tags[i])) tags.RemoveAt(i);
+            removed += before - tags.Count;
+            if (tags.Count == 0 && before > 0 && slot is RandomPoolSlot { Label: PremiseLabel, PoolId: "", ExtraPoolIds.Count: 0 }) recipe.Slots.Remove(slot);
+        }
+        return removed;
     }
 
     /// <summary>사용자가 확인 창에서 직접 고른 전제들이라, 지난번 전제가 기록 그대로 남아 있으면 걷어 내고 그 자리에 넣는다

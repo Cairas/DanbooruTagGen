@@ -150,6 +150,50 @@ public class SentenceReadingTests
         public void Report(int value) { lock (_gate) report(value); }
     }
 
+    // ── 서로 다른 그림: 그림마다 한 문장 ──
+
+    [Fact]
+    public async Task PictureLines_OnePerPicture_NoStoryOrPremise()
+    {
+        var pages = new[] { Note("1", "first scene", "a"), Note("2", "second scene"), Note("3", "third scene") };
+        var chat = new AsyncChat(async (ask, ct) =>
+        {
+            var which = ask.User.Contains("first scene") ? "one" : ask.User.Contains("second scene") ? "two" : "three";
+            await Task.Delay(which == "one" ? 150 : 10, ct);
+            return ScriptedChat.Ok($$"""{"line":"A woman (stands) in scene {{which}}.","line_ko":"장면"}""");
+        });
+        var done = new List<int>();
+        var lines = await new SentenceReading(chat).PictureLinesAsync(pages, new SyncProgress(done.Add), CancellationToken.None);
+
+        Assert.Equal(new[] { "one", "two", "three" }.Select(w => new SceneLine(true, $"A woman stands in scene {w}", "장면")), lines);
+        Assert.Equal(3, chat.Asks.Count);   // 줄거리도 전제도 묻지 않는다
+        Assert.All(chat.Asks, a => Assert.DoesNotContain("story", a.User, StringComparison.OrdinalIgnoreCase));
+        Assert.All(chat.Asks, a => Assert.DoesNotContain("nude_or_sex", a.User));   // 노출 여부로 거르지 않는다
+        Assert.Equal(new[] { 1, 2, 3 }, done.Order());
+    }
+
+    [Fact]
+    public async Task PictureLine_BannedOrEmpty_AsksAgain()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"line":"","line_ko":""}"""), ScriptedChat.Ok("""{"line":"A woman reads","line_ko":"읽는다"}"""));
+        var line = Assert.Single(await new SentenceReading(chat).PictureLinesAsync(new[] { Note("1", "scene") }, null, CancellationToken.None));
+        Assert.Equal(new SceneLine(true, "A woman reads", "읽는다"), line);
+        Assert.Equal(new[] { 0.3, 0.6 }, chat.Asks.Select(a => a.Temperature));
+
+        var banned = new ScriptedChat(ScriptedChat.Ok("""{"line":"A young woman reads","line_ko":"읽는다"}"""));
+        Assert.Equal(new SceneLine(true, "", ""), Assert.Single(await new SentenceReading(banned).PictureLinesAsync(new[] { Note("1", "scene") }, null, CancellationToken.None)));
+        Assert.Equal(2, banned.Asks.Count);
+    }
+
+    // 읽은 설명이 비면(못 쓰는 낱말뿐이라 버림) 물어도 지어낼 뿐이다
+    [Fact]
+    public async Task PictureLine_NoDescription_NotAsked()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman reads","line_ko":"읽는다"}"""));
+        Assert.Equal(new SceneLine(true, "", ""), Assert.Single(await new SentenceReading(chat).PictureLinesAsync(new[] { Note("1", " ") }, null, CancellationToken.None)));
+        Assert.Empty(chat.Asks);
+    }
+
     [Fact]
     public async Task Facts_BadThenOk_RetriesOnce()
     {

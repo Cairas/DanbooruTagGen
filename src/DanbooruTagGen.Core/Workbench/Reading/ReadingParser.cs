@@ -9,7 +9,7 @@ public sealed record StoryFacts(IReadOnlyDictionary<string, string> Values, stri
 /// <summary>전제 후보 하나: 영어 문장(프롬프트에 들어갈 것)과 한국어 뜻.</summary>
 public sealed record PremiseCandidate(string En, string Ko);
 
-/// <summary>쪽 하나의 장면 문장. <see cref="NudeOrSex"/>가 거짓이면 이야기 쪽(넣지 않고 카드를 끌 후보).</summary>
+/// <summary>쪽 하나의 장면 문장. <see cref="NudeOrSex"/>가 거짓이면 이야기 쪽(넣지 않고 카드를 끌 후보). 서로 다른 그림은 늘 참이다.</summary>
 public sealed record SceneLine(bool NudeOrSex, string En, string Ko);
 
 /// <summary>모델의 JSON 답을 읽는다. 작은 모델이라 모양이 흔들린다 — 문자열 자리에 배열이 오면 "; "로 잇고,
@@ -38,6 +38,9 @@ public static class ReadingParser
     public static PremiseCandidate? Premise(string json) => Read(json, o => new PremiseCandidate(Str(o, "premise_en"), Str(o, "premise_ko")));
 
     public static SceneLine? Line(string json) => Read(json, o => new SceneLine(Bool(o, "nude_or_sex"), Str(o, "line"), Str(o, "line_ko")));
+
+    /// <summary>서로 다른 그림의 문장. 노출 여부로 가리지 않으므로 늘 넣을 것(<see cref="SceneLine.NudeOrSex"/> 참)으로 준다.</summary>
+    public static SceneLine? Picture(string json) => Read(json, o => new SceneLine(true, Str(o, "line"), Str(o, "line_ko")));
 
     public static string? Summary(string json) => Read(json, o => Str(o, "summary"));
 

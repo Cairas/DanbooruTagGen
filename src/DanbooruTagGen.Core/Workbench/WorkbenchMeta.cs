@@ -11,6 +11,16 @@ public sealed record SceneLink(int AltOrdinal, int GroupIndex, string GroupLabel
 /// <summary>분석이 자동으로 넣은 태그. 기준을 바꿔 다시 나눌 때 이것만 걷어 낸다(사용자가 넣은 것은 건드리지 않는다).</summary>
 public sealed record AutoPlacedTag(string Tag, WorkbenchColumn Column, string Reason);
 
+/// <summary>참고 이미지들이 어떤 묶음인가. 앱이 짐작하지 않고 사용자가 고른다 — 서로 다른 그림을 한 작품으로 읽으면
+/// 몇 장의 특징이 전제가 되어 모든 줄에 붙는다. 저장 파일에 숫자로 남으므로 값을 바꾸지 않는다.</summary>
+public enum ImagesKind
+{
+    /// <summary>만화 · 같은 인물의 CG처럼 이어지는 한 작품: 줄거리 → 전제 → 장면 문장.</summary>
+    Story = 1,
+    /// <summary>서로 다른 그림: 그림마다 한 문장(전제 없음).</summary>
+    Separate = 2,
+}
+
 public sealed record ExcludedTag(string Tag, string Reason, int Count);
 
 /// <summary>판단·조립에 필요한 바깥 정보.</summary>
@@ -41,6 +51,9 @@ public sealed class WorkbenchMeta
 
     /// <summary>전용 사본이 된 축(슬롯 라벨) → 원래 공용 풀 이름. 화면에 "「풀」에서 만든 사본"이라고 보이려고.</summary>
     public Dictionary<string, string> LocalCopyOrigins { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>문장 분석에서 고른 묶음 종류. 아직 고른 적이 없으면 null.</summary>
+    public ImagesKind? ImagesKind { get; set; }
 
     /// <summary>문장 분석이 넣은 전제·장면 문장. 다시 돌릴 때 사용자가 고친 문장을 덮어쓰지 않으려고 넣은 문자열을 기억한다.</summary>
     public List<AutoSentence> AutoSentences { get; set; } = new();

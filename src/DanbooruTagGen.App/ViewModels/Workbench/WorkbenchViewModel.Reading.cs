@@ -9,7 +9,8 @@ using DanbooruTagGen.Llm;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
 
-/// <summary>[문장 분석]: 작업대 이미지를 로컬 언어 모델이 읽어 전제 문장과 장면 문장을 만든다.
+/// <summary>[문장 분석]: 작업대 이미지를 로컬 언어 모델이 읽어 문장을 만든다. 시작할 때 고른 종류(<see cref="ImagesKind"/>)에 따라
+/// 이어지는 작품이면 전제 문장과 장면 문장, 서로 다른 그림이면 전제 없이 그림마다 한 문장.
 /// 1단계(그림 읽기)는 그림 투영을 실은 서버, 2단계(줄거리·전제·장면 문장)는 글만 다루는 서버로 따로 켠다 — VRAM을 덜 쓰려고.
 /// 읽은 결과는 이미지 기록에 남아 다음에는 다시 읽지 않는다. 넣기는 확인 창에서 고른 뒤 되돌리기 한 번으로 묶는다.</summary>
 public sealed partial class WorkbenchViewModel
@@ -27,19 +28,14 @@ public sealed partial class WorkbenchViewModel
         if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) { StatusText = "언어 모델이 준비되지 않아 문장 분석을 하지 않았습니다."; return; }
 
         var plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: false);
-        if (plan.ToRead.Count == 0 && plan.AlreadyRead.Count > 0)
-        {
-            int c = ChoiceDialog.Ask(OwnerWindow, "문장 분석",
-                $"이미지 {plan.AlreadyRead.Count}장을 이미 읽었습니다. 그림을 다시 읽을까요, 읽은 결과로 줄거리·문장만 다시 만들까요?",
-                cancelIndex: 2, "다시 읽기", "읽은 것으로 정리만", "취소");
-            if (c == 2) return;
-            if (c == 0) plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: true);
-        }
         if (plan.ToRead.Count == 0 && plan.AlreadyRead.Count == 0)
         {
             StatusText = "읽을 수 있는 이미지가 없습니다 — 원본 파일이 없거나 이 기능 전에 분석한 이미지입니다. 이미지를 다시 넣어 주세요.";
             return;
         }
+        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, plan.ToRead.Count, plan.AlreadyRead.Count) is not { } start) return;
+        if (start.Reread) plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: true);
+        bool separate = start.Kind == ImagesKind.Separate;
         var missingNote = MissingNote(plan.Missing);
 
         var recipeId = Document.Recipe.Id;
@@ -60,7 +56,7 @@ public sealed partial class WorkbenchViewModel
             {
                 var pages = Pages(plan, readings);
                 if (pages.Count == 0) stopped = "읽은 그림이 없습니다";
-                else stopped = await RunLlmAsync(LlmPhase.Text, async chat => text = await ComposeAsync(chat, pages, cts.Token), status, cts.Token);
+                else stopped = await RunLlmAsync(LlmPhase.Text, async chat => text = await (separate ? ComposePicturesAsync(chat, pages, cts.Token) : ComposeAsync(chat, pages, cts.Token)), status, cts.Token);
             }
         }
         catch (OperationCanceledException) { stopped = "멈췄습니다"; }
@@ -79,6 +75,7 @@ public sealed partial class WorkbenchViewModel
             StatusText = "문장 분석 동안 다른 레시피를 열어서 결과를 넣지 않았습니다.";
             return;
         }
+        Document.Meta.ImagesKind = start.Kind;   // 다음에는 이것을 골라 둔다
         int stored = StoreReadings(readings);
         if (stopped is not null || text is null)
         {
@@ -88,7 +85,8 @@ public sealed partial class WorkbenchViewModel
             ReportFailures(failures);
             return;
         }
-        Insert(text, stored, failures, missingNote);
+        if (separate) InsertPictures(text, stored, failures, missingNote);
+        else Insert(text, stored, failures, missingNote);
     }
 
     /// <summary>서버를 켜고 일을 시킨다. 메모리가 모자라면 [다시 확인]으로 되풀이할 수 있다.
@@ -161,26 +159,48 @@ public sealed partial class WorkbenchViewModel
         var facts = await reader.FactsAsync(pages, ct);
         var premises = facts is null ? Array.Empty<PremiseCandidate>() : await reader.PremisesAsync(facts, ct);
         var context = premises.FirstOrDefault()?.En ?? "";
-        var linked = pages.Where(p => Document.Meta.SceneLinks.Any(l => l.ImageId == p.ImageId && SceneLinks.Resolve(Document.Recipe, l) is not null)).ToList();
+        var linked = LinkedPages(pages);
+        var results = await reader.LinesAsync(context, linked, LineProgress(linked.Count), ct);
         var lines = new Dictionary<string, SceneLine>(StringComparer.Ordinal);
-        // 쪽끼리는 기대지 않아 한꺼번에 묻는다(서버의 처리 칸 수만큼). 끝난 수만 보인다 — 끝나는 순서가 섞인다.
-        AnalysisText = $"장면 문장 0/{linked.Count}";
+        for (int i = 0; i < linked.Count; i++)
+            if (results[i] is { } line) lines[linked[i].ImageId] = line;
+        return new TextResult(facts, premises, lines);
+    }
+
+    /// <summary>2단계(서로 다른 그림): 줄거리와 전제를 묻지 않고 카드에 연결된 그림마다 한 문장. 답을 못 읽은 그림은 빈 문장으로 남겨 확인 창에서 알린다.</summary>
+    private async Task<TextResult> ComposePicturesAsync(ILlmChat chat, IReadOnlyList<PageNote> pages, CancellationToken ct)
+    {
+        var linked = LinkedPages(pages);
+        var results = await new SentenceReading(chat).PictureLinesAsync(linked, LineProgress(linked.Count), ct);
+        var lines = linked.Select((p, i) => (p.ImageId, Line: results[i] ?? new SceneLine(true, "", "")))
+            .ToDictionary(x => x.ImageId, x => x.Line, StringComparer.Ordinal);
+        return new TextResult(null, Array.Empty<PremiseCandidate>(), lines);
+    }
+
+    /// <summary>장면 카드에 연결된 그림만(넣을 자리가 있는 것).</summary>
+    private List<PageNote> LinkedPages(IReadOnlyList<PageNote> pages)
+    {
+        var ids = Document.Meta.SceneLinks.Where(l => SceneLinks.Resolve(Document.Recipe, l) is not null).Select(l => l.ImageId).ToHashSet(StringComparer.Ordinal);
+        return pages.Where(p => ids.Contains(p.ImageId)).ToList();
+    }
+
+    /// <summary>쪽끼리는 기대지 않아 한꺼번에 묻는다(서버의 처리 칸 수만큼). 끝난 수만 보인다 — 끝나는 순서가 섞인다.</summary>
+    private IProgress<int> LineProgress(int total)
+    {
+        AnalysisText = $"장면 문장 0/{total}";
+        AnalysisProgress = 0;
         var shownGate = new object();
         int shown = 0;
-        var progress = new Progress<int>(n =>
+        return new Progress<int>(n =>
         {
             lock (shownGate)   // 이 일이 UI 스레드 밖에서 돌면 알림이 스레드 풀에서 섞여 올 수 있다 — 숫자가 뒤로 가지 않게
             {
                 if (n <= shown) return;
                 shown = n;
             }
-            AnalysisText = $"장면 문장 {n}/{linked.Count}";
-            AnalysisProgress = (double)n / Math.Max(1, linked.Count);
+            AnalysisText = $"장면 문장 {n}/{total}";
+            AnalysisProgress = (double)n / Math.Max(1, total);
         });
-        var results = await reader.LinesAsync(context, linked, progress, ct);
-        for (int i = 0; i < linked.Count; i++)
-            if (results[i] is { } line) lines[linked[i].ImageId] = line;
-        return new TextResult(facts, premises, lines);
     }
 
     /// <summary>읽은 결과를 지금 문서의 이미지 기록에 넣는다(분석 중 되돌리기로 기록이 바뀌었을 수 있어 Id로 찾는다). 넣은 수.</summary>
@@ -224,6 +244,45 @@ public sealed partial class WorkbenchViewModel
         var summary = $"전제 {result.PremisesPlaced}개" + (result.PremisesPlaced > 1 ? "(줄마다 하나)" : "") + $" · 장면 문장 {result.LinesPlaced}장을 넣었습니다";
         if (result.LinesKeptByUser > 0) summary += $"(고친 문장 {result.LinesKeptByUser}장은 그대로)";
         if (result.CardsDisabled > 0) summary += $" · 이야기 카드 {result.CardsDisabled}장을 껐습니다";
+        StatusText = summary + "." + missingNote;
+        ReportFailures(failures);
+    }
+
+    /// <summary>서로 다른 그림: 확인 창(기본 모두 넣기) → 그림마다 제 카드에(되돌리기 한 번). 전에 자동으로 넣은 전제는 걷어 낸다.</summary>
+    private void InsertPictures(TextResult text, int stored, IReadOnlyList<string> failures, string missingNote)
+    {
+        var images = Document.Meta.Images.Where(i => text.Lines.ContainsKey(i.Id))
+            .OrderBy(i => i.DisplayName, Comparer<string>.Create(PageOrder.Compare)).ToList();
+        var offAsStory = SentenceAssembler.CardsOffAsStory(Document.Recipe, Document.Meta).Where(text.Lines.ContainsKey).ToHashSet(StringComparer.Ordinal);
+        PictureLinesChoice? choice = null;
+        if (images.Count > 0)
+        {
+            var doubts = PictureLineCheck.Find(images.Select(i => (i, text.Lines[i.Id].En)).ToList());
+            var rows = images.Select(i => new PictureLineRow(i.Id, i.DisplayName, text.Lines[i.Id], doubts.GetValueOrDefault(i.Id, Array.Empty<string>()), ThumbnailOf)).ToList();
+            choice = PictureLinesWindow.Ask(OwnerWindow, rows, offAsStory.Count, Document.Meta.AutoSentences.Count(a => a.ImageId is null), ImageFileOf);
+        }
+        if (choice is null)
+        {
+            if (stored > 0) Commit("그림 읽기");
+            StatusText = (images.Count == 0 ? "장면 카드에 연결된 그림이 없어 문장을 만들지 않았습니다" : "문장을 넣지 않았습니다") +
+                         "(읽은 결과는 남겨 두어 다음에는 빠릅니다)." + missingNote;
+            ReportFailures(failures);
+            return;
+        }
+
+        var plan = new SentencePlan(Array.Empty<PremiseCandidate>(), choice.Lines, choice.TurnOff)
+        {
+            ClearPremises = true,
+            EnableImageIds = choice.TurnOnStoryCards ? offAsStory.Except(choice.LeftOut).ToHashSet(StringComparer.Ordinal) : new HashSet<string>(),
+        };
+        var result = SentenceAssembler.Apply(Document.Recipe, Document.Meta, plan);
+        Commit("문장 분석");
+        var summary = $"그림마다 한 문장씩 {result.LinesPlaced}장에 넣었습니다";
+        if (result.LinesKeptByUser > 0) summary += $"(고친 문장 {result.LinesKeptByUser}장은 그대로)";
+        if (result.CardsEnabled > 0) summary += $" · 카드 {result.CardsEnabled}장을 다시 켰습니다";
+        if (result.CardsDisabled > 0) summary += $" · 뺀 그림의 카드 {result.CardsDisabled}장을 껐습니다";
+        if (result.PremisesRemoved > 0) summary += $" · 전에 넣은 전제 {result.PremisesRemoved}개를 뺐습니다";
+        if (result.PremisesLeft > 0) summary += $" · 직접 고치거나 넣은 전제 {result.PremisesLeft}개는 남아 모든 그림에 붙습니다(필요 없으면 지우세요)";
         StatusText = summary + "." + missingNote;
         ReportFailures(failures);
     }

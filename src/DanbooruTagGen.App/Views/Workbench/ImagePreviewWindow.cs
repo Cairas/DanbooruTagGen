@@ -23,13 +23,16 @@ public sealed class ImagePreviewWindow : Window
     private readonly TextBlock _note = new() { Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
     private readonly TextBlock _position = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0), MinWidth = 56, TextAlignment = TextAlignment.Center };
     private readonly TextBlock _tags = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 6, 0, 0), MaxHeight = 60 };
-    private readonly CheckBox _on = new() { Content = "이 장면 켜기 (스페이스)", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+    private readonly string _textLabel;
+    private readonly CheckBox _on = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
     private int _index;
     private bool _loading;
 
-    private ImagePreviewWindow(int count, int start, Func<int, CardPreview> get, Action<int, bool> setOn)
+    private ImagePreviewWindow(int count, int start, Func<int, CardPreview> get, Action<int, bool> setOn, string onText, string textLabel)
     {
         _count = count;
+        _on.Content = onText;
+        _textLabel = textLabel;
         _get = get;
         _setOn = setOn;
         _index = start;
@@ -73,10 +76,13 @@ public sealed class ImagePreviewWindow : Window
     }
 
     /// <summary>창을 띄우고 닫힐 때까지 기다린다. <paramref name="get"/>은 매번 문서에서 새로 읽는다(켜고 끄면 보드가 다시 만들어진다).</summary>
-    public static void Browse(Window? owner, int count, int start, Func<int, CardPreview> get, Action<int, bool> setOn)
+    /// <param name="onText">체크칸 글(무엇을 켜고 끄는지).</param>
+    /// <param name="textLabel">그림 아래 글 앞에 붙일 이름표.</param>
+    public static void Browse(Window? owner, int count, int start, Func<int, CardPreview> get, Action<int, bool> setOn,
+        string onText = "이 장면 켜기 (스페이스)", string textLabel = "태그: ")
     {
         if (count <= 0) return;
-        var window = new ImagePreviewWindow(count, Math.Clamp(start, 0, count - 1), get, setOn) { Owner = owner ?? Application.Current.MainWindow };
+        var window = new ImagePreviewWindow(count, Math.Clamp(start, 0, count - 1), get, setOn, onText, textLabel) { Owner = owner ?? Application.Current.MainWindow };
         window.ShowDialog();
     }
 
@@ -116,7 +122,7 @@ public sealed class ImagePreviewWindow : Window
             Title = card.Title;
             _position.Text = $"{_index + 1} / {_count}";
             _on.IsChecked = card.IsOn;
-            _tags.Text = "태그: " + card.Tags;
+            _tags.Text = _textLabel + card.Tags;
             _image.Source = card.Path is null ? null : Open(card.Path);
             _note.Text = card.Path is null || _image.Source is null ? "이미지 파일을 찾지 못했습니다."
                 : card.FromThumbnail ? "원본 파일을 찾지 못해 작은 썸네일로 보입니다."
