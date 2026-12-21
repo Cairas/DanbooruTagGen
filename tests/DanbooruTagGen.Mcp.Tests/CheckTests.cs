@@ -31,6 +31,31 @@ public class CheckTests
         return m.Check.Issues(m.Lib.Find("preset-r-n9").Recipe, m.Lib.Get().Pools, m.Lib.Get(), deep);
     }
 
+    /// <summary>앱의 생성 탭과 같은 조건: 모델이 Anima이고 끄지 않았을 때만 작가 이름 앞에 @를 붙인다.</summary>
+    [Theory]
+    [InlineData("{}", false)]
+    [InlineData("{\"outputModel\":0,\"markArtists\":true}", false)]
+    [InlineData("{\"outputModel\":1}", true)]
+    [InlineData("{\"outputModel\":1,\"markArtists\":false}", false)]
+    public void Settings_MarkArtists_OnlyForAnima(string json, bool expected) =>
+        Assert.Equal(expected, AppSettings.Parse(json).Options.MarkArtists);
+
+    [Theory]
+    [InlineData(1, "@some painter")]
+    [InlineData(0, "some painter")]
+    public void Sample_MarksArtistsLikeTheApp(int model, string expected)
+    {
+        using var t = new TestRepo();
+        File.AppendAllText(Path.Combine(t.Data, "danbooru.csv"), "\nsome_painter,1,900,\"\"\n");
+        TestRepo.Write(t.SettingsPath, File.ReadAllText(t.SettingsPath).Replace("\"lastOutputDir\"", $"\"outputModel\": {model}, \"lastOutputDir\""));
+        t.AddRecipe("preset-r-n9", "", Simple("preset-r-n9", "\"1girl\",\"some_painter\""));
+        var m = Make(t);
+
+        var (result, _) = m.Sample.Run(m.Lib.Find("preset-r-n9").Recipe, m.Lib.Get().Pools, m.Lib.Get(), 1, 1);
+
+        Assert.Equal($"1girl, {expected}", Assert.Single(result.Lines));
+    }
+
     [Fact]
     public void Clean_HasNoBlocking()
     {

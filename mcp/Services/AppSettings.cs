@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Tokenization;
 
 namespace DanbooruTagGen.Mcp.Services;
 
@@ -31,6 +32,8 @@ public sealed record AppSettings(
         string Text(string name) =>
             root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
 
+        bool forAnima = root.TryGetProperty("outputModel", out var model) && model.ValueKind == JsonValueKind.Number
+            && model.TryGetInt32(out var kind) && kind == (int)ModelKind.Anima;
         var d = new GenerationOptions();
         var options = new GenerationOptions
         {
@@ -39,6 +42,7 @@ public sealed record AppSettings(
             AvoidConflicts = Bool("avoidConflicts", d.AvoidConflicts),
             LocalConflictFiltering = Bool("localConflictFiltering", true), // 앱 기본값(Settings)과 같이 켬
             UnderscoreToSpace = Bool("underscoreToSpace", d.UnderscoreToSpace),
+            MarkArtists = forAnima && Bool("markArtists", true), // 앱 기본값(Settings)과 같이 켬
             AutoOrderTags = Bool("autoOrderTags", d.AutoOrderTags),
             StopWhenExhausted = Bool("stopWhenExhausted", d.StopWhenExhausted),
             Sampling = Bool("weightedSampling", false) ? SamplingMode.Weighted : SamplingMode.Uniform,

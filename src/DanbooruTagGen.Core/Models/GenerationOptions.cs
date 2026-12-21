@@ -30,6 +30,8 @@ public sealed record GenerationOptions
     public bool LocalConflictFiltering { get; set; }
     /// <summary>출력 시 '_'를 공백으로 (SD 프롬프트 관례: long_hair -> long hair). 기본 켜짐.</summary>
     public bool UnderscoreToSpace { get; set; } = true;
+    /// <summary>사전의 작가 이름 앞에 '@'를 붙인다(Anima 표기). 사전이 주입되지 않으면 무시된다. 어떤 줄이 뽑히는지는 바뀌지 않는다.</summary>
+    public bool MarkArtists { get; set; }
     /// <summary>랜덤 슬롯 추첨 방식. 기본 Uniform(기존 동작 보존). 빈도 메타데이터가
     /// 주입되지 않으면 Weighted여도 Uniform으로 폴백한다.</summary>
     public SamplingMode Sampling { get; set; } = SamplingMode.Uniform;

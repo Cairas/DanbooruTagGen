@@ -24,6 +24,8 @@ public sealed class Settings
     public bool LocalConflictFiltering { get; set; } = true;
     public bool InsertBlankLine { get; set; } = true;
     public bool UnderscoreToSpace { get; set; } = true;
+    /// <summary>Anima에 넣을 줄에서 작가 이름 앞에 @를 붙일지(GenerationOptions.MarkArtists).</summary>
+    public bool MarkArtists { get; set; } = true;
     public bool WeightedSampling { get; set; }
     public bool AutoOrderTags { get; set; }
     /// <summary>일괄 생성을 레시피마다 별도 파일로 쓸지(출력 경로의 폴더에 "레시피 이름.txt").

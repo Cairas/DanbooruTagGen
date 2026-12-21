@@ -17,6 +17,17 @@ public class LineStatsTests
         Assert.Equal(2.5, stats.Average);
     }
 
+    /// <summary>작가 이름 앞의 @(Anima)가 붙어도 사전에 있는 태그다 — 자유 문장으로 세지 않는다.</summary>
+    [Fact]
+    public void ArtistMarkDoesNotTurnATagIntoAPhrase()
+    {
+        var tags = new FakeTagLookup().Add("big_painter", 10);
+
+        Assert.False(LineStats.IsPhraseItem("@big painter", tags));
+        Assert.False(LineStats.IsPhraseItem("big painter", tags));
+        Assert.True(LineStats.IsPhraseItem("a painter in a big room", tags));
+    }
+
     [Fact]
     public void CountsLinesOverTheBudget()
     {

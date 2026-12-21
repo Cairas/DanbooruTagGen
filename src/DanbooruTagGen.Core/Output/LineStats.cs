@@ -145,9 +145,9 @@ public static class LineStats
     /// 사전이 없으면: <see cref="PhraseMinWordsWithoutLookup"/>단어 이상이면 자연어(근사).</summary>
     internal static bool IsPhraseItem(string item, ITagLookup? lookup)
     {
-        // 출력 줄은 태그명 괄호가 이스케이프돼 있다(piledriver \(sex\)) — 사전 대조 전에 되돌린다.
+        // 출력 줄은 태그명 괄호가 이스케이프돼 있고(piledriver \(sex\)) Anima용이면 작가 이름 앞에 @가 있다 — 사전 대조 전에 되돌린다.
         var stripped = TagKey.StripWeight(item, out _);
-        var core = TagKey.UnescapeParens(stripped);
+        var core = TagKey.UnescapeParens(stripped).TrimStart('@');
         if (!core.Any(char.IsWhiteSpace)) return false;
         if (lookup != null)
             return lookup.Lookup(TagKey.Normalize(core)) is null

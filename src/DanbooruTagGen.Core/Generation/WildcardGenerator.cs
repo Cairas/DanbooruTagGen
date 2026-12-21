@@ -173,7 +173,7 @@ public sealed class WildcardGenerator
 
         // 정렬과 출력 문자열은 채택된 줄에만 만든다. 중복·모순 판정은 판정 키 집합으로 하므로 태그 순서와 무관하다 —
         // 예전엔 버리는 시도마다 만들어, 재추첨이 많은 레시피일수록 헛일이 커졌다.
-        string Render(List<string> tags) => JoinLine(orderer is null ? tags : orderer.Reorder(tags), options);
+        string Render(List<string> tags) => JoinLine(orderer is null ? tags : orderer.Reorder(tags), options, tagInfo);
 
         // 서로 다른 줄이 바닥났을 때(재추첨 한도를 다 써도 중복): 조합이 작은 레시피는 가능한 조합을 전부 펼쳐 아직 안 나온 것으로
         // 정확히 채운다(CombinationEnumerator). 펼칠 수 없을 만큼 크면 StopWhenExhausted는 "연달아 실패하면 멈춤"으로 근사한다.
@@ -445,30 +445,26 @@ public sealed class WildcardGenerator
     /// <para>마지막으로 리터럴 괄호를 이스케이프한다(<see cref="TagKey.EscapeLiteralParens"/>): <c>piledriver_(sex)</c> →
     /// <c>piledriver_\(sex\)</c>. A1111/ComfyUI는 맨 괄호를 강조 그룹으로 읽어 태그명이 깨진다. 가중치 문법
     /// <c>(본문:1.2)</c>의 바깥 괄호는 그대로 둔다. 괄호 없는 태그(대부분)는 한 글자도 안 바뀐다.</para></summary>
-    private static string JoinLine(List<string> tags, GenerationOptions options)
+    private static string JoinLine(List<string> tags, GenerationOptions options, ITagLookup? tagInfo)
     {
         var outputs = new List<string>(tags.Count);
         foreach (var t in tags)
         {
             var o = TagKey.OutputText(t);
             if (o.Length == 0 && t.Length > 0) continue;
+            if (options.MarkArtists && tagInfo is not null) o = OutputNotation.WithArtistMarks(o, tagInfo);
             outputs.Add(TagKey.EscapeLiteralParens(o));
         }
         return options.UnderscoreToSpace
-            ? string.Join(", ", outputs.Select(ToDisplay))
+            ? string.Join(", ", outputs.Select(OutputNotation.Spaced))
             : string.Join(", ", outputs);
     }
-
-    /// <summary>출력용 표기. '_'를 공백으로 바꾸되 <c>@_@</c>처럼 **글자가 없는 기호 태그**는
-    /// 건드리지 않는다 — 바꾸면 "@ @"가 되어 원래 뜻(어질어질한 눈)을 잃는다.</summary>
-    private static string ToDisplay(string tag) =>
-        tag.Any(char.IsLetter) ? tag.Replace('_', ' ') : tag;
 
     internal string GenerateLine(
         Recipe recipe,
         IReadOnlyDictionary<string, Pool> poolsById,
         GenerationOptions options,
-        IRandomSource rnd) => JoinLine(GenerateLineTags(recipe, poolsById, options, rnd), options);
+        IRandomSource rnd) => JoinLine(GenerateLineTags(recipe, poolsById, options, rnd), options, tagInfo: null);
 
     /// <summary>랜덤 슬롯의 후보를 결정한다: 인라인 Tags, PoolId가 가리키는 풀, ExtraPoolIds로
     /// 체이닝된 풀들의 후보를 전부 합친다(중복 제거). 예전엔 Tags가 하나라도 있으면 PoolId를

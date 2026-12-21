@@ -22,7 +22,7 @@ public sealed class SampleRunner(Library library)
         if (lines is < 1 or > MaxLines) throw new ToolError($"줄 수는 1~{MaxLines}입니다.");
         int used = seed ?? Random.Shared.Next(1, int.MaxValue);
         var options = lib.Settings.Options with { LineCount = lines, Seed = used, CaptureOrigins = origins };
-        var tagInfo = options.Sampling == SamplingMode.Weighted || options.AutoOrderTags ? library.Tags : null;
+        var tagInfo = options.Sampling == SamplingMode.Weighted || options.AutoOrderTags || options.MarkArtists ? library.Tags : null;
         GenerationResult result;
         try { result = new WildcardGenerator().Generate(recipe, pools, options, lib.Conflicts, tagInfo); }
         catch (GenerationValidationException ex) { throw new ToolError("생성할 수 없는 레시피입니다: " + ex.Message); }

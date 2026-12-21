@@ -84,7 +84,11 @@
                     <CheckBox Content="모순 태그 회피 (예: long_hair + short_hair)" IsChecked="{Binding AvoidConflicts}"/>
                     <CheckBox Margin="16,0,0,0" IsChecked="{Binding LocalConflictFiltering}" IsEnabled="{Binding AvoidConflicts}"
                               Content="슬롯 단위로 먼저 걸러내기 (앞쪽 슬롯 우선)"/>
-                    <CheckBox Content="_→공백 (long_hair → long hair)" IsChecked="{Binding UnderscoreToSpace}"/>
+                    <CheckBox Content="_→공백 (long_hair → long hair)" IsChecked="{Binding UnderscoreToSpace}"
+                              ToolTip="score_7 같은 점수 태그는 모델이 밑줄째로 배워서 바꾸지 않습니다."/>
+                    <CheckBox Content="작가 이름 앞에 @ 붙이기 (Anima)" IsChecked="{Binding MarkArtists}"
+                              Visibility="{Binding IsForAnima, Converter={StaticResource BoolToVis}}"
+                              ToolTip="Anima는 작가 이름 앞에 @가 없으면 거의 듣지 않습니다. 태그 사전에 작가로 올라 있는 이름에만 붙입니다."/>
                     <CheckBox Content="빈도 가중 추첨 (인기 태그 우대)" IsChecked="{Binding WeightedSampling}"/>
                     <CheckBox Content="태그 순서 자동 배치 (표준 프롬프트 순서)" IsChecked="{Binding AutoOrderTags}"/>
                     <CheckBox Content="파일에 빈 줄 띄움" IsChecked="{Binding InsertBlankLine}"/>

@@ -111,6 +111,9 @@ public sealed partial class GenerationViewModel : ObservableObject
     [ObservableProperty] private bool _localConflictFiltering = true;
     [ObservableProperty] private bool _insertBlankLine = true;
     [ObservableProperty] private bool _underscoreToSpace = true;
+    /// <summary>Anima에 넣을 줄이면 작가 이름 앞에 @를 붙인다. 다른 모델일 때는 쓰이지 않는다.</summary>
+    [ObservableProperty] private bool _markArtists = true;
+    public bool IsForAnima => ProfileModel == Core.Tokenization.ModelKind.Anima;
     /// <summary>빈도 가중 추첨(인기 태그가 더 자주). 기본 꺼짐 — 균등 추첨.</summary>
     [ObservableProperty] private bool _weightedSampling;
     /// <summary>표준 프롬프트 순서로 자동 정렬. 기본 꺼짐.</summary>
@@ -170,7 +173,9 @@ public sealed partial class GenerationViewModel : ObservableObject
     /// <summary>생성할 때마다 결과 창을 자동으로 연다(기본 끔 — 매번 뜨면 번거롭다).</summary>
     [ObservableProperty] private bool _autoOpenResults;
     /// <summary>프로필 저장용: 모델(IL/Anima)과 토큰 기준(빈 칸 = 모델 기본값).</summary>
-    [ObservableProperty] private Core.Tokenization.ModelKind _profileModel = Core.Tokenization.ModelKind.IL;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsForAnima))]
+    private Core.Tokenization.ModelKind _profileModel = Core.Tokenization.ModelKind.IL;
     [ObservableProperty] private string _profileTokenLimitText = "";
     public Core.Tokenization.ModelKind[] ModelKinds { get; } = { Core.Tokenization.ModelKind.IL, Core.Tokenization.ModelKind.Anima };
 
@@ -209,7 +214,7 @@ public sealed partial class GenerationViewModel : ObservableObject
     private static readonly HashSet<string> AdvancedProps = new()
     {
         nameof(SeedText), nameof(DedupeWithinLine), nameof(AvoidDuplicateLines), nameof(StopWhenExhausted), nameof(AvoidConflicts),
-        nameof(LocalConflictFiltering), nameof(UnderscoreToSpace), nameof(WeightedSampling), nameof(AutoOrderTags),
+        nameof(LocalConflictFiltering), nameof(UnderscoreToSpace), nameof(MarkArtists), nameof(ProfileModel), nameof(WeightedSampling), nameof(AutoOrderTags),
         nameof(InsertBlankLine), nameof(QualityTagsEnabled), nameof(AutoOpenResults),
     };
 
@@ -223,6 +228,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         if (!AvoidConflicts) d.Add("모순 회피 끔");
         else if (!LocalConflictFiltering) d.Add("슬롯 단위 걸러내기 끔");
         if (!UnderscoreToSpace) d.Add("_ 그대로");
+        if (IsForAnima && !MarkArtists) d.Add("작가 @ 끔");
         if (WeightedSampling) d.Add("빈도 가중");
         if (AutoOrderTags) d.Add("자동 정렬");
         if (!InsertBlankLine) d.Add("빈 줄 안 띄움");
@@ -793,6 +799,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         LocalConflictFiltering = s.LocalConflictFiltering;
         InsertBlankLine = s.InsertBlankLine;
         UnderscoreToSpace = s.UnderscoreToSpace;
+        MarkArtists = s.MarkArtists;
         WeightedSampling = s.WeightedSampling;
         AutoOrderTags = s.AutoOrderTags;
         QualityTagsEnabled = s.QualityTagsEnabled;
@@ -825,6 +832,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         s.LocalConflictFiltering = LocalConflictFiltering;
         s.InsertBlankLine = InsertBlankLine;
         s.UnderscoreToSpace = UnderscoreToSpace;
+        s.MarkArtists = MarkArtists;
         s.WeightedSampling = WeightedSampling;
         s.AutoOrderTags = AutoOrderTags;
         s.QualityTagsEnabled = QualityTagsEnabled;
@@ -848,6 +856,7 @@ public sealed partial class GenerationViewModel : ObservableObject
         AvoidConflicts = AvoidConflicts,
         LocalConflictFiltering = LocalConflictFiltering,
         UnderscoreToSpace = UnderscoreToSpace,
+        MarkArtists = MarkArtists && IsForAnima,
         Sampling = WeightedSampling ? SamplingMode.Weighted : SamplingMode.Uniform,
         AutoOrderTags = AutoOrderTags,
         StopWhenExhausted = StopWhenExhausted,
