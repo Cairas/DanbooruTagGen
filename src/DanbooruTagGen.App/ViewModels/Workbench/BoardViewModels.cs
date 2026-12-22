@@ -82,6 +82,7 @@ public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemo
         if (IsTagsOpen) EnsureTags(oldTags);
         else SelectedTag = null;
         OnPropertyChanged(nameof(SummaryText));
+        OnPropertyChanged(nameof(HasLinks));
         RefreshVisible();
         RefreshPicked();
         if (IsStrengthOpen) OnPropertyChanged(nameof(Strength));
@@ -238,6 +239,13 @@ public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemo
     /// <summary>고른 카드의 그림마다 지금 읽은 내용으로 문장을 새로 받아 확인 창에.</summary>
     [RelayCommand]
     private Task RemakePicked() => _owner.RemakePickedAsync(SlotIndex, PickedIndexes);
+
+    /// <summary>그림이 이어진 카드가 있다 — [문장 확인 창]을 보인다.</summary>
+    public bool HasLinks => Cards.Any(c => c.HasLink);
+
+    /// <summary>[문장 확인 창]: 고른 카드(없으면 보이는 카드)에 지금 든 문장으로 문장 확인 창을 연다.</summary>
+    [RelayCommand]
+    private Task ReviewSentences() => _owner.ReviewPlacedAsync(SlotIndex, HasPicked ? PickedIndexes : VisibleCards.Select(c => c.GroupIndex).ToList());
 
     // ───── 태그 모아 보기: 카드마다 따로 든 태그를 묶음 전체로 세어 한 번에 빼거나 옮긴다 ─────
 

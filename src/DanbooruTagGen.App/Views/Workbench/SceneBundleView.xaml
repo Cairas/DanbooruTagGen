@@ -344,6 +344,9 @@
                             </TextBlock.Style>
                         </TextBlock>
                     </Grid>
+                    <Button Content="문장 확인 창" Command="{Binding ReviewSentencesCommand}" Padding="8,1" Margin="0,0,4,0" VerticalAlignment="Center"
+                            Visibility="{Binding HasLinks, Converter={StaticResource BoolToVis}}"
+                            ToolTip="보이는 카드(여러 장 고르기로 고른 카드가 있으면 그 카드)에 지금 든 문장으로 문장 확인 창을 엽니다.&#x0a;여러 줄을 골라 한꺼번에 다시 받거나 같은 말로 고치고, 넣으면 바뀐 줄만 그 자리에 들어갑니다(세기 그대로)."/>
                     <ToggleButton Content="여러 장 고르기" IsChecked="{Binding IsPicking}" Padding="8,1" Margin="0,0,4,0" VerticalAlignment="Center"
                                   ToolTip="카드마다 고르는 칸을 보이고, 고른 카드를 한 번에 켜거나 끄거나 지웁니다."/>
                     <ToggleButton Content="세기 한 번에" IsChecked="{Binding IsStrengthOpen}" Padding="8,1" Margin="0,0,4,0" VerticalAlignment="Center"
