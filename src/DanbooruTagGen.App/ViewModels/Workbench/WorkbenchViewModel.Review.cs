@@ -1,3 +1,4 @@
+using System.IO;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.Core.Models;
@@ -13,7 +14,8 @@ public sealed partial class WorkbenchViewModel
 {
     private sealed record Answer(SceneLine? Line);
 
-    private sealed class ReviewFixHost(WorkbenchViewModel owner, FixSession session, Dictionary<string, PageNote> pages, bool story)
+    /// <param name="direct">JoyCaption만으로 받은 줄: [다시 받기]는 JoyCaption이 그 그림을 다시 본다.</param>
+    private sealed class ReviewFixHost(WorkbenchViewModel owner, FixSession session, Dictionary<string, PageNote> pages, bool story, bool direct = false)
         : IFixHost
     {
         public FixSession Session => session;
@@ -34,6 +36,7 @@ public sealed partial class WorkbenchViewModel
         public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct)
         {
             if (row.Key is not string id || !pages.TryGetValue(id, out var page)) return Task.FromResult(FixReply.Failed("이 그림은 읽은 내용이 없어 다시 받을 수 없습니다."));
+            if (direct) return owner.DirectRetryAsync(session, id, ct);
             return RetryLineAsync(session, owner.Reader, page, story, story ? Premise() : "", row.En, ct);
         }
 
@@ -57,6 +60,25 @@ public sealed partial class WorkbenchViewModel
             var reader = readerOf(chat);
             return new Answer(story ? await reader.RetryLineAsync(premise, page, previous, token) : await reader.RetryPictureLineAsync(page, previous, token));
         }, ct);
+        return LineReply(call);
+    }
+
+    /// <summary>JoyCaption만의 [다시 받기]: 그 그림의 원본을 JoyCaption이 더 뜨겁게 다시 보고 문장 하나.</summary>
+    private async Task<FixReply> DirectRetryAsync(FixSession session, string imageId, CancellationToken ct)
+    {
+        if (Document.Meta.Images.FirstOrDefault(i => i.Id == imageId)?.SourcePath is not { } path || !File.Exists(path))
+            return FixReply.Failed("원본 파일이 없어 다시 받을 수 없습니다 — 원래 문장을 둡니다.");
+        byte[] jpeg;
+        try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(path), ct); }
+        catch (ImageLoadException ex) { return FixReply.Failed($"{ex.Reason} — 원래 문장을 둡니다."); }
+        var call = await session.CaptionAsync(async (chat, token) =>
+            new Answer(await new SentenceReading(chat) { Log = LogUnreadable }.CaptionLineAsync(jpeg, again: true, token)), ct);
+        return LineReply(call);
+    }
+
+    /// <summary>다시 받은 줄을 고치기 줄의 답으로.</summary>
+    private static FixReply LineReply(Views.Workbench.WriterCall<Answer> call)
+    {
         if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "받지 못했습니다 — 원래 문장을 둡니다.");
         return answer.Line switch
         {

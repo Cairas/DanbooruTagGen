@@ -83,6 +83,7 @@ internal static partial class Checks
 
         CardTagsCheck(workbench, job);
         await FirstDialogAsync();
+        await DirectAsync(workbench, job);
     }
 
     /// <summary>장면 문장 질문에 줄 카드 태그: 카드의 장면 문장은 넣지 않고(넣으면 베낀다) 태그는 낱말로.</summary>
@@ -133,7 +134,7 @@ internal static partial class Checks
         Expect("그것만 다시 읽는 버튼 · 정리만 · 모두 다시", HasButton("다르게 읽은 것도 다시 읽기") && HasButton("읽은 것으로 정리만") && HasButton("모두 다시 읽기") && !HasButton("시작"));
         var models = Find<ComboBox>(dialog).Single();
         var joy = Find<CheckBox>(dialog).Single();
-        Expect("모델 고르기 두 가지 · JoyCaption 칸", models.Items.Count == 2 && Texts().Contains("그림 묘사에 JoyCaption 쓰기", StringComparison.Ordinal));
+        Expect("모델 고르기 세 가지 · JoyCaption 칸", models.Items.Count == 3 && Texts().Contains("그림 묘사에 JoyCaption 쓰기", StringComparison.Ordinal));
         await Do("JoyCaption 켜기", () => joy.IsChecked = true, dialog);
         Expect("켜면 다시 셈", asked.LastOrDefault() is { Caption: true } && Texts().Contains("읽은 그림 5장 —", StringComparison.Ordinal), Texts());
         await Do("Qwen3.5 고르기", () => models.SelectedIndex = 1, dialog);

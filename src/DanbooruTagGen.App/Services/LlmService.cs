@@ -66,6 +66,18 @@ public sealed class LlmService : IDisposable
         }
     }
 
+    /// <summary>문장 분석을 JoyCaption만으로 한다(저장된다). 글을 쓰는 모델은 바꾸지 않는다 — 문장 만들기 · 고치기는 그대로 그 모델.</summary>
+    public bool Direct
+    {
+        get => _settings.ReadingDirect;
+        set
+        {
+            if (_settings.ReadingDirect == value) return;
+            _settings.ReadingDirect = value;
+            SettingsStore.Save(_settings);
+        }
+    }
+
     /// <summary>"가진 파일 지정"은 처음 모델(Qwen3-VL 8B)의 모델 · mmproj만 바꾼다. 서버는 모든 모델이 같이 쓴다.</summary>
     private bool Own(LlmModelSpec spec) => UsesOwnFiles && spec.Id == LlmModels.Qwen3Vl8B.Id;
 

@@ -32,6 +32,9 @@ public sealed partial class WorkbenchViewModel
 
         /// <summary>전에 창에서 사람이 고치거나 다시 받은 줄(지난 결과로 다시 열 때).</summary>
         public IReadOnlySet<string> Edited { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>JoyCaption만으로 받았다 — 확인 창의 [다시 받기]도 JoyCaption이 그림을 다시 본다.</summary>
+        public bool Direct { get; init; }
     }
 
     /// <summary>2단계에서 받는 것 — 도중에 멈추거나 오류여도 받은 것까지 남기려고 받는 대로 담는다(사용자 요청 2026-12-22).</summary>
@@ -86,11 +89,17 @@ public sealed partial class WorkbenchViewModel
             StatusText = "읽을 수 있는 이미지가 없습니다 — 원본 파일이 없거나 이 기능 전에 분석한 이미지입니다. 이미지를 다시 넣어 주세요.";
             return;
         }
-        var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) : null;
-        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, mode, lastRun) is not { } start) return;
+        var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) { Direct = l.Text.Direct } : null;
+        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun) is not { } start) return;
         if (start.Reopen && last is { } reopen)
         {
             await ReopenAsync(reopen);
+            return;
+        }
+        _llm.Direct = start.Mode.Direct;
+        if (start.Mode.Direct)
+        {
+            await DirectCoreAsync();
             return;
         }
         _llm.UseWriter(start.Mode.Model);
@@ -171,12 +180,21 @@ public sealed partial class WorkbenchViewModel
         else await InsertAsync(text, textPages, stored, failures, missingNote);
     }
 
-    /// <summary>지금 고른 읽기 방식(앱 설정): 글을 쓰는 모델과 JoyCaption 켜기.</summary>
+    /// <summary>지금 고른 읽기 방식(앱 설정): 글을 쓰는 모델과 JoyCaption 켜기. 그림 다시 읽기 · 읽은 내용 창이 쓴다(JoyCaption만이어도 읽기는 이것으로).</summary>
     internal ReadMode CurrentMode() => new(_llm.Writer.Id, _llm.Caption);
 
-    /// <summary>첫 창의 수: 그 종류 · 방식으로 새로 읽을 그림, 이미 읽은 그림, 그 가운데 다르게 읽어 다시 읽을 수 있는 그림.</summary>
+    /// <summary>첫 창에 골라 둘 방식: JoyCaption만을 골라 두었으면 그것.</summary>
+    internal ReadMode DialogMode() => _llm.Direct ? ReadMode.JoyCaptionOnly : CurrentMode();
+
+    /// <summary>첫 창의 수: 그 종류 · 방식으로 새로 읽을 그림, 이미 읽은 그림, 그 가운데 다르게 읽어 다시 읽을 수 있는 그림.
+    /// JoyCaption만이면 문장을 쓸 그림(카드에 이어진 것)과 나머지.</summary>
     private ReadCounts CountReadable(ImagesKind kind, ReadMode mode)
     {
+        if (mode.Direct)
+        {
+            int direct = DirectPages().Count;
+            return new ReadCounts(direct, Document.Meta.Images.Count - direct, 0);
+        }
         var plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: false, mode, kind);
         return new ReadCounts(plan.ToRead.Count, plan.AlreadyRead.Count, plan.Different.Count(i => i.SourcePath is { } p && File.Exists(p)));
     }
@@ -203,6 +221,86 @@ public sealed partial class WorkbenchViewModel
         if (stopped is null && describe.Count > 0)
             stopped = await Run(LlmPhase.Caption, chat => DescribePagesAsync(chat, describe, readings, failures, job, ct, again));
         return stopped;
+    }
+
+    /// <summary>JoyCaption만(설계 2026-12-22): 읽기 단계 없이 JoyCaption이 카드에 이어진 그림을 하나씩 보고 문장을 바로 쓴다 → 서로 다른 그림과 같은 확인 창 · 넣기.
+    /// 그림의 읽은 내용과 작업대의 그림 종류는 바꾸지 않는다. 멈춰도 받은 것은 지난 결과로 남긴다.</summary>
+    private async Task DirectCoreAsync()
+    {
+        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm, LlmModels.JoyCaption)) { StatusText = "JoyCaption이 준비되지 않아 문장 분석을 하지 않았습니다."; return; }
+        var pages = DirectPages();
+        if (pages.Count == 0) { StatusText = "카드에 이어진 그림 중 원본이 있는 것이 없습니다 — JoyCaption만으로는 쓸 그림이 없습니다."; return; }
+        var recipeId = Document.Recipe.Id;
+        var failures = new List<string>();
+        var into = new Composing(pages, pages);
+        string? stopped = null;
+        using var cts = new CancellationTokenSource();
+        _analysisCts = cts;
+        IsAnalyzing = true;
+        using var job = _main.Progress.Begin(WorkKind.SentenceReading, "문장 분석 준비", CancelAnalysisCommand);
+        var status = new Progress<string>(s => { AnalysisText = s; job.Phase(s); });
+        try { stopped = await RunLlmAsync(LlmPhase.Caption, chat => DirectLinesAsync(chat, into, failures, job, cts.Token), status, cts.Token); }
+        catch (OperationCanceledException) { stopped = "멈췄습니다"; }
+        catch (ObjectDisposedException) when (_closed) { stopped = "창을 닫았습니다"; }
+        finally
+        {
+            _analysisCts = null;
+            IsAnalyzing = false;
+            AnalysisText = "";
+            job.Dispose();
+        }
+
+        if (_closed) return;
+        if (Document.Recipe.Id != recipeId) { StatusText = "문장 분석 동안 다른 레시피를 열어서 결과를 넣지 않았습니다."; return; }
+        failures.AddRange(into.Problems());
+        if (into.Answers.LastError is { } error) AppLog.Exception("JoyCaption 문장 요청 실패", error);
+        if (!into.AnyAsked)
+        {
+            StatusText = $"문장 분석을 끝내지 못했습니다({stopped ?? "결과 없음"}). 아무것도 넣지 않았습니다.";
+            ReportFailures(failures);
+            return;
+        }
+        var text = into.Result() with { Direct = true };
+        KeepAnalysis(Saved(ImagesKind.Separate, text));
+        if (stopped is not null)
+        {
+            StatusText = $"문장 분석을 끝내지 못했습니다({stopped}). 받은 문장 {text.Lines.Values.Count(x => x.En.Length > 0)}장은 남겨 두었습니다([문장 분석] → [지난 결과로 창 열기]). 아무것도 넣지 않았습니다.";
+            ReportFailures(failures);
+            return;
+        }
+        await InsertPicturesAsync(text, pages, 0, failures, "");
+    }
+
+    /// <summary>JoyCaption만으로 문장을 쓸 그림: 카드에 이어진 그림 중 원본이 있는 것(쪽 순서). 읽은 내용이 없으면 빈 읽기로(확인 창 줄에 쓴다).</summary>
+    internal List<PageNote> DirectPages()
+    {
+        var linked = Document.Meta.SceneLinks.Where(l => SceneLinks.Resolve(Document.Recipe, l) is not null).Select(l => l.ImageId).ToHashSet(StringComparer.Ordinal);
+        return Document.Meta.Images.Where(i => linked.Contains(i.Id) && i.SourcePath is { } p && File.Exists(p))
+            .OrderBy(i => i.DisplayName, Comparer<string>.Create(PageOrder.Compare))
+            .Select(i => new PageNote(i.Id, i.DisplayName, i.Reading ?? new ImageReading()))
+            .ToList();
+    }
+
+    /// <summary>JoyCaption만의 문장 단계: 그림마다 원본을 줄여 JPEG로 → JoyCaption이 문장 하나. 원본이 없거나 열리지 않으면 그 그림만 <paramref name="failures"/>에.</summary>
+    internal Task DirectLinesAsync(ILlmChat chat, Composing into, List<string> failures, WorkJobViewModel job, CancellationToken ct)
+    {
+        var sources = Document.Meta.Images.ToDictionary(i => i.Id, i => i.SourcePath, StringComparer.Ordinal);
+        async Task<byte[]?> Jpeg(PageNote page, CancellationToken token)
+        {
+            if (sources.GetValueOrDefault(page.ImageId) is not { } path || !File.Exists(path))
+            {
+                lock (failures) failures.Add($"{page.Name} — 원본 파일이 없습니다");
+                return null;
+            }
+            try { return await Task.Run(() => ImageLoader.EncodeJpeg(path), token); }
+            catch (ImageLoadException ex)
+            {
+                lock (failures) failures.Add($"{ex.FileName} — {ex.Reason}");
+                return null;
+            }
+        }
+        var reader = new SentenceReading(chat) { Log = LogUnreadable };
+        return reader.CaptionLinesAsync(into.Linked, Jpeg, into.Answers, LineProgress(into.Linked.Count, job), ct);
     }
 
     /// <summary>서버를 켜고 일을 시킨다. 메모리가 모자라면 [다시 확인]으로 되풀이할 수 있다.
@@ -512,8 +610,8 @@ public sealed partial class WorkbenchViewModel
     private FixSession ReviewSession() =>
         new(_llm, () => Application.Current?.Windows.OfType<SentenceReviewWindow>().FirstOrDefault() ?? OwnerWindow, "문장 확인");
 
-    private ReviewFixHost ReviewHost(FixSession session, IReadOnlyList<PageNote> pages, bool story) =>
-        new(this, session, pages.ToDictionary(p => p.ImageId, StringComparer.Ordinal), story);
+    private ReviewFixHost ReviewHost(FixSession session, IReadOnlyList<PageNote> pages, bool story, bool direct = false) =>
+        new(this, session, pages.ToDictionary(p => p.ImageId, StringComparer.Ordinal), story, direct);
 
     /// <summary>확인 창의 줄: 작업대 쪽 순서대로, 이야기 쪽은 흐리게.</summary>
     private List<ReviewRow> ReviewRows(IReadOnlyDictionary<string, SceneLine> lines, ReviewFixHost host) =>
@@ -565,14 +663,14 @@ public sealed partial class WorkbenchViewModel
         if (any)
         {
             await using var session = ReviewSession();
-            var host = ReviewHost(session, pages, story: false);
+            var host = ReviewHost(session, pages, story: false, direct: text.Direct);
             var setup = new ReviewSetup(ReviewRows(text.Lines, host), ImageFileOf, Doubts)
             {
                 StoryCardsOff = offAsStory.Count,
                 OldPremises = Document.Meta.AutoSentences.Count(a => a.ImageId is null && !a.ByUser),
                 Session = session,
                 LineWeight = _main.SceneSentenceWeight,
-                Keep = state => KeepReview(ImagesKind.Separate, null, text.Edited, state),
+                Keep = state => KeepReview(ImagesKind.Separate, null, text.Edited, state, text.Direct),
             };
             choice = SentenceReviewWindow.Ask(OwnerWindow, setup);
         }
@@ -614,6 +712,7 @@ public sealed partial class WorkbenchViewModel
         new(kind, DateTime.Now, text.Facts, text.Premises, new Dictionary<string, SceneLine>(text.Lines, StringComparer.Ordinal), text.LinesPremise)
         {
             Edited = text.Edited.ToList(),
+            Direct = text.Direct,
         };
 
     /// <summary>지난 결과로 남긴다: 문서(되돌리기와 상관없이)와 레시피 폴더의 파일(레시피를 저장하지 않아도 다음에 열리게). 파일은 뒤에서 차례로 쓴다.</summary>
@@ -632,10 +731,10 @@ public sealed partial class WorkbenchViewModel
     internal void WaitForAnalysisWrite() => _analysisWrite.Wait();
 
     /// <summary>확인 창을 닫을 때(넣기 · 취소): 창의 지금 글로 지난 결과를 바꾼다.</summary>
-    private void KeepReview(ImagesKind kind, StoryFacts? facts, IReadOnlySet<string> before, ReviewState state)
+    private void KeepReview(ImagesKind kind, StoryFacts? facts, IReadOnlySet<string> before, ReviewState state, bool direct = false)
     {
         var edited = before.Concat(state.Edited).Where(state.Lines.ContainsKey).Distinct(StringComparer.Ordinal).ToList();
-        KeepAnalysis(new SavedAnalysis(kind, DateTime.Now, facts, state.Premises, state.Lines, state.LinesPremise) { Edited = edited });
+        KeepAnalysis(new SavedAnalysis(kind, DateTime.Now, facts, state.Premises, state.Lines, state.LinesPremise) { Edited = edited, Direct = direct });
     }
 
     /// <summary>지난 결과를 지금 문서에 맞춰: 지금 없는 그림은 뺀다(<c>Dropped</c>). 남은 그림도 전제도 없으면 null.</summary>
@@ -645,14 +744,16 @@ public sealed partial class WorkbenchViewModel
         var images = Document.Meta.Images.ToDictionary(i => i.Id, StringComparer.Ordinal);
         var lines = saved.Lines.Where(l => images.ContainsKey(l.Key)).ToDictionary(l => l.Key, l => l.Value, StringComparer.Ordinal);
         if (lines.Count == 0 && saved.Premises.Count == 0) return null;
-        var pages = lines.Keys.Select(id => images[id]).Where(i => i.Reading is not null)
+        // JoyCaption만으로 받은 것은 읽은 내용 없이도 줄이 있다([다시 받기]는 그림을 다시 본다)
+        var pages = lines.Keys.Select(id => images[id]).Where(i => saved.Direct || i.Reading is not null)
             .OrderBy(i => i.DisplayName, Comparer<string>.Create(PageOrder.Compare))
-            .Select(i => new PageNote(i.Id, i.DisplayName, i.Reading!))
+            .Select(i => new PageNote(i.Id, i.DisplayName, i.Reading ?? new ImageReading()))
             .ToList();
         var text = new TextResult(saved.Facts, saved.Premises, lines)
         {
             LinesPremise = saved.LinesPremise,
             Edited = saved.Edited.Where(lines.ContainsKey).ToHashSet(StringComparer.Ordinal),
+            Direct = saved.Direct,
         };
         return (saved.Kind, text, pages, saved.Lines.Count - lines.Count);
     }

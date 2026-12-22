@@ -19,8 +19,11 @@ public sealed record ReadStart(ImagesKind Kind, bool Reread)
 /// <summary>첫 창에 보일 수: 새로 읽을 그림, 이미 읽은 그림, 그 가운데 지금 고른 방식과 다르게 읽은 그림(원본이 있어 다시 읽을 수 있는 것).</summary>
 public readonly record struct ReadCounts(int ToRead, int AlreadyRead, int Different);
 
-/// <summary>지난 결과(있으면 첫 창에 [지난 결과로 창 열기]): 종류, 장면 문장 수, 받은 때.</summary>
-public sealed record LastRun(ImagesKind Kind, int Lines, DateTime At);
+/// <summary>지난 결과(있으면 첫 창에 [지난 결과로 창 열기]): 종류, 장면 문장 수, 받은 때. <see cref="Direct"/>: JoyCaption만으로 받은 것.</summary>
+public sealed record LastRun(ImagesKind Kind, int Lines, DateTime At)
+{
+    public bool Direct { get; init; }
+}
 
 /// <summary>[문장 분석]을 누르면 먼저 묻는다: 이어지는 작품인가, 서로 다른 그림인가. 앱이 짐작하지 않는다 — 잘못 짚으면 몇 장의 특징이
 /// 전제가 되어 모든 그림에 붙는다. 그래서 처음에는 아무것도 골라 두지 않고, 한 번 고르면 그 컨셉에서는 그것을 골라 둔다.
@@ -59,7 +62,8 @@ public sealed class ReadKindDialog : Window
         panel.Children.Add(new TextBlock { Text = "언어 모델", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 4) });
         _model = new ComboBox { Margin = new Thickness(0, 0, 0, 6) };
         foreach (var writer in LlmModels.Writers) _model.Items.Add(ModelText(writer));
-        _model.SelectedIndex = Math.Max(0, LlmModels.Writers.ToList().FindIndex(w => w.Id == mode.Model));
+        _model.Items.Add(DirectText);
+        _model.SelectedIndex = mode.Direct ? LlmModels.Writers.Count : Math.Max(0, LlmModels.Writers.ToList().FindIndex(w => w.Id == mode.Model));
         panel.Children.Add(_model);
         _caption = new CheckBox
         {
@@ -87,6 +91,8 @@ public sealed class ReadKindDialog : Window
         Recount();
     }
 
+    private const string DirectText = "JoyCaption만 — 그림을 보고 바로 문장(대사 · 줄거리 · 카드 태그는 쓰지 않음)";
+
     private static string ModelText(LlmModelSpec spec) =>
         spec.Id == LlmModels.Qwen3Vl8B.Id ? $"{spec.Name} (지금까지 쓰던 것)" : $"{spec.Name} (새 세대, {spec.ApproxDownloadText} 받음)";
 
@@ -100,12 +106,28 @@ public sealed class ReadKindDialog : Window
 
     private ImagesKind Kind => _separate.IsChecked == true ? ImagesKind.Separate : _story.IsChecked == true ? ImagesKind.Story : _remembered ?? ImagesKind.Story;
 
-    private ReadMode Mode => new(LlmModels.Writers[Math.Max(0, _model.SelectedIndex)].Id, _caption.IsChecked == true);
+    private ReadMode Mode => _model.SelectedIndex == LlmModels.Writers.Count
+        ? ReadMode.JoyCaptionOnly
+        : new(LlmModels.Writers[Math.Max(0, _model.SelectedIndex)].Id, _caption.IsChecked == true);
 
     /// <summary>수 문구와 버튼을 지금 고른 것으로 다시 만든다.</summary>
     private void Recount()
     {
-        var c = _count(Kind, Mode);
+        var mode = Mode;
+        var c = _count(Kind, mode);
+        _caption.IsEnabled = !mode.Direct;
+        _buttons.Children.Clear();
+        _starts.Clear();
+        if (mode.Direct)
+        {
+            // JoyCaption만: 읽은 내용을 쓰지 않으니 이미 읽은 수 · 다시 읽기는 없다. 그림 종류와 상관없이 그림마다 한 문장
+            _counts.Text = c.ToRead > 0
+                ? $"JoyCaption이 그림을 보고 문장을 쓸 그림 {c.ToRead}장(카드에 이어진 것). 대사 · 줄거리 · 카드 태그는 쓰지 않습니다."
+                : "카드에 이어진 그림 중 원본이 있는 것이 없습니다 — JoyCaption만으로는 쓸 그림이 없습니다.";
+            if (c.ToRead > 0) _buttons.Children.Add(Start("시작", isDefault: true, s => s));
+            _buttons.Children.Add(new Button { Content = "취소", IsCancel = true, Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(6, 0, 0, 0) });
+            return;
+        }
         var lines = new List<string>();
         if (c.ToRead + c.AlreadyRead == 0)
             lines.Add("읽을 수 있는 이미지가 없습니다 — 원본 파일이 없거나 이 기능 전에 분석한 이미지입니다. 지난 결과로 창만 열 수 있습니다.");
@@ -115,8 +137,6 @@ public sealed class ReadKindDialog : Window
         if (c.ToRead == 0 && c.AlreadyRead > 0 && c.Different == 0) lines.Add("그림은 이미 다 읽었습니다. 읽은 것으로 문장만 다시 만들면 훨씬 빠릅니다.");
         _counts.Text = string.Join("\n", lines);
 
-        _buttons.Children.Clear();
-        _starts.Clear();
         if (c.ToRead > 0) _buttons.Children.Add(Start("시작", isDefault: true, s => s));
         if (c.Different > 0) _buttons.Children.Add(Start("다르게 읽은 것도 다시 읽기", isDefault: false, s => s with { RereadDifferent = true }));
         if (c.ToRead == 0 && c.AlreadyRead > 0)
@@ -155,7 +175,7 @@ public sealed class ReadKindDialog : Window
         dock.Children.Add(open);
         var about = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
         about.Children.Add(new TextBlock { Text = "지난 결과가 있습니다", FontWeight = FontWeights.SemiBold });
-        about.Children.Add(Muted($"{(last.Kind == ImagesKind.Separate ? "서로 다른 그림" : "이어지는 작품")} · 장면 문장 {last.Lines}장 · {last.At:M월 d일 HH:mm}"));
+        about.Children.Add(Muted($"{(last.Direct ? "JoyCaption만" : last.Kind == ImagesKind.Separate ? "서로 다른 그림" : "이어지는 작품")} · 장면 문장 {last.Lines}장 · {last.At:M월 d일 HH:mm}"));
         dock.Children.Add(about);
         return new Border
         {
