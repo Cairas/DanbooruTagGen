@@ -58,6 +58,9 @@ public sealed class WorkbenchMeta
     /// <summary>문장 분석이 넣은 전제·장면 문장. 다시 돌릴 때 사용자가 고친 문장을 덮어쓰지 않으려고 넣은 문자열을 기억한다.</summary>
     public List<AutoSentence> AutoSentences { get; set; } = new();
 
+    /// <summary>지난 문장 분석의 결과(확인 창을 모델 없이 다시 열 때). 되돌리기로 바뀌지 않는다.</summary>
+    public SavedAnalysis? LastAnalysis { get; set; }
+
     /// <summary>어긋난 조합 찾기에서 사용자가 괜찮다고 한 짝(<see cref="CoherenceCheck.OkKey"/>). 다음 점검에서는 묻지 않는다.
     /// 글로 기억하므로 문장을 고치면 다시 묻는다.</summary>
     public HashSet<string> ClashOk { get; set; } = new(StringComparer.Ordinal);

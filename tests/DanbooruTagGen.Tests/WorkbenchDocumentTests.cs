@@ -251,6 +251,41 @@ public class WorkbenchDocumentTests
         Assert.Same(reading, doc.Meta.Images[0].Reading);
     }
 
+    /// <summary>지난 문장 분석은 되돌리기와 상관없이 남는다(읽은 결과처럼) — 넣기를 되돌려도 모델 없이 창을 다시 열 수 있게.
+    /// 임시 저장 · 다시 열기(JSON 왕복)에도 남는다.</summary>
+    [Fact]
+    public void LastAnalysis_SurvivesUndoRedoPrepareAndDraft()
+    {
+        var doc = WorkbenchDocument.Open(Everything(), new WorkbenchMeta { Images = { Image("i1", "smile") } });
+        Fixed(doc).Tags.Add("apron");
+        doc.Commit("태그 추가");
+        var facts = new DanbooruTagGen.Core.Workbench.Reading.StoryFacts(new Dictionary<string, string> { ["who"] = "a nurse" }, "간호사 이야기", "{}");
+        var saved = new DanbooruTagGen.Core.Workbench.Reading.SavedAnalysis(ImagesKind.Story, new DateTime(2026, 12, 22, 14, 5, 0), facts,
+            [new DanbooruTagGen.Core.Workbench.Reading.PremiseCandidate("A nurse works the night shift", "야간 근무")],
+            new Dictionary<string, DanbooruTagGen.Core.Workbench.Reading.SceneLine> { ["i1"] = new(true, "A woman reads a book by the window", "창가에서 읽는다") },
+            "A nurse works the night shift") { Edited = ["i1"] };
+        doc.Meta.LastAnalysis = saved;
+        doc.Commit("문장 분석");
+
+        doc.Undo();
+        Assert.Same(saved, doc.Meta.LastAnalysis);
+        doc.Undo();
+        Assert.Same(saved, doc.Meta.LastAnalysis);
+        doc.Redo();
+        Assert.Same(saved, doc.Meta.LastAnalysis);
+        Put(doc, 0, "night");
+        Assert.Same(saved, doc.Meta.LastAnalysis);
+
+        var draft = doc.CaptureDraft()();
+        Assert.NotNull(draft.Meta.LastAnalysis);
+        var back = WorkbenchDocument.FromDraft(draft).Meta.LastAnalysis!;
+        Assert.Equal((saved.Kind, saved.At, saved.LinesPremise), (back.Kind, back.At, back.LinesPremise));
+        Assert.Equal(saved.Lines["i1"], back.Lines["i1"]);
+        Assert.Equal(saved.Premises, back.Premises);
+        Assert.Equal(("간호사 이야기", "a nurse"), (back.Facts!.StoryKo, back.Facts.Values["who"]));
+        Assert.Equal(["i1"], back.Edited);
+    }
+
     /// <summary>읽은 내용 고치기 · 다시 읽기는 되돌릴 수 있어야 한다 — 이미지 객체는 단계끼리 함께 쓰므로 그 한 장만 사본으로 바꾼다.</summary>
     [Fact]
     public void Undo_BringsBackReadingReplacedByCopy()

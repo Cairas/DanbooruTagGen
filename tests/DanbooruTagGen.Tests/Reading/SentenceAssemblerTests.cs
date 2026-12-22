@@ -419,6 +419,22 @@ public class SentenceAssemblerTests
         Assert.Equal(new[] { $"({Fixed}:1.7)", "x" }, scenes.Groups[0].Tags);
     }
 
+    /// <summary>다시 연 확인 창에서 지금 고친 줄은 전에 사람이 고친 것으로 표시된 줄이어도 넣는다. 고치지 않은 줄은 전처럼 지킨다.</summary>
+    [Fact]
+    public void Apply_Overwrite_ReplacesLineFixedByHandBefore()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old), ("i2", Again)));
+        SentenceAssembler.MarkByUser(meta, $"({Old}:1.7)", $"({Old}:1.7)");
+        SentenceAssembler.MarkByUser(meta, $"({Again}:1.7)", $"({Again}:1.7)");
+
+        var result = SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Fixed), ("i2", ByHand)) with { Overwrite = new HashSet<string> { "i1" } });
+
+        Assert.Equal(new[] { $"({Fixed}:1.7)", "x" }, scenes.Groups[0].Tags);
+        Assert.Equal(new[] { $"({Again}:1.7)", "y" }, scenes.Groups[1].Tags);
+        Assert.Equal((1, 1), (result.LinesPlaced, result.LinesKeptByUser));
+    }
+
     [Fact]
     public void CurrentLine_FindsByBody_OrSingleSentence_OrNull()
     {

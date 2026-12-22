@@ -1,0 +1,12 @@
+namespace DanbooruTagGen.Core.Workbench.Reading;
+
+/// <summary>지난 문장 분석에서 받은 것 — 확인 창을 모델 없이 다시 열려고(사용자 요청 2026-12-22). 창을 닫을 때(넣기 · 취소) 창의 지금 글로 바뀐다.
+/// 되돌리기와 상관없이 남는다(<see cref="WorkbenchDocument"/>가 찍지 않고 이어 간다 — 그림을 읽은 결과처럼). 새로 분석하면 바뀐다.</summary>
+/// <param name="Lines">이미지 Id → 장면 문장. 받지 못한 그림은 빈 문장.</param>
+/// <param name="LinesPremise">장면 문장을 쓸 때 맥락으로 준 전제.</param>
+public sealed record SavedAnalysis(ImagesKind Kind, DateTime At, StoryFacts? Facts, IReadOnlyList<PremiseCandidate> Premises,
+    IReadOnlyDictionary<string, SceneLine> Lines, string LinesPremise)
+{
+    /// <summary>사람이 고치거나 다시 받은 줄(넣을 때 사람이 고친 것으로 표시한다 — 창을 닫았다 열어도).</summary>
+    public IReadOnlyList<string> Edited { get; init; } = [];
+}

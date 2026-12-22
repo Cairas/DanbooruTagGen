@@ -22,6 +22,9 @@ public sealed record SentencePlan(IReadOnlyList<PremiseCandidate> Premises, IRea
 
     /// <summary>장면 문장을 넣을 세기(문장 확인 창에서 고른 것).</summary>
     public double LineWeight { get; init; } = SentenceAssembler.SceneWeight;
+
+    /// <summary>이번 확인 창에서 사람이 고친 그림 — 전에 사람이 고친 것으로 표시된 문장이어도 바꾼다(지금 고친 것이 뜻이다).</summary>
+    public IReadOnlySet<string> Overwrite { get; init; } = new HashSet<string>();
 }
 
 public sealed record SentenceApplyResult(int PremisesPlaced, int LinesPlaced, int LinesKeptByUser, int CardsDisabled)
@@ -50,7 +53,7 @@ public static class SentenceAssembler
     {
         int removed = plan.ClearPremises ? RemoveAutoPremises(recipe, meta) : 0;
         int premises = PlacePremises(recipe, meta, plan.Premises);
-        var (placed, kept) = PlaceLines(recipe, meta, plan.Lines, plan.LineWeight);
+        var (placed, kept) = PlaceLines(recipe, meta, plan.Lines, plan.LineWeight, plan.Overwrite);
         int disabled = 0;
         foreach (var imageId in plan.DisableImageIds)
             foreach (var (group, key) in Cards(recipe, meta, imageId))
@@ -162,7 +165,8 @@ public static class SentenceAssembler
         return slot;
     }
 
-    private static (int Placed, int Kept) PlaceLines(Recipe recipe, WorkbenchMeta meta, IReadOnlyDictionary<string, SceneLine> lines, double weight)
+    private static (int Placed, int Kept) PlaceLines(Recipe recipe, WorkbenchMeta meta, IReadOnlyDictionary<string, SceneLine> lines, double weight,
+        IReadOnlySet<string> overwrite)
     {
         int placed = 0, kept = 0;
         var filled = new HashSet<AlternativeGroup>(ReferenceEqualityComparer.Instance);
@@ -174,7 +178,7 @@ public static class SentenceAssembler
             foreach (var (card, _) in Cards(recipe, meta, imageId))
             {
                 if (!filled.Add(card)) continue;   // 한 카드에 이미지가 여럿 연결돼 있으면 문장은 하나만(같이 나오므로)
-                if (old is { ByUser: true }) { kept++; continue; }   // 사람이 고치기 도구로 고쳤다
+                if (old is { ByUser: true } && !overwrite.Contains(imageId)) { kept++; continue; }   // 사람이 고치기 도구로 고쳤다
                 if (old is not null)
                 {
                     int at = card.Tags.IndexOf(old.Text);
