@@ -31,6 +31,11 @@ public sealed record ReadablePlan(IReadOnlyList<AnalyzedImage> ToRead, IReadOnly
 
 public static class ReadablePages
 {
+    /// <summary>읽다 만 그림: 글 모델이 대사만 읽고 그림 묘사가 아직 안 됐다(묘사 전에 멈췄거나 그 한 장만 실패) — 장면이 비었거나 전에 다른 모델이 쓴 것이 남아 있다.
+    /// 다 읽은 그림은 장면을 쓴 모델이 읽은 모델과 같거나 JoyCaption이다. 이 기능 전에 읽은 것은 둘 다 비어 있어 끝난 것으로 본다.</summary>
+    public static bool Unfinished(ImageReading reading) =>
+        reading.ReadBy.Length > 0 && reading.DescribedBy != reading.ReadBy && reading.DescribedBy != ReadMode.CaptionId;
+
     /// <summary>그 그림을 <paramref name="mode"/>로 읽으려면 모자란 단계. 서로 다른 그림은 그림 속 글 · 줄거리를 쓰지 않으므로 장면을 누가 썼는지만 본다.</summary>
     public static ReadNeeds Needs(ImageReading? reading, ReadMode mode, ImagesKind kind)
     {
@@ -42,7 +47,7 @@ public static class ReadablePages
     }
 
     /// <summary><paramref name="rereadAll"/>이면 읽은 것도 원본이 있으면 다시 읽는다. <paramref name="rereadDifferent"/>면 다르게 읽은 것만 원본이 있으면 다시 읽는다.
-    /// 원본이 없어진 읽은 이미지는 기록을 그대로 쓴다. 카드에 연결됐는지는 보지 않는다(줄거리에는 모든 쪽이 필요하다).</summary>
+    /// 읽다 만 그림(<see cref="Unfinished"/>)은 원본이 있으면 늘 이어 읽는다. 원본이 없어진 읽은 이미지는 기록을 그대로 쓴다. 카드에 연결됐는지는 보지 않는다(줄거리에는 모든 쪽이 필요하다).</summary>
     public static ReadablePlan Plan(WorkbenchMeta meta, Func<string, bool> fileExists, bool rereadAll, ReadMode mode, ImagesKind kind, bool rereadDifferent = false)
     {
         var ordered = meta.Images.OrderBy(i => i.DisplayName, Comparer<string>.Create(PageOrder.Compare)).ToList();
@@ -51,7 +56,7 @@ public static class ReadablePages
         {
             bool available = !string.IsNullOrEmpty(image.SourcePath) && fileExists(image.SourcePath);
             bool differs = image.Reading is not null && Needs(image.Reading, mode, kind).Any;
-            if (image.Reading is not null && !(available && (rereadAll || (rereadDifferent && differs))))
+            if (image.Reading is not null && !(available && (rereadAll || Unfinished(image.Reading) || (rereadDifferent && differs))))
             {
                 read.Add(image);
                 if (differs) different.Add(image);

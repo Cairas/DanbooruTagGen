@@ -65,6 +65,8 @@ internal static partial class Checks
             var left = next.Skip(1).Select(i => Now(workbench, i.Id)).ToList();
             Expect("대사 부분은 남음", left.All(r => r?.ReadBy == "qwen3.5-9b"), string.Join(", ", left.Select(r => r?.ReadBy)));
             Expect("다음에는 그림 묘사만", left.All(r => ReadablePages.Needs(r, mode, ImagesKind.Story) == new ReadNeeds(Qwen: false, Caption: true)));
+            var resume = ReadablePages.Plan(workbench.Document.Meta, File.Exists, rereadAll: false, mode, ImagesKind.Story).ToRead.Select(i => i.Id).ToHashSet();
+            Expect("다음 [시작]에서 읽다 만 것만 이어 읽음", next.Skip(1).All(i => resume.Contains(i.Id)) && !resume.Contains(next[0].Id));
 
             phases.Clear();
             workbench.RunOverride = async (phase, work) =>

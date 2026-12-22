@@ -68,6 +68,33 @@ public class ReadablePagesTests
         Assert.Equal("joycaption", new ReadMode("qwen3.5-9b", Caption: true).Describer);
     }
 
+    [Fact]
+    public void Plan_StoppedBeforeCaption_IsReadAgainNextTime()
+    {
+        // 대사는 읽었는데 그림 묘사 전에 멈춘 그림: 장면이 없으니 "읽은 것"이 아니다 — 다음 [시작]에서 이어 읽는다
+        var half = Img("half", @"C:\x\half.png");
+        half.Reading = new ImageReading { ReadBy = "qwen3.5-9b" };
+        var gone = Img("gone", @"C:\x\gone.png");
+        gone.Reading = new ImageReading { ReadBy = "qwen3.5-9b" };
+        // 전에 다른 모델로 읽은 그림: 대사만 새로 읽고 멈추면 예전 장면이 남는다 — 이것도 읽다 만 것
+        var mixed = Img("mixed", @"C:\x\mixed.png");
+        mixed.Reading = new ImageReading { Scene = "old", ReadBy = "qwen3.5-9b", DescribedBy = "qwen3-vl-8b" };
+        var done = Img("done", @"C:\x\done.png");
+        done.Reading = Read("qwen3.5-9b", ReadMode.CaptionId);
+        var other = Img("other", @"C:\x\other.png");   // 다 읽었는데 방식만 다름: 저절로 다시 읽지 않는다
+        other.Reading = Read("qwen3.5-9b", "qwen3.5-9b");
+        var meta = new WorkbenchMeta { Images = { half, gone, mixed, done, other } };
+        var caption = new ReadMode("qwen3.5-9b", Caption: true);
+        var plan = ReadablePages.Plan(meta, p => !p.Contains("gone"), rereadAll: false, caption, ImagesKind.Story);
+        Assert.Equal(new[] { "half", "mixed" }, plan.ToRead.Select(i => i.DisplayName));
+        Assert.Equal(new[] { "done", "gone", "other" }, plan.AlreadyRead.Select(i => i.DisplayName));   // 원본이 없으면 기록 그대로
+        Assert.Equal(new[] { "gone", "other" }, plan.Different.Select(i => i.DisplayName));
+        Assert.Equal(new ReadNeeds(Qwen: false, Caption: true), ReadablePages.Needs(half.Reading, caption, ImagesKind.Story));
+        Assert.Equal(new ReadNeeds(Qwen: false, Caption: true), ReadablePages.Needs(mixed.Reading, caption, ImagesKind.Story));
+        Assert.True(ReadablePages.Unfinished(half.Reading));
+        Assert.False(ReadablePages.Unfinished(new ImageReading { Scene = "s" }));   // 이 기능 전에 읽은 것은 끝난 것
+    }
+
     private static AnalyzedImage Img(string name, string? path, bool read = false)
     {
         var img = TagJudgeTests.Image(name);
