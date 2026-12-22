@@ -7,6 +7,9 @@ public sealed class SentenceReading(ILlmChat chat)
 {
     private const string LengthFinish = "length";
 
+    /// <summary>레시피에 표정 칸이 있다 — 표정은 거기서 고르니 문장에 쓰지 말라고 한다(한 줄에서 부딪힌다).</summary>
+    public bool ExpressionElsewhere { get; init; }
+
     /// <summary>그림 한 장을 읽는다. 잘리거나 JSON이 아니거나 금지어가 있으면 조금 더 따뜻하게 한 번 다시 묻는다.
     /// 두 번 다 못 읽으면 null.</summary>
     public async Task<ImageReading?> ReadPageAsync(byte[] jpeg, TagHintGroups? hints, CancellationToken ct)
@@ -82,9 +85,9 @@ public sealed class SentenceReading(ILlmChat chat)
         {
             var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, 400), ct).ConfigureAwait(false);
             if (ReadingParser.Premise(reply.Content) is not { } raw) continue;
-            var en = SentenceGuard.Repair(SentenceGuard.Clean(raw.En));
+            var en = Finish(raw.En);
             if (string.IsNullOrEmpty(en) || result.Any(c => c.En.Equals(en, StringComparison.OrdinalIgnoreCase))) continue;
-            result.Add(new PremiseCandidate(en, SentenceGuard.Repair(SentenceGuard.Clean(raw.Ko)) ?? ""));
+            result.Add(new PremiseCandidate(en, FinishKo(raw.Ko)));
         }
         return result;
     }
@@ -104,8 +107,8 @@ public sealed class SentenceReading(ILlmChat chat)
         }
         if (line is null) return null;
         if (!line.NudeOrSex) return new SceneLine(false, "", "");
-        var en = SentenceGuard.Repair(SentenceGuard.Clean(line.En));
-        return en is null ? new SceneLine(true, "", "") : new SceneLine(true, en, SentenceGuard.Repair(SentenceGuard.Clean(line.Ko)) ?? "");
+        var en = Finish(line.En);
+        return string.IsNullOrEmpty(en) ? new SceneLine(true, "", "") : new SceneLine(true, en, FinishKo(line.Ko));
     }
 
     /// <summary>쪽마다 장면 문장(<see cref="LineAsync"/>)을 한꺼번에 묻는다 — 쪽끼리는 기대지 않는다. 결과는 <paramref name="pages"/> 순서,
@@ -116,12 +119,12 @@ public sealed class SentenceReading(ILlmChat chat)
     /// <summary>서로 다른 그림: 줄거리도 전제도 묻지 않고 그림마다 혼자서 온전한 문장 하나. 순서와 <paramref name="done"/>은 <see cref="LinesAsync"/>와 같다.
     /// 쓸 문장을 못 받은 그림은 빈 문장(답을 아예 못 읽었으면 null).</summary>
     public Task<IReadOnlyList<SceneLine?>> PictureLinesAsync(IReadOnlyList<PageNote> pages, IProgress<int>? done, CancellationToken ct) =>
-        EachAsync(pages, p => ReadingPrompts.Picture(p.Reading.Scene), PictureTokens, PictureLineAsync, done, ct);
+        EachAsync(pages, PicturePrompt, PictureTokens, PictureLineAsync, done, ct);
 
     private async Task<SceneLine?> PictureLineAsync(PageNote page, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(page.Reading.Scene)) return new SceneLine(true, "", "");   // 설명이 없으면 지어낼 뿐이다
-        var prompt = ReadingPrompts.Picture(page.Reading.Scene);
+        var prompt = PicturePrompt(page);
         SceneLine? line = null;
         foreach (var temperature in new[] { 0.3, 0.6 })
         {
@@ -131,8 +134,8 @@ public sealed class SentenceReading(ILlmChat chat)
             if (parsed.En.Length > 0 && !HasBanned(parsed.En, parsed.Ko)) break;
         }
         if (line is null) return null;
-        var en = SentenceGuard.Repair(SentenceGuard.Clean(line.En));
-        return string.IsNullOrEmpty(en) ? new SceneLine(true, "", "") : new SceneLine(true, en, SentenceGuard.Repair(SentenceGuard.Clean(line.Ko)) ?? "");
+        var en = Finish(line.En);
+        return string.IsNullOrEmpty(en) ? new SceneLine(true, "", "") : new SceneLine(true, en, FinishKo(line.Ko));
     }
 
     private static async Task<IReadOnlyList<SceneLine?>> EachAsync(IReadOnlyList<PageNote> pages, Func<PageNote, string> prompt, int tokens,
@@ -153,8 +156,16 @@ public sealed class SentenceReading(ILlmChat chat)
     private const int LineTokens = 200;
     private const int PictureTokens = 260;   // 전제 몫까지 담아 문장이 길다
 
-    private static string LinePrompt(string premise, PageNote page) =>
-        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), page.Reading.Scene);
+    // 읽어 둔 설명에 생김새가 있으면 모델이 따라 쓴다 — 묻기 전에 덜어 낸다(이미 읽어 둔 그림에도 바로 듣는다).
+    private string LinePrompt(string premise, PageNote page) =>
+        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), LookWords.Strip(page.Reading.Scene), ExpressionElsewhere);
+
+    private string PicturePrompt(PageNote page) => ReadingPrompts.Picture(LookWords.Strip(page.Reading.Scene), ExpressionElsewhere);
+
+    /// <summary>넣을 문장: 가중치 문법을 깨는 글자를 빼고, 금지어를 고치고(못 고치면 null), 여자의 생김새를 덜어 낸다.</summary>
+    private static string? Finish(string en) => SentenceGuard.Repair(SentenceGuard.Clean(en)) is { } s ? LookWords.Strip(s) : null;
+
+    private static string FinishKo(string ko) => SentenceGuard.Repair(SentenceGuard.Clean(ko)) is { } s ? LookWords.StripKo(s) : "";
 
     private static bool HasBanned(params string[] texts) => texts.Any(t => SentenceGuard.FindBanned(t).Count > 0);
 }

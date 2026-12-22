@@ -17,6 +17,8 @@ public sealed record TagPlacement(string Tag, WorkbenchColumn Column, string? Gr
 public static class TagJudge
 {
     private const string AppearanceReason = "외모";
+    private const string BodyTraitReason = "몸 특징";
+    private const string BodyGroup = "신체";
     private const string FormatReason = "형식";
     private const string CensorReason = "검열";
     private const string CharacterReason = "작품·캐릭터 이름";
@@ -31,10 +33,15 @@ public static class TagJudge
         if (group is not null && WorkbenchRules.ExcludedGroups.Contains(group))
             return new(TagKind.Excluded, group, group is "머리" or "눈" ? AppearanceReason : group);
         if (appearanceKeys.Contains(key)) return new(TagKind.Excluded, group, AppearanceReason);
+        if (group == BodyGroup && WorkbenchRules.IsBodyTrait(key)) return new(TagKind.Excluded, group, BodyTraitReason);
         if (group is not null && WorkbenchRules.VariationGroupsInOrder.Contains(group)) return new(TagKind.Variation, group, null);
-        if (group is not null && WorkbenchRules.SceneBoundGroups.Contains(group)) return new(TagKind.SceneBound, group, null);
+        if (group is not null && WorkbenchRules.SceneBoundGroups.Contains(group) || WorkbenchRules.IsClothingState(key)) return new(TagKind.SceneBound, group, null);
         return new(TagKind.ByFrequency, group, null);
     }
+
+    /// <summary>캐릭터 쪽에서 정할 생김새(머리 · 눈 · 머리 모양 · 몸 특징)인가. 레시피에 넣지 않고, 그림 읽기에 줄 참고 태그에서도 뺀다.</summary>
+    public static bool IsCharacterLook(string tag, ITagLookup lookup, IReadOnlySet<string> appearanceKeys) =>
+        Classify(tag, lookup, appearanceKeys) is { Kind: TagKind.Excluded, ExcludeReason: AppearanceReason or BodyTraitReason };
 
     public static IReadOnlyList<TagPlacement> Judge(IReadOnlyList<AnalyzedImage> images, SplitSettings settings, ITagLookup lookup,
         IReadOnlySet<string> appearanceKeys)

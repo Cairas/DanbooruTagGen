@@ -37,15 +37,17 @@ public class PictureLineCheckTests
 
     [Theory]
     [InlineData("A woman smiles", PictureLineCheck.TooShort)]
-    [InlineData("A woman with long blonde hair reads a book in a library", PictureLineCheck.HairOrEyes)]
-    [InlineData("A green-eyed woman reads a thick book in a library", PictureLineCheck.HairOrEyes)]
-    [InlineData("A woman reads a book in a library, her ponytail over one shoulder", PictureLineCheck.HairOrEyes)]
+    [InlineData("A woman with long blonde hair reads a book in a library", PictureLineCheck.Looks)]
+    [InlineData("A green-eyed woman reads a thick book in a library", PictureLineCheck.Looks)]
+    [InlineData("A woman reads a book in a library, her ponytail over one shoulder", PictureLineCheck.Looks)]
+    [InlineData("A woman with cat ears and a tail reads a book in a library", PictureLineCheck.Looks)]
     public void Doubts_Found(string en, string reason) => Assert.Equal(new[] { reason }, One(en));
 
     [Theory]
     [InlineData("A woman in a blue dress sleeps on a bench, eyes closed, near a park gate")]
     [InlineData("A woman in a blue dress ties her hair in front of a mirror in a bathroom")]
-    public void HairOrEyes_WithoutColourOrStyle_IsFine(string en) => Assert.Empty(PictureLineCheck.Find(new[] { (Image("a"), en) }));
+    [InlineData("A woman in a red dress sits on the lap of a man with short black hair")]
+    public void HairEyesStateOrHisLooks_IsFine(string en) => Assert.Empty(PictureLineCheck.Find(new[] { (Image("a"), en) }));
 
     [Fact]
     public void TooLong_Flagged() => Assert.Equal(new[] { PictureLineCheck.TooLong }, One(string.Join(' ', Enumerable.Repeat("word", 61))));

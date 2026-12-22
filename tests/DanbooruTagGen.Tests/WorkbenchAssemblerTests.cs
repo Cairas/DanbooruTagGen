@@ -122,9 +122,9 @@ public class WorkbenchAssemblerTests
         Assert.Equal(new ExcludedTag("long_hair", "외모 → 제외", 2), Assert.Single(meta.Excluded));
     }
 
-    private static (Recipe, WorkbenchMeta) ApronInTwoOfThree()
+    private static (Recipe, WorkbenchMeta) SweatInTwoOfThree()
     {
-        var meta = Meta(Image("a", ("apron", .9f), ("beach", .9f)), Image("b", ("apron", .9f), ("bedroom", .9f)), Image("c", ("night", .9f)));
+        var meta = Meta(Image("a", ("sweat", .9f), ("beach", .9f)), Image("b", ("sweat", .9f), ("bedroom", .9f)), Image("c", ("night", .9f)));
         var r = new Recipe();
         Apply(r, meta, Ctx());
         return (r, meta);
@@ -133,20 +133,20 @@ public class WorkbenchAssemblerTests
     [Fact]
     public void Resplit_ChangingRatioMovesTagsBetweenFixedAndScene()
     {
-        var (r, meta) = ApronInTwoOfThree();
-        Assert.Contains("apron", FixedOf(r).Tags);
+        var (r, meta) = SweatInTwoOfThree();
+        Assert.Contains("sweat", FixedOf(r).Tags);
 
         WorkbenchAssembler.Resplit(r, meta, new SplitSettings(1.0), Ctx());
-        Assert.DoesNotContain("apron", FixedOf(r).Tags);
-        Assert.Equal(new[] { "apron", "beach" }, Card(r, "a").Tags.Order());
-        Assert.Equal(new[] { "apron", "bedroom" }, Card(r, "b").Tags.Order());
+        Assert.DoesNotContain("sweat", FixedOf(r).Tags);
+        Assert.Equal(new[] { "beach", "sweat" }, Card(r, "a").Tags.Order());
+        Assert.Equal(new[] { "bedroom", "sweat" }, Card(r, "b").Tags.Order());
         Assert.Equal(new[] { "night" }, Card(r, "c").Tags);
         Assert.Equal(1.0, meta.Settings.FixedRatio);
         Assert.Single(r.Slots.OfType<AlternativeSlot>());
 
         WorkbenchAssembler.Resplit(r, meta, new SplitSettings(0.5), Ctx());
-        Assert.Contains("apron", FixedOf(r).Tags);
-        Assert.DoesNotContain("apron", Card(r, "a").Tags);
+        Assert.Contains("sweat", FixedOf(r).Tags);
+        Assert.DoesNotContain("sweat", Card(r, "a").Tags);
         Assert.Equal(3, SceneOf(r).Groups.Count);
     }
 
@@ -247,22 +247,22 @@ public class WorkbenchAssemblerTests
     [Fact]
     public void Resplit_KeepsPinnedTagsWhereUserPutThem()
     {
-        var (r, meta) = ApronInTwoOfThree();
-        FixedOf(r).Tags.Remove("apron");
-        Card(r, "c").Tags.Add("apron");
-        meta.Pin("apron");
-        meta.AutoPlaced.RemoveAll(a => a.Tag == "apron");
+        var (r, meta) = SweatInTwoOfThree();
+        FixedOf(r).Tags.Remove("sweat");
+        Card(r, "c").Tags.Add("sweat");
+        meta.Pin("sweat");
+        meta.AutoPlaced.RemoveAll(a => a.Tag == "sweat");
 
         WorkbenchAssembler.Resplit(r, meta, new SplitSettings(0.5), Ctx());
-        Assert.DoesNotContain("apron", FixedOf(r).Tags);
-        Assert.Equal(new[] { "apron" }, Card(r, "c").Tags.Where(t => t == "apron"));
-        Assert.DoesNotContain("apron", Card(r, "a").Tags);
+        Assert.DoesNotContain("sweat", FixedOf(r).Tags);
+        Assert.Equal(new[] { "sweat" }, Card(r, "c").Tags.Where(t => t == "sweat"));
+        Assert.DoesNotContain("sweat", Card(r, "a").Tags);
     }
 
     [Fact]
     public void Resplit_KeepsUserAddedTagsUntouched()
     {
-        var (r, meta) = ApronInTwoOfThree();
+        var (r, meta) = SweatInTwoOfThree();
         FixedOf(r).Tags.Add("outdoors");
         Card(r, "a").Tags.Add("sunset");
 
@@ -274,14 +274,14 @@ public class WorkbenchAssemblerTests
     [Fact]
     public void Resplit_RemovesOnlyTheAnalysisCopy_KeepingAUserDuplicate()
     {
-        var (r, meta) = ApronInTwoOfThree();
+        var (r, meta) = SweatInTwoOfThree();
         WorkbenchAssembler.Resplit(r, meta, new SplitSettings(1.0), Ctx());
-        Card(r, "a").Tags.Add("apron");   // 사용자가 같은 태그를 한 번 더 넣었다
+        Card(r, "a").Tags.Add("sweat");   // 사용자가 같은 태그를 한 번 더 넣었다
 
         WorkbenchAssembler.Resplit(r, meta, new SplitSettings(0.5), Ctx());
-        Assert.Contains("apron", FixedOf(r).Tags);
-        Assert.Single(Card(r, "a").Tags, t => t == "apron");
-        Assert.DoesNotContain("apron", Card(r, "b").Tags);
+        Assert.Contains("sweat", FixedOf(r).Tags);
+        Assert.Single(Card(r, "a").Tags, t => t == "sweat");
+        Assert.DoesNotContain("sweat", Card(r, "b").Tags);
     }
 
     [Fact]

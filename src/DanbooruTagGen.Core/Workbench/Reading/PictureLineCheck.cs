@@ -9,7 +9,7 @@ public static partial class PictureLineCheck
     public const string NoLine = "문장을 만들지 못함";
     public const string TooShort = "문장이 너무 짧음";
     public const string TooLong = "문장이 너무 김";
-    public const string HairOrEyes = "머리 · 눈 모양이 들어감";
+    public const string Looks = "생김새(머리 · 눈 · 몸 특징)가 남아 있음";
     public const string ManNotTagged = "문장에는 남자가 있는데 태그 분석에는 없음";
 
     private const int FewestWords = 6;
@@ -17,11 +17,6 @@ public static partial class PictureLineCheck
 
     /// <summary>이보다 낮으면 태거도 남자가 없다고 본 것으로 친다(태그로 칠 기준보다 훨씬 낮게 잡아, 애매하면 표시하지 않는다).</summary>
     private const float ManScore = 0.1f;
-
-    private const string Look = "(?:long|short|blonde?|black|brown|red|silver|white|gr[ae]y|pink|blue|green|purple|orange|golden|dark|light|curly|straight|wavy|braided)";
-
-    [GeneratedRegex(@"\b" + Look + @"(?:[ ,-]+" + Look + @")*[ -](?:hair(?:ed)?|eye[sd])\b|\b(?:ponytail|twintails?|pigtails?|hairstyle|bangs)\b", RegexOptions.IgnoreCase)]
-    private static partial Regex HairOrEyesWords();
 
     [GeneratedRegex(@"\b(?:man|men|male|males|his|him)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ManWords();
@@ -58,7 +53,7 @@ public static partial class PictureLineCheck
         int words = en.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
         if (words < FewestWords) yield return TooShort;
         else if (words > MostWords) yield return TooLong;
-        if (HairOrEyesWords().IsMatch(en)) yield return HairOrEyes;
+        if (LookWords.Has(en)) yield return Looks;
         if (ManWords().IsMatch(en) && image.General.Count > 0
             && !image.General.Any(kv => kv.Value >= ManScore && ManTags().IsMatch(kv.Key.Replace('_', ' ')))) yield return ManNotTagged;
     }

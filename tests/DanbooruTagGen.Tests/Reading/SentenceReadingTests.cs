@@ -285,6 +285,41 @@ public class SentenceReadingTests
         Assert.Equal(new SceneLine(true, "", ""), await new SentenceReading(young).LineAsync("p", Note("1", "s"), CancellationToken.None));
     }
 
+    /// <summary>사용자 결정(2026-12-22): 여자의 생김새는 넣기 전에 지우고, 묻는 글의 그림 설명에서도 뺀다. 표정 칸이 있으면 표정을 묻지 않는다.</summary>
+    [Fact]
+    public async Task PictureLine_LooksStripped_ExpressionLeftToItsColumn()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"line":"A blonde woman with blue eyes reads a book","line_ko":"금발의 여자가 책을 읽는다"}"""));
+        var reader = new SentenceReading(chat) { ExpressionElsewhere = true };
+        var line = Assert.Single(await reader.PictureLinesAsync(new[] { Note("1", "A woman with long pink hair reads by a window") }, null, CancellationToken.None));
+        Assert.Equal(new SceneLine(true, "A woman reads a book", "여자가 책을 읽는다"), line);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Contains("A woman reads by a window", ask.User);
+        Assert.DoesNotContain("pink", ask.User);
+        Assert.Contains("chosen separately.", ask.User);
+        Assert.DoesNotContain("her expression", ask.User);
+    }
+
+    [Fact]
+    public async Task Line_LooksStripped_ExpressionAskedOnlyWithoutItsColumn()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a tanned woman kneels","line_ko":"까무잡잡한 여자가 무릎을 꿇는다"}"""));
+        Assert.Equal(new SceneLine(true, "a woman kneels", "여자가 무릎을 꿇는다"), await new SentenceReading(chat).LineAsync("p", Note("1", "s"), CancellationToken.None));
+        Assert.Contains("her expression,", Assert.Single(chat.Asks).User);
+
+        var other = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a woman kneels","line_ko":"여자"}"""));
+        await new SentenceReading(other) { ExpressionElsewhere = true }.LineAsync("p", Note("1", "s"), CancellationToken.None);
+        Assert.DoesNotContain("her expression", Assert.Single(other.Asks).User);
+    }
+
+    [Fact]
+    public async Task Premises_LooksStripped()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"premise_en":"A wife with long black hair films herself for her husband","premise_ko":"긴 검은 머리의 아내가 남편을 위해 자신을 찍는다"}"""));
+        var only = Assert.Single(await new SentenceReading(chat).PremisesAsync(new StoryFacts(new Dictionary<string, string>(), "", "{}"), CancellationToken.None));
+        Assert.Equal(new PremiseCandidate("A wife films herself for her husband", "아내가 남편을 위해 자신을 찍는다"), only);
+    }
+
     [Fact]
     public async Task Line_RetryCleansUp_UsesSecond()
     {

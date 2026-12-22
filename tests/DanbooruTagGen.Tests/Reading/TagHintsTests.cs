@@ -1,3 +1,4 @@
+using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.Tests.Reading;
@@ -25,6 +26,19 @@ public class TagHintsTests
         Assert.Contains("dark skin", hints.Men);
         Assert.Contains("penis", hints.Men);
         Assert.Contains("pubic hair", hints.Other);
+    }
+
+    /// <summary>캐릭터 생김새는 참고로도 주지 않는다 — 주면 모델이 문장에 옮겨 적는다.</summary>
+    [Fact]
+    public void From_LeavesOutCharacterLooks()
+    {
+        var hints = TagHints.From(TagJudgeTests.Image("p", ("1girl", .9f), ("long_hair", .9f), ("cat_ears", .8f), ("dark-skinned_male", .8f), ("navel", .7f)),
+            0.35f, tag => TagJudge.IsCharacterLook(tag, TagJudgeTests.Lookup(), new HashSet<string>()));
+        var all = hints.Women.Concat(hints.Men).Concat(hints.Other).ToList();
+        Assert.DoesNotContain("long hair", all);
+        Assert.DoesNotContain("cat ears", all);
+        Assert.Contains("dark-skinned male", hints.Men);
+        Assert.Contains("navel", all);
     }
 
     [Fact]

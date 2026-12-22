@@ -13,8 +13,38 @@ public static class WorkbenchRules
 
     /// <summary>그 장면과 함께 있어야 하는 분류. 공용 축으로 보내면 다른 장면의 체위가 붙으므로 나온 이미지의 장면 카드에 두고,
     /// 모든 이미지에 나왔을 때만 고정한다(고정 기준 비율과 무관 — 절반 기준이면 서로 다른 체위 둘이 함께 고정될 수 있다).
-    /// 사용자 결정 2026-12-06.</summary>
-    public static readonly IReadOnlySet<string> SceneBoundGroups = new HashSet<string>(StringComparer.Ordinal) { "포즈", "체위" };
+    /// 사용자 결정 2026-12-06. 옷 · 장소도 그렇다(2026-12-22): 절반 기준으로 고정하면 그 옷 · 장소가 아닌 그림의 장면 문장과 한 줄에서 부딪힌다.</summary>
+    public static readonly IReadOnlySet<string> SceneBoundGroups = new HashSet<string>(StringComparer.Ordinal) { "포즈", "체위", "의상", "배경" };
+
+    /// <summary>입었는지 벗었는지(사전에 분류가 없다). 옷과 같은 까닭으로 나온 그림의 장면 카드에 둔다.</summary>
+    public static bool IsClothingState(string key) => ClothingStates.Contains(key) || key.StartsWith("naked_", StringComparison.Ordinal);
+
+    private static readonly HashSet<string> ClothingStates = new(StringComparer.Ordinal)
+    {
+        "nude", "completely_nude", "partially_nude", "topless", "bottomless", "no_bra", "no_panties",
+    };
+
+    /// <summary>캐릭터 쪽에서 정할 몸 특징(사전 "신체" 분류 가운데): 피부색 · 동물 귀 · 꼬리 · 뿔 · 날개 · 종족 · 점 · 주근깨 · 흉터 · 체형.
+    /// 사용자 결정 2026-12-22(12-06의 "몸 특징은 장면의 일부"를 바꿈). 같은 분류의 노출 · 상태(배꼽 · 쇄골 · 땀 · 맨발)와 꾸밈(문신 · 화장 · 손톱)은 남긴다.
+    /// 남자 쪽 특징(<c>dark-skinned_male</c> · 수염 · <c>muscular</c>)도 남긴다 — 캐릭터는 여자 쪽이고, 상대의 생김새는 컨셉일 수 있다.
+    /// 가슴 크기는 <see cref="BreastRule"/>이 따로 판단한다.</summary>
+    public static bool IsBodyTrait(string key) =>
+        !key.Contains("_male", StringComparison.Ordinal)
+        && (BodyTraits.Contains(key) || BodyTraitEnds.Any(e => key.EndsWith(e, StringComparison.Ordinal))
+            || key.StartsWith("mole_", StringComparison.Ordinal) || key.StartsWith("scar_", StringComparison.Ordinal));
+
+    private static readonly string[] BodyTraitEnds = ["_ears", "_ear_fluff", "_tail", "_tails", "_horns", "_horn", "_wings", "_girl", "_musume"];
+
+    private static readonly HashSet<string> BodyTraits = new(StringComparer.Ordinal)
+    {
+        "dark_skin", "dark-skinned_female", "pale_skin", "white_skin", "colored_skin", "blue_skin", "green_skin", "grey_skin", "red_skin",
+        "purple_skin", "multicolored_skin", "two-tone_skin", "deep_skin", "tan", "tanlines", "one-piece_tan",
+        "tail", "horns", "wings", "pointy_ears", "animal_ears", "extra_ears", "kemonomimi_mode", "antlers", "antennae", "fins", "scales",
+        "claws", "animal_hands", "animal_nose", "body_fur", "white_fur", "whisker_markings", "third_eye", "one-eyed",
+        "elf", "furry", "furry_female", "oni", "android", "angel", "fairy", "vampire", "mermaid", "kitsune", "inkling", "draph",
+        "mole", "freckles", "scar", "facial_mark", "forehead_mark",
+        "muscular_female", "toned", "curvy", "plump", "petite", "thick_thighs", "wide_hips", "narrow_waist", "long_legs", "androgynous",
+    };
 
     /// <summary>시각 축 분류(기존 제작 규칙: 매 줄 하나). 0개 줄 경고와 [+ 축 추가] 메뉴 순서에 쓴다.</summary>
     public static readonly IReadOnlyList<string> VisualAxisGroups = ["표정", "시점", "포즈", "체위"];

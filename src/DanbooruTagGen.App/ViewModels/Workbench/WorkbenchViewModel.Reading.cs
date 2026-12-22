@@ -134,6 +134,8 @@ public sealed partial class WorkbenchViewModel
     {
         var reader = new SentenceReading(chat);
         var recipeId = Document.Recipe.Id;
+        var ctx = Context;   // 생김새 판단에 쓴다 — 장마다 풀 목록을 다시 훑지 않게 한 번만
+        bool IsLook(string tag) => TagJudge.IsCharacterLook(tag, ctx.Lookup, ctx.AppearanceKeys);
         job.Phase("그림 읽기", images.Count);
         for (int i = 0; i < images.Count; i++)
         {
@@ -144,7 +146,7 @@ public sealed partial class WorkbenchViewModel
             byte[] jpeg;
             try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
             catch (ImageLoadException ex) { failures.Add($"{ex.FileName} — {ex.Reason}"); continue; }
-            var reading = await reader.ReadPageAsync(jpeg, TagHints.From(image, threshold), ct);
+            var reading = await reader.ReadPageAsync(jpeg, TagHints.From(image, threshold, IsLook), ct);
             if (reading is null) failures.Add($"{image.DisplayName} — 모델의 답을 읽지 못했습니다");
             else readings[image.Id] = reading;
         }
@@ -171,7 +173,7 @@ public sealed partial class WorkbenchViewModel
     /// <summary>2단계: 사실 → 전제 후보 → 카드에 연결된 쪽마다 장면 문장. 장면 문장의 맥락에는 첫 후보를 준다(고르기 전이라).</summary>
     private async Task<TextResult> ComposeAsync(ILlmChat chat, IReadOnlyList<PageNote> pages, WorkJobViewModel job, CancellationToken ct)
     {
-        var reader = new SentenceReading(chat);
+        var reader = Reader(chat);
         AnalysisText = "줄거리 정리 중";
         job.Phase("줄거리 정리");
         var facts = await reader.FactsAsync(pages, ct);
@@ -189,11 +191,15 @@ public sealed partial class WorkbenchViewModel
     private async Task<TextResult> ComposePicturesAsync(ILlmChat chat, IReadOnlyList<PageNote> pages, WorkJobViewModel job, CancellationToken ct)
     {
         var linked = LinkedPages(pages);
-        var results = await new SentenceReading(chat).PictureLinesAsync(linked, LineProgress(linked.Count, job), ct);
+        var results = await Reader(chat).PictureLinesAsync(linked, LineProgress(linked.Count, job), ct);
         var lines = linked.Select((p, i) => (p.ImageId, Line: results[i] ?? new SceneLine(true, "", "")))
             .ToDictionary(x => x.ImageId, x => x.Line, StringComparer.Ordinal);
         return new TextResult(null, Array.Empty<PremiseCandidate>(), lines);
     }
+
+    /// <summary>장면 문장을 묻는 쪽. 켜진 표정 축이 있으면 표정은 묻지 않는다 — 문장의 표정과 축의 표정이 한 줄에서 부딪힌다.</summary>
+    private SentenceReading Reader(ILlmChat chat) =>
+        new(chat) { ExpressionElsewhere = WorkbenchWarnings.HasExpressionAxis(Document.Recipe, Context) };
 
     /// <summary>장면 카드에 연결된 그림만(넣을 자리가 있는 것).</summary>
     private List<PageNote> LinkedPages(IReadOnlyList<PageNote> pages)
@@ -262,8 +268,25 @@ public sealed partial class WorkbenchViewModel
         var summary = $"전제 {result.PremisesPlaced}개" + (result.PremisesPlaced > 1 ? "(줄마다 하나)" : "") + $" · 장면 문장 {result.LinesPlaced}장을 넣었습니다";
         if (result.LinesKeptByUser > 0) summary += $"(고친 문장 {result.LinesKeptByUser}장은 그대로)";
         if (result.CardsDisabled > 0) summary += $" · 이야기 카드 {result.CardsDisabled}장을 껐습니다";
-        StatusText = summary + "." + missingNote;
+        StatusText = summary + "." + LooksNote(choice.Premises, text.Lines) + missingNote;
         ReportFailures(failures);
+    }
+
+    /// <summary>지우고도 여자의 생김새가 남은 전제 · 장면 문장을 알린다(캐릭터 쪽 생김새와 한 줄에서 부딪힌다). 카드 이름은 셋까지.</summary>
+    private string LooksNote(IReadOnlyList<PremiseCandidate> premises, IReadOnlyDictionary<string, SceneLine> lines)
+    {
+        var ids = lines.Where(l => l.Value.NudeOrSex && LookWords.Has(l.Value.En)).Select(l => l.Key).ToHashSet(StringComparer.Ordinal);
+        var cards = Document.Meta.SceneLinks
+            .Where(l => ids.Contains(l.ImageId))
+            .Select(l => SceneLinks.Resolve(Document.Recipe, l))
+            .OfType<Core.Models.AlternativeGroup>()
+            .Distinct()
+            .Select(g => g.Label.Length > 0 ? g.Label : "(이름 없음)")
+            .ToList();
+        var parts = new List<string>();
+        if (premises.Any(p => LookWords.Has(p.En))) parts.Add("전제");
+        if (cards.Count > 0) parts.Add($"장면 카드 {cards.Count}장({string.Join(", ", cards.Take(3))}{(cards.Count > 3 ? " 외" : "")})");
+        return parts.Count == 0 ? "" : $" 생김새(머리 · 눈 · 몸 특징)가 남은 곳: {string.Join(" · ", parts)} — 확인해 주세요.";
     }
 
     /// <summary>서로 다른 그림: 확인 창(기본 모두 넣기) → 그림마다 제 카드에(되돌리기 한 번). 전에 자동으로 넣은 전제는 걷어 낸다.</summary>

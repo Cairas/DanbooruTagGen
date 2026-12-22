@@ -30,9 +30,10 @@ public static partial class TagHints
     [GeneratedRegex(@"\bmale\b|\bm[ae]n\b|penis|testic|erection")]
     private static partial Regex ManSide();
 
-    public static TagHintGroups From(AnalyzedImage image, float threshold)
+    /// <param name="isLook">캐릭터 생김새 태그(<see cref="TagJudge.IsCharacterLook"/>). 주면 뺀다 — 주면 모델이 그대로 문장에 옮겨 적는다.</param>
+    public static TagHintGroups From(AnalyzedImage image, float threshold, Func<string, bool>? isLook = null)
     {
-        var raw = image.General.Where(kv => kv.Value >= threshold)
+        var raw = image.General.Where(kv => kv.Value >= threshold && isLook?.Invoke(kv.Key) != true)
             .OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal)
             .Select(kv => kv.Key).ToList();
         var people = raw.Where(Counts.ContainsKey).Select(t => Counts[t]).ToList();

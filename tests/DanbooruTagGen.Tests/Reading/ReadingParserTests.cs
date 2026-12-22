@@ -83,13 +83,31 @@ public class ReadingParserTests
                  {
                      ReadingPrompts.Page(hints), ReadingPrompts.Page(null), ReadingPrompts.Facts("[1] a", false), ReadingPrompts.Facts("[1] a", true),
                      ReadingPrompts.ChunkSummary("[1] a"), ReadingPrompts.Premise("{}"), ReadingPrompts.Line("pr", "", "sc"),
-                     ReadingPrompts.Picture("sc"),
+                     ReadingPrompts.Picture("sc"), ReadingPrompts.Picture("sc", true), ReadingPrompts.Line("pr", "", "sc", true),
                  })
             Assert.DoesNotContain("@", p);
         Assert.Contains("large breasts", ReadingPrompts.Page(hints));
         Assert.Contains("about the man/men: -", ReadingPrompts.Page(hints));
         Assert.DoesNotContain("tagger", ReadingPrompts.Page(null));
         Assert.Contains("descriptions", ReadingPrompts.Facts("[1] a", true));
+    }
+
+    /// <summary>사용자 결정(2026-12-22): 여자의 생김새는 어느 문장에도 쓰지 않는다. 표정은 레시피에 표정 칸이 있으면 쓰지 않는다.</summary>
+    [Fact]
+    public void Prompts_LeaveOutHerLooks_AndExpressionWhenItHasAColumn()
+    {
+        foreach (var p in new[] { ReadingPrompts.Page(null), ReadingPrompts.Premise("{}"), ReadingPrompts.Line("pr", "", "sc"), ReadingPrompts.Picture("sc") })
+            Assert.Contains("the woman's looks - hair colour or style, eye colour, skin colour, body type", p);
+        Assert.Contains("In \"scene\" and \"scene_ko\" do not describe the woman's looks", ReadingPrompts.Page(null));
+        Assert.Contains("where, her expression, and anything", ReadingPrompts.Line("pr", "", "sc"));
+        Assert.Contains("their pose, her expression, where.", ReadingPrompts.Picture("sc"));
+        foreach (var p in new[] { ReadingPrompts.Line("pr", "", "sc", true), ReadingPrompts.Picture("sc", true) })
+        {
+            Assert.DoesNotContain("her expression", p);
+            Assert.Contains("Do not describe her facial expression; it is chosen separately.", p);
+        }
+        Assert.Contains("where, and anything", ReadingPrompts.Line("pr", "", "sc", true));
+        Assert.Contains("their pose, where.", ReadingPrompts.Picture("sc", true));
     }
 
     [Fact]

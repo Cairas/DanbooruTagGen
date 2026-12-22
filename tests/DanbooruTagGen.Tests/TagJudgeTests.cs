@@ -13,6 +13,17 @@ public class TagJudgeTests
         .Add("beach", 100, "배경")
         .Add("bedroom", 100, "배경")
         .Add("night", 100, "배경")
+        .Add("sweat", 100, "땀", "분비물")
+        .Add("dress", 100, "의상")
+        .Add("nude", 100)
+        .Add("cat_ears", 100, "신체")
+        .Add("tail", 100, "신체")
+        .Add("freckles", 100, "신체")
+        .Add("dark_skin", 100, "신체")
+        .Add("dark-skinned_male", 100, "신체")
+        .Add("navel", 100, "신체")
+        .Add("tattoo", 100, "신체")
+        .Add("curvy", 100, "신체")
         .Add("smile", 100, "표정")
         .Add("blush", 100, "표정")
         .Add("from_side", 100, "시점")
@@ -81,25 +92,63 @@ public class TagJudgeTests
     [Fact]
     public void ThreeImages_HalfRatio_TwoOfThreeIsFixed()
     {
-        var ps = Judge(new(0.5), Image("a", ("apron", .9f)), Image("b", ("apron", .9f)), Image("c"));
-        Assert.Equal(WorkbenchColumn.Fixed, One(ps, "apron").Column);
+        var ps = Judge(new(0.5), Image("a", ("sweat", .9f)), Image("b", ("sweat", .9f)), Image("c"));
+        Assert.Equal(WorkbenchColumn.Fixed, One(ps, "sweat").Column);
     }
 
     [Fact]
     public void ThreeImages_AllRatio_TwoOfThreeIsScene()
     {
-        var ps = Judge(new(1.0), Image("a", ("apron", .9f)), Image("b", ("apron", .9f)), Image("c"));
-        var apron = One(ps, "apron");
-        Assert.Equal(WorkbenchColumn.Scene, apron.Column);
-        Assert.Equal(2, apron.ImageIds.Count);
+        var ps = Judge(new(1.0), Image("a", ("sweat", .9f)), Image("b", ("sweat", .9f)), Image("c"));
+        var sweat = One(ps, "sweat");
+        Assert.Equal(WorkbenchColumn.Scene, sweat.Column);
+        Assert.Equal(2, sweat.ImageIds.Count);
     }
 
     [Fact]
     public void FiveImages_ThirdRatio_TwoOfFiveIsFixed()
     {
-        var ps = Judge(new(1 / 3.0), Image("a", ("apron", .9f)), Image("b", ("apron", .9f)), Image("c"), Image("d"), Image("e"));
-        Assert.Equal(WorkbenchColumn.Fixed, One(ps, "apron").Column);
+        var ps = Judge(new(1 / 3.0), Image("a", ("sweat", .9f)), Image("b", ("sweat", .9f)), Image("c"), Image("d"), Image("e"));
+        Assert.Equal(WorkbenchColumn.Fixed, One(ps, "sweat").Column);
     }
+
+    /// <summary>옷 · 장소 · 입었는지는 체위처럼: 모든 그림에 있어야 고정, 아니면 나온 그림의 카드에(절반 기준이어도).
+    /// 절반 기준으로 고정하면 그 옷이 아닌 그림의 장면 문장과 한 줄에서 부딪힌다.</summary>
+    [Theory]
+    [InlineData("dress")]
+    [InlineData("beach")]
+    [InlineData("nude")]
+    public void ClothesPlaceAndNudity_AreFixedOnlyWhenInAllImages(string tag)
+    {
+        var two = One(Judge(new(0.5), Image("a", (tag, .9f)), Image("b", (tag, .9f)), Image("c")), tag);
+        Assert.Equal(WorkbenchColumn.Scene, two.Column);
+        Assert.Equal(2, two.ImageIds.Count);
+        Assert.Equal(WorkbenchColumn.Fixed, One(Judge(new(0.5), Image("a", (tag, .9f)), Image("b", (tag, .9f))), tag).Column);
+    }
+
+    /// <summary>캐릭터의 몸 특징은 빼고, 같은 "신체" 분류의 노출 · 꾸밈과 남자 쪽 특징은 남긴다.</summary>
+    [Fact]
+    public void BodyTraits_AreExcluded_ButExposureDecorationAndPartnerStay()
+    {
+        var all = new[] { ("cat_ears", .9f), ("tail", .9f), ("freckles", .9f), ("dark_skin", .9f), ("dark-skinned_male", .9f), ("navel", .9f), ("tattoo", .9f) };
+        var ps = Judge(new(), Image("a", all), Image("b", all));
+        foreach (var tag in new[] { "cat_ears", "tail", "freckles", "dark_skin" })
+            Assert.Equal((WorkbenchColumn.Excluded, "몸 특징 → 제외"), (One(ps, tag).Column, One(ps, tag).Reason));
+        foreach (var tag in new[] { "dark-skinned_male", "navel", "tattoo" })
+            Assert.Equal(WorkbenchColumn.Fixed, One(ps, tag).Column);
+    }
+
+    [Theory]
+    [InlineData("long_hair", true)]
+    [InlineData("blue_eyes", true)]
+    [InlineData("cat_ears", true)]
+    [InlineData("dark_skin", true)]
+    [InlineData("dark-skinned_male", false)]
+    [InlineData("navel", false)]
+    [InlineData("closed_eyes", false)]
+    [InlineData("maid", false)]
+    public void IsCharacterLook(string tag, bool look) =>
+        Assert.Equal(look, TagJudge.IsCharacterLook(tag, Lookup(), NoAppearance));
 
     [Fact]
     public void ExpressionAndViewpoint_AreVariation_EvenWhenInAllImages()
@@ -115,9 +164,9 @@ public class TagJudgeTests
         }
     }
 
-    /// <summary>사용자 결정(2026-12-06): 외모 중 머리·눈만 뺀다. 체형·가슴·피부·문신 같은 몸 특징은 빈도대로 고정이나 장면에 남는다.</summary>
+    /// <summary>사용자 결정(2026-12-06, 12-22에 바꿈): 머리 · 눈 · 머리 모양에 더해 체형 같은 몸 특징도 뺀다. 문신 같은 꾸밈은 빈도대로 남는다.</summary>
     [Fact]
-    public void HairEyesAndHairstylePoolTags_AreExcluded_BodyTagsGoByFrequency()
+    public void HairEyesHairstyleAndBodyTraits_AreExcluded_DecorationGoesByFrequency()
     {
         var keys = TagJudge.AppearanceKeys(AppearancePools());
         var ps = TagJudge.Judge(new[] { Image("a", ("long_hair", .9f), ("blue_eyes", .9f), ("ponytail", .9f), ("curvy", .9f), ("tattoo", .9f)) },
@@ -127,20 +176,23 @@ public class TagJudgeTests
             Assert.Equal(WorkbenchColumn.Excluded, One(ps, tag).Column);
             Assert.Equal("외모 → 제외", One(ps, tag).Reason);
         }
-        Assert.Equal(WorkbenchColumn.Fixed, One(ps, "curvy").Column); // 몸매 풀 후보도 빼지 않는다
+        Assert.Equal(WorkbenchColumn.Excluded, One(ps, "curvy").Column);
+        Assert.Equal("몸 특징 → 제외", One(ps, "curvy").Reason);
         Assert.Equal(WorkbenchColumn.Fixed, One(ps, "tattoo").Column);
     }
 
+    /// <summary>사용자 결정(2026-12-22): 몸 특징(피부색 등)은 빼고, 드러난 몸(배꼽 등)은 나온 그림의 장면으로 간다.</summary>
     [Fact]
-    public void BodyTagInOneOfTwoImages_GoesToThatScene()
+    public void ExposureTagInOneOfTwoImages_GoesToThatScene_BodyTraitIsExcluded()
     {
         var keys = TagJudge.AppearanceKeys(AppearancePools());
-        var a = Image("a", ("maid", .9f), ("dark_skin", .9f));
-        var b = Image("b", ("maid", .9f));
+        var a = Image("a", ("sweat", .9f), ("navel", .9f), ("dark_skin", .9f));
+        var b = Image("b", ("sweat", .9f));
         var ps = TagJudge.Judge(new[] { a, b }, new(), Lookup(), keys);
-        var dark = One(ps, "dark_skin");
-        Assert.Equal(WorkbenchColumn.Scene, dark.Column);
-        Assert.Equal(new[] { a.Id }, dark.ImageIds);
+        var navel = One(ps, "navel");
+        Assert.Equal(WorkbenchColumn.Scene, navel.Column);
+        Assert.Equal(new[] { a.Id }, navel.ImageIds);
+        Assert.Equal(WorkbenchColumn.Excluded, One(ps, "dark_skin").Column);
     }
 
     /// <summary>작업대가 외모 판단에 쓰는 실제 풀 이름들(후보는 시험용 일부).</summary>
@@ -331,9 +383,9 @@ public class TagJudgeTests
     [Fact]
     public void Reason_FixedShowsCountAndGroup()
     {
-        var ps = Judge(new(0.5), Image("a", ("maid", .9f)), Image("b", ("maid", .9f)), Image("c"));
-        var p = One(ps, "maid");
-        Assert.Equal("3장 중 2장 · 의상 → 고정", p.Reason);
+        var ps = Judge(new(0.5), Image("a", ("sweat", .9f)), Image("b", ("sweat", .9f)), Image("c"));
+        var p = One(ps, "sweat");
+        Assert.Equal("3장 중 2장 · 분비물 → 고정", p.Reason);
         Assert.Equal(2, p.Count);
         Assert.Equal(3, p.Total);
     }

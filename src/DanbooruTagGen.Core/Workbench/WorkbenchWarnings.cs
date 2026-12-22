@@ -18,10 +18,13 @@ public static class WorkbenchWarnings
         bool sceneHasExpression = recipe.Slots.OfType<AlternativeSlot>().Where(s => s.IsEnabled)
             .SelectMany(s => s.Groups).Where(g => g.Weight > 0).SelectMany(g => g.Tags)
             .Any(t => AxisGroups.GroupOf(t, ctx.Lookup) == WorkbenchRules.ExpressionGroup);
-        if (!sceneHasExpression) return false;
-        return recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.IsEnabled)
-            .Any(s => AxisGroups.MajorityGroup(WildcardGenerator.ResolveCandidates(s, ctx.PoolsById), ctx.Lookup) == WorkbenchRules.ExpressionGroup);
+        return sceneHasExpression && HasExpressionAxis(recipe, ctx);
     }
+
+    /// <summary>켜진 표정 축이 있다 — 표정은 거기서 고르니 장면 문장에는 쓰지 않게 한다(사용자 결정 2026-12-06 "줄마다 다양하게"와 같은 뜻).</summary>
+    public static bool HasExpressionAxis(Recipe recipe, WorkbenchContext ctx) =>
+        recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.IsEnabled)
+            .Any(s => AxisGroups.MajorityGroup(WildcardGenerator.ResolveCandidates(s, ctx.PoolsById), ctx.Lookup) == WorkbenchRules.ExpressionGroup);
 
     /// <summary>시각 축(표정·시점·포즈·체위)이 0개인 줄을 만들 수 있으면 경고 문구(기존 제작 규칙: 시각 축은 매 줄 하나).</summary>
     public static string? GapWarning(RandomPoolSlot slot, string? axisGroup) =>
