@@ -23,3 +23,37 @@ public interface IFixHost
     /// <summary>지금 문장의 한국어 뜻(<see cref="FixReply.Ko"/>).</summary>
     Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct);
 }
+
+/// <summary>[다시 받기]에 쓸 모델(설계 2026-12-23): 글 모델(읽은 내용으로) · JoyCaption(원본 그림을 다시 봄) · 둘 다(나란히 받아 고름).</summary>
+public enum RetryModel { Writer, Caption, Both }
+
+/// <summary>고르기 칸의 한 줄. <see cref="Name"/>은 진행 글 · 고를 문장의 제목에도 쓴다.</summary>
+public sealed record RetryOption(RetryModel Model, string Name, string Note)
+{
+    public override string ToString() => Note.Length > 0 ? $"{Name} — {Note}" : Name;
+}
+
+/// <summary>둘 다 받기의 고를 문장 하나: 어느 모델이 준 것인지, 문장과 뜻, 받지 못했으면 그 까닭(<see cref="Failure"/>).</summary>
+public sealed record FixChoice(RetryModel Model, string Label, string? En, string Ko, string? Failure)
+{
+    public bool CanPick => En is { Length: > 0 };
+
+    public static FixChoice Of(RetryModel model, string label, FixReply reply) =>
+        reply.En?.Trim() is { Length: > 0 } en ? new(model, label, en, reply.Ko, null) : new(model, label, null, "", reply.Message ?? "받지 못했습니다.");
+}
+
+/// <summary>다시 받을 모델을 고를 수 있는 쪽(문장 확인 창). 둘 다면 줄이 모델 하나씩 두 번 받아 나란히 보인다 — 여기서는 모델 하나씩만 받는다.</summary>
+public interface IRetryModelHost : IFixHost
+{
+    /// <summary>지금 고른 모델.</summary>
+    RetryModel Model { get; }
+
+    /// <summary>모델 이름(<see cref="RetryModel.Writer"/> · <see cref="RetryModel.Caption"/>).</summary>
+    string NameOf(RetryModel model);
+
+    /// <summary>이 줄을 그 모델로 다시 받을 수 있나. <see cref="RetryModel.Both"/>면 어느 하나라도.</summary>
+    bool CanRetryWith(FixRowViewModel row, RetryModel model);
+
+    /// <summary>그 모델 하나(<see cref="RetryModel.Writer"/> · <see cref="RetryModel.Caption"/>)로 다시 받는다.</summary>
+    Task<FixReply> RetryWithAsync(FixRowViewModel row, RetryModel model, CancellationToken ct);
+}

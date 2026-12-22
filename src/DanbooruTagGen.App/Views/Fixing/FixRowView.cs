@@ -10,7 +10,8 @@ using DanbooruTagGen.App.ViewModels.Fixing;
 namespace DanbooruTagGen.App.Views.Fixing;
 
 /// <summary>고치기 줄 하나의 화면(<see cref="FixRowViewModel"/>이 DataContext): 한국어 뜻(+[뜻 받기]), 영어 칸,
-/// [다시 받기] · 지시 칸과 ▾(저장한 말 ☆/✕ · 최근 10) · [고치기] · ↶ · 그 자리만의 버튼, 알림 한 줄. 목록에 수백 개가 들어가도 되게 가볍게 만든다.</summary>
+/// [다시 받기] · 지시 칸과 ▾(저장한 말 ☆/✕ · 최근 10) · [고치기] · ↶ · 그 자리만의 버튼, 알림 한 줄. 목록에 수백 개가 들어가도 되게 가볍게 만든다.
+/// 둘 다 받기면 영어 칸 아래에 모델마다 고를 문장을 나란히([이걸로] · [닫기]).</summary>
 public sealed class FixRowView : UserControl
 {
     public const string InstructionExample = FixRowViewModel.DefaultInstructionHint;
@@ -20,6 +21,8 @@ public sealed class FixRowView : UserControl
     private static readonly IValueConverter NonEmptyToVis = new Converter(v => string.IsNullOrWhiteSpace(v as string) ? Visibility.Collapsed : Visibility.Visible);
     private static readonly Brush HintBrush = Frozen(Color.FromRgb(0xA0, 0xA0, 0xA0));
     private static readonly Brush MessageBrush = Frozen(Color.FromRgb(0x8A, 0x5A, 0x00));
+    private static readonly Brush ChoiceBack = Frozen(Color.FromRgb(0xF4, 0xF7, 0xFB));
+    private static readonly Brush ChoiceLine = Frozen(Color.FromRgb(0xD5, 0xDD, 0xE8));
 
     private readonly Button _drop;
 
@@ -96,9 +99,21 @@ public sealed class FixRowView : UserControl
         message.SetBinding(TextBlock.TextProperty, nameof(FixRowViewModel.Message));
         message.SetBinding(VisibilityProperty, new Binding(nameof(FixRowViewModel.Message)) { Converter = NonEmptyToVis });
 
+        var choices = new ItemsControl { ItemTemplate = ChoiceTemplate(), ItemsPanel = OneRow(), Focusable = false };
+        choices.SetBinding(ItemsControl.ItemsSourceProperty, nameof(FixRowViewModel.Choices));
+        var drop = Small("닫기", "고를 문장을 버리고 지금 문장을 둡니다.");
+        drop.VerticalAlignment = VerticalAlignment.Top;
+        drop.SetBinding(ButtonBase.CommandProperty, nameof(FixRowViewModel.DropChoicesCommand));
+        var choiceArea = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+        DockPanel.SetDock(drop, Dock.Right);
+        choiceArea.Children.Add(drop);
+        choiceArea.Children.Add(choices);
+        choiceArea.SetBinding(VisibilityProperty, new Binding(nameof(FixRowViewModel.HasChoices)) { Converter = BoolToVis });
+
         var root = new StackPanel();
         root.Children.Add(koLine);
         root.Children.Add(en);
+        root.Children.Add(choiceArea);
         root.Children.Add(bar);
         root.Children.Add(message);
         Content = root;
@@ -114,6 +129,62 @@ public sealed class FixRowView : UserControl
         var popup = FixInstructionsMenu.Open(_drop, row.Instructions, () => row.Instruction, text => row.Instruction = text);
         popup.Closed += (_, _) => Instructions = null;
         Instructions = popup;
+    }
+
+    /// <summary>고를 문장 하나: 모델 이름과 [이걸로](고를 수 있을 때만), 문장, 뜻, 받지 못한 까닭.</summary>
+    private static DataTemplate ChoiceTemplate()
+    {
+        var card = new FrameworkElementFactory(typeof(Border));
+        card.SetValue(Border.BackgroundProperty, ChoiceBack);
+        card.SetValue(Border.BorderBrushProperty, ChoiceLine);
+        card.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        card.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
+        card.SetValue(Border.PaddingProperty, new Thickness(6, 4, 6, 6));
+        card.SetValue(MarginProperty, new Thickness(0, 0, 6, 0));
+        var body = new FrameworkElementFactory(typeof(StackPanel));
+
+        var head = new FrameworkElementFactory(typeof(DockPanel));
+        head.SetValue(MarginProperty, new Thickness(0, 0, 0, 2));
+        var pick = new FrameworkElementFactory(typeof(Button));
+        pick.SetValue(ContentProperty, "이걸로");
+        pick.SetValue(ToolTipProperty, "이 문장을 넣을 문장으로 합니다(앞 문장은 ↶로).");
+        pick.SetValue(PaddingProperty, new Thickness(8, 1, 8, 1));
+        pick.SetValue(DockPanel.DockProperty, Dock.Right);
+        pick.SetBinding(ButtonBase.CommandProperty, new Binding("DataContext." + nameof(FixRowViewModel.PickCommand))
+            { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(FixRowView), 1) });
+        pick.SetBinding(ButtonBase.CommandParameterProperty, new Binding());
+        pick.SetBinding(VisibilityProperty, new Binding(nameof(FixChoice.CanPick)) { Converter = BoolToVis });
+        head.AppendChild(pick);
+        var label = new FrameworkElementFactory(typeof(TextBlock));
+        label.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        label.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        label.SetBinding(TextBlock.TextProperty, new Binding(nameof(FixChoice.Label)) { Mode = BindingMode.OneTime });
+        head.AppendChild(label);
+        body.AppendChild(head);
+
+        body.AppendChild(ChoiceText(nameof(FixChoice.En), null));
+        body.AppendChild(ChoiceText(nameof(FixChoice.Ko), Brushes.Gray));
+        body.AppendChild(ChoiceText(nameof(FixChoice.Failure), MessageBrush));
+        card.AppendChild(body);
+        return new DataTemplate { VisualTree = card };
+    }
+
+    private static FrameworkElementFactory ChoiceText(string path, Brush? brush)
+    {
+        var text = new FrameworkElementFactory(typeof(TextBlock));
+        text.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+        if (brush is not null) text.SetValue(TextBlock.ForegroundProperty, brush);
+        text.SetBinding(TextBlock.TextProperty, new Binding(path) { Mode = BindingMode.OneTime });
+        text.SetBinding(VisibilityProperty, new Binding(path) { Mode = BindingMode.OneTime, Converter = NonEmptyToVis });
+        return text;
+    }
+
+    /// <summary>고를 문장을 한 줄에 같은 너비로 나란히.</summary>
+    private static ItemsPanelTemplate OneRow()
+    {
+        var grid = new FrameworkElementFactory(typeof(UniformGrid));
+        grid.SetValue(UniformGrid.RowsProperty, 1);
+        return new ItemsPanelTemplate(grid);
     }
 
     private static Button Small(string text, string tip) =>

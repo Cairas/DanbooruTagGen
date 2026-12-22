@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -25,6 +26,7 @@ public sealed partial class FixRowViewModel : ObservableObject
         (_host, Instructions, Key) = (host, instructions, key);
         History = new FixHistory(first);
         Show(first);
+        Choices.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasChoices));
     }
 
     public FixHistory History { get; }
@@ -61,6 +63,11 @@ public sealed partial class FixRowViewModel : ObservableObject
     public bool HasExtra => ExtraText is not null && ExtraCommand is not null;
 
     public bool CanRetry => _host.CanRetry(this);
+
+    /// <summary>둘 다 받기(<see cref="RetryModel.Both"/>)로 받은 고를 문장. 지금 문장은 바꾸지 않고, [이걸로](<see cref="PickCommand"/>)를 누른 것이 새 판이 된다.</summary>
+    public ObservableCollection<FixChoice> Choices { get; } = new();
+
+    public bool HasChoices => Choices.Count > 0;
     public bool CanRefine => _host.CanRefine(this);
 
     /// <summary>판이 바뀌었다(받기 · 고치기 · 손 고침 · ↶).</summary>
@@ -76,7 +83,64 @@ public sealed partial class FixRowViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(CanRetryNow))]
-    private Task Retry() => RunAsync(ct => _host.RetryAsync(this, ct), FixSource.Retry, "다시 받는 중…");
+    private async Task Retry()
+    {
+        Choices.Clear();
+        if (_host is IRetryModelHost { Model: RetryModel.Both } host)
+        {
+            if (await AddChoiceAsync(RetryModel.Writer, fresh: true, next: host.NameOf(RetryModel.Caption)) && HasChoices)
+                await AddChoiceAsync(RetryModel.Caption, fresh: false, next: null);
+            return;
+        }
+        await RunAsync(ct => _host.RetryAsync(this, ct), FixSource.Retry, "다시 받는 중…");
+    }
+
+    /// <summary>이 모델로 다시 받을 수 있나(모델을 고르지 않는 쪽이면 <see cref="CanRetry"/>).</summary>
+    internal bool CanRetryWith(RetryModel model) => _host is IRetryModelHost host ? host.CanRetryWith(this, model) : CanRetry;
+
+    /// <summary>그 모델 하나로 다시 받아 바로 바꾼다(앞 문장은 ↶로). 모델을 고르지 않는 쪽이면 [다시 받기]와 같다.</summary>
+    internal Task RetryWithAsync(RetryModel model)
+    {
+        if (_host is not IRetryModelHost host) return RetryCommand.ExecuteAsync(null);
+        Choices.Clear();
+        return RunAsync(ct => host.RetryWithAsync(this, model, ct), FixSource.Retry, "다시 받는 중…");
+    }
+
+    /// <summary>그 모델(글 모델 · JoyCaption)로 받아 고를 문장에 보탠다 — 지금 문장은 그대로. <paramref name="fresh"/>면 앞의 고를 문장을 비운다.
+    /// <paramref name="next"/>: 이어서 받을 모델 이름(마지막이면 null). 답을 받았으면 true(멈췄거나 새 요청이 오면 false).</summary>
+    internal async Task<bool> AddChoiceAsync(RetryModel model, bool fresh, string? next)
+    {
+        if (_host is not IRetryModelHost host) return false;
+        if (fresh) Choices.Clear();
+        var label = host.NameOf(model);
+        return await RunAsync(ct => host.RetryWithAsync(this, model, ct), FixSource.Retry, $"{label}: 받는 중…", reply =>
+        {
+            Choices.Add(FixChoice.Of(model, label, reply));
+            Message = next is not null ? $"{label}의 문장을 받았습니다 — {next} 차례를 기다립니다."
+                : Choices.Any(c => c.CanPick) ? "고를 문장입니다 — [이걸로]를 누른 것이 들어갑니다(고르지 않으면 지금 문장 그대로)."
+                : "받지 못했습니다 — 지금 문장 그대로입니다.";
+            return true;
+        });
+    }
+
+    /// <summary>[이걸로]: 그 문장을 새 판으로(앞 문장은 ↶로). 아직 받는 중이면 멈춘다 — 늦게 온 답은 붙지 않는다.</summary>
+    [RelayCommand]
+    private void Pick(FixChoice? choice)
+    {
+        if (choice?.En is not { Length: > 0 } en) return;
+        if (IsBusy) Stop();
+        Choices.Clear();
+        Message = Offer(new FixVersion(en, choice.Ko, FixSource.Retry)) ? $"{choice.Label}의 문장을 넣었습니다. 앞 문장은 ↶로 돌아갑니다." : "지금 문장과 같습니다 — 그대로 둡니다.";
+    }
+
+    /// <summary>고를 문장을 버린다(지금 문장 그대로). 받는 중이면 멈춘다.</summary>
+    [RelayCommand]
+    private void DropChoices()
+    {
+        if (IsBusy) Stop();
+        Choices.Clear();
+        Message = "";
+    }
 
     private bool CanRetryNow() => !IsBusy && CanRetry;
 
@@ -152,7 +216,8 @@ public sealed partial class FixRowViewModel : ObservableObject
         return true;
     }
 
-    private async Task RunAsync(Func<CancellationToken, Task<FixReply>> ask, FixSource source, string busyText, Func<FixReply, bool>? apply = null)
+    /// <summary>답을 받아 줄에 냈으면 true(멈췄거나 새 요청이 왔거나 실패하면 false).</summary>
+    private async Task<bool> RunAsync(Func<CancellationToken, Task<FixReply>> ask, FixSource source, string busyText, Func<FixReply, bool>? apply = null)
     {
         Stop();
         var cts = new CancellationTokenSource();
@@ -163,14 +228,15 @@ public sealed partial class FixRowViewModel : ObservableObject
         try
         {
             var reply = await ask(cts.Token);
-            if (id != _request) return;   // 멈췄거나 새 요청이 왔다 — 이 답은 버린다
+            if (id != _request) return false;   // 멈췄거나 새 요청이 왔다 — 이 답은 버린다
             IsBusy = false;
             if (apply is not null)
             {
                 if (!apply(reply)) Message = reply.Message ?? "";
-                return;
+                return true;
             }
             Take(reply, source);
+            return true;
         }
         catch (OperationCanceledException) when (id != _request || cts.IsCancellationRequested)
         {
@@ -190,6 +256,7 @@ public sealed partial class FixRowViewModel : ObservableObject
             }
             cts.Dispose();
         }
+        return false;
     }
 
     private void Take(FixReply reply, FixSource source)

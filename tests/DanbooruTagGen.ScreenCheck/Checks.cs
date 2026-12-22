@@ -136,6 +136,7 @@ internal static partial class Checks
         await ModelChoiceAsync();
         await FixRowsAsync();
         await ReviewAsync();
+        await RetryChoicesAsync();
         await CharacterFixAsync();
         await WriterInstructionsAsync();
         Section("그 밖의 창");
