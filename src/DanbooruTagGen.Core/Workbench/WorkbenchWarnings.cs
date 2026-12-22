@@ -1,5 +1,6 @@
 using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.Core.Workbench;
 
@@ -25,6 +26,23 @@ public static class WorkbenchWarnings
     public static bool HasExpressionAxis(Recipe recipe, WorkbenchContext ctx) =>
         recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.IsEnabled)
             .Any(s => AxisGroups.MajorityGroup(WildcardGenerator.ResolveCandidates(s, ctx.PoolsById), ctx.Lookup) == WorkbenchRules.ExpressionGroup);
+
+    /// <summary>켜진 변주 축이 맡은 시각 칸(표정·시점·포즈·체위). 장면 문장에는 그 칸의 내용을 쓰지 않게 한다.
+    /// 포즈·체위 축은 그림을 넣어도 저절로 생기지 않는다 — 켜져 있으면 사람이 만든 것이다.</summary>
+    public static Elsewhere VisualElsewhere(Recipe recipe, WorkbenchContext ctx)
+    {
+        var result = Elsewhere.None;
+        foreach (var slot in recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.IsEnabled))
+            result |= AxisGroups.MajorityGroup(WildcardGenerator.ResolveCandidates(slot, ctx.PoolsById), ctx.Lookup) switch
+            {
+                "표정" => Elsewhere.Expression,
+                "시점" => Elsewhere.Viewpoint,
+                "포즈" => Elsewhere.Pose,
+                "체위" => Elsewhere.Position,
+                _ => Elsewhere.None,
+            };
+        return result;
+    }
 
     /// <summary>시각 축(표정·시점·포즈·체위)이 0개인 줄을 만들 수 있으면 경고 문구(기존 제작 규칙: 시각 축은 매 줄 하나).</summary>
     public static string? GapWarning(RandomPoolSlot slot, string? axisGroup) =>

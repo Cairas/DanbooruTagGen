@@ -3,6 +3,7 @@ using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
+using DanbooruTagGen.Core.Workbench.Reading;
 using static DanbooruTagGen.Tests.TagJudgeTests;
 
 namespace DanbooruTagGen.Tests;
@@ -320,6 +321,28 @@ public class WorkbenchEditingTests
         var r = SmileInScene(true);
         ((AlternativeSlot)r.Slots[0]).Groups[0].Weight = 0; // 꺼진 카드
         Assert.False(WorkbenchWarnings.ExpressionOverlap(r, Ctx()));
+    }
+
+    // 켜진 변주 축이 맡은 시각 칸 — 장면 문장에는 그 칸의 내용을 쓰지 않게 한다
+    [Fact]
+    public void VisualElsewhere_EnabledAxesOnly()
+    {
+        Recipe Axes(bool viewOn) => new()
+        {
+            Slots =
+            {
+                new AlternativeSlot { Label = "장면", Groups = { new AlternativeGroup { Label = "a", Tags = { "beach" } } } },
+                new RandomPoolSlot { Label = "시점", Tags = { "from_side" }, IsEnabled = viewOn },
+            },
+        };
+        Assert.Equal(Elsewhere.Viewpoint, WorkbenchWarnings.VisualElsewhere(Axes(true), Ctx()));
+        Assert.Equal(Elsewhere.None, WorkbenchWarnings.VisualElsewhere(Axes(false), Ctx()));
+
+        var all = Axes(true);
+        all.Slots.Add(new RandomPoolSlot { Label = "얼굴", Tags = { "smile", "blush" } });
+        all.Slots.Add(new RandomPoolSlot { Label = "자세", Tags = { "sitting" } });
+        all.Slots.Add(new RandomPoolSlot { Label = "체위", Tags = { "missionary", "cowgirl_position" } });
+        Assert.Equal(Elsewhere.Expression | Elsewhere.Viewpoint | Elsewhere.Pose | Elsewhere.Position, WorkbenchWarnings.VisualElsewhere(all, Ctx()));
     }
 
     [Fact]

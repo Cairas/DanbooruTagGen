@@ -41,7 +41,7 @@ public class SentenceReadingTests
         Assert.Equal(0.6, chat.Asks[1].Temperature);
         Assert.Same(jpeg, chat.Asks[1].Jpeg);
         Assert.Equal(ReadingPrompts.System, chat.Asks[0].System);
-        Assert.Equal(1200, chat.Asks[0].MaxTokens);
+        Assert.Equal(1400, chat.Asks[0].MaxTokens);
         Assert.False(r!.AdultFixed);
     }
 
@@ -335,7 +335,7 @@ public class SentenceReadingTests
         var ask = Assert.Single(chat.Asks);
         Assert.Contains("premise", ask.User);
         Assert.Contains("scene", ask.User);
-        Assert.Equal(200, ask.MaxTokens);
+        Assert.Equal(400, ask.MaxTokens);
     }
 
     [Fact]
@@ -359,7 +359,7 @@ public class SentenceReadingTests
     public async Task PictureLine_LooksStripped_ExpressionLeftToItsColumn()
     {
         var chat = new ScriptedChat(ScriptedChat.Ok("""{"line":"A blonde woman with blue eyes reads a book","line_ko":"금발의 여자가 책을 읽는다"}"""));
-        var reader = new SentenceReading(chat) { ExpressionElsewhere = true };
+        var reader = new SentenceReading(chat) { Elsewhere = Elsewhere.Expression };
         var line = Assert.Single(await reader.PictureLinesAsync(new[] { Note("1", "A woman with long pink hair reads by a window") }, null, CancellationToken.None));
         Assert.Equal(new SceneLine(true, "A woman reads a book", "여자가 책을 읽는다"), line);
         var ask = Assert.Single(chat.Asks);
@@ -377,7 +377,7 @@ public class SentenceReadingTests
         Assert.Contains("her expression,", Assert.Single(chat.Asks).User);
 
         var other = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a woman kneels","line_ko":"여자"}"""));
-        await new SentenceReading(other) { ExpressionElsewhere = true }.LineAsync("p", Note("1", "s"), CancellationToken.None);
+        await new SentenceReading(other) { Elsewhere = Elsewhere.Expression }.LineAsync("p", Note("1", "s"), CancellationToken.None);
         Assert.DoesNotContain("her expression", Assert.Single(other.Asks).User);
     }
 
@@ -481,5 +481,120 @@ public class SentenceReadingTests
         var chat = new ScriptedChat(new ChatReply(PageJson("cut"), "length"), ScriptedChat.Ok(PageJson("A woman kneels.")));
         await new SentenceReading(chat).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None, again: true);
         Assert.Equal(new[] { 0.7, 0.9 }, chat.Asks.Select(a => a.Temperature));
+    }
+
+    // ── 자세히 읽기: 긴 묘사 · 그림 묘사 모델 · 카드 태그 · 다른 칸에서 고르는 것 ──
+
+    [Fact]
+    public async Task ReadPage_AsksDetailedScene_NoKorean()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(PageJson("A woman kneels.")));
+        await new SentenceReading(chat).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None);
+        var ask = Assert.Single(chat.Asks).User;
+        Assert.DoesNotContain("\"scene_ko\"", ask);
+        Assert.Contains("camera angle", ask);
+        Assert.Contains("80 to 150 words", ask);
+
+        var textOnly = new ScriptedChat(ScriptedChat.Ok("""{"text":["대사"],"page_type":"sex scene","story_ko":"줄거리"}"""));
+        var r = await new SentenceReading(textOnly).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None, textOnly: true);
+        var only = Assert.Single(textOnly.Asks).User;
+        Assert.DoesNotContain("\"scene\"", only);
+        Assert.Contains("\"story_ko\"", only);
+        Assert.Equal("줄거리", r?.StoryKo);
+        Assert.Equal("", r?.Scene);
+    }
+
+    [Fact]
+    public async Task Describe_SendsPlainWithImage_RepairsBanned()
+    {
+        var jpeg = new byte[] { 1, 2 };
+        var chat = new ScriptedChat(new ChatReply("A girl sits on a bench", "stop"));
+        var r = await new SentenceReading(chat).DescribeAsync(jpeg, CancellationToken.None);
+        Assert.NotNull(r);
+        Assert.DoesNotContain("girl", r!.Scene);
+        Assert.Equal("A woman sits on a bench", r.Scene);
+        Assert.True(r.AdultFixed);
+        Assert.Equal(new[] { 0.6, 0.8 }, chat.Asks.Select(a => a.Temperature));   // 금지어면 한 번 더 묻는다
+        Assert.All(chat.Asks, a =>
+        {
+            Assert.True(a.Plain);
+            Assert.Same(jpeg, a.Jpeg);
+            Assert.Equal(ReadingPrompts.CaptionSystem, a.System);
+            Assert.Equal(700, a.MaxTokens);
+        });
+
+        var clean = new ScriptedChat(new ChatReply("The woman sits on a bench.\n\nShe holds a cup.", "stop"));
+        Assert.Equal(new CaptionResult("The woman sits on a bench. She holds a cup.", false),
+            await new SentenceReading(clean).DescribeAsync(jpeg, CancellationToken.None));
+        Assert.Single(clean.Asks);
+
+        // 긴 묘사는 못 고치는 문장만 뺀다 — 낱말 하나로 묘사 전체를 버리지 않는다
+        var mixed = new ScriptedChat(new ChatReply("The woman kneels on a bed. A young man stands behind her. A lamp is on.", "stop"));
+        Assert.Equal(new CaptionResult("The woman kneels on a bed. A lamp is on.", true),
+            await new SentenceReading(mixed).DescribeAsync(jpeg, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Describe_Empty_ReturnsNull()
+    {
+        var chat = new ScriptedChat(new ChatReply("  ", "stop"));
+        Assert.Null(await new SentenceReading(chat).DescribeAsync(new byte[] { 1 }, CancellationToken.None));
+        Assert.Equal(2, chat.Asks.Count);
+
+        var young = new ScriptedChat(new ChatReply("A young woman sits.", "stop"));
+        Assert.Null(await new SentenceReading(young).DescribeAsync(new byte[] { 1 }, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Line_GetsCardTags_AndLongerLimit()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a woman kneels","line_ko":"여자"}"""));
+        await new SentenceReading(chat) { TagsOf = _ => "one woman, kneeling, office" }.LineAsync("p", Note("1", "s"), CancellationToken.None);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Contains("Already in the prompt as tags: one woman, kneeling, office.", ask.User);
+        Assert.Contains("max 50 words", ask.User);
+        Assert.Equal(400, ask.MaxTokens);
+
+        var picture = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman reads","line_ko":"읽는다"}"""));
+        await new SentenceReading(picture) { TagsOf = id => id == "id-1" ? "office" : "" }
+            .PictureLinesAsync(new[] { Note("1", "scene") }, null, CancellationToken.None);
+        var p = Assert.Single(picture.Asks);
+        Assert.Contains("Already in the prompt as tags: office.", p.User);
+        Assert.Contains("max 70 words", p.User);
+        Assert.Equal(520, p.MaxTokens);
+
+        var none = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman reads","line_ko":"읽는다"}"""));
+        await new SentenceReading(none) { TagsOf = _ => " " }.RetryPictureLineAsync(Note("1", "scene"), "old", CancellationToken.None);
+        Assert.DoesNotContain("Already in the prompt", Assert.Single(none.Asks).User);
+    }
+
+    [Fact]
+    public async Task Line_ViewpointElsewhere_SaysSo()
+    {
+        const string NoCamera = "Do not describe the camera angle or framing; it is chosen separately.";
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a woman kneels","line_ko":"여자"}"""));
+        await new SentenceReading(chat) { Elsewhere = Elsewhere.Viewpoint }.LineAsync("p", Note("1", "s"), CancellationToken.None);
+        var ask = Assert.Single(chat.Asks).User;
+        Assert.Contains(NoCamera, ask);
+        Assert.DoesNotContain("the camera angle,", ask);
+        Assert.Contains("her expression,", ask);
+
+        var none = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a woman kneels","line_ko":"여자"}"""));
+        await new SentenceReading(none).LineAsync("p", Note("1", "s"), CancellationToken.None);
+        var plain = Assert.Single(none.Asks).User;
+        Assert.DoesNotContain(NoCamera, plain);
+        Assert.Contains("the camera angle,", plain);
+        Assert.Contains("and her pose", plain);
+
+        var all = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman reads","line_ko":"읽는다"}"""));
+        await new SentenceReading(all) { Elsewhere = Elsewhere.Expression | Elsewhere.Viewpoint | Elsewhere.Pose | Elsewhere.Position }
+            .PictureLinesAsync(new[] { Note("1", "scene") }, null, CancellationToken.None);
+        var every = Assert.Single(all.Asks).User;
+        Assert.Contains(NoCamera, every);
+        Assert.Contains("Do not describe her body pose; it is chosen separately.", every);
+        Assert.Contains("Do not name the sex position; it is chosen separately.", every);
+        Assert.Contains("Do not describe her facial expression; it is chosen separately.", every);
+        Assert.DoesNotContain("their pose", every);
+        Assert.DoesNotContain("her expression,", every);
     }
 }

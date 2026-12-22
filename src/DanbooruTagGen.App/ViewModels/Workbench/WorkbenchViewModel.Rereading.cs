@@ -135,7 +135,7 @@ public sealed partial class WorkbenchViewModel
         if (Document.Meta.Images.FirstOrDefault(i => i.Id == imageId) is not { Reading: { } reading } image) return;
         bool story = Document.Meta.ImagesKind == ImagesKind.Story;
         var host = new ReviewFixHost(this, session, new Dictionary<string, PageNote>(StringComparer.Ordinal) { [imageId] = new(imageId, image.DisplayName, reading) },
-            story, WorkbenchWarnings.HasExpressionAxis(Document.Recipe, Context));
+            story);
         var premise = CurrentPremise();
         host.Premise = () => premise;
         var old = Document.Meta.AutoSentences.FirstOrDefault(a => a.ImageId == imageId);
@@ -248,7 +248,6 @@ public sealed partial class WorkbenchViewModel
 
         var recipeId = Document.Recipe.Id;
         bool story = Document.Meta.ImagesKind == ImagesKind.Story;
-        bool expression = WorkbenchWarnings.HasExpressionAxis(Document.Recipe, Context);
         var premise = CurrentPremise();
         var lines = new Dictionary<string, SceneLine>(StringComparer.Ordinal);
         string? stopped = null;
@@ -268,7 +267,7 @@ public sealed partial class WorkbenchViewModel
                     job.Report(at);
                     var call = await session.TextAsync(async (chat, token) =>
                     {
-                        var reader = new SentenceReading(chat) { ExpressionElsewhere = expression };
+                        var reader = Reader(chat);
                         return new LinesAnswer(story ? await reader.LinesAsync(premise, chunk, null, token) : await reader.PictureLinesAsync(chunk, null, token));
                     }, cts.Token);
                     if (call.Value is not { } answer) { stopped = call.Error ?? "받지 못했습니다"; break; }

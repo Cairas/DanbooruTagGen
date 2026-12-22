@@ -83,7 +83,9 @@ public class ReadingParserTests
                  {
                      ReadingPrompts.Page(hints), ReadingPrompts.Page(null), ReadingPrompts.Facts("[1] a", false), ReadingPrompts.Facts("[1] a", true),
                      ReadingPrompts.ChunkSummary("[1] a"), ReadingPrompts.Premise("{}"), ReadingPrompts.Line("pr", "", "sc"),
-                     ReadingPrompts.Picture("sc"), ReadingPrompts.Picture("sc", true), ReadingPrompts.Line("pr", "", "sc", true),
+                     ReadingPrompts.Picture("sc"), ReadingPrompts.Picture("sc", "", Elsewhere.Expression), ReadingPrompts.Line("pr", "", "sc", "", Elsewhere.Expression),
+                     ReadingPrompts.Page(hints, textOnly: true), ReadingPrompts.Caption(),
+                     ReadingPrompts.Line("pr", "", "sc", "office", (Elsewhere)15), ReadingPrompts.Picture("sc", "office", (Elsewhere)15),
                  })
             Assert.DoesNotContain("@", p);
         Assert.Contains("large breasts", ReadingPrompts.Page(hints));
@@ -96,18 +98,18 @@ public class ReadingParserTests
     [Fact]
     public void Prompts_LeaveOutHerLooks_AndExpressionWhenItHasAColumn()
     {
-        foreach (var p in new[] { ReadingPrompts.Page(null), ReadingPrompts.Premise("{}"), ReadingPrompts.Line("pr", "", "sc"), ReadingPrompts.Picture("sc") })
+        foreach (var p in new[] { ReadingPrompts.Page(null), ReadingPrompts.Premise("{}"), ReadingPrompts.Line("pr", "", "sc"), ReadingPrompts.Picture("sc"), ReadingPrompts.Caption() })
             Assert.Contains("the woman's looks - hair colour or style, eye colour, skin colour, body type", p);
-        Assert.Contains("In \"scene\" and \"scene_ko\" do not describe the woman's looks", ReadingPrompts.Page(null));
-        Assert.Contains("where, her expression, and anything", ReadingPrompts.Line("pr", "", "sc"));
-        Assert.Contains("their pose, her expression, where.", ReadingPrompts.Picture("sc"));
-        foreach (var p in new[] { ReadingPrompts.Line("pr", "", "sc", true), ReadingPrompts.Picture("sc", true) })
+        Assert.Contains("In \"scene\" do not describe the woman's looks", ReadingPrompts.Page(null));
+        Assert.Contains("where, her expression, the camera angle, and anything", ReadingPrompts.Line("pr", "", "sc"));
+        Assert.Contains("notable props, her expression, the camera angle, where.", ReadingPrompts.Picture("sc"));
+        foreach (var p in new[] { ReadingPrompts.Line("pr", "", "sc", "", Elsewhere.Expression), ReadingPrompts.Picture("sc", "", Elsewhere.Expression) })
         {
             Assert.DoesNotContain("her expression", p);
             Assert.Contains("Do not describe her facial expression; it is chosen separately.", p);
         }
-        Assert.Contains("where, and anything", ReadingPrompts.Line("pr", "", "sc", true));
-        Assert.Contains("their pose, where.", ReadingPrompts.Picture("sc", true));
+        Assert.Contains("where, the camera angle, and anything", ReadingPrompts.Line("pr", "", "sc", "", Elsewhere.Expression));
+        Assert.Contains("notable props, the camera angle, where.", ReadingPrompts.Picture("sc", "", Elsewhere.Expression));
     }
 
     [Fact]

@@ -49,8 +49,13 @@ public class PictureLineCheckTests
     [InlineData("A woman in a red dress sits on the lap of a man with short black hair")]
     public void HairEyesStateOrHisLooks_IsFine(string en) => Assert.Empty(PictureLineCheck.Find(new[] { (Image("a"), en) }));
 
+    // 그림 문장은 70낱말까지 쓰라고 묻는다 — 80낱말은 괜찮고 90을 넘으면 표시
     [Fact]
-    public void TooLong_Flagged() => Assert.Equal(new[] { PictureLineCheck.TooLong }, One(string.Join(' ', Enumerable.Repeat("word", 61))));
+    public void TooLong_Flagged()
+    {
+        Assert.Empty(PictureLineCheck.Find(new[] { (Image("a"), string.Join(' ', Enumerable.Repeat("word", 80))) }));
+        Assert.Equal(new[] { PictureLineCheck.TooLong }, One(string.Join(' ', Enumerable.Repeat("word", 95))));
+    }
 
     [Fact]
     public void Man_OnlyInSentence_Flagged()

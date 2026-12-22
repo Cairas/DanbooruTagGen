@@ -37,9 +37,7 @@ public static partial class TagHints
             .OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal)
             .Select(kv => kv.Key).ToList();
         var people = raw.Where(Counts.ContainsKey).Select(t => Counts[t]).ToList();
-        var rest = raw.Where(t => !Counts.ContainsKey(t) && !Drop().IsMatch(t))
-            .Select(t => YouthWord().Replace(t.Replace('_', ' '), m => (m.Groups[1].Value == "girl" ? "wom" : "m") + (m.Groups[2].Value.Length > 0 ? "en" : "an")))
-            .ToList();
+        var rest = raw.Where(t => !Counts.ContainsKey(t) && !Drop().IsMatch(t)).Select(Plain).ToList();
         List<string> women = new(), men = new(), other = new();
         foreach (var t in rest)
         {
@@ -48,6 +46,29 @@ public static partial class TagHints
         }
         return new TagHintGroups(people, women, men, other);
     }
+
+    /// <summary>장면 문장 질문에 줄 카드 · 고정 태그를 낱말로(<see cref="From"/>와 같은 변환): 가중치를 벗기고, 세는 태그는 사람 수로,
+    /// 어린 쪽 · 메타 태그와 생김새는 빼고, girl/boy는 woman/man으로, 밑줄은 띄어쓰기로. 같은 것은 한 번만, 넣은 순서대로 ", "로 잇는다.
+    /// 문장(카드에 들어간 장면 문장)은 넣지 않는다 — 넣으면 모델이 그대로 베낀다.</summary>
+    public static string Words(IEnumerable<string> raws, Func<string, bool>? isLook)
+    {
+        var words = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var raw in raws)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || BundleTags.IsSentence(raw)) continue;
+            foreach (var key in CandidateKeys.Of(raw))
+            {
+                if (isLook?.Invoke(key) == true) continue;
+                string? word = Counts.TryGetValue(key, out var people) ? people : Drop().IsMatch(key) ? null : Plain(key);
+                if (word is { Length: > 0 } && seen.Add(word)) words.Add(word);
+            }
+        }
+        return string.Join(", ", words);
+    }
+
+    private static string Plain(string tag) =>
+        YouthWord().Replace(tag.Replace('_', ' '), m => (m.Groups[1].Value == "girl" ? "wom" : "m") + (m.Groups[2].Value.Length > 0 ? "en" : "an"));
 
     /// <summary>피부색은 태그만으로는 누구 것인지 모른다 — 남자/여자 쪽 피부색 태그가 한쪽만 있을 때만 그쪽에 붙인다.</summary>
     private static char Side(string tag, IReadOnlyList<string> all)

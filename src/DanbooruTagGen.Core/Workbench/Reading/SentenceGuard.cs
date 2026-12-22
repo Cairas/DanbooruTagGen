@@ -50,6 +50,14 @@ public static partial class SentenceGuard
         return FindBanned(fixedText).Count == 0 ? fixedText : null;
     }
 
+    /// <summary>긴 묘사용 <see cref="Repair"/>: 문장마다 고치고, 고쳐도 금지어가 남는 문장만 뺀다 — 낱말 하나로 묘사 전체를 버리지 않는다.
+    /// 남은 문장이 없으면 빈 글.</summary>
+    public static string RepairLong(string text) =>
+        string.Join(' ', SentenceEnd().Split(text.Trim()).Select(s => Repair(s.Trim())).Where(s => !string.IsNullOrEmpty(s)));
+
+    [GeneratedRegex(@"(?<=[.!?])\s+")]
+    private static partial Regex SentenceEnd();
+
     /// <summary>가중치 문법을 깨는 글자(괄호·콜론·따옴표)를 빼고 한 줄로 만든다. 끝의 마침표도 뗀다 — <c>(문장:1.7)</c>로 감쌀 것이라.</summary>
     public static string Clean(string text)
     {

@@ -13,7 +13,7 @@ public sealed partial class WorkbenchViewModel
 {
     private sealed record Answer(SceneLine? Line);
 
-    private sealed class ReviewFixHost(WorkbenchViewModel owner, FixSession session, Dictionary<string, PageNote> pages, bool story, bool expressionElsewhere)
+    private sealed class ReviewFixHost(WorkbenchViewModel owner, FixSession session, Dictionary<string, PageNote> pages, bool story)
         : IFixHost
     {
         public FixSession Session => session;
@@ -34,7 +34,7 @@ public sealed partial class WorkbenchViewModel
         public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct)
         {
             if (row.Key is not string id || !pages.TryGetValue(id, out var page)) return Task.FromResult(FixReply.Failed("이 그림은 읽은 내용이 없어 다시 받을 수 없습니다."));
-            return RetryLineAsync(session, page, story, story ? Premise() : "", expressionElsewhere, row.En, ct);
+            return RetryLineAsync(session, owner.Reader, page, story, story ? Premise() : "", row.En, ct);
         }
 
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct)
@@ -48,12 +48,13 @@ public sealed partial class WorkbenchViewModel
         public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => KoreanOf(session, row.En, ct);
     }
 
-    /// <summary>[다시 받기] 공통: 그 그림을 같은 질문으로(이어지는 작품이면 <paramref name="premise"/>를 맥락으로), 앞 문장과 다르게.</summary>
-    private static async Task<FixReply> RetryLineAsync(FixSession session, PageNote page, bool story, string premise, bool expressionElsewhere, string previous, CancellationToken ct)
+    /// <summary>[다시 받기] 공통: 그 그림을 같은 질문으로(이어지는 작품이면 <paramref name="premise"/>를 맥락으로), 앞 문장과 다르게.
+    /// <paramref name="readerOf"/>: 처음 문장과 같은 조건(빼는 칸 · 카드 태그)으로 묻는 쪽(<see cref="Reader"/>).</summary>
+    private static async Task<FixReply> RetryLineAsync(FixSession session, Func<ILlmChat, SentenceReading> readerOf, PageNote page, bool story, string premise, string previous, CancellationToken ct)
     {
         var call = await session.TextAsync(async (chat, token) =>
         {
-            var reader = new SentenceReading(chat) { ExpressionElsewhere = expressionElsewhere };
+            var reader = readerOf(chat);
             return new Answer(story ? await reader.RetryLineAsync(premise, page, previous, token) : await reader.RetryPictureLineAsync(page, previous, token));
         }, ct);
         if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "받지 못했습니다 — 원래 문장을 둡니다.");

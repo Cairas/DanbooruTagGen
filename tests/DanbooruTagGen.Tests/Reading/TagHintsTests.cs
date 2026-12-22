@@ -5,6 +5,22 @@ namespace DanbooruTagGen.Tests.Reading;
 
 public class TagHintsTests
 {
+    // 장면 문장 질문에 줄 카드 태그: 문장(가중치 붙은 자연어)은 넣지 않는다 — 넣으면 모델이 그대로 베낀다
+    [Fact]
+    public void Words_SkipsSentencesAndLooks()
+    {
+        var words = TagHints.Words(new[] { "1girl", "(she kneels on the office floor beside the desk:1.7)", "long_hair", "office" }, t => t == "long_hair");
+        Assert.Equal("one woman, office", words);
+    }
+
+    [Fact]
+    public void Words_StripsWeights_SwapsYouthWords_DropsMetaAndRepeats()
+    {
+        var words = TagHints.Words(new[] { "(girl_on_top:1.2)", "3::kneeling", "maid, apron", "speech_bubble", "kneeling", " ", "1boy" }, null);
+        Assert.Equal("woman on top, kneeling, maid, apron, one man", words);
+        Assert.Equal("", TagHints.Words(Array.Empty<string>(), null));
+    }
+
     [Fact]
     public void From_CountTagsBecomePeople()
     {

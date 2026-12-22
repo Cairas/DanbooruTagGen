@@ -38,6 +38,9 @@ public sealed class LineAnswers(int count)
     }
 }
 
+/// <summary>그림 묘사 모델이 준 묘사 한 장. <see cref="AdultFixed"/>: 금지어를 고치거나 그 문장을 뺐다.</summary>
+public sealed record CaptionResult(string Scene, bool AdultFixed);
+
 public sealed class SentenceReading(ILlmChat chat)
 {
     private const string LengthFinish = "length";
@@ -48,35 +51,61 @@ public sealed class SentenceReading(ILlmChat chat)
     /// <summary>답을 읽지 못했을 때 남길 곳(끝난 이유와 길이만 — 문장 내용은 넘기지 않는다).</summary>
     public Action<string>? Log { get; init; }
 
-    /// <summary>레시피에 표정 칸이 있다 — 표정은 거기서 고르니 문장에 쓰지 말라고 한다(한 줄에서 부딪힌다).</summary>
-    public bool ExpressionElsewhere { get; init; }
+    /// <summary>레시피의 켜진 축이 고르는 시각 칸(<see cref="WorkbenchWarnings.VisualElsewhere"/>) — 문장에 쓰지 말라고 한다(한 줄에서 부딪힌다).</summary>
+    public Elsewhere Elsewhere { get; init; }
+
+    /// <summary>그림 Id → 그 그림의 카드 · 고정 태그 낱말(<see cref="TagHints.Words"/>). 장면 문장은 이 태그에 맞춰 쓰게 한다. 없거나 비면 넣지 않는다.</summary>
+    public Func<string, string>? TagsOf { get; init; }
 
     /// <summary>그림 한 장을 읽는다. 잘리거나 JSON이 아니거나 금지어가 있으면 조금 더 따뜻하게 한 번 다시 묻는다.
     /// 두 번 다 못 읽으면 null. <paramref name="note"/>: 다시 읽을 때 사람이 적은 메모(한국어일 수 있다) — 태그보다 믿으라고 한다.
-    /// <paramref name="again"/>: [다시 읽기] — 처음 온도로 물으면 같은 답이 나오니 더 뜨겁게 묻는다.</summary>
-    public async Task<ImageReading?> ReadPageAsync(byte[] jpeg, TagHintGroups? hints, CancellationToken ct, string? note = null, bool again = false)
+    /// <paramref name="again"/>: [다시 읽기] — 처음 온도로 물으면 같은 답이 나오니 더 뜨겁게 묻는다.
+    /// <paramref name="textOnly"/>: 대사 · 쪽 종류 · 줄거리만 묻는다(그림 묘사는 <see cref="DescribeAsync"/>가 한다) — 돌려주는 <see cref="ImageReading.Scene"/>은 비어 있다.</summary>
+    public async Task<ImageReading?> ReadPageAsync(byte[] jpeg, TagHintGroups? hints, CancellationToken ct, string? note = null, bool again = false, bool textOnly = false)
     {
-        var prompt = ReadingPrompts.Page(hints, note);
+        var prompt = ReadingPrompts.Page(hints, note, textOnly);
         ImageReading? best = null;
         foreach (var temperature in again ? AgainTemperatures : FirstTemperatures)
         {
-            var reply = await chat.AskAsync(new ChatAsk(ReadingPrompts.System, prompt, jpeg, temperature, 1200), ct).ConfigureAwait(false);
+            var reply = await chat.AskAsync(new ChatAsk(ReadingPrompts.System, prompt, jpeg, temperature, PageTokens), ct).ConfigureAwait(false);
             var page = ReadingParser.Page(reply.Content);
             if (page is null) { Unreadable("그림 읽기", reply); continue; }
             bool complete = reply.FinishReason != LengthFinish;
-            if (complete && !HasBanned(page.Scene, page.SceneKo)) return page;
+            if (complete && !HasBanned(page.Scene)) return page;
             if (best is null || complete) best = page;
         }
         if (best is null) return null;
         if (HasBanned(best.Scene, best.SceneKo, best.StoryKo))
         {
-            best.Scene = SentenceGuard.Repair(best.Scene) ?? "";
+            best.Scene = SentenceGuard.RepairLong(best.Scene);
             best.SceneKo = SentenceGuard.Repair(best.SceneKo) ?? "";
             best.StoryKo = SentenceGuard.Repair(best.StoryKo) ?? best.StoryKo;   // 보기용 — 문장에는 들어가지 않는다
             best.AdultFixed = true;
         }
         return best;
     }
+
+    /// <summary>그림 묘사 모델(JoyCaption)에게 그림 한 장의 긴 묘사를 받는다. JSON이 아니라 글 그대로 받는다(그 모델은 JSON 틀을 배우지 않았다).
+    /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더. 끝까지 금지어가 남으면 문장마다 고쳐 쓰고(못 고친 문장만 뺀다) 표시한다.
+    /// 두 번 다 비었거나 고친 결과가 비면 null — 부르는 쪽이 그 그림을 실패로 적는다.</summary>
+    public async Task<CaptionResult?> DescribeAsync(byte[] jpeg, CancellationToken ct)
+    {
+        string? banned = null;
+        foreach (var temperature in CaptionTemperatures)
+        {
+            var reply = await chat.AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.Caption(), jpeg, temperature, CaptionTokens, Plain: true), ct)
+                .ConfigureAwait(false);
+            var text = OneLine(reply.Content);
+            if (text.Length == 0) { Unreadable("그림 묘사", reply); continue; }
+            if (!HasBanned(text)) return new CaptionResult(text, false);
+            banned = text;
+        }
+        if (banned is null) return null;
+        var repaired = SentenceGuard.RepairLong(banned);
+        return repaired.Length == 0 ? null : new CaptionResult(repaired, true);
+    }
+
+    private static string OneLine(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>작품 전체에 대해 묻는다. 길면 덩어리마다 요약을 먼저 받아 그 요약들로 묻는다. 물을 것이 없거나 못 읽으면 null.</summary>
     public async Task<StoryFacts?> FactsAsync(IReadOnlyList<PageNote> pages, CancellationToken ct)
@@ -228,6 +257,7 @@ public sealed class SentenceReading(ILlmChat chat)
     private static readonly double[] RetryTemperatures = [0.8, 1.0];
     private static readonly double[] FirstTemperatures = [0.3, 0.6];
     private static readonly double[] AgainTemperatures = [0.7, 0.9];
+    private static readonly double[] CaptionTemperatures = [0.6, 0.8];
 
     /// <summary>문장 하나의 한국어 뜻(손으로 고친 문장에 쓴다). 한글로 안 오면 빈 글.</summary>
     public async Task<string> KoreanAsync(string en, CancellationToken ct)
@@ -281,14 +311,18 @@ public sealed class SentenceReading(ILlmChat chat)
     private void Unreadable(string what, ChatReply reply) =>
         Log?.Invoke($"문장 분석 · {what}: 답을 읽지 못함 — 끝난 이유 {reply.FinishReason ?? "없음"}, {reply.Content.Length}자");
 
-    private const int LineTokens = 200;
-    private const int PictureTokens = 260;   // 전제 몫까지 담아 문장이 길다
+    private const int PageTokens = 1400;      // 80~150낱말 묘사 + 대사
+    private const int CaptionTokens = 700;
+    private const int LineTokens = 400;       // 한국어 뜻까지 담아 50낱말 문장
+    private const int PictureTokens = 520;    // 전제 몫까지 담아 문장이 길다(70낱말)
 
     // 읽어 둔 설명에 생김새가 있으면 모델이 따라 쓴다 — 묻기 전에 덜어 낸다(이미 읽어 둔 그림에도 바로 듣는다).
     private string LinePrompt(string premise, PageNote page) =>
-        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), LookWords.Strip(page.Reading.Scene), ExpressionElsewhere);
+        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere);
 
-    private string PicturePrompt(PageNote page) => ReadingPrompts.Picture(LookWords.Strip(page.Reading.Scene), ExpressionElsewhere);
+    private string PicturePrompt(PageNote page) => ReadingPrompts.Picture(LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere);
+
+    private string Tags(PageNote page) => TagsOf?.Invoke(page.ImageId) ?? "";
 
     private static bool HasBanned(params string[] texts) => texts.Any(t => SentenceGuard.FindBanned(t).Count > 0);
 }

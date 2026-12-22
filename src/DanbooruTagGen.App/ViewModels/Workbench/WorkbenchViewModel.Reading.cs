@@ -279,9 +279,10 @@ public sealed partial class WorkbenchViewModel
     internal Task ComposePicturesAsync(ILlmChat chat, Composing into, WorkJobViewModel job, CancellationToken ct) =>
         Reader(chat).PictureLinesAsync(into.Linked, into.Answers, LineProgress(into.Linked.Count, job), ct);
 
-    /// <summary>장면 문장을 묻는 쪽. 켜진 표정 축이 있으면 표정은 묻지 않는다 — 문장의 표정과 축의 표정이 한 줄에서 부딪힌다.</summary>
+    /// <summary>장면 문장을 묻는 쪽(처음 · 다시 만들기 · [다시 받기] 모두). 켜진 축이 고르는 시각 칸(표정 · 시점 · 포즈 · 체위)은 묻지 않는다 —
+    /// 문장의 것과 축의 것이 한 줄에서 부딪힌다.</summary>
     private SentenceReading Reader(ILlmChat chat) =>
-        new(chat) { ExpressionElsewhere = WorkbenchWarnings.HasExpressionAxis(Document.Recipe, Context), Log = LogUnreadable };
+        new(chat) { Elsewhere = WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context), Log = LogUnreadable };
 
     /// <summary>장면 카드에 연결된 그림만(넣을 자리가 있는 것).</summary>
     private List<PageNote> LinkedPages(IReadOnlyList<PageNote> pages)
@@ -403,8 +404,7 @@ public sealed partial class WorkbenchViewModel
         new(_llm, () => Application.Current?.Windows.OfType<SentenceReviewWindow>().FirstOrDefault() ?? OwnerWindow, "문장 확인");
 
     private ReviewFixHost ReviewHost(FixSession session, IReadOnlyList<PageNote> pages, bool story) =>
-        new(this, session, pages.ToDictionary(p => p.ImageId, StringComparer.Ordinal), story,
-            WorkbenchWarnings.HasExpressionAxis(Document.Recipe, Context));
+        new(this, session, pages.ToDictionary(p => p.ImageId, StringComparer.Ordinal), story);
 
     /// <summary>확인 창의 줄: 작업대 쪽 순서대로, 이야기 쪽은 흐리게.</summary>
     private List<ReviewRow> ReviewRows(IReadOnlyDictionary<string, SceneLine> lines, ReviewFixHost host) =>
