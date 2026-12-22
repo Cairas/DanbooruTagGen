@@ -9,6 +9,7 @@ using DanbooruTagGen.Core.Fixing;
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
+using DanbooruTagGen.Core.Workbench.Writing;
 using DanbooruTagGen.Llm;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
@@ -642,12 +643,18 @@ public sealed partial class WorkbenchViewModel
         MarkEdited(choice, text.Edited);
         Commit("문장 분석");
         var summary = $"전제 {result.PremisesPlaced}개" + (result.PremisesPlaced > 1 ? "(줄마다 하나)" : "") + $" · 장면 문장 {result.LinesPlaced}장을 넣었습니다";
-        if (result.LinesKeptByUser > 0) summary += $"(고친 문장 {result.LinesKeptByUser}장은 그대로)";
+        summary += KeptNote(result, choice.LineWeight);
         if (result.CardsDisabled > 0)
             summary += $" · 카드 {result.CardsDisabled}장을 껐습니다" + (!choice.DisableStoryCards ? "(뺀 그림)" : choice.TurnOff.Overlaps(choice.LeftOut) ? "(이야기 쪽 · 뺀 그림)" : "(이야기 쪽)");
         StatusText = summary + "." + LooksNote(choice.Premises, choice.Lines) + missingNote;
         ReportFailures(failures);
     }
+
+    /// <summary>넣지 않고 둔 고친 문장 — 그중 세기만 고른 값으로 바꾼 수.</summary>
+    private static string KeptNote(SentenceApplyResult result, double weight) =>
+        result.LinesKeptByUser == 0 ? ""
+        : result.LinesReweighted > 0 ? $"(고친 문장 {result.LinesKeptByUser}장은 글을 그대로 두고, 그중 {result.LinesReweighted}장은 세기만 {SentenceStrength.Format(weight)}로)"
+        : $"(고친 문장 {result.LinesKeptByUser}장은 그대로)";
 
     private const string NotInserted = "문장을 넣지 않았습니다 — 창의 글(고친 것 · 다시 받은 것)은 남겨 두어 [문장 분석] → [지난 결과로 창 열기]로 모델 없이 다시 엽니다.";
 
@@ -656,10 +663,7 @@ public sealed partial class WorkbenchViewModel
     {
         foreach (var id in choice.Edited.Concat(before).Distinct())
             if (choice.Lines.TryGetValue(id, out var line))
-            {
-                var text = SentenceAssembler.Weighted(line.En, choice.LineWeight);
-                SentenceAssembler.MarkByUser(Document.Meta, text, text);
-            }
+                SentenceAssembler.MarkLineByUser(Document.Meta, id, line.En);
     }
 
     private FixSession ReviewSession() =>
@@ -749,8 +753,7 @@ public sealed partial class WorkbenchViewModel
         var result = SentenceAssembler.Apply(Document.Recipe, Document.Meta, plan);
         MarkEdited(choice, text.Edited);
         Commit("문장 분석");
-        var summary = $"그림마다 한 문장씩 {result.LinesPlaced}장에 넣었습니다";
-        if (result.LinesKeptByUser > 0) summary += $"(고친 문장 {result.LinesKeptByUser}장은 그대로)";
+        var summary = $"그림마다 한 문장씩 {result.LinesPlaced}장에 넣었습니다" + KeptNote(result, choice.LineWeight);
         if (result.CardsEnabled > 0) summary += $" · 카드 {result.CardsEnabled}장을 다시 켰습니다";
         if (result.CardsDisabled > 0) summary += $" · 뺀 그림의 카드 {result.CardsDisabled}장을 껐습니다";
         if (result.PremisesRemoved > 0) summary += $" · 전에 넣은 전제 {result.PremisesRemoved}개를 뺐습니다";

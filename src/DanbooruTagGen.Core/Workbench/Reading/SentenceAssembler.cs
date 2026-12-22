@@ -35,6 +35,9 @@ public sealed record SentenceApplyResult(int PremisesPlaced, int LinesPlaced, in
     public int PremisesLeft { get; init; }
 
     public int CardsEnabled { get; init; }
+
+    /// <summary>사람이 고친 줄 중 글은 그대로 두고 세기만 고른 값으로 바꾼 수(<see cref="LinesKeptByUser"/>에 든다).</summary>
+    public int LinesReweighted { get; init; }
 }
 
 /// <summary>전제와 장면 문장을 레시피에 넣는다. 전제가 하나면 첫 고정 슬롯 맨 앞(없으면 고정 슬롯을 만든다),
@@ -53,7 +56,7 @@ public static class SentenceAssembler
     {
         int removed = plan.ClearPremises ? RemoveAutoPremises(recipe, meta) : 0;
         int premises = PlacePremises(recipe, meta, plan.Premises);
-        var (placed, kept) = PlaceLines(recipe, meta, plan.Lines, plan.LineWeight, plan.Overwrite);
+        var (placed, kept, reweighted) = PlaceLines(recipe, meta, plan.Lines, plan.LineWeight, plan.Overwrite);
         int disabled = 0;
         foreach (var imageId in plan.DisableImageIds)
             foreach (var (group, key) in Cards(recipe, meta, imageId))
@@ -75,6 +78,7 @@ public static class SentenceAssembler
             PremisesRemoved = removed,
             PremisesLeft = plan.ClearPremises ? PremisesIn(recipe) : 0,
             CardsEnabled = enabled,
+            LinesReweighted = reweighted,
         };
     }
 
@@ -165,10 +169,13 @@ public static class SentenceAssembler
         return slot;
     }
 
-    private static (int Placed, int Kept) PlaceLines(Recipe recipe, WorkbenchMeta meta, IReadOnlyDictionary<string, SceneLine> lines, double weight,
+    /// <summary>장면 문장을 그 그림의 카드에 고른 세기로. 문장은 본문으로 찾는다 — 작업대에서 세기 · 자주도를 바꿨어도 같은 문장이다.
+    /// 사람이 고친 줄(<see cref="AutoSentence.ByUser"/>, 이번에 고친 것은 빼고)은 글을 지키고 세기만 고른 값으로 바꾼다(설계 2026-12-23).
+    /// 문장을 못 찾으면(사용자가 지우거나 글을 바꿨다) 그대로 둔다.</summary>
+    private static (int Placed, int Kept, int Reweighted) PlaceLines(Recipe recipe, WorkbenchMeta meta, IReadOnlyDictionary<string, SceneLine> lines, double weight,
         IReadOnlySet<string> overwrite)
     {
-        int placed = 0, kept = 0;
+        int placed = 0, kept = 0, reweighted = 0;
         var filled = new HashSet<AlternativeGroup>(ReferenceEqualityComparer.Instance);
         foreach (var (imageId, line) in lines.OrderBy(l => meta.Images.FindIndex(i => i.Id == l.Key)))   // 작업대 순서대로
         {
@@ -178,20 +185,63 @@ public static class SentenceAssembler
             foreach (var (card, _) in Cards(recipe, meta, imageId))
             {
                 if (!filled.Add(card)) continue;   // 한 카드에 이미지가 여럿 연결돼 있으면 문장은 하나만(같이 나오므로)
-                if (old is { ByUser: true } && !overwrite.Contains(imageId)) { kept++; continue; }   // 사람이 고치기 도구로 고쳤다
-                if (old is not null)
+                int at = SentenceAt(card.Tags, old?.Text ?? text);
+                if (old is not null && (at < 0 || (old.ByUser && !overwrite.Contains(imageId))))
                 {
-                    int at = card.Tags.IndexOf(old.Text);
-                    if (at < 0) { kept++; continue; }   // 사용자가 고치거나 지웠다 — 그대로 둔다
-                    card.Tags[at] = text;
+                    kept++;
+                    if (at >= 0 && Reweigh(card.Tags, at, weight) is { } reweigh)
+                    {
+                        Record(meta, old with { Text = reweigh });
+                        reweighted++;
+                    }
+                    continue;
                 }
-                else if (!card.Tags.Contains(text)) card.Tags.Insert(0, text);
-                meta.AutoSentences.RemoveAll(a => a.ImageId == imageId);
-                meta.AutoSentences.Add(new AutoSentence(imageId, text, line.Ko));
+                string now = text;
+                if (at < 0) card.Tags.Insert(0, text);
+                else
+                {
+                    now = SentenceStrength.WithText(card.Tags[at], line.En) is { } body ? SentenceStrength.With(body, weight) ?? text : text;
+                    if (card.Tags.IndexOf(now) is var same && same >= 0 && same != at) card.Tags.RemoveAt(at);   // 같은 문장이 이미 있다 — 하나만
+                    else card.Tags[at] = now;
+                }
+                Record(meta, new AutoSentence(imageId, now, line.Ko));
                 placed++;
             }
         }
-        return (placed, kept);
+        return (placed, kept, reweighted);
+    }
+
+    /// <summary>카드에서 그 문장의 자리: 글이 같거나, 세기 · 자주도 · 함께 든 태그를 뺀 본문이 같은 것. 없으면 -1.</summary>
+    private static int SentenceAt(IList<string> tags, string raw)
+    {
+        var body = SentenceStrength.TextOf(raw);
+        return IndexOf(tags, t => t == raw || (body is not null && SentenceStrength.TextOf(t) == body));
+    }
+
+    /// <summary>그 자리 문장의 세기만 바꾼다. 바꾼 원문, 이미 그 세기거나 바꿀 수 없거나 같은 원문이 이미 있으면 null.</summary>
+    private static string? Reweigh(IList<string> tags, int at, double weight)
+    {
+        if (SentenceStrength.With(tags[at], weight) is not { } now || now == tags[at] || tags.Contains(now)) return null;
+        tags[at] = now;
+        return now;
+    }
+
+    /// <summary>그 그림의 기록을 바꾼다(그림마다 하나).</summary>
+    private static void Record(WorkbenchMeta meta, AutoSentence sentence)
+    {
+        meta.AutoSentences.RemoveAll(a => a.ImageId == sentence.ImageId);
+        meta.AutoSentences.Add(sentence);
+    }
+
+    /// <summary>확인 창에서 고친 그림의 기록을 사람이 고친 것으로 표시한다(다시 분석해도 글을 덮지 않게) — 그 글 <paramref name="en"/>이
+    /// 들어갔을 때만(기록의 본문이 같다. 자주도 · 함께 든 태그는 상관없다). 그런 기록이 없으면 false.</summary>
+    public static bool MarkLineByUser(WorkbenchMeta meta, string imageId, string en)
+    {
+        int at = meta.AutoSentences.FindIndex(a => a.ImageId == imageId
+            && (SentenceStrength.TextOf(a.Text) ?? SentenceStrength.Wrapped(a.Text.Trim())?.Text)?.Trim() == en.Trim());
+        if (at < 0) return false;
+        meta.AutoSentences[at] = meta.AutoSentences[at] with { ByUser = true };
+        return true;
     }
 
     /// <summary>고치기 도구로 고친 문장의 기록을 새 글로 바꾸고 사람이 고친 것으로 표시한다(<paramref name="ko"/>가 null이면 뜻은 그대로).
@@ -257,6 +307,47 @@ public static class SentenceAssembler
             if (sentences.Count == 1 && SentenceStrength.TextOf(sentences[0]) is { Length: > 0 } only) return (only, "");
         }
         return null;
+    }
+
+    // ── 그림 문장 세기 한 번에(설계 2026-12-23) ──
+
+    /// <summary>그림 문장들의 지금 세기(카드 하나의 문장은 한 번). 그림 문장: 기록이 있는 그림(전제 빼고)의 카드에서 본문이 기록과 같은 문장 —
+    /// 태그 · 전제 · 직접 쓴 문장(기록 없음)은 아니다. 꺼진 카드의 것도 든다.</summary>
+    public static IReadOnlyList<double> PictureWeights(Recipe recipe, WorkbenchMeta meta) =>
+        PictureSpots(recipe, meta).Select(s => SentenceStrength.Of(s.Tags[s.At])).OfType<double>().ToList();
+
+    /// <summary>그림 문장 모두의 세기를 <paramref name="weight"/>로(<see cref="SentenceStrength.Min"/>~<see cref="SentenceStrength.Max"/>).
+    /// 자주도 · 함께 든 태그 · 글은 그대로, 기록 글도 따라간다. 바꾼 새 원문들(이미 그 세기면 빠진다).</summary>
+    public static IReadOnlyList<string> SetPictureWeight(Recipe recipe, WorkbenchMeta meta, double weight)
+    {
+        weight = Math.Clamp(Math.Round(weight, 2), SentenceStrength.Min, SentenceStrength.Max);
+        var changed = new List<string>();
+        foreach (var (tags, at, records) in PictureSpots(recipe, meta))
+        {
+            if (Reweigh(tags, at, weight) is not { } now) continue;
+            changed.Add(now);
+            foreach (int r in records) meta.AutoSentences[r] = meta.AutoSentences[r] with { Text = now };
+        }
+        return changed;
+    }
+
+    /// <summary>그림 문장의 자리와 그 문장을 가리키는 기록들의 순번(그림 둘이 한 카드에 이어져 있으면 한 자리에 기록 둘).</summary>
+    private static List<(IList<string> Tags, int At, List<int> Records)> PictureSpots(Recipe recipe, WorkbenchMeta meta)
+    {
+        var spots = new List<(IList<string> Tags, int At, List<int> Records)>();
+        for (int r = 0; r < meta.AutoSentences.Count; r++)
+        {
+            if (meta.AutoSentences[r] is not { ImageId: { } imageId } record) continue;
+            foreach (var (card, _) in Cards(recipe, meta, imageId))
+            {
+                int at = SentenceAt(card.Tags, record.Text);
+                if (at < 0) continue;
+                int same = spots.FindIndex(s => ReferenceEquals(s.Tags, card.Tags) && s.At == at);
+                if (same < 0) spots.Add((card.Tags, at, [r]));
+                else if (!spots[same].Records.Contains(r)) spots[same].Records.Add(r);
+            }
+        }
+        return spots;
     }
 
     /// <summary>이미지에 연결된 카드와 그 카드의 끄기 키(대안 순번/그룹 인덱스). 연결을 못 찾으면 없다.</summary>

@@ -482,4 +482,139 @@ public class SentenceAssemblerTests
         Assert.DoesNotContain("(other:1.3)", fixedSlot.Tags);
         Assert.Contains(meta.AutoSentences, a => a is { Text: "(mine:1.3)", ByUser: true });
     }
+
+    // ── 넣기의 세기(2026-12-23): 고른 세기는 그림 문장 모두에 ──
+
+    /// <summary>사람이 고친 줄은 글을 지키고 세기만 고른 값으로 — 기록 글도 따라간다(전에는 1.7 그대로 건너뛰었다).</summary>
+    [Fact]
+    public void Apply_ByUserLine_KeepsText_TakesNewWeight()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old)));
+        SentenceAssembler.PlaceUserLine(recipe, meta, "i1", ByHand, "내 것");
+        var result = SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Fixed)) with { LineWeight = 1.3 });
+        Assert.Equal(new[] { $"({ByHand}:1.3)", "x" }, scenes.Groups[0].Tags);
+        Assert.Equal((0, 1, 1), (result.LinesPlaced, result.LinesKeptByUser, result.LinesReweighted));
+        Assert.Equal(new AutoSentence("i1", $"({ByHand}:1.3)", "내 것", true), Assert.Single(meta.AutoSentences));
+    }
+
+    /// <summary>작업대에서 세기만 바꾼 문장도 같은 문장으로 알아보고 바꾼다(전에는 고친 것으로 보고 건너뛰었다).</summary>
+    [Fact]
+    public void Apply_WeightChangedOnBoard_StillReplaced()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old)));
+        scenes.Groups[0].Tags[0] = $"({Old}:1.5)";
+        var result = SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Fixed)) with { LineWeight = 1.3 });
+        Assert.Equal(new[] { $"({Fixed}:1.3)", "x" }, scenes.Groups[0].Tags);
+        Assert.Equal((1, 0), (result.LinesPlaced, result.LinesKeptByUser));
+        Assert.Equal($"({Fixed}:1.3)", Assert.Single(meta.AutoSentences).Text);
+    }
+
+    /// <summary>자주도 접두와 함께 든 태그는 그대로 — 글과 세기만 바뀐다(고친 줄은 세기만).</summary>
+    [Fact]
+    public void Apply_PickPrefixAndCompanion_Kept()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old), ("i2", Again)));
+        scenes.Groups[0].Tags[0] = $"2::({Old}:1.7), smile";
+        scenes.Groups[1].Tags[0] = $"3::({Again}:1.7), blush";
+        SentenceAssembler.MarkByUser(meta, $"({Again}:1.7)", $"({Again}:1.7)");
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Fixed), ("i2", ByHand)) with { LineWeight = 1.2 });
+        Assert.Equal($"2::({Fixed}:1.2), smile", scenes.Groups[0].Tags[0]);
+        Assert.Equal($"3::({Again}:1.2), blush", scenes.Groups[1].Tags[0]);
+    }
+
+    /// <summary>기록이 없어도 같은 본문이 카드에 있으면 하나 더 넣지 않고 그 문장의 세기를 바꾼다.</summary>
+    [Fact]
+    public void Apply_NoRecord_SameBodyInCard_NoDuplicate()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        scenes.Groups[0].Tags.Insert(0, $"({Old}:1.5)");
+        var result = SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old)) with { LineWeight = 1.3 });
+        Assert.Equal(new[] { $"({Old}:1.3)", "x" }, scenes.Groups[0].Tags);
+        Assert.Equal(1, result.LinesPlaced);
+        Assert.Equal(new AutoSentence("i1", $"({Old}:1.3)", "뜻"), Assert.Single(meta.AutoSentences));
+    }
+
+    /// <summary>확인 창에서 고친 줄은 그 글이 들어갔을 때만 사람이 고친 것으로(기록 글은 자주도 · 태그가 붙어 있어도 된다).</summary>
+    [Fact]
+    public void MarkLineByUser_OnlyWhenThatTextWentIn()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old), ("i2", Again)));
+        scenes.Groups[0].Tags[0] = $"2::({Old}:1.7), smile";
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Fixed)) with { LineWeight = 1.3 });
+
+        Assert.True(SentenceAssembler.MarkLineByUser(meta, "i1", Fixed));
+        Assert.False(SentenceAssembler.MarkLineByUser(meta, "i2", ByHand));   // 들어간 글이 아니다
+        Assert.False(SentenceAssembler.MarkLineByUser(meta, "nope", Fixed));
+        Assert.Equal(new AutoSentence("i1", $"2::({Fixed}:1.3), smile", "뜻", true), meta.AutoSentences.Single(a => a.ImageId == "i1"));
+        Assert.False(meta.AutoSentences.Single(a => a.ImageId == "i2").ByUser);
+    }
+
+    // ── 그림 문장 세기 한 번에(2026-12-23) ──
+
+    private const string Premise = "A woman lives alone in a small seaside town", Hand = "She hums a quiet song to herself";
+
+    /// <summary>그림 문장: 기록이 있는 그림의 카드에서 본문이 기록과 같은 문장. 태그 · 전제 · 직접 쓴 문장은 아니다. 꺼진 카드의 것도 든다.</summary>
+    [Fact]
+    public void PictureWeights_OnlyRecordedPictureSentences()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(Premise, ("i1", Old), ("i2", Again)));
+        scenes.Groups[0].Tags.Add($"({Hand}:1.4)");
+        scenes.Groups[1].Tags[0] = $"({Again}:1.5)";
+        scenes.Groups[1].Weight = 0;
+        Assert.Equal(new[] { 1.5, 1.7 }, SentenceAssembler.PictureWeights(recipe, meta).Order());
+    }
+
+    /// <summary>그림 문장만 한 값으로 — 자주도 · 함께 든 태그는 그대로, 사람이 고친 것도, 기록 글도 따라간다.</summary>
+    [Fact]
+    public void SetPictureWeight_ChangesOnlyThose_UpdatesRecords()
+    {
+        var (recipe, meta, fixedSlot, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(Premise, ("i1", Old), ("i2", Again)));
+        SentenceAssembler.PlaceUserLine(recipe, meta, "i2", ByHand, "고침");
+        scenes.Groups[0].Tags.Add($"({Hand}:1.7)");
+        scenes.Groups[0].Tags[0] = $"2::({Old}:1.7), smile";
+
+        var changed = SentenceAssembler.SetPictureWeight(recipe, meta, 1.2);
+
+        Assert.Equal(new[] { $"2::({Old}:1.2), smile", "x", $"({Hand}:1.7)" }, scenes.Groups[0].Tags);
+        Assert.Equal(new[] { $"({ByHand}:1.2)", "y" }, scenes.Groups[1].Tags);
+        Assert.Equal(2, changed.Count);
+        Assert.Contains($"({Premise}:1.3)", fixedSlot.Tags);
+        Assert.Equal($"2::({Old}:1.2), smile", meta.AutoSentences.Single(a => a.ImageId == "i1").Text);
+        Assert.Equal(new AutoSentence("i2", $"({ByHand}:1.2)", "고침", true), meta.AutoSentences.Single(a => a.ImageId == "i2"));
+    }
+
+    /// <summary>그림 둘이 한 카드에 이어져 있으면 그 카드의 문장은 한 번만 바꾸고 두 기록 모두 따라간다.</summary>
+    [Fact]
+    public void SetPictureWeight_SharedCard_Once()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        meta.SceneLinks.Add(new SceneLink(0, 0, "c1", "i3"));
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old)));
+        meta.AutoSentences.Add(new AutoSentence("i3", $"({Old}:1.7)", ""));
+
+        Assert.Single(SentenceAssembler.PictureWeights(recipe, meta));
+        Assert.Single(SentenceAssembler.SetPictureWeight(recipe, meta, 1.4));
+        Assert.Equal(new[] { $"({Old}:1.4)", "x" }, scenes.Groups[0].Tags);
+        Assert.All(meta.AutoSentences, a => Assert.Equal($"({Old}:1.4)", a.Text));
+    }
+
+    /// <summary>이미 그 세기면 바꾸지 않는다. 끝(0.5~2) 밖은 끝으로. 문장을 지운 카드는 건드리지 않는다.</summary>
+    [Fact]
+    public void SetPictureWeight_SameValue_Clamped_Deleted()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old), ("i2", Again)));
+        scenes.Groups[1].Tags.RemoveAt(0);
+
+        Assert.Empty(SentenceAssembler.SetPictureWeight(recipe, meta, 1.7));
+        Assert.Single(SentenceAssembler.SetPictureWeight(recipe, meta, 9));
+        Assert.Equal(new[] { $"({Old}:2)", "x" }, scenes.Groups[0].Tags);
+        Assert.Equal(new[] { "y" }, scenes.Groups[1].Tags);
+    }
 }
