@@ -211,11 +211,14 @@ public static class SentenceAssembler
         return (placed, kept, reweighted);
     }
 
-    /// <summary>카드에서 그 문장의 자리: 글이 같거나, 세기 · 자주도 · 함께 든 태그를 뺀 본문이 같은 것. 없으면 -1.</summary>
+    /// <summary>카드에서 그 문장의 자리: 글이 같은 것, 없으면 세기 · 자주도 · 함께 든 태그를 뺀 본문이 같은 것. 없으면 -1.
+    /// 같은 글부터 찾는다 — 본문 비교는 칩마다 글을 쪼개므로 카드가 수백 장이면 느리다.</summary>
     private static int SentenceAt(IList<string> tags, string raw)
     {
+        int exact = tags.IndexOf(raw);
+        if (exact >= 0) return exact;
         var body = SentenceStrength.TextOf(raw);
-        return IndexOf(tags, t => t == raw || (body is not null && SentenceStrength.TextOf(t) == body));
+        return body is null ? -1 : IndexOf(tags, t => SentenceStrength.TextOf(t) == body);
     }
 
     /// <summary>그 자리 문장의 세기만 바꾼다. 바꾼 원문, 이미 그 세기거나 바꿀 수 없거나 같은 원문이 이미 있으면 null.</summary>
