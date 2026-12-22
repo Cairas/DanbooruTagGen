@@ -376,9 +376,15 @@ public sealed partial class GenerationViewModel : ObservableObject
         var keep = SelectedResultLine;
         ResultLines = new ObservableCollection<ResultLineItem>(shown);
         SelectedResultLine = keep != null && shown.Contains(keep) ? keep : null;
+        RefreshResultCount(shown);
+    }
+
+    /// <summary>"200줄" / 검색 중이면 "12/200줄", 토큰 기준을 넘는 줄 수.</summary>
+    private void RefreshResultCount(IReadOnlyCollection<ResultLineItem> shown)
+    {
         int over = shown.Count(r => r.IsOverLimit);
         ResultCountText = _allResults.Count == 0 ? ""
-            : (terms.IsEmpty ? $"{_allResults.Count:N0}줄" : $"{shown.Count:N0}/{_allResults.Count:N0}줄")
+            : (new SearchTerms(ResultFilterText).IsEmpty ? $"{_allResults.Count:N0}줄" : $"{shown.Count:N0}/{_allResults.Count:N0}줄")
               + (over > 0 ? $" · 토큰 기준 넘는 줄 {over:N0}" : "");
     }
 

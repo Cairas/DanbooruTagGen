@@ -48,6 +48,42 @@ internal static partial class Checks
         await Do("줄 잠그기", () => { if (gen.ResultLines.Count > 5) gen.ResultLines[5].IsLocked = true; }, _window);
         await Do("찾기", () => gen.BatchSearchText = "1", _window);
         await Do("찾기 지우기", () => gen.BatchSearchText = "", _window);
+        await ResultLineAsync(gen);
+    }
+
+    /// <summary>결과 한 줄만 다시 뽑기 · 고치기 · ↶: 그 자리만 바뀌고 잠기며, 다른 레시피의 줄과 순서는 그대로.</summary>
+    private static async Task ResultLineAsync(GenerationViewModel gen)
+    {
+        Section("결과 한 줄 고치기");
+        var lines = gen.ResultLines.ToList();
+        var group = lines.GroupBy(l => l.LockKey).First(g => g.Count() >= 3 && g.All(l => !l.IsLocked)).ToList();
+        var target = group[1];
+        int at = lines.IndexOf(target), number = target.Number;
+        var others = lines.Where(l => l != target).Select(l => (l, l.DisplayText)).ToList();
+        string first = target.RawText;
+        await Do("가운데 줄 다시 뽑기", () => gen.RerollLineCommand.ExecuteAsync(target), _window);
+        string rerolled = target.RawText;
+        Expect("그 줄만 바뀌고 잠김", rerolled != first && target.IsLocked && target.Number == number && gen.ResultLines.IndexOf(target) == at, rerolled);
+        Expect("다른 줄 그대로", others.All(o => o.l.DisplayText == o.DisplayText));
+        Expect("미리보기 글에 새 줄", gen.PreviewText.Split('\n')[at] == target.DisplayText);
+
+        await Do("손으로 고치기", () => gen.SetLine(target, "1girl, solo, reading, window"), _window);
+        Expect("표시 · 토큰이 새 줄로", target.RawText == "1girl, solo, reading, window" && target.DisplayText.EndsWith("1girl, solo, reading, window") && target.Tokens > 0
+            && target.IsLocked && target.Origin is null, target.DisplayText);
+        await Do("↶", () => gen.UndoLineCommand.Execute(target), _window);
+        Expect("다시 뽑은 줄로", target.RawText == rerolled, target.RawText);
+        await Do("↶ 한 번 더", () => gen.UndoLineCommand.Execute(target), _window);
+        Expect("처음 줄로 · 더 되돌릴 것 없음", target.RawText == first && !target.CanUndo && gen.PreviewText.Split('\n')[at] == target.DisplayText, target.RawText);
+
+        var window = OffScreen(new ResultsWindow { DataContext = gen }, 1050, 700);
+        await Do("결과 창 열고 줄 고르기", () => { window.Show(); gen.SelectedResultLine = target; }, window);
+        Expect("고른 줄 버튼이 보임", Find<Button>(window).Any(b => b.Content as string == "이 줄만 다시 뽑기" && b.IsVisible));
+        await Do("결과 창에서 다시 뽑기", () => gen.RerollLineCommand.ExecuteAsync(null), window);
+        string kept = target.RawText;
+        window.Close();
+        await Do("다시 미리보기", () => gen.PreviewCommand.ExecuteAsync(null), _window);
+        Expect("다시 뽑은 줄이 다음 미리보기에 잠긴 채 남음", gen.ResultLines.Any(l => l.IsLocked && l.RawText == kept), kept);
+        gen.UnlockAllCommand.Execute(null);
     }
 
     private static async Task LibraryAsync()

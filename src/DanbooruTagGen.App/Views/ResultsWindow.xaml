@@ -18,6 +18,17 @@
         <TextBlock DockPanel.Dock="Top" Text="{Binding ResultSummaryText}" Foreground="#1B5E20" Margin="0,0,0,4"
                    Visibility="{Binding ResultSummaryText, Converter={StaticResource NonEmptyToVis}}"/>
 
+        <!-- 고른 줄 하나만: 다시 뽑기 · 고치기 · 되돌리기(고친 줄은 📌 잠긴다). -->
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,6,0,0"
+                    Visibility="{Binding SelectedOriginText, Converter={StaticResource NonEmptyToVis}}">
+            <Button Content="이 줄만 다시 뽑기" Command="{Binding RerollLineCommand}" CommandParameter="{Binding SelectedResultLine}" Padding="8,1" Margin="0,0,4,0"
+                    ToolTip="같은 레시피에서 이 자리의 줄만 새로 뽑습니다(목록에 있는 줄은 피함). 📌 잠깁니다."/>
+            <Button Content="이 줄 고치기…" Command="{Binding EditLineCommand}" CommandParameter="{Binding SelectedResultLine}" Padding="8,1" Margin="0,0,4,0"
+                    ToolTip="이 줄을 손으로 고칩니다. 📌 잠깁니다 — 다음 생성과 출력 파일에 들어갑니다."/>
+            <Button Content="↶ 되돌리기" Command="{Binding UndoLineCommand}" CommandParameter="{Binding SelectedResultLine}" Padding="8,1"
+                    IsEnabled="{Binding SelectedResultLine.CanUndo}" ToolTip="이 줄의 앞 판으로 돌립니다."/>
+        </StackPanel>
+
         <!-- 줄 출처: 고른 줄의 슬롯별 출처(무엇이 나왔고 무엇이 걸러졌는지). -->
         <Border DockPanel.Dock="Bottom" Margin="0,6,0,0" Padding="6,4" MaxHeight="220"
                 Background="#F5F7FA" BorderBrush="#B0BEC5" BorderThickness="1"
@@ -37,6 +48,12 @@
             </ListBox.InputBindings>
             <ListBox.ContextMenu>
                 <ContextMenu>
+                    <MenuItem Header="이 줄만 다시 뽑기" Command="{Binding RerollLineCommand}" CommandParameter="{Binding SelectedResultLine}"
+                              ToolTip="같은 레시피에서 이 자리의 줄만 새로 뽑습니다(목록에 있는 줄은 피함). 📌 잠깁니다."/>
+                    <MenuItem Header="이 줄 고치기…" Command="{Binding EditLineCommand}" CommandParameter="{Binding SelectedResultLine}"
+                              ToolTip="이 줄을 손으로 고칩니다. 📌 잠깁니다 — 다음 생성과 출력 파일에 들어갑니다."/>
+                    <MenuItem Header="↶ 이 줄 되돌리기" Command="{Binding UndoLineCommand}" CommandParameter="{Binding SelectedResultLine}"/>
+                    <Separator/>
                     <MenuItem Header="이 줄 복사 (Ctrl+C)" Command="{Binding CopySelectedLineCommand}"/>
                     <MenuItem Header="전체 복사 (Ctrl+Shift+C)" Command="{Binding CopyPreviewCommand}"/>
                     <Separator/>
