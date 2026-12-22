@@ -5,6 +5,12 @@ public sealed record ReadMode(string Model, bool Caption)
 {
     public const string CaptionId = "joycaption";
 
+    /// <summary>JoyCaption만: 읽기 단계 없이 JoyCaption이 그림을 보고 카드 문장을 바로 쓴다(사용자 요청 2026-12-22 — 모델 비교).</summary>
+    public static ReadMode JoyCaptionOnly { get; } = new(CaptionId, Caption: true);
+
+    /// <summary>JoyCaption만인가(<see cref="JoyCaptionOnly"/>).</summary>
+    public bool Direct => Model == CaptionId;
+
     /// <summary>장면 묘사를 쓰는 모델.</summary>
     public string Describer => Caption ? CaptionId : Model;
 
@@ -39,6 +45,7 @@ public static class ReadablePages
     /// <summary>그 그림을 <paramref name="mode"/>로 읽으려면 모자란 단계. 서로 다른 그림은 그림 속 글 · 줄거리를 쓰지 않으므로 장면을 누가 썼는지만 본다.</summary>
     public static ReadNeeds Needs(ImageReading? reading, ReadMode mode, ImagesKind kind)
     {
+        if (mode.Direct) return default;   // 문장 단계가 그림을 바로 본다
         bool caption = mode.Caption && reading?.DescribedBy != ReadMode.CaptionId;
         bool qwen = kind == ImagesKind.Separate
             ? !mode.Caption && reading?.DescribedBy != mode.Model

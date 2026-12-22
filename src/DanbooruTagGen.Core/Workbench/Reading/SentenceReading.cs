@@ -105,6 +105,47 @@ public sealed class SentenceReading(ILlmChat chat)
         return repaired.Length == 0 ? null : new CaptionResult(repaired, true);
     }
 
+    /// <summary>JoyCaption만: 그림 한 장을 보고 카드 문장 하나(70단어 이하)를 받는다. 글 그대로 받는다(JSON 아님).
+    /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더. 끝까지 금지어면 문장마다 고치고 못 고친 문장만 뺀다. 넣기 전 다듬기는 Qwen 문장과 같다.
+    /// 답이 하나도 없으면 null. <paramref name="again"/>: [다시 받기] — 더 뜨겁게.</summary>
+    public async Task<SceneLine?> CaptionLineAsync(byte[] jpeg, bool again, CancellationToken ct)
+    {
+        string? banned = null;
+        foreach (var temperature in again ? RetryTemperatures : CaptionTemperatures)
+        {
+            var reply = await chat.AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.CaptionLine(), jpeg, temperature, CaptionLineTokens, Plain: true), ct)
+                .ConfigureAwait(false);
+            var text = OneLine(reply.Content);
+            if (text.Length == 0) { Unreadable("JoyCaption 문장", reply); continue; }
+            if (!HasBanned(text)) return Finished(new SceneLine(true, text, ""));
+            banned = text;
+        }
+        if (banned is null) return null;
+        var repaired = SentenceGuard.RepairLong(banned);
+        return repaired.Length == 0 ? new SceneLine(true, "", "") : Finished(new SceneLine(true, repaired, ""));
+    }
+
+    /// <summary>JoyCaption만: 그림마다 차례로 카드 문장(모델은 그림 하나씩). <paramref name="jpegOf"/>가 null이면 그 줄은 받지 못한 것으로(부르는 쪽이 까닭을 적는다).
+    /// 오류는 그 줄만 실패로, 연달아면 남은 것은 묻지 않는다(<see cref="LineAnswers.GaveUp"/>). 멈춘 것(취소)은 그대로 올린다.</summary>
+    public async Task CaptionLinesAsync(IReadOnlyList<PageNote> pages, Func<PageNote, CancellationToken, Task<byte[]?>> jpegOf, LineAnswers into,
+        IProgress<int>? done, CancellationToken ct)
+    {
+        for (int i = 0; i < pages.Count && !into.GaveUp; i++)
+        {
+            try
+            {
+                var jpeg = await jpegOf(pages[i], ct).ConfigureAwait(false);
+                var line = jpeg is null ? null : await CaptionLineAsync(jpeg, again: false, ct).ConfigureAwait(false);
+                lock (into.Gate) into.Answer(i, line);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                lock (into.Gate) into.Fail(i, ex);
+            }
+            done?.Report(i + 1);
+        }
+    }
+
     private static string OneLine(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>작품 전체에 대해 묻는다. 길면 덩어리마다 요약을 먼저 받아 그 요약들로 묻는다. 물을 것이 없거나 못 읽으면 null.</summary>
@@ -313,6 +354,7 @@ public sealed class SentenceReading(ILlmChat chat)
 
     private const int PageTokens = 1400;      // 80~150낱말 묘사 + 대사
     private const int CaptionTokens = 700;
+    private const int CaptionLineTokens = 400;   // 70낱말 + 여유
     private const int LineTokens = 400;       // 한국어 뜻까지 담아 50낱말 문장
     private const int PictureTokens = 520;    // 전제 몫까지 담아 문장이 길다(70낱말)
 

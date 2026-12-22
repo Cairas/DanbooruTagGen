@@ -28,12 +28,13 @@ public sealed class WorkbenchStoreTests : IDisposable
         Assert.Null(WorkbenchStore.LoadAnalysis(_root, "r1"));
         var saved = new DanbooruTagGen.Core.Workbench.Reading.SavedAnalysis(ImagesKind.Separate, new DateTime(2026, 12, 22, 9, 30, 0), null, [],
             new Dictionary<string, DanbooruTagGen.Core.Workbench.Reading.SceneLine> { ["i1"] = new(true, "A baker sets bread on a counter", "빵을 놓는다") }, "")
-            { Edited = ["i1"] };
+            { Edited = ["i1"], Direct = true };
         WorkbenchStore.SaveAnalysis(_root, "r1", saved);
         var back = WorkbenchStore.LoadAnalysis(_root, "r1")!;
         Assert.Equal((saved.Kind, saved.At), (back.Kind, back.At));
         Assert.Equal(saved.Lines["i1"], back.Lines["i1"]);
         Assert.Equal(["i1"], back.Edited);
+        Assert.True(back.Direct);   // JoyCaption만으로 받은 결과
     }
 
     [Fact]

@@ -535,6 +535,66 @@ public class SentenceReadingTests
     }
 
     [Fact]
+    public async Task CaptionLine_PlainWithPicture_Within70Words()
+    {
+        var jpeg = new byte[] { 1, 2 };
+        var chat = new ScriptedChat(new ChatReply("The woman kneels by the counter.", "stop"));
+        var line = await new SentenceReading(chat).CaptionLineAsync(jpeg, again: false, CancellationToken.None);
+        Assert.Equal(new SceneLine(true, "The woman kneels by the counter", ""), line);   // 넣기 전 다듬기는 Qwen 문장과 같다(끝 마침표를 뗀다)
+        var ask = Assert.Single(chat.Asks);
+        Assert.True(ask.Plain);
+        Assert.Same(jpeg, ask.Jpeg);
+        Assert.Equal(ReadingPrompts.CaptionSystem, ask.System);
+        Assert.Equal(0.6, ask.Temperature);
+        Assert.Contains("within 70 words", ask.User, StringComparison.Ordinal);
+        Assert.Contains("the woman", ask.User, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CaptionLine_Banned_RepairsAfterSecondTry()
+    {
+        var chat = new ScriptedChat(new ChatReply("A young girl sits. The man stands.", "stop"));
+        var line = await new SentenceReading(chat).CaptionLineAsync(new byte[] { 1 }, again: false, CancellationToken.None);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.Equal("The man stands", line?.En);
+        Assert.DoesNotContain("girl", line!.En);
+    }
+
+    [Fact]
+    public async Task CaptionLine_Again_AsksHotter_EmptyTwiceIsNull()
+    {
+        var hot = new ScriptedChat(new ChatReply("The man stands.", "stop"));
+        await new SentenceReading(hot).CaptionLineAsync(new byte[] { 1 }, again: true, CancellationToken.None);
+        Assert.Equal(0.8, hot.Asks[0].Temperature);
+
+        var empty = new ScriptedChat(new ChatReply(" ", "stop"));
+        Assert.Null(await new SentenceReading(empty).CaptionLineAsync(new byte[] { 1 }, again: false, CancellationToken.None));
+        Assert.Equal(new[] { 0.6, 0.8 }, empty.Asks.Select(a => a.Temperature));
+    }
+
+    [Fact]
+    public async Task CaptionLines_LoadFailAndErrors()
+    {
+        var pages = new[] { Note("a", ""), Note("b", ""), Note("c", "") };
+        var chat = new ScriptedChat((ask, i) => i == 0 ? throw new HttpRequestException("down") : new ChatReply("The woman sits.", "stop"));
+        var into = new LineAnswers(pages.Length);
+        var done = new List<int>();
+        await new SentenceReading(chat).CaptionLinesAsync(pages, (page, _) => Task.FromResult(page.ImageId == "id-a" ? null : new byte[] { 1 }),
+            into, new SyncReport(done), CancellationToken.None);
+        Assert.Null(into.Lines[0]);
+        Assert.True(into.Asked[0]);
+        Assert.Null(into.Lines[1]);
+        Assert.Equal(1, into.Errors);
+        Assert.Equal("The woman sits", into.Lines[2]?.En);
+        Assert.Equal(new[] { 1, 2, 3 }, done);
+    }
+
+    private sealed class SyncReport(List<int> into) : IProgress<int>
+    {
+        public void Report(int value) => into.Add(value);
+    }
+
+    [Fact]
     public async Task Describe_Empty_ReturnsNull()
     {
         var chat = new ScriptedChat(new ChatReply("  ", "stop"));

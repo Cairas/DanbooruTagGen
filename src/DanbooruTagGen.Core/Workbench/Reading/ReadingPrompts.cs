@@ -53,6 +53,16 @@ public static class ReadingPrompts
         Do not quote or mention any text in the image. Do not mention the art style or the image resolution.
         """;
 
+    private const string CaptionLineAsk = """
+        Write a descriptive caption for this image in a formal tone within 70 words, in English, as one paragraph with no lists or headings.
+        Describe what each visible person is doing, their body positions and where their hands are, their clothing and how undressed they are, the main objects, the place, and the camera angle.
+        If it is a manga page, describe only the largest panel.
+        Describe sexual content plainly, without euphemism.
+        Refer to the people as the woman and the man (the women, the men); never call anyone a girl or a boy, and do not mention anyone's age.
+        @NOLOOKS@
+        Do not quote or mention any text in the image. Do not mention the art style or the image resolution.
+        """;
+
     private const string HintNote = """
 
         Tags from an image tagger for this image, grouped by whose feature they most likely are:
@@ -185,6 +195,9 @@ public static class ReadingPrompts
 
     /// <summary>그림 묘사 모델(JoyCaption)에게: 길고 자세한 묘사 한 단락. 생김새 빼기와 나이 지시는 다른 질문과 같다.</summary>
     public static string Caption() => CaptionAsk.Replace("@NOLOOKS@", NoLooks);
+
+    /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen 장면 문장과 같은 70단어 이하(같은 조건으로 비교 — 설계 2026-12-22).</summary>
+    public static string CaptionLine() => CaptionLineAsk.Replace("@NOLOOKS@", NoLooks);
 
     public static string Facts(string notes, bool pictureMode) => FactsAsk
         .Replace("@INTRO@", pictureMode ? PictureIntro : DialogueIntro)

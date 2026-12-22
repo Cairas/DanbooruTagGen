@@ -69,6 +69,16 @@ public class ReadablePagesTests
     }
 
     [Fact]
+    public void Needs_Direct_NeedsNoReading()
+    {
+        // JoyCaption만: 그림은 문장 단계에서 바로 본다 — 읽기 단계가 없다
+        Assert.Equal(default, ReadablePages.Needs(null, ReadMode.JoyCaptionOnly, ImagesKind.Story));
+        Assert.Equal(default, ReadablePages.Needs(Read("qwen3-vl-8b", "qwen3-vl-8b"), ReadMode.JoyCaptionOnly, ImagesKind.Separate));
+        Assert.True(ReadMode.JoyCaptionOnly.Direct);
+        Assert.False(new ReadMode("qwen3.5-9b", Caption: true).Direct);
+    }
+
+    [Fact]
     public void Plan_StoppedBeforeCaption_IsReadAgainNextTime()
     {
         // 대사는 읽었는데 그림 묘사 전에 멈춘 그림: 장면이 없으니 "읽은 것"이 아니다 — 다음 [시작]에서 이어 읽는다

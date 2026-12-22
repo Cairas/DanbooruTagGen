@@ -9,4 +9,7 @@ public sealed record SavedAnalysis(ImagesKind Kind, DateTime At, StoryFacts? Fac
 {
     /// <summary>사람이 고치거나 다시 받은 줄(넣을 때 사람이 고친 것으로 표시한다 — 창을 닫았다 열어도).</summary>
     public IReadOnlyList<string> Edited { get; init; } = [];
+
+    /// <summary>JoyCaption만으로 받은 결과(다시 열어도 [다시 받기]는 JoyCaption이, 읽은 내용 없는 그림도 줄을 남긴다). 예전 파일은 거짓.</summary>
+    public bool Direct { get; init; }
 }
