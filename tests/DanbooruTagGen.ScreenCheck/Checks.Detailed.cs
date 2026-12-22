@@ -85,6 +85,7 @@ internal static partial class Checks
         await FirstDialogAsync();
         await DirectAsync(workbench, job);
         await ClearReadingsAsync(workbench);
+        await PictureStrengthAsync(workbench);
     }
 
     /// <summary>장면 문장 질문에 줄 카드 태그: 카드의 장면 문장은 넣지 않고(넣으면 베낀다) 태그는 낱말로.</summary>

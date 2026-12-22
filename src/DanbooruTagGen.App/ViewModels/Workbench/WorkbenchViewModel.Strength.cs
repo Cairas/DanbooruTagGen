@@ -1,5 +1,8 @@
+using CommunityToolkit.Mvvm.Input;
+using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench;
+using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
@@ -144,5 +147,37 @@ public sealed partial class WorkbenchViewModel
             remembered = $" 다음에 넣는 장면 문장도 세기 {SentenceStrength.Format(w)}로 넣습니다.";
         }
         StatusText = report + " — Ctrl+Z로 되돌립니다." + remembered;
+    }
+
+    // ── 그림 문장(설계 2026-12-23) ──
+
+    internal const string NoPictureSentences = "그림에서 나온 장면 문장이 없습니다 — [문장 분석]으로 넣은 문장만 여기서 바꿉니다.";
+
+    /// <summary>도구줄의 [그림 문장 세기…]: 문장 분석으로 넣은 장면 문장만 모든 묶음에서 한 값으로. 없으면 알리기만.</summary>
+    [RelayCommand]
+    private void ChangePictureStrength()
+    {
+        if (!IsIdle) return;
+        var weights = SentenceAssembler.PictureWeights(Document.Recipe, Document.Meta);
+        if (weights.Count == 0) { StatusText = NoPictureSentences; return; }
+        if (PictureStrengthDialog.Ask(OwnerWindow, weights) is { } weight) SetPictureStrength(weight);
+    }
+
+    /// <summary>그림 문장 모두의 세기를 한 값으로(되돌리기 한 번). 그 값은 다음에 넣는 장면 문장의 세기로도 기억한다. 바꾼 수.</summary>
+    internal int SetPictureStrength(double weight)
+    {
+        var changed = SentenceAssembler.SetPictureWeight(Document.Recipe, Document.Meta, weight);
+        weight = Math.Clamp(Math.Round(weight, 2), SentenceStrength.Min, SentenceStrength.Max);
+        _main.SceneSentenceWeight = weight;
+        var w = SentenceStrength.Format(weight);
+        if (changed.Count == 0)
+        {
+            StatusText = $"그림 문장이 이미 모두 세기 {w}입니다. 다음에 넣는 장면 문장도 이 세기로 넣습니다.";
+            return 0;
+        }
+        foreach (var raw in changed) Document.Meta.Pin(raw);   // 칩 세기 · [세기 한 번에]와 같이 — 사람이 손댄 문장
+        Commit("그림 문장 세기");
+        StatusText = $"그림 문장 {changed.Count}개의 세기를 {w}로 바꿨습니다 — Ctrl+Z로 되돌립니다. 다음에 넣는 장면 문장도 이 세기로 넣습니다.";
+        return changed.Count;
     }
 }

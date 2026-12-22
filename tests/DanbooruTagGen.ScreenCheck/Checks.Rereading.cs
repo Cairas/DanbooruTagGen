@@ -108,7 +108,8 @@ internal static partial class Checks
         var probeMeta = System.Text.Json.JsonSerializer.Deserialize<WorkbenchMeta>(System.Text.Json.JsonSerializer.Serialize(workbench.Document.Meta, JsonStore.Options), JsonStore.Options)!;
         var result = SentenceAssembler.Apply(probe, probeMeta, plan);
         var probeCard = ((AlternativeSlot)probe.Slots[bundle.SlotIndex]).Groups[10];
-        Expect("다시 분석해도 덮지 않음", probeCard.Tags.Contains(edited) && result.LinesKeptByUser == 1, string.Join(" | ", probeCard.Tags.Take(2)));
+        Expect("다시 분석해도 글은 덮지 않고 세기만 넣는 값으로", probeCard.Tags.Contains("(A woman reads on the sofa:1.7)") && !probeCard.Tags.Contains(edited)
+            && result is { LinesKeptByUser: 1, LinesReweighted: 1 }, string.Join(" | ", probeCard.Tags.Take(2)));
 
         await Do("되돌리기", () => workbench.UndoCommand.Execute(null), _window);
         var back = ((AlternativeSlot)workbench.Document.Recipe.Slots[bundle.SlotIndex]).Groups[10];
