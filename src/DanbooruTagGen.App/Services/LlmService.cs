@@ -78,6 +78,18 @@ public sealed class LlmService : IDisposable
         }
     }
 
+    /// <summary>문장 확인 창에서 다시 받을 때 고른 모델(저장된다, <see cref="Settings.ReviewRetryModel"/>).</summary>
+    public string? RetryModel
+    {
+        get => _settings.ReviewRetryModel;
+        set
+        {
+            if (_settings.ReviewRetryModel == value) return;
+            _settings.ReviewRetryModel = value;
+            SettingsStore.Save(_settings);
+        }
+    }
+
     /// <summary>"가진 파일 지정"은 처음 모델(Qwen3-VL 8B)의 모델 · mmproj만 바꾼다. 서버는 모든 모델이 같이 쓴다.</summary>
     public bool IsOwn(LlmModelSpec spec) => UsesOwnFiles && spec.Id == LlmModels.Qwen3Vl8B.Id;
 

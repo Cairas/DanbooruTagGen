@@ -1,24 +1,38 @@
 using System.IO;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.ViewModels.Fixing;
+using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
+using DanbooruTagGen.Llm;
 
 namespace DanbooruTagGen.App.ViewModels.Workbench;
 
 /// <summary>문장 확인 창의 고치기 줄이 맡기는 일(설계 2026-12-22): 다시 받기는 그 그림을 같은 질문으로(이어지는 작품은 지금 고른 첫 전제를 맥락으로),
-/// 말로 고치기는 문장 만들기의 다듬기 뒤 분석과 같은 거름(<see cref="LineFinish"/>). 전제 줄은 다시 받기 대신 창의 [후보 더 받기].</summary>
+/// 말로 고치기는 문장 만들기의 다듬기 뒤 분석과 같은 거름(<see cref="LineFinish"/>). 전제 줄은 다시 받기 대신 창의 [후보 더 받기].
+/// 다시 받을 모델은 창에서 고른다(설계 2026-12-23): 글 모델은 읽은 내용으로, JoyCaption은 원본 그림을 다시 보고, 둘 다면 나란히.</summary>
 public sealed partial class WorkbenchViewModel
 {
     private sealed record Answer(SceneLine? Line);
 
-    /// <param name="direct">JoyCaption만으로 받은 줄: [다시 받기]는 JoyCaption이 그 그림을 다시 본다.</param>
+    private const string CaptionName = "JoyCaption";
+
+    /// <param name="direct">JoyCaption만으로 받은 줄: 처음 고른 모델이 JoyCaption(그 그림을 다시 본다).</param>
     private sealed class ReviewFixHost(WorkbenchViewModel owner, FixSession session, Dictionary<string, PageNote> pages, bool story, bool direct = false)
-        : IFixHost
+        : IRetryModelHost
     {
+        private readonly Dictionary<string, bool> _hasFile = new(StringComparer.Ordinal);
+        private Dictionary<string, string?>? _sources;
+
         public FixSession Session => session;
+
+        public bool Direct => direct;
+
+        public RetryModel Model { get; set; } = direct ? RetryModel.Caption : RetryModel.Writer;
+
+        public string NameOf(RetryModel model) => model == RetryModel.Caption ? CaptionName : owner._llm.Writer.Name;
 
         /// <summary>그 그림의 읽은 내용을 고쳤다 — 다음 [다시 받기]는 새 내용으로.</summary>
         public void SetPage(PageNote page) => pages[page.ImageId] = page;
@@ -29,15 +43,38 @@ public sealed partial class WorkbenchViewModel
         /// <summary>다시 받을 때 맥락으로 줄 전제(이어지는 작품). 창이 정한다.</summary>
         public Func<string> Premise { get; set; } = () => "";
 
-        public bool CanRetry(FixRowViewModel row) => row.Key is string id && pages.ContainsKey(id);
+        public bool CanRetry(FixRowViewModel row) => CanRetryWith(row, Model);
+
+        /// <summary>글 모델: 읽은 내용이 있는 그림(이어지는 작품은 장면 설명이 비어도 대사 · 전제로). JoyCaption: 원본 파일이 있는 그림. 전제 줄은 아니다.</summary>
+        public bool CanRetryWith(FixRowViewModel row, RetryModel model) => row.Key is string id && model switch
+        {
+            RetryModel.Writer => pages.TryGetValue(id, out var page) && (story || !string.IsNullOrWhiteSpace(page.Reading.Scene)),
+            RetryModel.Caption => HasFile(id),
+            _ => CanRetryWith(row, RetryModel.Writer) || CanRetryWith(row, RetryModel.Caption),
+        };
 
         public bool CanRefine(FixRowViewModel row) => true;
 
-        public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct)
+        public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct) =>
+            RetryWithAsync(row, Model == RetryModel.Caption ? RetryModel.Caption : RetryModel.Writer, ct);
+
+        public Task<FixReply> RetryWithAsync(FixRowViewModel row, RetryModel model, CancellationToken ct)
         {
-            if (row.Key is not string id || !pages.TryGetValue(id, out var page)) return Task.FromResult(FixReply.Failed("이 그림은 읽은 내용이 없어 다시 받을 수 없습니다."));
-            if (direct) return owner.DirectRetryAsync(session, id, row.En, ct);
+            if (row.Key is not string id) return Task.FromResult(FixReply.Failed("이 줄은 다시 받을 수 없습니다."));
+            if (model == RetryModel.Caption) return owner.DirectRetryAsync(session, id, row.En, ct);
+            if (!CanRetryWith(row, RetryModel.Writer) || !pages.TryGetValue(id, out var page))
+                return Task.FromResult(FixReply.Failed("이 그림은 읽은 내용이 없어 글 모델로는 다시 받을 수 없습니다(JoyCaption은 원본 그림을 다시 봅니다)."));
             return RetryLineAsync(session, owner.Reader, page, story, story ? Premise() : "", row.En, ct);
+        }
+
+        /// <summary>원본 파일이 있나(창이 열려 있는 동안 그림마다 한 번만 본다 — 줄 버튼이 자주 묻는다).</summary>
+        private bool HasFile(string id)
+        {
+            if (_hasFile.TryGetValue(id, out bool has)) return has;
+            _sources ??= owner.Document.Meta.Images.GroupBy(i => i.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().SourcePath, StringComparer.Ordinal);
+            has = _sources.GetValueOrDefault(id) is { } path && File.Exists(path);
+            _hasFile[id] = has;
+            return has;
         }
 
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct)
@@ -49,6 +86,45 @@ public sealed partial class WorkbenchViewModel
         }
 
         public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => KoreanOf(session, row.En, ct);
+    }
+
+    /// <summary>점검용: 글 모델과 JoyCaption을 둘 다 받아 두었다고 볼지(null이면 실제로 본다).</summary>
+    internal bool? RetryModelsReadyOverride { get; set; }
+
+    private bool RetryModelsReady => RetryModelsReadyOverride ?? (_llm.IsReady(_llm.Writer) && _llm.IsReady(LlmModels.JoyCaption));
+
+    /// <summary>다시 받을 모델의 처음 값: 기억한 것, 없거나 모르는 값이면 받은 방식대로(JoyCaption만이면 JoyCaption).</summary>
+    internal static RetryModel FirstRetryModel(string? remembered, bool direct) => remembered switch
+    {
+        "writer" => RetryModel.Writer,
+        "caption" => RetryModel.Caption,
+        "both" => RetryModel.Both,
+        _ => direct ? RetryModel.Caption : RetryModel.Writer,
+    };
+
+    private static string Remembered(RetryModel model) => model switch { RetryModel.Writer => "writer", RetryModel.Caption => "caption", _ => "both" };
+
+    /// <summary>문장 확인 창에 "다시 받을 모델"을 붙인다 — 글 모델과 JoyCaption을 둘 다 받아 둔 때만(아니면 받은 방식 그대로).
+    /// 고르면 줄들이 함께 쓰는 <paramref name="host"/>에 알리고 기억한다.</summary>
+    private ReviewSetup WithRetryChoice(ReviewSetup setup, ReviewFixHost host)
+    {
+        if (!RetryModelsReady) return setup;
+        host.Model = FirstRetryModel(_llm.RetryModel, host.Direct);
+        return setup with
+        {
+            RetryOptions =
+            [
+                new(RetryModel.Writer, _llm.Writer.Name, "읽은 내용으로"),
+                new(RetryModel.Caption, CaptionName, "원본 그림을 다시 봄"),
+                new(RetryModel.Both, "둘 다", "나란히 받아 고르기"),
+            ],
+            RetryModel = host.Model,
+            RetryModelChanged = model =>
+            {
+                host.Model = model;
+                _llm.RetryModel = Remembered(model);
+            },
+        };
     }
 
     /// <summary>[다시 받기] 공통: 그 그림을 같은 질문으로(이어지는 작품이면 <paramref name="premise"/>를 맥락으로), 앞 문장과 다르게.

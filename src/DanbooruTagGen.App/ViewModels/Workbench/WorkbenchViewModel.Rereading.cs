@@ -178,7 +178,7 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>문장 확인 창의 줄 [읽은 내용]: 같은 모델로 읽은 내용 창을 열고, 저장하면 기록과 그 줄이 쓰는 내용을 바꾼다.
-    /// [저장하고 이 줄 다시 받기]면 그 줄을 새 내용으로 다시 받는다.</summary>
+    /// [저장하고 이 줄 다시 받기]면 그 줄을 새 내용으로 다시 받는다 — 읽은 내용을 쓰는 것은 글 모델뿐이라 고른 모델과 상관없이 글 모델로.</summary>
     private void ReviewReading(string imageId, ReviewFixHost host, FixRowViewModel row)
     {
         if (Document.Meta.Images.FirstOrDefault(i => i.Id == imageId) is not { } image) return;
@@ -195,7 +195,7 @@ public sealed partial class WorkbenchViewModel
         SaveReading(imageId, result.Reading);
         host.SetPage(new PageNote(imageId, image.DisplayName, result.Reading));
         row.Refresh();
-        if (result.Remake && row.RetryCommand.CanExecute(null)) row.RetryCommand.Execute(null);
+        if (result.Remake && !row.IsBusy && row.CanRetryWith(RetryModel.Writer)) _ = row.RetryWithAsync(RetryModel.Writer);
     }
 
     /// <summary>고른 카드에 이어진 그림(쪽 순서). 한 그림이 여러 카드에 이어져 있어도 한 번.</summary>
@@ -307,12 +307,12 @@ public sealed partial class WorkbenchViewModel
 
         var host = ReviewHost(session, pages, story);
         host.Premise = () => premise;
-        var setup = new ReviewSetup(ReviewRows(lines, host), ImageFileOf, Doubts)
+        var setup = WithRetryChoice(new ReviewSetup(ReviewRows(lines, host), ImageFileOf, Doubts)
         {
             Session = session,
             LinesOnly = true,
             Title = $"문장 다시 만들기 — 고른 카드 {lines.Count}장",
-        };
+        }, host);
         if (SentenceReviewWindow.Ask(OwnerWindow, setup) is not { } choice || _closed || Document.Recipe.Id != recipeId)
         {
             StatusText = "문장을 바꾸지 않았습니다.";

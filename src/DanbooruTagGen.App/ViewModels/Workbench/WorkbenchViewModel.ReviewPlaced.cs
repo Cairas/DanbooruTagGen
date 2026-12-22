@@ -46,12 +46,12 @@ public sealed partial class WorkbenchViewModel
         var host = ReviewHost(session, pages, Document.Meta.ImagesKind == ImagesKind.Story);
         var premise = CurrentPremise();
         host.Premise = () => premise;
-        var setup = new ReviewSetup(ReviewRows(lines, host), ImageFileOf, Doubts)
+        var setup = WithRetryChoice(new ReviewSetup(ReviewRows(lines, host), ImageFileOf, Doubts)
         {
             Session = session,
             LinesOnly = true,
             Title = $"문장 확인 — 카드 {lines.Count}장" + (missing > 0 ? $" (문장을 찾지 못한 {missing}장은 뺌)" : ""),
-        };
+        }, host);
         return new PlacedReview(setup, lines.ToDictionary(l => l.Key, l => l.Value.En, StringComparer.Ordinal), missing);
     }
 

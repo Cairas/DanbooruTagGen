@@ -1,6 +1,7 @@
 using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.Views.Fixing;
 using DanbooruTagGen.Core.Fixing;
+using DanbooruTagGen.Core.Workbench.Reading;
 using static DanbooruTagGen.ScreenCheck.Probe;
 
 namespace DanbooruTagGen.ScreenCheck;
@@ -165,5 +166,57 @@ internal static partial class Checks
         var now = rows[1].Fix.En;
         await Do("고르지 않고 넣기", () => window.Finish(), window);
         Expect("고르지 않은 줄은 지금 문장을 넣음", window.Choice is { } choice && choice.Lines["r1"].En == now && rows[1].Fix.Choices.Count == 2, window.Choice?.Lines["r1"].En ?? "(없음)");
+    }
+
+    /// <summary>작업대의 진짜 호스트: 고르기 셋(글 모델 이름), 글 모델은 읽은 내용이 있는 그림만 · JoyCaption은 원본이 있는 그림만, 고른 값은 기억.</summary>
+    private static async Task RetryWorkbenchAsync(WorkbenchViewModel workbench, SceneBundleViewModel bundle)
+    {
+        Section("다시 받을 모델: 작업대");
+        const RetryModel W = RetryModel.Writer, C = RetryModel.Caption, B = RetryModel.Both;
+        Expect("처음 값: 기억이 없거나 모르는 값이면 받은 방식대로", WorkbenchViewModel.FirstRetryModel(null, direct: false) == W && WorkbenchViewModel.FirstRetryModel(null, direct: true) == C
+            && WorkbenchViewModel.FirstRetryModel("both", direct: true) == B && WorkbenchViewModel.FirstRetryModel("모름", direct: false) == W);
+        var recipe = workbench.Document.Recipe;
+        var slot = (AlternativeSlot)recipe.Slots[bundle.SlotIndex];
+        string ImageOf(int g) => workbench.Document.Meta.SceneLinks.First(l => SceneLinks.Resolve(recipe, l) == slot.Groups[g]).ImageId;
+        var (read, unread) = (Image(workbench, ImageOf(30)), Image(workbench, ImageOf(31)));
+        static ReviewRow Row(ReviewSetup setup, string id) => setup.Rows.First(r => r.ImageId == id);
+        var file = Path.Combine(Path.GetTempPath(), "다시받기-" + Guid.NewGuid().ToString("N") + ".png");
+        File.WriteAllBytes(file, [0]);
+        var llm = workbench.Llm;
+        var remembered = llm.RetryModel;
+        var saved = (read.Reading, read.SourcePath, unread.Reading, unread.SourcePath);
+        slot.Groups[30].Tags.Insert(0, "(A woman reads a book by the window:1.7)");
+        slot.Groups[31].Tags.Insert(0, "(A woman sits on a bench in the park:1.7)");
+        workbench.Commit("점검 문장");
+        try
+        {
+            read.Reading = new ImageReading { Scene = "A woman reads by the window." };
+            unread.Reading = null;
+            read.SourcePath = unread.SourcePath = file;
+            llm.RetryModel = null;
+            workbench.RetryModelsReadyOverride = true;
+            await using var session = workbench.ChipSession();
+            var setup = workbench.PlacedReviewOf(bundle.SlotIndex, [30, 31], session)!.Setup;
+            Expect("둘 다 받아 두었으면 고르기 셋 · 글 모델 이름 · 처음은 글 모델", setup.RetryOptions.Select(o => o.Model).SequenceEqual([W, C, B])
+                && setup.RetryOptions[0].Name == llm.Writer.Name && setup.RetryModel == W, string.Join(", ", setup.RetryOptions));
+            Expect("글 모델은 읽은 내용이 있는 그림만", Row(setup, read.Id).Fix.CanRetry && !Row(setup, unread.Id).Fix.CanRetry);
+            setup.RetryModelChanged!(C);
+            Expect("JoyCaption은 원본이 있으면 · 고른 값을 기억", Row(setup, unread.Id).Fix.CanRetry && llm.RetryModel == "caption" && _main.Settings.ReviewRetryModel == "caption");
+            setup.RetryModelChanged!(B);
+            unread.SourcePath = null;
+            var again = workbench.PlacedReviewOf(bundle.SlotIndex, [30, 31], session)!.Setup;
+            Expect("다시 열면 기억한 값 · 원본도 읽은 내용도 없는 그림은 [다시 받기] 없음", again.RetryModel == B && Row(again, read.Id).Fix.CanRetry && !Row(again, unread.Id).Fix.CanRetry);
+            workbench.RetryModelsReadyOverride = false;
+            var single = workbench.PlacedReviewOf(bundle.SlotIndex, [30, 31], session)!.Setup;
+            Expect("하나만 받아 두었으면 고르기 없이 예전처럼 글 모델", single.RetryOptions.Count == 0 && Row(single, read.Id).Fix.CanRetry && !Row(single, unread.Id).Fix.CanRetry);
+        }
+        finally
+        {
+            workbench.RetryModelsReadyOverride = null;
+            llm.RetryModel = remembered;
+            (read.Reading, read.SourcePath, unread.Reading, unread.SourcePath) = saved;
+            workbench.UndoCommand.Execute(null);
+            File.Delete(file);
+        }
     }
 }

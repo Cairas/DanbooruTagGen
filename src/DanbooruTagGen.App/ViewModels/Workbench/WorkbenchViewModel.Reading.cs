@@ -614,7 +614,7 @@ public sealed partial class WorkbenchViewModel
             var premises = text.Premises.Select(Premise).ToList();
             host.Premise = () => premises.FirstOrDefault(p => p.Use && p.Fix.En.Trim().Length > 0)?.Fix.En.Trim() ?? "";
             var facts = text.Facts;
-            var setup = new ReviewSetup(ReviewRows(text.Lines, host), ImageFileOf, Doubts)
+            var setup = WithRetryChoice(new ReviewSetup(ReviewRows(text.Lines, host), ImageFileOf, Doubts)
             {
                 Premises = premises,
                 StoryKo = facts?.StoryKo ?? "",
@@ -625,7 +625,7 @@ public sealed partial class WorkbenchViewModel
                 Session = session,
                 LineWeight = _main.SceneSentenceWeight,
                 Keep = state => KeepReview(ImagesKind.Story, facts, text.Edited, state),
-            };
+            }, host);
             choice = text.Lines.Count == 0 && text.Premises.Count == 0 && facts is null ? null : SentenceReviewWindow.Ask(OwnerWindow, setup);
         }
         if (_closed) return;
@@ -723,14 +723,14 @@ public sealed partial class WorkbenchViewModel
         {
             await using var session = ReviewSession();
             var host = ReviewHost(session, pages, story: false, direct: text.Direct);
-            var setup = new ReviewSetup(ReviewRows(text.Lines, host), ImageFileOf, Doubts)
+            var setup = WithRetryChoice(new ReviewSetup(ReviewRows(text.Lines, host), ImageFileOf, Doubts)
             {
                 StoryCardsOff = offAsStory.Count,
                 OldPremises = Document.Meta.AutoSentences.Count(a => a.ImageId is null && !a.ByUser),
                 Session = session,
                 LineWeight = _main.SceneSentenceWeight,
                 Keep = state => KeepReview(ImagesKind.Separate, null, text.Edited, state, text.Direct),
-            };
+            }, host);
             choice = SentenceReviewWindow.Ask(OwnerWindow, setup);
         }
         if (_closed) return;

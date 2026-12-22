@@ -124,6 +124,9 @@ public sealed class Settings
     /// <summary>문장 분석을 JoyCaption만으로 한다(그림을 보고 카드 문장을 바로 — 모델 비교용). 글을 쓰는 모델(<see cref="LlmModelId"/>)은 그대로.</summary>
     public bool ReadingDirect { get; set; }
 
+    /// <summary>문장 확인 창에서 [다시 받기]에 쓸 모델("writer" · "caption" · "both"). null이면 받은 방식대로(JoyCaption만이면 JoyCaption).</summary>
+    public string? ReviewRetryModel { get; set; }
+
     /// <summary>문장 분석 전에 생성이 끝나길 기다리고 모델을 내리게 할 ComfyUI 주소.</summary>
     public string ComfyUiUrl { get; set; } = "http://127.0.0.1:8188";
 }
