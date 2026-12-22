@@ -69,4 +69,29 @@ public class SentenceStrengthTests
         Assert.Equal(1.5, SentenceStrength.DefaultFor(new SpreadCard(bundle, card)));
         Assert.Equal(1.7, SentenceStrength.DefaultFor(new SpreadCard(bundle, new AlternativeGroup { Label = "빈" })));
     }
+    private const string T = "A woman sits by the window and reads a letter";
+
+    /// <summary>고치기 도구: 문장만 바꾸고 세기 · 자주도 · 함께 든 태그는 그대로.</summary>
+    [Theory]
+    [InlineData("(" + S + ":1.7)", "(" + T + ":1.7)")]
+    [InlineData("3::(" + S + ":1.3)", "3::(" + T + ":1.3)")]
+    [InlineData("(" + S + ":1.1), bite_mark", "(" + T + ":1.1), bite_mark")]
+    [InlineData(S, "(" + T + ":1)")]
+    public void WithText_KeepsStrength(string raw, string expected)
+    {
+        Assert.Equal(S, SentenceStrength.TextOf(raw));
+        Assert.Equal(expected, SentenceStrength.WithText(raw, T));
+    }
+
+    [Theory]
+    [InlineData("smile")]
+    [InlineData("(" + S + ":1.2), (A man stands by the open door at night:1.2)")]
+    public void TextOf_NullWhenNotOneSentence(string raw)
+    {
+        Assert.Null(SentenceStrength.TextOf(raw));
+        Assert.Null(SentenceStrength.WithText(raw, T));
+    }
+
+    [Fact]
+    public void WithText_Empty_Null() => Assert.Null(SentenceStrength.WithText("(" + S + ":1.7)", "  "));
 }

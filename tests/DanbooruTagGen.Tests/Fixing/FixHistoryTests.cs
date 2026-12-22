@@ -1,0 +1,60 @@
+using DanbooruTagGen.Core.Fixing;
+
+namespace DanbooruTagGen.Tests.Fixing;
+
+public class FixHistoryTests
+{
+    private static FixVersion First => new("first", "처음", FixSource.First);
+
+    /// <summary>손으로 친 글자마다 판이 쌓이지 않는다 — 손 고침은 한 판을 덮어 쓴다.</summary>
+    [Fact]
+    public void HandThenRetryThenUndoTwice_IsFirst()
+    {
+        var history = new FixHistory(First);
+        history.SetHand("a");
+        history.SetHand("ab");
+        Assert.True(history.Push(new FixVersion("c", "다", FixSource.Retry)));
+        Assert.Equal(3, history.Versions.Count);
+        Assert.Equal("ab", history.Versions[1].En);
+        Assert.Equal("", history.Versions[1].Ko);
+        Assert.Equal(FixSource.Hand, history.Versions[1].Source);
+        Assert.True(history.IsChanged);
+
+        Assert.Equal("ab", history.Undo().En);
+        Assert.Equal("first", history.Undo().En);
+        Assert.Equal("first", history.Current.En);
+        Assert.False(history.IsChanged);
+        Assert.False(history.CanUndo);
+    }
+
+    [Fact]
+    public void PushSameEn_IsIgnored()
+    {
+        var history = new FixHistory(First);
+        Assert.False(history.Push(new FixVersion("FIRST", "", FixSource.Retry)));
+        Assert.Single(history.Versions);
+        history.SetHand("first");
+        Assert.Single(history.Versions);
+        Assert.Equal(FixSource.First, history.Current.Source);
+    }
+
+    [Fact]
+    public void Undo_AtFirst_StaysFirst()
+    {
+        var history = new FixHistory(First);
+        Assert.False(history.CanUndo);
+        Assert.Equal("first", history.Undo().En);
+        Assert.Single(history.Versions);
+    }
+
+    /// <summary>다시 받기 뒤에 손으로 고치면 새 판 — 되돌리면 받은 문장으로 간다.</summary>
+    [Fact]
+    public void HandAfterRetry_IsNewVersion()
+    {
+        var history = new FixHistory(First);
+        history.Push(new FixVersion("got", "받음", FixSource.Retry));
+        history.SetHand("got!");
+        Assert.Equal(3, history.Versions.Count);
+        Assert.Equal("got", history.Undo().En);
+    }
+}

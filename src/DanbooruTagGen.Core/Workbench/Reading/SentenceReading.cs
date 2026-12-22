@@ -11,10 +11,10 @@ public sealed class SentenceReading(ILlmChat chat)
     public bool ExpressionElsewhere { get; init; }
 
     /// <summary>그림 한 장을 읽는다. 잘리거나 JSON이 아니거나 금지어가 있으면 조금 더 따뜻하게 한 번 다시 묻는다.
-    /// 두 번 다 못 읽으면 null.</summary>
-    public async Task<ImageReading?> ReadPageAsync(byte[] jpeg, TagHintGroups? hints, CancellationToken ct)
+    /// 두 번 다 못 읽으면 null. <paramref name="note"/>: 다시 읽을 때 사람이 적은 메모(한국어일 수 있다) — 태그보다 믿으라고 한다.</summary>
+    public async Task<ImageReading?> ReadPageAsync(byte[] jpeg, TagHintGroups? hints, CancellationToken ct, string? note = null)
     {
-        var prompt = ReadingPrompts.Page(hints);
+        var prompt = ReadingPrompts.Page(hints, note);
         ImageReading? best = null;
         foreach (var temperature in new[] { 0.3, 0.6 })
         {
@@ -85,9 +85,9 @@ public sealed class SentenceReading(ILlmChat chat)
         {
             var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, 400), ct).ConfigureAwait(false);
             if (ReadingParser.Premise(reply.Content) is not { } raw) continue;
-            var en = Finish(raw.En);
+            var en = LineFinish.En(raw.En);
             if (string.IsNullOrEmpty(en) || result.Any(c => c.En.Equals(en, StringComparison.OrdinalIgnoreCase))) continue;
-            result.Add(new PremiseCandidate(en, FinishKo(raw.Ko)));
+            result.Add(new PremiseCandidate(en, LineFinish.Ko(raw.Ko)));
         }
         return result;
     }
@@ -105,10 +105,7 @@ public sealed class SentenceReading(ILlmChat chat)
             line = parsed;
             if (!parsed.NudeOrSex || !HasBanned(parsed.En, parsed.Ko)) break;
         }
-        if (line is null) return null;
-        if (!line.NudeOrSex) return new SceneLine(false, "", "");
-        var en = Finish(line.En);
-        return string.IsNullOrEmpty(en) ? new SceneLine(true, "", "") : new SceneLine(true, en, FinishKo(line.Ko));
+        return line is null ? null : Finished(line);
     }
 
     /// <summary>쪽마다 장면 문장(<see cref="LineAsync"/>)을 한꺼번에 묻는다 — 쪽끼리는 기대지 않는다. 결과는 <paramref name="pages"/> 순서,
@@ -133,9 +130,51 @@ public sealed class SentenceReading(ILlmChat chat)
             if (line is null || parsed.En.Length > 0) line = parsed;
             if (parsed.En.Length > 0 && !HasBanned(parsed.En, parsed.Ko)) break;
         }
-        if (line is null) return null;
-        var en = Finish(line.En);
-        return string.IsNullOrEmpty(en) ? new SceneLine(true, "", "") : new SceneLine(true, en, FinishKo(line.Ko));
+        return line is null ? null : Finished(line);
+    }
+
+    /// <summary>고치기 도구의 "다시 받기": 그 그림의 문장을 같은 질문으로 더 뜨겁게(0.8) 받는다. 앞 문장(<paramref name="previousEn"/>)은
+    /// 질문에 넣지 않는다 — 넣으면 따라 쓴다. 같은 문장이거나 쓸 수 없으면 한 번 더(1.0). 그래도면 그 답을 돌려준다(부르는 쪽이 알린다).
+    /// 두 번 다 못 읽으면 null.</summary>
+    public Task<SceneLine?> RetryPictureLineAsync(PageNote page, string previousEn, CancellationToken ct) =>
+        string.IsNullOrWhiteSpace(page.Reading.Scene)
+            ? Task.FromResult<SceneLine?>(new SceneLine(true, "", ""))
+            : RetryAsync(PicturePrompt(page), PictureTokens, ReadingParser.Picture, previousEn, ct);
+
+    /// <summary>이어지는 작품의 장면 문장을 다시 받는다. 규칙은 <see cref="RetryPictureLineAsync"/>와 같다 — 이야기 쪽이라는 답도 쓸 수 없는 답이다.</summary>
+    public Task<SceneLine?> RetryLineAsync(string premise, PageNote page, string previousEn, CancellationToken ct) =>
+        RetryAsync(LinePrompt(premise, page), LineTokens, ReadingParser.Line, previousEn, ct);
+
+    private async Task<SceneLine?> RetryAsync(string prompt, int tokens, Func<string, SceneLine?> parse, string previousEn, CancellationToken ct)
+    {
+        SceneLine? first = null;
+        foreach (var temperature in RetryTemperatures)
+        {
+            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, tokens), ct).ConfigureAwait(false);
+            if (parse(reply.Content) is not { } parsed) continue;
+            var line = Finished(parsed);
+            if (line.NudeOrSex && line.En.Length > 0 && !line.En.Trim().Equals(previousEn.Trim(), StringComparison.OrdinalIgnoreCase)) return line;
+            first ??= line;
+        }
+        return first;
+    }
+
+    private static readonly double[] RetryTemperatures = [0.8, 1.0];
+
+    /// <summary>문장 하나의 한국어 뜻(손으로 고친 문장에 쓴다). 한글로 안 오면 빈 글.</summary>
+    public async Task<string> KoreanAsync(string en, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(en)) return "";
+        var reply = await chat.AskAsync(new ChatAsk(null, ReadingPrompts.ToKorean(en.Trim()), null, 0.2, 400), ct).ConfigureAwait(false);
+        return ReadingParser.Korean(reply.Content) is { } ko && ReadingParser.HasHangul(ko) ? LineFinish.Ko(ko) : "";
+    }
+
+    /// <summary>받은 답을 넣을 꼴로: 이야기 쪽이면 빈 문장, 금지어를 못 고치면 참 + 빈 문장.</summary>
+    private static SceneLine Finished(SceneLine line)
+    {
+        if (!line.NudeOrSex) return new SceneLine(false, "", "");
+        var en = LineFinish.En(line.En);
+        return string.IsNullOrEmpty(en) ? new SceneLine(true, "", "") : new SceneLine(true, en, LineFinish.Ko(line.Ko));
     }
 
     private static async Task<IReadOnlyList<SceneLine?>> EachAsync(IReadOnlyList<PageNote> pages, Func<PageNote, string> prompt, int tokens,
@@ -161,11 +200,6 @@ public sealed class SentenceReading(ILlmChat chat)
         ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), LookWords.Strip(page.Reading.Scene), ExpressionElsewhere);
 
     private string PicturePrompt(PageNote page) => ReadingPrompts.Picture(LookWords.Strip(page.Reading.Scene), ExpressionElsewhere);
-
-    /// <summary>넣을 문장: 가중치 문법을 깨는 글자를 빼고, 금지어를 고치고(못 고치면 null), 여자의 생김새를 덜어 낸다.</summary>
-    private static string? Finish(string en) => SentenceGuard.Repair(SentenceGuard.Clean(en)) is { } s ? LookWords.Strip(s) : null;
-
-    private static string FinishKo(string ko) => SentenceGuard.Repair(SentenceGuard.Clean(ko)) is { } s ? LookWords.StripKo(s) : "";
 
     private static bool HasBanned(params string[] texts) => texts.Any(t => SentenceGuard.FindBanned(t).Count > 0);
 }

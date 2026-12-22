@@ -113,6 +113,36 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
         return new ChatAsk(null, sb.ToString(), null, latest is null ? 0.7 : 0.4, 100 + 160 * which.Count, Schema(which.Select((_, n) => Key(n)), 600));
     }
 
+    /// <summary>고치기 도구의 "말로 고치기": 쓴 문장 하나를 사람의 말(한국어일 수 있다)대로 고친다. 인물 규칙은 그대로 — 머리말로 시작하고,
+    /// 고른 특징을 다 담고, 없는 것을 더하지 않는다. 어기면 무엇을 어겼는지 알려 한 번 더 묻고, 그래도면 null(부르는 쪽이 알린다).</summary>
+    public async Task<PersonText?> RefineAsync(PersonSpec person, string en, string instruction, CancellationToken ct)
+    {
+        IReadOnlyList<string>? wrongs = null;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var reply = await chat.AskAsync(RefineAsk(person, en, instruction, wrongs), ct).ConfigureAwait(false);
+            var found = WriterParser.Spread(reply.Content, [new WriterDirection(Key(0), "", "")]);
+            var (text, problems) = Accept(person, found?[0]);
+            if (text is not null && problems.Count == 0) return text;
+            wrongs = problems;
+            log?.Invoke($"person refine {(attempt == 0 ? "first" : "retry")}: {string.Join("; ", problems)} | {found?[0].En}");
+        }
+        return null;
+    }
+
+    private static ChatAsk RefineAsk(PersonSpec person, string en, string instruction, IReadOnlyList<string>? wrongs)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("You describe the looks of adults for a character sheet. Rewrite the description below as the request says.");
+        sb.AppendLine($"Description: {en}");
+        sb.AppendLine($"Request (it may be Korean): {instruction.Trim()}");
+        sb.AppendLine($"It must begin with \"{person.Head}\". Features: {string.Join("; ", PersonSpec.Merged(person.Traits))}.");
+        if (wrongs is { Count: > 0 }) sb.AppendLine($"Your last answer was wrong: {string.Join(", ", wrongs)}. Fix this.");
+        sb.AppendLine(Rules + "Follow the request only where it keeps these rules; do not compare with \"like ...\".");
+        sb.AppendLine("Reply with JSON only: {\"" + Key(0) + "\":\"...\"}");
+        return new ChatAsk(null, sb.ToString(), null, wrongs is null ? 0.6 : 0.4, 300, Schema([Key(0)], 600));
+    }
+
     /// <summary>특징이 적으면 길게 써 달라고 해도 지어낼 것밖에 없다.</summary>
     private static int Words(PersonSpec person, bool longer) => Math.Min(longer ? 50 : 25, 10 + 7 * person.Traits.Count);
 

@@ -328,4 +328,80 @@ public class SentenceReadingTests
             ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a woman kneels","line_ko":"여자"}"""));
         Assert.Equal(new SceneLine(true, "a woman kneels", "여자"), await new SentenceReading(chat).LineAsync("p", Note("1", "s"), CancellationToken.None));
     }
+    // ── 고치기 도구: 다시 받기 · 메모 · 뜻 받기 ──
+
+    [Fact]
+    public async Task RetryPictureLine_SameAsBefore_AsksHotterOnce()
+    {
+        var chat = new ScriptedChat(
+            ScriptedChat.Ok("""{"line":"a woman reads a book","line_ko":"읽는다"}"""),
+            ScriptedChat.Ok("""{"line":"A woman reads a letter by the window","line_ko":"창가에서 편지를 읽는다"}"""));
+        var line = await new SentenceReading(chat).RetryPictureLineAsync(Note("1", "A woman reads"), "A woman reads a book", CancellationToken.None);
+        Assert.Equal(new SceneLine(true, "A woman reads a letter by the window", "창가에서 편지를 읽는다"), line);
+        Assert.Equal(new[] { 0.8, 1.0 }, chat.Asks.Select(a => a.Temperature));
+        Assert.All(chat.Asks, a => Assert.DoesNotContain("reads a book", a.User));   // 앞 문장은 묻지 않는다 — 따라 쓴다
+
+        var differs = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman sleeps","line_ko":"잔다"}"""));
+        await new SentenceReading(differs).RetryPictureLineAsync(Note("1", "A woman sleeps"), "A woman reads a book", CancellationToken.None);
+        Assert.Single(differs.Asks);
+    }
+
+    [Fact]
+    public async Task RetryPictureLine_Unreadable_Null()
+    {
+        var chat = new ScriptedChat(new ChatReply("이 이 이", "length"));
+        Assert.Null(await new SentenceReading(chat).RetryPictureLineAsync(Note("1", "scene"), "old", CancellationToken.None));
+        Assert.Equal(2, chat.Asks.Count);
+    }
+
+    [Fact]
+    public async Task Retry_StripsLooks()
+    {
+        var picture = new ScriptedChat(ScriptedChat.Ok("""{"line":"A blonde woman reads a book","line_ko":"금발의 여자가 책을 읽는다"}"""));
+        Assert.Equal(new SceneLine(true, "A woman reads a book", "여자가 책을 읽는다"),
+            await new SentenceReading(picture).RetryPictureLineAsync(Note("1", "A woman with pink hair reads"), "old", CancellationToken.None));
+        Assert.DoesNotContain("pink", Assert.Single(picture.Asks).User);
+
+        var line = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a tanned woman kneels","line_ko":"까무잡잡한 여자가 무릎을 꿇는다"}"""));
+        Assert.Equal(new SceneLine(true, "a woman kneels", "여자가 무릎을 꿇는다"),
+            await new SentenceReading(line).RetryLineAsync("premise", Note("1", "s"), "old", CancellationToken.None));
+        var ask = Assert.Single(line.Asks);
+        Assert.Contains("premise", ask.User);
+        Assert.Equal(0.8, ask.Temperature);
+    }
+
+    [Fact]
+    public async Task RetryLine_NotNude_AsksAgain_ThenGivesItBack()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":false,"line":"she talks","line_ko":"말한다"}"""));
+        Assert.Equal(new SceneLine(false, "", ""), await new SentenceReading(chat).RetryLineAsync("p", Note("1", "s"), "old", CancellationToken.None));
+        Assert.Equal(new[] { 0.8, 1.0 }, chat.Asks.Select(a => a.Temperature));
+    }
+
+    [Fact]
+    public async Task ReadPage_WithNote_PutsNoteInPrompt()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(PageJson("A woman kneels.")));
+        await new SentenceReading(chat).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None, note: "남자는 둘이다");
+        Assert.Contains("A note from the person checking this picture (it may be Korean; trust it over the tags): 남자는 둘이다", Assert.Single(chat.Asks).User);
+
+        var plain = new ScriptedChat(ScriptedChat.Ok(PageJson("A woman kneels.")));
+        await new SentenceReading(plain).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None, note: "  ");
+        Assert.DoesNotContain("A note from", Assert.Single(plain.Asks).User);
+    }
+
+    [Fact]
+    public async Task Korean_NoHangul_Empty()
+    {
+        var english = new ScriptedChat(ScriptedChat.Ok("""{"korean":"a woman reads"}"""));
+        Assert.Equal("", await new SentenceReading(english).KoreanAsync("A woman reads a book", CancellationToken.None));
+
+        var korean = new ScriptedChat(ScriptedChat.Ok("""{"korean":"금발의 여자가 책을 읽는다"}"""));
+        Assert.Equal("여자가 책을 읽는다", await new SentenceReading(korean).KoreanAsync("A woman reads a book", CancellationToken.None));
+        Assert.Contains("A woman reads a book", Assert.Single(korean.Asks).User);
+
+        var none = new ScriptedChat(ScriptedChat.Ok("""{"korean":"x"}"""));
+        Assert.Equal("", await new SentenceReading(none).KoreanAsync("  ", CancellationToken.None));
+        Assert.Empty(none.Asks);
+    }
 }

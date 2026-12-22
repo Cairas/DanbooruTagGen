@@ -308,4 +308,30 @@ public class PersonWriterTests
         Assert.Null(PersonGuard.Repair(text, out var word));
         Assert.False(string.IsNullOrEmpty(word));
     }
+    // ── 고치기 도구: 말로 고치기 ──
+
+    [Fact]
+    public async Task Refine_KeepsHead_RetriesOnProblem_NullWhenStillWrong()
+    {
+        var current = Good;
+        var better = "a woman with long crimson hair in a sleek braided ponytail, ringed golden eyes and large breasts";
+        var chat = new ScriptedChat(ScriptedChat.Ok(Answer("a woman with long blue hair in a braided ponytail, ringed yellow eyes and large breasts")), ScriptedChat.Ok(Answer(better)));
+        var text = await new PersonWriter(chat).RefineAsync(Makima, current, "머리를 더 매끈하게", default);
+        Assert.Equal(better, text?.En);
+        Assert.False(text!.Plain);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.Contains(current, chat.Asks[0].User);
+        Assert.Contains("머리를 더 매끈하게", chat.Asks[0].User);
+        Assert.Contains("\"a woman\"", chat.Asks[0].User);
+        Assert.Contains("was wrong", chat.Asks[1].User);
+        Assert.Contains("blue", chat.Asks[1].User);
+
+        var wrong = new ScriptedChat(ScriptedChat.Ok(Answer("a man with blue hair")));
+        Assert.Null(await new PersonWriter(wrong).RefineAsync(Makima, current, "더 짧게", default));
+        Assert.Equal(2, wrong.Asks.Count);
+
+        var once = new ScriptedChat(ScriptedChat.Ok(Answer(better)));
+        Assert.Equal(better, (await new PersonWriter(once).RefineAsync(Makima, current, "더 매끈하게", default))?.En);
+        Assert.Single(once.Asks);
+    }
 }

@@ -6,8 +6,9 @@ using DanbooruTagGen.Core.Workbench.Writing;
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
 /// <summary>문장 분석이 레시피에 넣은 문장 하나. <see cref="ImageId"/>가 null이면 전제, 아니면 그 이미지의 장면 문장.
-/// <see cref="Text"/>는 넣은 문자열 그대로(<c>"(문장:1.7)"</c>) — 다시 돌릴 때 사용자가 고쳤는지를 이것과 같은지로 본다.</summary>
-public sealed record AutoSentence(string? ImageId, string Text, string Ko);
+/// <see cref="Text"/>는 넣은 문자열 그대로(<c>"(문장:1.7)"</c>) — 다시 돌릴 때 사용자가 고쳤는지를 이것과 같은지로 본다.
+/// <see cref="ByUser"/>: 사람이 고치기 도구로 고치거나 넣은 문장 — 분석을 다시 돌려도 덮지 않는다.</summary>
+public sealed record AutoSentence(string? ImageId, string Text, string Ko, bool ByUser = false);
 
 /// <summary>넣을 것. <see cref="Premises"/>가 비어 있으면 전제는 건드리지 않는다("전제 빼고 넣기") — <see cref="ClearPremises"/>면 걷어 낸다.
 /// <see cref="Lines"/>는 이미지 Id → 장면 문장, <see cref="DisableImageIds"/>는 끌 카드의 이미지(이야기 쪽 · 뺀 그림).</summary>
@@ -90,8 +91,8 @@ public static class SentenceAssembler
     /// <summary>기록해 둔 그대로 남아 있는 자동 전제를 모두 뺀다. 그 때문에 빈 "전제" 칸은 칸째 없앤다. 뺀 수.</summary>
     private static int RemoveAutoPremises(Recipe recipe, WorkbenchMeta meta)
     {
-        var old = meta.AutoSentences.Where(a => a.ImageId is null).Select(a => a.Text).ToHashSet(StringComparer.Ordinal);
-        meta.AutoSentences.RemoveAll(a => a.ImageId is null);
+        var old = AutoPremises(meta).Select(a => a.Text).ToHashSet(StringComparer.Ordinal);
+        meta.AutoSentences.RemoveAll(a => a is { ImageId: null, ByUser: false });
         int removed = 0;
         foreach (var (slot, tags) in TagLists(recipe).ToList())
         {
@@ -113,7 +114,7 @@ public static class SentenceAssembler
             .DistinctBy(p => p.Text, StringComparer.Ordinal).ToList();
         if (texts.Count == 0) return 0;
 
-        var old = meta.AutoSentences.Where(a => a.ImageId is null).Select(a => a.Text).ToHashSet(StringComparer.Ordinal);
+        var old = AutoPremises(meta).Select(a => a.Text).ToHashSet(StringComparer.Ordinal);
         var lists = TagLists(recipe).ToList();
         var holder = lists.FirstOrDefault(l => l.Tags.Any(old.Contains));
         int at = holder.Tags is null ? 0 : holder.Tags.ToList().FindIndex(old.Contains);
@@ -132,10 +133,13 @@ public static class SentenceAssembler
         foreach (var t in texts)
             if (!lists.Any(l => l.Tags.Contains(t.Text))) target.Insert(Math.Min(at++, target.Count), t.Text);
 
-        meta.AutoSentences.RemoveAll(a => a.ImageId is null);
-        meta.AutoSentences.AddRange(texts);
+        meta.AutoSentences.RemoveAll(a => a is { ImageId: null, ByUser: false });
+        meta.AutoSentences.AddRange(texts.Where(t => !meta.AutoSentences.Any(a => a.ImageId is null && a.Text == t.Text)));
         return texts.Count;
     }
+
+    /// <summary>분석이 넣고 사람이 고치지 않은 전제 기록.</summary>
+    private static IEnumerable<AutoSentence> AutoPremises(WorkbenchMeta meta) => meta.AutoSentences.Where(a => a is { ImageId: null, ByUser: false });
 
     /// <summary>줄마다 전제 하나를 뽑는 칸. 이미 있으면(이름으로) 그것을, 없으면 첫 고정 슬롯 바로 앞에 만든다 — 프롬프트 맨 앞에 오게.</summary>
     internal static RandomPoolSlot PremiseSlot(Recipe recipe)
@@ -167,6 +171,7 @@ public static class SentenceAssembler
             foreach (var (card, _) in Cards(recipe, meta, imageId))
             {
                 if (!filled.Add(card)) continue;   // 한 카드에 이미지가 여럿 연결돼 있으면 문장은 하나만(같이 나오므로)
+                if (old is { ByUser: true }) { kept++; continue; }   // 사람이 고치기 도구로 고쳤다
                 if (old is not null)
                 {
                     int at = card.Tags.IndexOf(old.Text);
@@ -180,6 +185,38 @@ public static class SentenceAssembler
             }
         }
         return (placed, kept);
+    }
+
+    /// <summary>고치기 도구로 고친 문장의 기록을 새 글로 바꾸고 사람이 고친 것으로 표시한다(<paramref name="ko"/>가 null이면 뜻은 그대로).
+    /// 기록에 없는 글(사람이 넣은 문장)이면 false — 기록할 것이 없다.</summary>
+    public static bool MarkByUser(WorkbenchMeta meta, string oldText, string newText, string? ko = null)
+    {
+        int at = meta.AutoSentences.FindIndex(a => a.Text == oldText);
+        if (at < 0) return false;
+        meta.AutoSentences[at] = meta.AutoSentences[at] with { Text = newText, Ko = ko ?? meta.AutoSentences[at].Ko, ByUser = true };
+        return true;
+    }
+
+    /// <summary>읽은 내용 창에서 사람이 고르거나 고친 그 그림의 문장을 넣는다: 전 기록 글이 카드에 있으면 그 자리를 바꾸고, 없으면 카드 맨 앞에.
+    /// 기록은 사람이 고친 것(<see cref="AutoSentence.ByUser"/>)이 되어 분석이 덮지 않는다. 세기는 <see cref="SceneWeight"/>. 넣은 카드 수.</summary>
+    public static int PlaceUserLine(Recipe recipe, WorkbenchMeta meta, string imageId, string en, string ko)
+    {
+        var text = Weighted(en, SceneWeight);
+        var old = meta.AutoSentences.FirstOrDefault(a => a.ImageId == imageId);
+        int placed = 0;
+        var filled = new HashSet<AlternativeGroup>(ReferenceEqualityComparer.Instance);
+        foreach (var (card, _) in Cards(recipe, meta, imageId))
+        {
+            if (!filled.Add(card)) continue;
+            int at = old is null ? -1 : card.Tags.IndexOf(old.Text);
+            if (at >= 0) card.Tags[at] = text;
+            else if (!card.Tags.Contains(text)) card.Tags.Insert(0, text);
+            placed++;
+        }
+        if (placed == 0) return 0;
+        meta.AutoSentences.RemoveAll(a => a.ImageId == imageId);
+        meta.AutoSentences.Add(new AutoSentence(imageId, text, ko, true));
+        return placed;
     }
 
     /// <summary>이미지에 연결된 카드와 그 카드의 끄기 키(대안 순번/그룹 인덱스). 연결을 못 찾으면 없다.</summary>

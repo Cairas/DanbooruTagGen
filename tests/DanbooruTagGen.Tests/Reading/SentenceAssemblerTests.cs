@@ -327,4 +327,70 @@ public class SentenceAssemblerTests
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
+    // ── 고치기 도구: 사람이 고친 문장 ──
+
+    [Fact]
+    public void ByUserLine_IsKeptOnNextApply()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", "old")));
+        Assert.Equal(1, SentenceAssembler.PlaceUserLine(recipe, meta, "i1", "mine", "내 것"));
+        var result = SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", "new")));
+        Assert.Equal(new[] { "(mine:1.7)", "x" }, scenes.Groups[0].Tags);
+        Assert.Equal(new SentenceApplyResult(0, 0, 1, 0), result);
+        Assert.Equal(new AutoSentence("i1", "(mine:1.7)", "내 것", true), Assert.Single(meta.AutoSentences));
+    }
+
+    [Fact]
+    public void PlaceUserLine_ReplacesOldAutoText_AndInsertsWhenNone()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", "old")));
+        Assert.Equal(1, SentenceAssembler.PlaceUserLine(recipe, meta, "i1", "fixed", "고침"));
+        Assert.Equal(new[] { "(fixed:1.7)", "x" }, scenes.Groups[0].Tags);
+
+        Assert.Equal(1, SentenceAssembler.PlaceUserLine(recipe, meta, "i2", "second", "둘째"));
+        Assert.Equal(new[] { "(second:1.7)", "y" }, scenes.Groups[1].Tags);
+        Assert.Equal(2, meta.AutoSentences.Count);
+        Assert.All(meta.AutoSentences, a => Assert.True(a.ByUser));
+
+        // 손으로 바꿔 기록 글이 카드에 없으면 맨 앞에 넣는다(사람이 넣으라고 했다). 같은 글은 두 번 넣지 않는다
+        scenes.Groups[0].Tags[0] = "(by hand:1.7)";
+        SentenceAssembler.PlaceUserLine(recipe, meta, "i1", "again", "다시");
+        SentenceAssembler.PlaceUserLine(recipe, meta, "i1", "again", "다시");
+        Assert.Equal(new[] { "(again:1.7)", "(by hand:1.7)", "x" }, scenes.Groups[0].Tags);
+
+        Assert.Equal(0, SentenceAssembler.PlaceUserLine(recipe, meta, "nope", "x y z", ""));   // 연결된 카드가 없다
+    }
+
+    [Fact]
+    public void MarkByUser_UpdatesRecord()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan("p", ("i1", "old")));
+        Assert.True(SentenceAssembler.MarkByUser(meta, "(old:1.7)", "(new:1.7)"));
+        Assert.Contains(new AutoSentence("i1", "(new:1.7)", "뜻", true), meta.AutoSentences);
+        Assert.True(SentenceAssembler.MarkByUser(meta, "(p:1.3)", "(q:1.3)", "새 뜻"));
+        Assert.Contains(new AutoSentence(null, "(q:1.3)", "새 뜻", true), meta.AutoSentences);
+        Assert.False(SentenceAssembler.MarkByUser(meta, "(none:1.7)", "(x:1.7)"));
+    }
+
+    /// <summary>고친 전제는 기록 글과 같아져도 걷어 내지 않는다(전에는 기록과 달라 남았다).</summary>
+    [Fact]
+    public void ByUserPremise_SurvivesClearAndReplace()
+    {
+        var (recipe, meta, fixedSlot, _) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan("p"));
+        fixedSlot.Tags[0] = "(mine:1.3)";
+        SentenceAssembler.MarkByUser(meta, "(p:1.3)", "(mine:1.3)");
+
+        SentenceAssembler.Apply(recipe, meta, Plan("other"));
+        Assert.Contains("(mine:1.3)", fixedSlot.Tags);
+        Assert.Contains(meta.AutoSentences, a => a is { Text: "(mine:1.3)", ByUser: true });
+
+        SentenceAssembler.Apply(recipe, meta, new SentencePlan([], new Dictionary<string, SceneLine>(), new HashSet<string>()) { ClearPremises = true });
+        Assert.Contains("(mine:1.3)", fixedSlot.Tags);
+        Assert.DoesNotContain("(other:1.3)", fixedSlot.Tags);
+        Assert.Contains(meta.AutoSentences, a => a is { Text: "(mine:1.3)", ByUser: true });
+    }
 }

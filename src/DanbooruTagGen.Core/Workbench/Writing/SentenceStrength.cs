@@ -41,6 +41,18 @@ public static partial class SentenceStrength
         return raw[..at.Start] + piece + raw[(at.Start + at.Length)..];
     }
 
+    /// <summary>세기를 조절할 수 있는 문장 하나의 본문(괄호 · 세기 · 자주도를 뺀 것). 그런 문장이 아니면 null.</summary>
+    public static string? TextOf(string raw) => Find(raw)?.Text;
+
+    /// <summary>문장 본문만 <paramref name="text"/>로 바꾼 원문 — 세기 · 자주도 · 함께 든 태그는 그대로. 본문이 비거나 조절할 수 없으면 null.
+    /// <paramref name="text"/>는 부르는 쪽이 다듬어 넘긴다(괄호 · 쌍점이 없게).</summary>
+    public static string? WithText(string raw, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || Find(raw) is not { } at) return null;
+        var piece = $"({text.Trim()}:{Format(at.Weight)})";
+        return raw[..at.Start] + piece + raw[(at.Start + at.Length)..];
+    }
+
     /// <summary>0.1씩 올리거나(<paramref name="direction"/> &gt; 0) 내린다. <see cref="Min"/>~<see cref="Max"/> 밖으로는
     /// 안 나간다(끝에서는 같은 원문). 조절할 수 없으면 null.</summary>
     public static string? Step(string raw, int direction)

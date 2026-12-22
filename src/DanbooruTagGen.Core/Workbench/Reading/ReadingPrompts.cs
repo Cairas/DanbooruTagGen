@@ -122,6 +122,8 @@ public static class ReadingPrompts
 
     private const string NoExpression = " Do not describe her facial expression; it is chosen separately.";
 
+    private const string NoteLine = "A note from the person checking this picture (it may be Korean; trust it over the tags): ";
+
     private const string KoreanAsk = """
         Translate the text below into natural Korean. Keep the meaning and add nothing. Reply with JSON only:
         {"korean": "the Korean translation, one plain string"}
@@ -129,9 +131,11 @@ public static class ReadingPrompts
         @TEXT@
         """;
 
-    public static string Page(TagHintGroups? hints)
+    /// <param name="note">다시 읽을 때 사람이 적은 메모. 비면 넣지 않는다.</param>
+    public static string Page(TagHintGroups? hints, string? note = null)
     {
         var ask = PageAsk.Replace("@NOLOOKS@", NoLooks.Replace("Do not describe", "In \"scene\" and \"scene_ko\" do not describe"));
+        if (!string.IsNullOrWhiteSpace(note)) ask += "\n" + NoteLine + note.Trim();
         if (hints is null) return ask;
         static string Join(IReadOnlyList<string> tags) => tags.Count == 0 ? "-" : string.Join(", ", tags);
         return ask + HintNote
