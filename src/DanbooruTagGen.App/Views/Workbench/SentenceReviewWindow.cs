@@ -105,6 +105,8 @@ public sealed record ReviewSetup(
     public bool LinesOnly { get; init; }
     /// <summary>창 제목(없으면 종류에 따라).</summary>
     public string? Title { get; init; }
+    /// <summary>[넣기]할 장면 문장의 세기 — 처음 값(마지막에 고른 값). <see cref="LinesOnly"/>면 고르지 않는다(있던 세기를 지킨다).</summary>
+    public double LineWeight { get; init; } = SentenceAssembler.SceneWeight;
 }
 
 /// <summary>고른 것: 전제(비면 넣지 않음), 이야기 카드를 끌지, 넣을 문장(이미지 Id → 문장), 카드를 끌 그림(뺀 그림 · 이야기 쪽), 뺀 그림,
@@ -113,6 +115,8 @@ public sealed record SentenceReviewChoice(IReadOnlyList<PremiseCandidate> Premis
     IReadOnlySet<string> TurnOff, IReadOnlySet<string> LeftOut, bool TurnOnStoryCards)
 {
     public IReadOnlySet<string> Edited { get; init; } = new HashSet<string>();
+    /// <summary>장면 문장을 넣을 세기.</summary>
+    public double LineWeight { get; init; } = SentenceAssembler.SceneWeight;
 }
 
 public enum ReviewFilter { Doubts, All, Out, Story }
@@ -143,6 +147,7 @@ public sealed class SentenceReviewWindow : Window
     private readonly TextBlock _empty = new() { Text = "여기에 해당하는 그림이 없습니다.", Foreground = Muted, HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
     private readonly Button _insert = new() { Padding = new Thickness(14, 4, 14, 4), MinWidth = 110, FontWeight = FontWeights.SemiBold };
+    private readonly ComboBox _lineWeight = new() { MinWidth = 64, ItemStringFormat = "0.##", VerticalContentAlignment = VerticalAlignment.Center };
     private readonly Button _allIn = Plain("보이는 것 모두 넣기"), _allOut = Plain("보이는 것 모두 빼기"), _browse = Plain("크게 보며 넘기기");
     private readonly Button _retryPicked = Plain("고른 줄 다시 받기"), _refinePicked = Plain("고치기"), _stopBulk = Plain("멈추기");
     private readonly TextBox _bulkInstruction = new() { MinWidth = 200, VerticalContentAlignment = VerticalAlignment.Center,
@@ -226,6 +231,20 @@ public sealed class SentenceReviewWindow : Window
     internal IReadOnlyList<ReviewRow> Shown => _view.Cast<ReviewRow>().ToList();
 
     internal string InsertText => _insert.Content as string ?? "";
+
+    /// <summary>고른 문장 세기(점검이 바꿀 수 있게 set도).</summary>
+    internal double LineWeight
+    {
+        get => _lineWeight.SelectedItem is double w ? w : _setup.LineWeight;
+        set
+        {
+            var weight = Math.Round(value, 2);
+            if (!_lineWeight.Items.Contains(weight)) _lineWeight.Items.Add(weight);
+            _lineWeight.SelectedItem = weight;
+        }
+    }
+
+    internal bool LineWeightShown => !_setup.LinesOnly;
 
     /// <summary>고른 전제가 장면 문장을 만들 때의 전제와 다르다(이어지는 작품).</summary>
     internal bool PremiseChanged => _setup.Story && !Same(CurrentPremise, _linesPremise);
@@ -410,6 +429,19 @@ public sealed class SentenceReviewWindow : Window
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
         _insert.ToolTip = "보이는 문장을 넣습니다(Ctrl+Enter). 받는 중인 줄은 멈추고 지금 문장을 넣습니다.";
         _insert.Click += (_, _) => Finish();
+        if (!_setup.LinesOnly)
+        {
+            // 0.5~2.0을 0.1씩. 기억한 값이 그 사이 값(예: 1.25)이면 그것도 넣는다.
+            var weights = Enumerable.Range(5, 16).Select(i => i / 10.0).ToList();
+            if (!weights.Contains(_setup.LineWeight)) weights.Add(_setup.LineWeight);
+            foreach (var w in weights.Order()) _lineWeight.Items.Add(w);
+            _lineWeight.SelectedItem = _setup.LineWeight;
+            const string tip = "넣을 장면 문장의 세기입니다. 고른 값은 기억해 다음 분석 · 문장 다시 만들기에도 씁니다.";
+            _lineWeight.ToolTip = tip + (_setup.Story ? " 전제의 세기(1.3)는 바뀌지 않습니다." : "");
+            row.Children.Add(new TextBlock { Text = "문장 세기", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), ToolTip = _lineWeight.ToolTip });
+            _lineWeight.Margin = new Thickness(0, 0, 12, 0);
+            row.Children.Add(_lineWeight);
+        }
         row.Children.Add(_insert);
         if (_setup.Story)
         {
@@ -781,6 +813,7 @@ public sealed class SentenceReviewWindow : Window
             !_setup.Story && _setup.StoryCardsOff > 0 && _turnOn.IsChecked == true)
         {
             Edited = _rows.Where(r => r.WillInsert && r.Fix.IsChanged).Select(r => r.ImageId).ToHashSet(StringComparer.Ordinal),
+            LineWeight = LineWeight,
         };
         Close();
     }

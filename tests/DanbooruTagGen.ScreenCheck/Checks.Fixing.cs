@@ -114,7 +114,7 @@ internal static partial class Checks
         var rows = Enumerable.Range(0, 300)
             .Select(i => new ReviewRow($"i{i}", $"{i:000}.png", Fix(host, i % 25 == 0 ? "" : $"A woman reads a book by the window in scene {i}"), _ => null))
             .ToList();
-        var setup = new ReviewSetup(rows, _ => (null, false), EmptyDoubts) { StoryCardsOff = 3, OldPremises = 2 };
+        var setup = new ReviewSetup(rows, _ => (null, false), EmptyDoubts) { StoryCardsOff = 3, OldPremises = 2, LineWeight = 1.3 };
         var window = OffScreen(new SentenceReviewWindow(setup), 920, 860);
         await Do("창 열기", window.Show, window);
         var bulkBox = Find<TextBox>(window).First(t => Equals(t.ToolTip, "고른 줄마다 같은 말로 고칩니다(차례로)."));
@@ -123,6 +123,7 @@ internal static partial class Checks
         Expect("칸이 글자 수로 넓어지지 않고 아래 줄도 커지지 않음", Math.Abs(bulkBox.ActualWidth - boxWidth) < 1 && Math.Abs(Find<ListBox>(window).First().ActualHeight - listHeight) < 1,
             $"칸 {boxWidth:0}→{bulkBox.ActualWidth:0} · 목록 {listHeight:0}→{Find<ListBox>(window).First().ActualHeight:0}");
         await Do("같은 말 칸 비우기", () => bulkBox.Text = "", window);
+        Expect("문장 세기는 받은 값에서 시작", window.LineWeightShown && window.LineWeight == 1.3, $"{window.LineWeight}");
         Expect("확인할 것만 먼저", window.Shown.Count == 12, $"{window.Shown.Count}줄");
         Expect("[넣기] 수", window.InsertText == "288장 넣기", window.InsertText);
         await Do("전체 보기", () => window.ShowRows(ReviewFilter.All), window);
@@ -141,13 +142,14 @@ internal static partial class Checks
         Expect("지시를 붙여 고침", picked.Take(2).All(r => r.Fix.En.EndsWith("(카메라를 보게)", StringComparison.Ordinal)));
         await Do("끝까지 내리기", () => Find<ScrollViewer>(window).First(s => s.ScrollableHeight > 1000).ScrollToEnd(), window);
 
+        await Do("문장 세기 1.5로", () => window.LineWeight = 1.5, window);
         var running = window.RetryRows(rows.Skip(100).Take(20).ToList());
         List<string> atInsert = [];
         await Do("받는 중에 넣기", () => { window.Finish(); atInsert = rows.Select(r => r.Fix.En).ToList(); }, window);
         await running;
         Expect("넣기는 도는 요청을 멈추고 늦은 답은 버림", rows.All(r => !r.Fix.IsBusy) && rows.Select(r => r.Fix.En).SequenceEqual(atInsert)
             && rows.Skip(100).Take(20).Any(r => !r.Fix.En.StartsWith("retried ", StringComparison.Ordinal)));
-        Expect("넣을 문장 289장", window.Choice?.Lines.Count == 289, $"{window.Choice?.Lines.Count}");
+        Expect("넣을 문장 289장 · 고른 세기 1.5", window.Choice is { Lines.Count: 289, LineWeight: 1.5 }, $"{window.Choice?.Lines.Count} · {window.Choice?.LineWeight}");
 
         Section("문장 확인 창: 이어지는 작품 300장 · 전제 3 · 이야기 쪽 40");
         var fast = new FakeFixHost { Delay = 1 };

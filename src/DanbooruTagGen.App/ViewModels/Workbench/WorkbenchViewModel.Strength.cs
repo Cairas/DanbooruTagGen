@@ -30,7 +30,7 @@ public sealed class StrengthPanelViewModel(WorkbenchViewModel owner, string plac
     }
 
     internal void Change(IReadOnlyList<int>? picked, StrengthChange change, double value) =>
-        owner.ChangeBoardStrength(place, picked is null ? rows : picked.Where(i => i < rows.Count).Select(i => rows[i]).ToList(), change, value);
+        owner.ChangeBoardStrength(place, picked is null ? rows : picked.Where(i => i < rows.Count).Select(i => rows[i]).ToList(), change, value, whole: picked is null);
 }
 
 public sealed partial class WorkbenchViewModel
@@ -108,10 +108,12 @@ public sealed partial class WorkbenchViewModel
 
     private static string StrengthOf(string raw) => BulkStrength.Of(raw) is { } w ? SentenceStrength.Format(w) : "묶음";
 
-    /// <summary>여러 카드 · 고정 줄의 세기를 한 번에(되돌리기 한 번).</summary>
-    internal void ChangeBoardStrength(string place, IReadOnlyList<StrengthRow> rows, StrengthChange change, double value)
+    /// <summary>여러 카드 · 고정 줄의 세기를 한 번에(되돌리기 한 번). 장면 카드 전체(<paramref name="whole"/>)의 문장을 한 값으로 맞추면
+    /// 그 값을 새로 넣는 장면 문장의 세기로 기억한다.</summary>
+    internal void ChangeBoardStrength(string place, IReadOnlyList<StrengthRow> rows, StrengthChange change, double value, bool whole = false)
     {
         var plans = new List<StrengthPlan>();
+        var sentenceWeights = new HashSet<double>();
         var changed = new HashSet<string>(StringComparer.Ordinal);   // 자동 배치 기록은 끝에 한 번만 훑어 뺀다(카드 수백 장이면 기록이 수천 개다)
         foreach (var at in rows.GroupBy(r => r.At))
         {
@@ -123,6 +125,7 @@ public sealed partial class WorkbenchViewModel
             BulkStrength.Apply(tags, plan.Edits);
             foreach (var edit in plan.Edits)
             {
+                if (at.First().Owner is AlternativeGroup && SentenceStrength.Of(edit.New) is { } weight) sentenceWeights.Add(Math.Round(weight, 2));
                 Document.Meta.Pin(edit.New);
                 changed.Add(edit.Old);
                 if (_selected is { } chip && chip.Location == at.Key && chip.Raw == edit.Old) _selected = (chip.Column, chip.Location, edit.New);
@@ -134,6 +137,12 @@ public sealed partial class WorkbenchViewModel
         var report = $"{place}: {BulkStrength.Report(total)}";
         if (total.Edits.Count == 0) { StatusText = report; return; }
         Commit("세기 한 번에");
-        StatusText = report + " — Ctrl+Z로 되돌립니다.";
+        var remembered = "";
+        if (whole && sentenceWeights.Count == 1 && sentenceWeights.First() is var w && w >= SentenceStrength.Min && w <= SentenceStrength.Max)
+        {
+            _main.SceneSentenceWeight = w;
+            remembered = $" 다음에 넣는 장면 문장도 세기 {SentenceStrength.Format(w)}로 넣습니다.";
+        }
+        StatusText = report + " — Ctrl+Z로 되돌립니다." + remembered;
     }
 }

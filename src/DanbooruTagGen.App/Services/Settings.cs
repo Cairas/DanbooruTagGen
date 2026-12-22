@@ -85,6 +85,9 @@ public sealed class Settings
     public List<string> FixSaved { get; set; } = new();
     public List<string> FixRecent { get; set; } = new();
 
+    /// <summary>새로 넣는 장면 문장의 세기 — 문장 분석 확인 창에서 고르거나 [세기 한 번에] 전체로 맞춘 마지막 값.</summary>
+    public double SceneSentenceWeight { get; set; } = Core.Workbench.Reading.SentenceAssembler.SceneWeight;
+
     /// <summary>즐겨찾기한 태그명(⭐). 태그 검색의 "⭐ 즐겨찾기" 카테고리가 이 목록을 보여준다.</summary>
     public List<string> FavoriteTags { get; set; } = new();
 

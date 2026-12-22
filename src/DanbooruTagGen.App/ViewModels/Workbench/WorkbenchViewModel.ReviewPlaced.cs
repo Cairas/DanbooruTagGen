@@ -62,7 +62,7 @@ public sealed partial class WorkbenchViewModel
         foreach (var (id, line) in choice.Lines)
         {
             if (!review.Before.TryGetValue(id, out var before) || string.Equals(line.En, SentenceGuard.Clean(before), StringComparison.Ordinal)) continue;   // 그대로
-            if (SentenceAssembler.PlaceUserLine(Document.Recipe, Document.Meta, id, line.En, line.Ko, current: before) > 0) changed++;
+            if (SentenceAssembler.PlaceUserLine(Document.Recipe, Document.Meta, id, line.En, line.Ko, current: before, weight: _main.SceneSentenceWeight) > 0) changed++;
         }
         if (changed > 0) Commit("문장 확인");
         StatusText = (changed > 0 ? $"그림 {changed}장의 문장을 바꿨습니다(세기 그대로 · 다시 분석해도 덮지 않음 · Ctrl+Z로 한 번에 되돌림)." : "바뀐 문장이 없습니다.") +

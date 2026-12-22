@@ -150,7 +150,7 @@ public sealed partial class WorkbenchViewModel
             StatusText = "문장을 그대로 두었습니다.";
             return;
         }
-        int placed = SentenceAssembler.PlaceUserLine(Document.Recipe, Document.Meta, imageId, en, picked.Ko);
+        int placed = SentenceAssembler.PlaceUserLine(Document.Recipe, Document.Meta, imageId, en, picked.Ko, weight: _main.SceneSentenceWeight);
         if (placed == 0) { StatusText = "이 그림에 이어진 장면 카드가 없어 넣지 않았습니다."; return; }
         Commit("문장 다시 만들기");
         StatusText = $"'{image.DisplayName}'의 문장을 바꿨습니다(카드 {placed}장, 다시 분석해도 덮지 않습니다).";
@@ -303,7 +303,7 @@ public sealed partial class WorkbenchViewModel
         foreach (var (id, line) in choice.Lines)
         {
             if (Document.Meta.AutoSentences.FirstOrDefault(a => a.ImageId == id) is { } old && SentenceStrength.TextOf(old.Text) == line.En) continue;   // 그대로 — 고친 것으로 표시하지 않는다
-            if (SentenceAssembler.PlaceUserLine(Document.Recipe, Document.Meta, id, line.En, line.Ko) > 0) changed++;
+            if (SentenceAssembler.PlaceUserLine(Document.Recipe, Document.Meta, id, line.En, line.Ko, weight: _main.SceneSentenceWeight) > 0) changed++;
         }
         if (changed > 0) Commit("문장 다시 만들기");
         StatusText = $"그림 {changed}장의 문장을 바꿨습니다(다시 분석해도 덮지 않습니다)." +

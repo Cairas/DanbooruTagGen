@@ -282,6 +282,7 @@ public sealed partial class WorkbenchViewModel
                 MorePremises = facts is null ? null : ct => session.TextAsync((chat, token) => Reader(chat).PremisesAsync(facts, token), ct),
                 NewPremise = Premise,
                 Session = session,
+                LineWeight = _main.SceneSentenceWeight,
             };
             choice = text.Lines.Count == 0 && text.Premises.Count == 0 && facts is null ? null : SentenceReviewWindow.Ask(OwnerWindow, setup);
         }
@@ -294,7 +295,8 @@ public sealed partial class WorkbenchViewModel
             return;
         }
 
-        var plan = new SentencePlan(choice.Premises, choice.Lines, choice.TurnOff);
+        _main.SceneSentenceWeight = choice.LineWeight;
+        var plan = new SentencePlan(choice.Premises, choice.Lines, choice.TurnOff) { LineWeight = choice.LineWeight };
         var result = SentenceAssembler.Apply(Document.Recipe, Document.Meta, plan);
         MarkEdited(choice);
         Commit("문장 분석");
@@ -312,7 +314,7 @@ public sealed partial class WorkbenchViewModel
         foreach (var id in choice.Edited)
             if (choice.Lines.TryGetValue(id, out var line))
             {
-                var text = SentenceAssembler.Weighted(line.En, SentenceAssembler.SceneWeight);
+                var text = SentenceAssembler.Weighted(line.En, choice.LineWeight);
                 SentenceAssembler.MarkByUser(Document.Meta, text, text);
             }
     }
@@ -380,6 +382,7 @@ public sealed partial class WorkbenchViewModel
                 StoryCardsOff = offAsStory.Count,
                 OldPremises = Document.Meta.AutoSentences.Count(a => a.ImageId is null && !a.ByUser),
                 Session = session,
+                LineWeight = _main.SceneSentenceWeight,
             };
             choice = SentenceReviewWindow.Ask(OwnerWindow, setup);
         }
@@ -393,9 +396,11 @@ public sealed partial class WorkbenchViewModel
             return;
         }
 
+        _main.SceneSentenceWeight = choice.LineWeight;
         var plan = new SentencePlan(Array.Empty<PremiseCandidate>(), choice.Lines, choice.TurnOff)
         {
             ClearPremises = true,
+            LineWeight = choice.LineWeight,
             EnableImageIds = choice.TurnOnStoryCards ? offAsStory.Except(choice.LeftOut).ToHashSet(StringComparer.Ordinal) : new HashSet<string>(),
         };
         var result = SentenceAssembler.Apply(Document.Recipe, Document.Meta, plan);

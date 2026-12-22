@@ -1,4 +1,5 @@
 using DanbooruTagGen.Core.Workbench.Reading;
+using DanbooruTagGen.Core.Workbench.Writing;
 using static DanbooruTagGen.ScreenCheck.Probe;
 
 namespace DanbooruTagGen.ScreenCheck;
@@ -33,6 +34,7 @@ internal static partial class Checks
 
         var window = OffScreen(new SentenceReviewWindow(review.Setup), 920, 760);
         await Do("창 열기", window.Show, window);
+        Expect("넣은 문장 확인 창에는 세기 고르기가 없음(있던 세기를 지킴)", !window.LineWeightShown);
         await Do("한 줄만 손으로 고치고 넣기", () => { Row(20).Fix.En = sofa; window.Finish(); }, window);
         int steps = workbench.Document.ChangeCount;
         int changed = 0;
@@ -45,6 +47,28 @@ internal static partial class Checks
         await Do("되돌리기", () => workbench.UndoCommand.Execute(null), _window);
         var back = (AlternativeSlot)workbench.Document.Recipe.Slots[bundle.SlotIndex];
         Expect("되돌리기 한 번에 원래 문장", back.Groups[20].Tags[0] == $"({read}:1.2)", back.Groups[20].Tags[0]);
+
+        Section("장면 문장 세기 기억");
+        Expect("처음은 1.7", _main.SceneSentenceWeight == 1.7, $"{_main.SceneSentenceWeight}");
+        await Do("세기 한 번에 열기", () => bundle.IsStrengthOpen = true, _window);
+        await Do("고른 카드만 1.3으로", () => workbench.ChangeBoardStrength("가짜", [bundle.Strength!.Rows[20]], StrengthChange.Set, 1.3), _window);
+        Expect("고른 것만 바꾸면 기억하지 않음", _main.SceneSentenceWeight == 1.7 && back.Groups[20].Tags[0] == $"({read}:1.3)", $"{_main.SceneSentenceWeight} · {back.Groups[20].Tags[0]}");
+        await Do("전체 1.4로", () => workbench.ChangeBoardStrength("가짜", bundle.Strength!.Rows, StrengthChange.Set, 1.4, whole: true), _window);
+        Expect("전체를 한 값으로 맞추면 기억하고 알림", _main.SceneSentenceWeight == 1.4 && _main.Settings.SceneSentenceWeight == 1.4
+            && workbench.StatusText.Contains("다음에 넣는 장면 문장도 세기 1.4로", StringComparison.Ordinal), workbench.StatusText);
+        await Do("한 장만 1.0으로 두고 전체 +0.1", () =>
+        {
+            workbench.ChangeBoardStrength("가짜", [bundle.Strength!.Rows[21]], StrengthChange.Set, 1.0);
+            workbench.ChangeBoardStrength("가짜", bundle.Strength!.Rows, StrengthChange.Up, 0.1, whole: true);
+        }, _window);
+        Expect("값이 갈리면 기억 그대로", _main.SceneSentenceWeight == 1.4, $"{_main.SceneSentenceWeight}");
+        _main.Settings.SceneSentenceWeight = 9;
+        Expect("설정 파일 값이 범위 밖이면 1.7", _main.SceneSentenceWeight == 1.7, $"{_main.SceneSentenceWeight}");
+        _main.SceneSentenceWeight = 1.7;
+        for (int i = 0; i < 4; i++) workbench.UndoCommand.Execute(null);
+        await Do("세기 닫기", () => bundle.IsStrengthOpen = false, _window);
+        var undone = ((AlternativeSlot)workbench.Document.Recipe.Slots[bundle.SlotIndex]).Groups[20].Tags[0];
+        Expect("되돌리면 세기도 원래대로", undone == $"({read}:1.2)", undone);
         workbench.UndoCommand.Execute(null);   // 점검 문장도 뺀다
     }
 }

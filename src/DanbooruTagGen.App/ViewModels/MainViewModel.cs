@@ -82,6 +82,21 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>고치기 도구의 자주 쓰는 말(모든 창이 함께 쓴다, 설정에 남는다).</summary>
     public FixInstructionsStore FixInstructions { get; }
 
+    /// <summary>새로 넣는 장면 문장의 세기(설정에 남는다). 설정 파일 값이 범위 밖이면 기본 1.7.</summary>
+    public double SceneSentenceWeight
+    {
+        get => Settings.SceneSentenceWeight is >= Core.Workbench.Writing.SentenceStrength.Min and <= Core.Workbench.Writing.SentenceStrength.Max
+            ? Settings.SceneSentenceWeight : Core.Workbench.Reading.SentenceAssembler.SceneWeight;
+        set
+        {
+            if (double.IsNaN(value)) return;
+            var weight = Math.Round(Math.Clamp(value, Core.Workbench.Writing.SentenceStrength.Min, Core.Workbench.Writing.SentenceStrength.Max), 2);
+            if (weight == Settings.SceneSentenceWeight) return;
+            Settings.SceneSentenceWeight = weight;
+            SaveProgressSettings();
+        }
+    }
+
     private void SaveProgressSettings()
     {
         try { SettingsStore.Save(Settings); }
