@@ -114,7 +114,8 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
     }
 
     /// <summary>고치기 도구의 "말로 고치기": 쓴 문장 하나를 사람의 말(한국어일 수 있다)대로 고친다. 인물 규칙은 그대로 — 머리말로 시작하고,
-    /// 고른 특징을 다 담고, 없는 것을 더하지 않는다. 어기면 무엇을 어겼는지 알려 한 번 더 묻고, 그래도면 null(부르는 쪽이 알린다).</summary>
+    /// 고른 특징을 다 담고, 없는 것을 더하지 않는다. 어기면 무엇을 어겼는지 알려 한 번 더 묻고, 그래도면 null(부르는 쪽이 알린다).
+    /// 원래 문장 그대로 오면 한 번 더 묻고, 또 그대로면 그대로 돌려준다(부르는 쪽이 "같은 문장"이라고 알린다).</summary>
     public async Task<PersonText?> RefineAsync(PersonSpec person, string en, string instruction, CancellationToken ct)
     {
         IReadOnlyList<string>? wrongs = null;
@@ -123,12 +124,18 @@ public sealed class PersonWriter(ILlmChat chat, Action<string>? log = null)
             var reply = await chat.AskAsync(RefineAsk(person, en, instruction, wrongs), ct).ConfigureAwait(false);
             var found = WriterParser.Spread(reply.Content, [new WriterDirection(Key(0), "", "")]);
             var (text, problems) = Accept(person, found?[0]);
-            if (text is not null && problems.Count == 0) return text;
+            if (text is not null && problems.Count == 0)
+            {
+                if (attempt > 0 || !string.Equals(text.En.Trim(), en.Trim(), StringComparison.OrdinalIgnoreCase)) return text;
+                problems = [SameAsBefore];
+            }
             wrongs = problems;
             log?.Invoke($"person refine {(attempt == 0 ? "first" : "retry")}: {string.Join("; ", problems)} | {found?[0].En}");
         }
         return null;
     }
+
+    private const string SameAsBefore = "it was the same as the description — change it as the request says";
 
     private static ChatAsk RefineAsk(PersonSpec person, string en, string instruction, IReadOnlyList<string>? wrongs)
     {

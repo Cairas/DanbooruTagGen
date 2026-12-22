@@ -1,3 +1,4 @@
+using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Characters;
 using DanbooruTagGen.Core.Models;
@@ -24,6 +25,12 @@ public interface ICharacterHost
 
     /// <summary>쓴 문장의 한국어 뜻. 못 옮긴 것은 빈 글.</summary>
     Task<WriterCall<IReadOnlyList<string>>> ToKoreanAsync(IReadOnlyList<PersonToKorean> sentences, Action<int, IReadOnlyList<string>> got, CancellationToken ct);
+
+    /// <summary>고치기 도구의 말로 고치기: 쓴 문장 하나를 지시대로(<paramref name="person"/>은 그 문장을 쓴 특징). 모델이 인물 규칙을 지키지 못하면 Value가 null이고 Error에 까닭.</summary>
+    Task<WriterCall<PersonText>> RefineAsync(PersonSpec person, string en, string instruction, CancellationToken ct);
+
+    /// <summary>자주 쓰는 말(앱에 하나, 고치기 도구와 같은 목록).</summary>
+    FixInstructionsStore Instructions { get; }
 
     /// <summary>지난번에 켜고 끈 값. 없거나 읽지 못하면 처음 상태.</summary>
     MixChoices LoadChoices();

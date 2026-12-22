@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using DanbooruTagGen.App.Services;
+using DanbooruTagGen.App.Views.Fixing;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 
@@ -123,6 +124,7 @@ public sealed class SentenceWriterWindow : Window
         public DockPanel RefineBox { get; } = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0) };
         public Button Refine { get; } = MakeButton("다듬기");
         public Button Apply { get; } = MakeButton("고치기");
+        public Button Drop { get; } = MakeButton("▾");
         public Button Undo { get; } = MakeButton("↶");
         public Grid Root { get; } = new() { Margin = new Thickness(0, 0, 0, 10) };
         /// <summary>후보 칸 바탕에서 눌렀는가 — 놓을 때 이것이 참일 때만 고르기를 바꾼다(글 칸에서 끌어 바탕에서 놓은 것은 빼려고).</summary>
@@ -282,6 +284,12 @@ public sealed class SentenceWriterWindow : Window
 
     /// <summary>하던 요청이 끝날 때까지(닫은 뒤 모델을 내리기 전에 기다린다). 예외를 내지 않는다.</summary>
     public Task Pending { get; private set; } = Task.CompletedTask;
+
+    /// <summary>자주 쓰는 말(앱에 하나, 고치기 도구와 같은 목록). 없으면 다듬기 칸에 ▾를 보이지 않는다.</summary>
+    public FixInstructionsStore? InstructionStore { get; init; }
+
+    /// <summary>▾를 눌러 연 자주 쓰는 말 목록(화면 점검용). 닫혀 있으면 null.</summary>
+    internal Popup? Instructions { get; private set; }
 
     /// <summary>모델을 켜는 동안의 진행 글(ComfyUI 대기 · 모델 올리는 중).</summary>
     public void ShowModelProgress(string text)
@@ -537,6 +545,7 @@ public sealed class SentenceWriterWindow : Window
         var instruction = row.Instruction.Text.Trim();
         var en = SentenceGuard.Clean(row.En.Text);
         if (_busy || instruction.Length == 0 || en.Length == 0 || SelectedTarget is not { } target) return;
+        InstructionStore?.Used(instruction);
         var original = new WriterCandidate(en, en == row.Model.En ? row.Model.Ko : "");
         bool showConcept = ShowConcept;
         Run(async ct =>
@@ -556,6 +565,19 @@ public sealed class SentenceWriterWindow : Window
             }
             _status.Text = WriterReport.Refine(result);
         });
+    }
+
+    private void OpenInstructions(Row row)
+    {
+        if (InstructionStore is not { } store) return;
+        var popup = FixInstructionsMenu.Open(row.Drop, store, () => row.Instruction.Text, text =>
+        {
+            row.Instruction.Text = text;
+            row.Instruction.CaretIndex = text.Length;
+            row.Instruction.Focus();
+        });
+        popup.Closed += (_, _) => Instructions = null;
+        Instructions = popup;
     }
 
     private void UndoRow(Row row)
@@ -716,6 +738,9 @@ public sealed class SentenceWriterWindow : Window
         row.Apply.Click += (_, _) => RefineRow(row);
         row.Undo.Click += (_, _) => UndoRow(row);
         row.Undo.ToolTip = "다듬기 전 문장으로";
+        row.Drop.ToolTip = "자주 쓰는 말: 저장한 말(☆)과 최근에 쓴 말";
+        row.Drop.Visibility = InstructionStore is null ? Visibility.Collapsed : Visibility.Visible;
+        row.Drop.Click += (_, _) => OpenInstructions(row);
         row.Instruction.TextChanged += (_, _) => Refresh();
         row.Instruction.PreviewKeyDown += (_, e) =>
         {
@@ -725,7 +750,9 @@ public sealed class SentenceWriterWindow : Window
         };
 
         DockPanel.SetDock(row.Apply, Dock.Right);
+        DockPanel.SetDock(row.Drop, Dock.Right);
         row.RefineBox.Children.Add(row.Apply);
+        row.RefineBox.Children.Add(row.Drop);
         row.RefineBox.Children.Add(row.Instruction);
 
         var body = new StackPanel();

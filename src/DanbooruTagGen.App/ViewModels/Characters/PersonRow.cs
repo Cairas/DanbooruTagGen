@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DanbooruTagGen.Core.Characters;
+using DanbooruTagGen.Core.Fixing;
 
 namespace DanbooruTagGen.App.ViewModels.Characters;
 
@@ -43,7 +44,7 @@ public sealed partial class PersonRow : ObservableObject
 {
     private readonly CharacterData? _data;
     private readonly Func<string, string> _koreanOf;
-    private bool _filling;
+    private bool _filling, _showing;
 
     /// <summary>이름 늘리기의 줄.</summary>
     public PersonRow(CharacterInput input, CharacterData? data, Func<string, string> koreanOf)
@@ -94,10 +95,39 @@ public sealed partial class PersonRow : ObservableObject
     [ObservableProperty] private bool _isPlain;
     /// <summary>문장을 받은 뒤 특징이 바뀌었다 — [문장 만들기]가 다시 쓴다.</summary>
     [ObservableProperty] private bool _isStale;
+    /// <summary>말로 고치기 지시(한국어 가능).</summary>
+    [ObservableProperty] private string _instruction = "";
 
     /// <summary>이 문장을 복사하거나 저장했다. 새로 받거나 고치면 풀린다.</summary>
     public bool IsKept { get; set; }
-    partial void OnEnChanged(string value) => IsKept = false;
+
+    partial void OnEnChanged(string value)
+    {
+        IsKept = false;
+        if (_showing || History is null) return;
+        History.SetHand(value);   // 손으로 친 글자마다 쌓이지 않게 손 판 하나를 덮는다
+        OnPropertyChanged(nameof(CanUndo));
+    }
+
+    /// <summary>뜻을 나중에 받으면(한국어 뜻 채우기) 그 판에도 남긴다 — 되돌렸다 다시 와도 뜻이 있게.</summary>
+    partial void OnKoChanged(string value)
+    {
+        if (!_showing && History is not null && History.Current.En == En) History.SetKo(value);
+    }
+
+    /// <summary>받은 문장의 판(처음 · 다시 쓰기 · 말로 고침 · 손으로). 문장이 없으면 null. 사람이 바뀌면(다시 섞기 · 다른 캐릭터) 비운다.</summary>
+    internal FixHistory? History { get; private set; }
+
+    public bool CanUndo => History?.CanUndo == true;
+
+    /// <summary>쓴 판에 함께 두는 것: 그 문장을 쓴 특징, 앱이 이어 붙였는지, 머리의 한국어, 그때의 특징 바꿈 수(되돌렸을 때 특징이 그사이 바뀌었나).</summary>
+    private sealed record WrittenFrom(PersonSpec Spec, bool Plain, string HeadKo, int Edits);
+
+    /// <summary>지금 문장이 나온 쓴 판(말로 고치거나 손으로 고친 판은 그 앞의 쓴 판을 따른다).</summary>
+    private WrittenFrom? Basis => History?.Versions.LastOrDefault(v => v.Payload is WrittenFrom)?.Payload as WrittenFrom;
+
+    /// <summary>지금 문장을 쓴 특징 — 말로 고칠 때 그대로 지키게 한다.</summary>
+    internal PersonSpec? Spec => Basis?.Spec;
 
     public ObservableCollection<TraitChip> Chips { get; } = new();
     public ObservableCollection<CharacterChoice> Choices { get; } = new();
@@ -227,18 +257,59 @@ public sealed partial class PersonRow : ObservableObject
         if (was && !IsProblem) IsChecked = true;   // 막던 것을 풀었다 — 만들려는 것이다
     }
 
-    private void ClearText() => (En, Ko, IsPlain, IsStale) = ("", "", false, false);
-
-    /// <param name="head">이 문장의 머리와 거기 든 역할(영어). 머리의 한국어는 앱이 안다.</param>
-    internal void SetText(PersonText text, string head, string role)
+    private void ClearText()
     {
-        (En, Ko, IsPlain, IsStale) = (text.En, text.Ko, text.Plain, false);
-        MixValue? Of(TraitKind kind) => ChosenChips.FirstOrDefault(c => c.Kind == kind) is { } c ? new MixValue(c.Label, c.En) : null;
-        (Head, HeadKo) = (head, IsMixed ? PersonKorean.Head(head, Sex, Of(TraitKind.Age), Of(TraitKind.Ethnicity), (role, Role)) : "");
+        History = null;
+        Show(new FixVersion("", "", FixSource.First));
+        (IsStale, Instruction) = (false, "");
+        OnPropertyChanged(nameof(CanUndo));
     }
 
-    internal string Head { get; private set; } = "";
-    internal string HeadKo { get; private set; } = "";
+    /// <summary>받은 문장을 새 판으로 쌓는다(처음이면 판을 새로 연다) — [다시 쓰기]로 받은 것이 마음에 안 들면 ↶로 앞 문장에 간다.</summary>
+    /// <param name="spec">이 문장을 쓴 특징. 머리의 한국어는 앱이 안다.</param>
+    /// <param name="role">머리에 든 역할(영어).</param>
+    /// <param name="edits">쓸 때의 <see cref="Edits"/>.</param>
+    internal void SetText(PersonText text, PersonSpec spec, string role, int edits)
+    {
+        MixValue? Of(TraitKind kind) => ChosenChips.FirstOrDefault(c => c.Kind == kind) is { } c ? new MixValue(c.Label, c.En) : null;
+        var headKo = IsMixed ? PersonKorean.Head(spec.Head, Sex, Of(TraitKind.Age), Of(TraitKind.Ethnicity), (role, Role)) : "";
+        var version = new FixVersion(text.En, text.Ko, History is null ? FixSource.First : FixSource.Retry, new WrittenFrom(spec, text.Plain, headKo, edits));
+        if (History is null) History = new FixHistory(version);
+        else History.Push(version);   // 지금과 같은 문장이면 쌓지 않는다
+        Show(History.Current);
+        IsStale = false;
+        OnPropertyChanged(nameof(CanUndo));
+    }
+
+    /// <summary>말로 고친 문장을 새 판으로(뜻은 비워 두고 이어서 받는다). 지금 문장과 같으면 false.</summary>
+    internal bool ApplyRefined(string en)
+    {
+        if (History is null || !History.Push(new FixVersion(en, "", FixSource.Refine))) return false;
+        Show(History.Current);
+        OnPropertyChanged(nameof(CanUndo));
+        return true;
+    }
+
+    /// <summary>한 판 되돌린다. 그 판을 쓴 뒤 특징이 바뀌었으면 [문장 만들기]가 다시 쓰게 표시한다.</summary>
+    internal void Undo()
+    {
+        if (History is not { CanUndo: true }) return;
+        Show(History.Undo());
+        if (Basis is { } basis && basis.Edits != Edits) IsStale = true;
+        OnPropertyChanged(nameof(CanUndo));
+    }
+
+    /// <summary>판 하나를 줄에 보인다(손 고침으로 쌓지 않는다).</summary>
+    private void Show(FixVersion version)
+    {
+        _showing = true;
+        (En, Ko) = (version.En, version.Ko);
+        _showing = false;
+        IsPlain = version.Payload is WrittenFrom { Plain: true };
+    }
+
+    internal string Head => Basis?.Spec.Head ?? "";
+    internal string HeadKo => Basis?.HeadKo ?? "";
 
     /// <summary>한국어 뜻을 옮길 때 쓸 말: 섞은 값은 한국어를 안다("a low bun = 낮게 틀어 올린 머리").</summary>
     internal IReadOnlyList<string> Notes => IsMixed ? PersonKorean.Notes(ChosenChips.Where(c => HeadKo.Length == 0 || c.Kind is not (TraitKind.Age or TraitKind.Ethnicity)).Select(c => (c.Kind, c.En, c.Label)).ToList()) : Array.Empty<string>();

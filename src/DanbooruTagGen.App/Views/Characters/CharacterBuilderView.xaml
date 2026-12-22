@@ -101,6 +101,29 @@
                         </DockPanel>
                         <StackPanel Visibility="{Binding HasText, Converter={StaticResource BoolToVis}}" Margin="0,5,0,0">
                             <TextBox Text="{Binding En, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AcceptsReturn="False" Padding="3" AutomationProperties.Name="영어 문장"/>
+                            <!-- 고치기 도구(설계 2026-12-22): 말로 고치기 · 자주 쓰는 말 · 한 판씩 되돌리기 -->
+                            <DockPanel Margin="0,3,0,0">
+                                <Button DockPanel.Dock="Right" Content="↶" Padding="8,1" Margin="4,0,0,0" AutomationProperties.Name="되돌리기"
+                                        ToolTip="앞 문장으로 — 다시 쓰기 · 말로 고침 · 손으로 고친 것을 한 판씩 되돌립니다."
+                                        Command="{Binding DataContext.UndoPersonCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
+                                        Visibility="{Binding CanUndo, Converter={StaticResource BoolToVis}}"/>
+                                <Button DockPanel.Dock="Right" Content="고치기" Padding="8,1" Margin="4,0,0,0" ToolTip="지시대로 이 문장만 고칩니다. 고른 특징은 그대로 지킵니다(앞 문장은 ↶로)."
+                                        Command="{Binding DataContext.RefinePersonCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                <Button DockPanel.Dock="Right" Content="▾" Padding="6,1" Margin="4,0,0,0" Click="OnInstructions" AutomationProperties.Name="자주 쓰는 말"
+                                        ToolTip="자주 쓰는 말: 저장한 말(☆)과 최근에 쓴 말"/>
+                                <Grid>
+                                    <TextBox Text="{Binding Instruction, UpdateSourceTrigger=PropertyChanged}" MaxLength="200" PreviewKeyDown="OnInstructionKey" AutomationProperties.Name="말로 고치기"
+                                             ToolTip="어떻게 고칠지 말로(한국어로) 쓰고 Enter 또는 [고치기]."/>
+                                    <TextBlock Text="말로 고치기 (예: 더 짧게 / 차가운 인상으로)" Foreground="{StaticResource Wb.MutedText}" IsHitTestVisible="False" Margin="5,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers><DataTrigger Binding="{Binding Instruction}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </DockPanel>
                             <TextBlock Text="{Binding Ko}" Style="{StaticResource Muted}" Margin="2,2,0,0" Visibility="{Binding Ko, Converter={StaticResource NonEmptyToVis}}"/>
                             <TextBlock Text="모델이 특징을 자꾸 틀려 앱이 특징을 이어 붙인 문장입니다." Foreground="{StaticResource Wb.Warning}" FontSize="11" Margin="2,2,0,0"
                                        Visibility="{Binding IsPlain, Converter={StaticResource BoolToVis}}"/>

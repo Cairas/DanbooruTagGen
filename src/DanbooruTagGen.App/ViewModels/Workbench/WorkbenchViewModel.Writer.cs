@@ -58,7 +58,7 @@ public sealed partial class WorkbenchViewModel
         {
             _writerMeaning = meaning;
             if (meaning is not null) _ = PrewarmMeaningAsync(meaning, WriterContexts.For(Document.Recipe, new WriteToNewAxis()).Existing, warm.Token);
-            window = new SentenceWriterWindow(new WriterHost(this, session), preset) { Owner = OwnerWindow };
+            window = new SentenceWriterWindow(new WriterHost(this, session), preset) { Owner = OwnerWindow, InstructionStore = _main.FixInstructions };
             _writerWindow = window;
             window.ShowDialog();
             await window.Pending;   // 하던 요청이 멈출 때까지 — 그 뒤에 서버를 내린다

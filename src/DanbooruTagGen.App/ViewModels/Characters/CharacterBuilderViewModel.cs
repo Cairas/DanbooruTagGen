@@ -69,7 +69,8 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     [ObservableProperty] private bool _isLonger = true;
 
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(FindCommand), nameof(ImportPoolCommand), nameof(MixCommand), nameof(WriteCommand), nameof(RewriteCommand),
-        nameof(RemixCommand), nameof(StopCommand), nameof(SaveNewPoolCommand), nameof(AddToPoolCommand), nameof(AddToWorkbenchCommand), nameof(TakeBackCommand)), NotifyPropertyChangedFor(nameof(TabHeader))]
+        nameof(RemixCommand), nameof(StopCommand), nameof(SaveNewPoolCommand), nameof(AddToPoolCommand), nameof(AddToWorkbenchCommand), nameof(TakeBackCommand),
+        nameof(RefinePersonCommand), nameof(UndoPersonCommand)), NotifyPropertyChangedFor(nameof(TabHeader))]
     private bool _isBusy;
     [ObservableProperty] private string _status = NamesGuide;
 
@@ -234,6 +235,68 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(NotBusy))]
     private Task Rewrite(PersonRow? row) => row is null ? Task.CompletedTask : WriteAsync(new[] { row });
 
+    /// <summary>자주 쓰는 말(앱에 하나, 고치기 도구와 같은 목록) — 줄의 ▾가 연다.</summary>
+    public FixInstructionsStore Instructions => _host.Instructions;
+
+    /// <summary>말로 고치기(설계 2026-12-22): 줄의 영어 문장 하나를 지시대로 다시 쓴다. 그 문장을 쓴 특징(머리말 · 고른 특징)은 그대로 지키게 한다.
+    /// 고치면 새 판(↶로 되돌림)이고 한국어 뜻은 이어서 다시 받는다. 멈춘 뒤에 온 답과, 그사이 손으로 바꾼 줄에 온 답은 넣지 않는다.</summary>
+    [RelayCommand(CanExecute = nameof(NotBusy))]
+    private async Task RefinePerson(PersonRow? row)
+    {
+        if (row is null) return;
+        var instruction = row.Instruction.Trim();
+        var en = row.En.Trim();
+        if (instruction.Length == 0) { Status = $"{row.Title}: 어떻게 고칠지 적어 주세요(예: 더 짧게)."; return; }
+        if (row.Spec is not { } spec || en.Length == 0) { Status = $"{row.Title}: 고칠 문장이 없습니다 — 먼저 [문장 만들기]를 누르세요."; return; }
+        if (PersonGuard.Repair(instruction, out var word) is null) { Status = $"{row.Title}: {GuardMessage(word)}"; return; }
+        if (!_host.EnsureModel()) { Status = "언어 모델이 준비되지 않아 고치지 않았습니다."; return; }
+        _host.Instructions.Used(instruction);
+
+        IsBusy = true;
+        var cts = _cts = new CancellationTokenSource();
+        bool changed = false;
+        try
+        {
+            Status = $"{row.Title}: 지시대로 고치는 중…";
+            _koreanCts?.Cancel();   // 뜻을 채우던 중이면 고치기가 먼저다. 못 채운 것은 고친 뒤 함께 채운다
+            await _korean;
+            var call = await _host.RefineAsync(spec, en, instruction, cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            if (call.Value is not { } text) { Status = $"{row.Title}: {call.Error} 문장은 그대로입니다."; return; }
+            if (row.En.Trim() != en) { Status = $"{row.Title}: 고치는 사이 문장을 손으로 바꿔서, 받은 문장은 넣지 않았습니다."; return; }
+            if (!row.ApplyRefined(text.En)) { Status = $"{row.Title}: 모델이 같은 문장을 돌려줬습니다 — 지시를 바꿔 보세요."; return; }
+            changed = true;
+            row.Instruction = "";
+            Status = $"{row.Title}: 지시대로 고쳤습니다(↶로 되돌림). 한국어 뜻은 이어서 채웁니다.";
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            Status = $"{row.Title}: 멈췄습니다. 문장은 그대로입니다.";
+        }
+        catch (Exception ex)
+        {
+            AppLog.Exception("캐릭터 문장 고치기 실패", ex);
+            Status = $"{row.Title}: 고치지 못했습니다 — {ex.Message}";
+        }
+        finally
+        {
+            _cts = null;
+            cts.Dispose();
+            IsBusy = false;
+            if (changed) _korean = FillKoreanAsync();
+            else _host.Rest();
+        }
+    }
+
+    /// <summary>줄의 ↶: 다시 쓰기 · 말로 고치기 · 손으로 고친 것을 한 판씩 되돌린다.</summary>
+    [RelayCommand(CanExecute = nameof(NotBusy))]
+    private void UndoPerson(PersonRow? row)
+    {
+        if (row is not { CanUndo: true }) return;
+        row.Undo();
+        Status = $"{row.Title}: 앞 문장으로 되돌렸습니다" + (row.IsStale ? " — 그 뒤에 특징이 바뀌어 [문장 만들기]가 다시 씁니다." : ".");
+    }
+
     private bool CanStop => IsBusy || KoreanStatus.Length > 0;
 
     [RelayCommand(CanExecute = nameof(CanStop))]
@@ -290,7 +353,7 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
                 for (int i = 0; i < part.Texts.Count; i++)
                 {
                     var row = ready[part.Start + i];
-                    row.SetText(part.Texts[i], specs[part.Start + i].Head, English(row.Role));
+                    row.SetText(part.Texts[i], specs[part.Start + i], English(row.Role), edits[part.Start + i]);
                     row.IsStale = row.Edits != edits[part.Start + i] || (row.IsNamed && Common != common);   // 쓰는 사이 바꿨다
                 }
                 done += part.Texts.Count;

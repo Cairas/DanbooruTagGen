@@ -104,6 +104,17 @@ public sealed class CharacterHost : ICharacterHost
         return call;
     }
 
+    public async Task<WriterCall<PersonText>> RefineAsync(PersonSpec person, string en, string instruction, CancellationToken ct)
+    {
+        WriterLog.Append("characters refine");
+        var call = await CallAsync(async (chat, token) => new[] { await new PersonWriter(chat, WriterLog.Append).RefineAsync(person, en, instruction, token) }, ct);
+        return call.Value is null ? new WriterCall<PersonText>(null, call.Error)
+            : call.Value[0] is { } text ? new WriterCall<PersonText>(text, null)
+            : new WriterCall<PersonText>(null, "모델이 고른 특징을 지키면서 지시대로 고치지 못했습니다 — 지시를 바꿔 보세요.");
+    }
+
+    public FixInstructionsStore Instructions => _main.FixInstructions;
+
     public MixChoices LoadChoices()
     {
         try { return JsonStore.LoadOrDefault(AppPaths.MixChoicesFile, new MixChoices()); }

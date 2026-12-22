@@ -334,4 +334,19 @@ public class PersonWriterTests
         Assert.Equal(better, (await new PersonWriter(once).RefineAsync(Makima, current, "더 매끈하게", default))?.En);
         Assert.Single(once.Asks);
     }
+
+    [Fact]
+    public async Task Refine_SameAnswer_AsksOnceMore_ThenGivesItBack()
+    {
+        var better = "a woman with long crimson hair in a sleek braided ponytail, ringed golden eyes and large breasts";
+        var chat = new ScriptedChat(ScriptedChat.Ok(Answer(Good)), ScriptedChat.Ok(Answer(better)));
+        Assert.Equal(better, (await new PersonWriter(chat).RefineAsync(Makima, Good, "더 매끈하게", default))?.En);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.Contains("same as the description", chat.Asks[1].User);
+
+        // 두 번 다 같으면 그대로 돌려준다 — 앱이 "같은 문장"이라고 알린다
+        var stubborn = new ScriptedChat(ScriptedChat.Ok(Answer(Good)));
+        Assert.Equal(Good, (await new PersonWriter(stubborn).RefineAsync(Makima, Good, "더 매끈하게", default))?.En);
+        Assert.Equal(2, stubborn.Asks.Count);
+    }
 }
