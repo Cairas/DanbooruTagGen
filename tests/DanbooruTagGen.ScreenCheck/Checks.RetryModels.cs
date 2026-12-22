@@ -106,5 +106,64 @@ internal static partial class Checks
         await Do("JoyCaption 하나로 받기", () => c.RetryCommand.ExecuteAsync(null), window);
         Expect("JoyCaption으로 바로 바꿈", c.Choices.Count == 0 && c.En.StartsWith("JoyCaption line for c", StringComparison.Ordinal), c.En);
         window.Close();
+
+        await RetryWindowAsync();
+    }
+
+    private static async Task RetryWindowAsync()
+    {
+        Section("다시 받을 모델: 문장 확인 창");
+        const RetryModel W = RetryModel.Writer, C = RetryModel.Caption;
+        var host = new FakeModelHost { Model = W };
+        host.NoReading.Add("r5");
+        var changes = new List<RetryModel>();
+        var rows = Enumerable.Range(0, 6).Select(i => new ReviewRow($"r{i}", $"{i:000}.png", ModelRow(host, $"r{i}"), _ => null)).ToList();
+        var setup = new ReviewSetup(rows, _ => (null, false), EmptyDoubts)
+        {
+            RetryOptions = [new(W, "Qwen", "읽은 내용으로"), new(C, "JoyCaption", "그림을 다시 봄"), new(RetryModel.Both, "둘 다", "나란히 보고 고르기")],
+            RetryModel = W,
+            RetryModelChanged = m => { host.Model = m; changes.Add(m); },
+        };
+        var window = OffScreen(new SentenceReviewWindow(setup), 920, 760);
+        await Do("창 열기", window.Show, window);
+        await Do("전체 보기", () => window.ShowRows(ReviewFilter.All), window);
+        var picker = Find<ComboBox>(window).FirstOrDefault(x => x.Items.Count == 3 && x.Items[0] is RetryOption);
+        Expect("고르기 셋 · 처음은 글 모델", window.RetryModelShown && picker is { SelectedItem: RetryOption { Model: W }, IsVisible: true }, $"{picker?.SelectedItem}");
+        Expect("읽은 내용 없는 줄은 글 모델로 [다시 받기] 없음", !rows[5].Fix.CanRetry && rows[0].Fix.CanRetry);
+        await Do("JoyCaption 고르기", () => window.RetryModel = C, window);
+        Expect("바꾸면 알리고 줄 버튼이 다시 맞음", changes.SequenceEqual([C]) && rows[5].Fix.CanRetry && picker?.SelectedItem is RetryOption { Model: C }, string.Join(",", changes));
+
+        await Do("둘 다 고르기", () => window.RetryModel = RetryModel.Both, window);
+        var progress = new List<string>();
+        window.BulkProgress += progress.Add;
+        host.Calls.Clear();
+        await Do("고른 줄 넷 둘 다 받기", () => window.RetryRows(rows.Take(4).ToList()), window);
+        Expect("모든 줄을 글 모델로 받은 뒤 JoyCaption으로(모델 바꾸기 한 번)", host.Calls.Select(x => x.Model).SequenceEqual([W, W, W, W, C, C, C, C])
+            && host.Calls.Take(4).Select(x => x.Key as string).SequenceEqual(["r0", "r1", "r2", "r3"]), string.Join(",", host.Calls.Select(x => $"{x.Key}:{x.Model}")));
+        Expect("줄마다 고를 문장 둘 · 지금 문장 그대로", rows.Take(4).All(r => r.Fix.Choices.Count == 2 && r.Fix.En == RetryStart && !r.Fix.IsChanged));
+        Expect("진행 글은 모델 이름과 n/m · 끝 글", progress.Contains("다시 받는 중(Qwen) 1/4") && progress.Contains("다시 받는 중(JoyCaption) 4/4")
+            && progress.Last().StartsWith("4줄에 두 모델의 문장을 받았습니다", StringComparison.Ordinal), string.Join(" · ", progress));
+
+        host.Calls.Clear();
+        host.Hold = new TaskCompletionSource();
+        Task bulk = Task.CompletedTask;
+        await Do("JoyCaption 차례에서 붙든 채 넷 둘 다 받기", () => { bulk = window.RetryRows(rows.Take(4).ToList()); return Task.CompletedTask; }, window,
+            until: () => host.Calls.Count(x => x.Model == C) == 1);
+        await Do("셋째 줄은 글 모델 것을 미리 고름", () => rows[2].Fix.PickCommand.Execute(rows[2].Fix.Choices[0]), window);
+        host.Hold.SetResult();
+        await Do("나머지 기다리기", () => bulk, window);
+        host.Hold = null;
+        Expect("고른 줄은 JoyCaption 차례를 건너뜀", host.Calls.Where(x => x.Model == C).Select(x => x.Key as string).SequenceEqual(["r0", "r1", "r3"])
+            && rows[2].Fix.Choices.Count == 0 && rows[2].Fix.En.StartsWith("Qwen line for r2", StringComparison.Ordinal), string.Join(",", host.Calls.Select(x => $"{x.Key}:{x.Model}")));
+
+        host.Calls.Clear();
+        await Do("보이는 줄 다시 받기", window.RetryShown, window);
+        Expect("보이는 줄 다시 받기는 늘 글 모델로 바로(읽은 내용 없는 줄은 뺌)", host.Calls.Count == 5 && host.Calls.All(x => x.Model == W)
+            && rows.Take(5).All(r => r.Fix.Choices.Count == 0 && r.Fix.En.StartsWith("Qwen line", StringComparison.Ordinal)), string.Join(",", host.Calls.Select(x => $"{x.Key}:{x.Model}")));
+
+        await Do("한 줄 둘 다 받기", () => rows[1].Fix.RetryCommand.ExecuteAsync(null), window);
+        var now = rows[1].Fix.En;
+        await Do("고르지 않고 넣기", () => window.Finish(), window);
+        Expect("고르지 않은 줄은 지금 문장을 넣음", window.Choice is { } choice && choice.Lines["r1"].En == now && rows[1].Fix.Choices.Count == 2, window.Choice?.Lines["r1"].En ?? "(없음)");
     }
 }

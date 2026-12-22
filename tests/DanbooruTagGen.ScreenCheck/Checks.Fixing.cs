@@ -125,6 +125,7 @@ internal static partial class Checks
             $"칸 {boxWidth:0}→{bulkBox.ActualWidth:0} · 목록 {listHeight:0}→{Find<ListBox>(window).First().ActualHeight:0}");
         await Do("같은 말 칸 비우기", () => bulkBox.Text = "", window);
         Expect("문장 세기는 받은 값에서 시작", window.LineWeightShown && window.LineWeight == 1.3, $"{window.LineWeight}");
+        Expect("모델 고르기가 없으면 숨김", !window.RetryModelShown && !Find<ComboBox>(window).Any(x => x.IsVisible && x.Items.Count > 0 && x.Items[0] is App.ViewModels.Fixing.RetryOption));
         Expect("확인할 것만 먼저", window.Shown.Count == 12, $"{window.Shown.Count}줄");
         Expect("[넣기] 수", window.InsertText == "288장 넣기", window.InsertText);
         await Do("전체 보기", () => window.ShowRows(ReviewFilter.All), window);

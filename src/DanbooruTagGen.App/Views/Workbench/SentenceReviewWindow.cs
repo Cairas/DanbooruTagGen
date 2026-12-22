@@ -109,6 +109,11 @@ public sealed record ReviewSetup(
     public double LineWeight { get; init; } = SentenceAssembler.SceneWeight;
     /// <summary>창을 닫을 때(넣기 · 취소) 지금 글을 받는다 — 모델 없이 다시 열려고.</summary>
     public Action<ReviewState>? Keep { get; init; }
+    /// <summary>다시 받을 모델 고르기(둘 이상이면 보인다 — 글 모델과 JoyCaption을 둘 다 받아 둔 때). <see cref="RetryModel"/>은 처음 값.</summary>
+    public IReadOnlyList<RetryOption> RetryOptions { get; init; } = [];
+    public RetryModel RetryModel { get; init; }
+    /// <summary>모델을 바꿨다 — 줄들이 함께 쓰는 쪽에 알리고 기억한다.</summary>
+    public Action<RetryModel>? RetryModelChanged { get; init; }
 }
 
 /// <summary>창을 닫을 때의 글: 그림마다 지금 문장(이야기 쪽은 거짓 + 빈 문장), 글이 있는 전제, 고치거나 다시 받은 줄, 장면 문장의 맥락이던 전제.</summary>
@@ -155,6 +160,10 @@ public sealed class SentenceReviewWindow : Window
     private readonly ComboBox _lineWeight = new() { MinWidth = 64, ItemStringFormat = "0.##", VerticalContentAlignment = VerticalAlignment.Center };
     private readonly Button _allIn = Plain("보이는 것 모두 넣기"), _allOut = Plain("보이는 것 모두 빼기"), _browse = Plain("크게 보며 넘기기");
     private readonly Button _retryPicked = Plain("고른 줄 다시 받기"), _refinePicked = Plain("고치기"), _stopBulk = Plain("멈추기");
+    private readonly ComboBox _retryPicker = new() { MinWidth = 210, VerticalContentAlignment = VerticalAlignment.Center,
+        ToolTip = "줄마다 [다시 받기]와 [고른 줄 다시 받기]가 쓸 모델입니다. 글 모델은 읽은 내용으로, JoyCaption은 원본 그림을 다시 봅니다(이야기 · 전제는 모릅니다). " +
+                  "둘 다면 두 문장을 나란히 받아 [이걸로]로 고릅니다. 고른 값은 기억합니다." };
+    private RetryModel _retryModel;
     private readonly TextBox _bulkInstruction = new() { MinWidth = 200, VerticalContentAlignment = VerticalAlignment.Center,
         ToolTip = "고른 줄마다 같은 말로 고칩니다(차례로)." };
     private readonly TextBlock _bulkText = new() { Foreground = Muted, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
@@ -176,6 +185,7 @@ public sealed class SentenceReviewWindow : Window
         _setup = setup;
         _rows = setup.Rows;
         _linesPremise = setup.LinesPremise;
+        _retryModel = setup.RetryModel;
         Title = setup.Title ?? (setup.Story ? "문장 분석 — 전제와 장면 문장 확인" : "문장 분석 — 그림마다 한 문장");
         Width = 940;
         Height = setup.Story ? 900 : 780;
@@ -251,6 +261,15 @@ public sealed class SentenceReviewWindow : Window
     }
 
     internal bool LineWeightShown => !_setup.LinesOnly;
+
+    internal bool RetryModelShown => _setup.RetryOptions.Count > 1;
+
+    /// <summary>다시 받을 모델(점검이 바꿀 수 있게 set도 — 고르기 칸을 바꾼다).</summary>
+    internal RetryModel RetryModel
+    {
+        get => _retryModel;
+        set => _retryPicker.SelectedItem = _setup.RetryOptions.FirstOrDefault(o => o.Model == value) ?? _retryPicker.SelectedItem;
+    }
 
     /// <summary>지금 글(<see cref="ReviewSetup.Keep"/>에 넘기는 것).</summary>
     internal ReviewState State() => new(
@@ -367,12 +386,27 @@ public sealed class SentenceReviewWindow : Window
     private UIElement BulkBar()
     {
         var panel = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
-        var first = new StackPanel { Orientation = Orientation.Horizontal };
+        var first = new DockPanel();
         _allIn.Click += (_, _) => SetUse(Shown.Where(r => r.CanUse).ToList(), true);
         _allOut.Click += (_, _) => SetUse(Shown.Where(r => r.CanUse).ToList(), false);
-        first.Children.Add(_allIn);
-        first.Children.Add(_allOut);
-        first.Children.Add(new TextBlock { Foreground = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0),
+        if (RetryModelShown)
+        {
+            var pick = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0) };
+            pick.Children.Add(new TextBlock { Text = "다시 받을 모델", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), ToolTip = _retryPicker.ToolTip });
+            foreach (var option in _setup.RetryOptions) _retryPicker.Items.Add(option);
+            _retryPicker.SelectedItem = _setup.RetryOptions.FirstOrDefault(o => o.Model == _retryModel) ?? _setup.RetryOptions[0];
+            _retryModel = ((RetryOption)_retryPicker.SelectedItem).Model;
+            _retryPicker.SelectionChanged += (_, _) => OnRetryModel();
+            pick.Children.Add(_retryPicker);
+            DockPanel.SetDock(pick, Dock.Right);
+            first.Children.Add(pick);
+        }
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+        buttons.Children.Add(_allIn);
+        buttons.Children.Add(_allOut);
+        DockPanel.SetDock(buttons, Dock.Left);
+        first.Children.Add(buttons);
+        first.Children.Add(new TextBlock { Foreground = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), TextWrapping = TextWrapping.Wrap,
             Text = "여러 줄을 골라(Shift · Ctrl) 스페이스를 누르면 넣기/빼기가 한꺼번에 바뀝니다." });
         panel.Children.Add(first);
 
@@ -607,16 +641,52 @@ public sealed class SentenceReviewWindow : Window
         _premiseNotice.Visibility = PremiseChanged && _rows.Any(r => !r.IsStory) ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>목록에 보이는 줄을 지금 고른 전제로 차례로 다시 받는다. 누르는 순간 알림은 내린다.</summary>
+    /// <summary>목록에 보이는 줄을 지금 고른 전제로 차례로 다시 받는다 — 전제를 쓰는 것은 글 모델뿐이라 고른 모델과 상관없이 글 모델로. 누르는 순간 알림은 내린다.</summary>
     internal Task RetryShown()
     {
         _linesPremise = CurrentPremise;
         UpdatePremiseNotice();
-        return RetryRows(Shown.Where(r => !r.IsStory).ToList());
+        return RunRowsAsync(Shown.Where(r => !r.IsStory && r.Fix.CanRetryWith(RetryModel.Writer)).ToList(), "다시 받는 중", fix => fix.RetryWithAsync(RetryModel.Writer));
     }
 
+    /// <summary>고른 줄을 고른 모델로 차례로. 둘 다면 <see cref="RetryBothAsync"/>.</summary>
     internal Task RetryRows(IReadOnlyList<ReviewRow> rows) =>
-        RunRowsAsync(rows.Where(r => r.Fix.CanRetry).ToList(), "다시 받는 중", fix => fix.RetryCommand.ExecuteAsync(null));
+        _retryModel == RetryModel.Both && RetryModelShown ? RetryBothAsync(rows.Where(r => r.Fix.CanRetry).ToList())
+        : RunRowsAsync(rows.Where(r => r.Fix.CanRetry).ToList(), "다시 받는 중", fix => fix.RetryCommand.ExecuteAsync(null));
+
+    /// <summary>둘 다: 모든 줄을 글 모델로 받은 뒤 모든 줄을 JoyCaption으로(모델 바꾸기를 두 번으로). 지금 문장은 그대로 두고 줄마다 고를 문장으로 쌓는다.
+    /// 그사이 고르거나 닫은 줄은 두 번째에서 건너뛴다.</summary>
+    private Task RetryBothAsync(IReadOnlyList<ReviewRow> rows)
+    {
+        var (writer, caption) = (NameOf(RetryModel.Writer), NameOf(RetryModel.Caption));
+        return BulkAsync(rows.Count, async stop =>
+        {
+            for (int i = 0; i < rows.Count && !stop.IsCancellationRequested; i++)
+            {
+                Report($"다시 받는 중({writer}) {i + 1}/{rows.Count}");
+                await rows[i].Fix.AddChoiceAsync(RetryModel.Writer, fresh: true, next: caption);
+            }
+            for (int i = 0; i < rows.Count && !stop.IsCancellationRequested; i++)
+            {
+                if (!rows[i].Fix.HasChoices) continue;
+                Report($"다시 받는 중({caption}) {i + 1}/{rows.Count}");
+                await rows[i].Fix.AddChoiceAsync(RetryModel.Caption, fresh: false, next: null);
+            }
+        }, stopped => stopped ? "멈췄습니다 — 받은 문장은 줄마다 [이걸로]로 고릅니다."
+            : $"{rows.Count}줄에 두 모델의 문장을 받았습니다 — 줄마다 [이걸로]로 고릅니다(고르지 않은 줄은 지금 문장 그대로).");
+    }
+
+    private string NameOf(RetryModel model) => _setup.RetryOptions.FirstOrDefault(o => o.Model == model)?.Name ?? model.ToString();
+
+    /// <summary>고르기 칸을 바꿨다: 알리고(기억), 줄마다 [다시 받기]를 다시 맞춘다(그 모델로 받을 수 있는 줄에만).</summary>
+    private void OnRetryModel()
+    {
+        if (_retryPicker.SelectedItem is not RetryOption option || option.Model == _retryModel) return;
+        _retryModel = option.Model;
+        _setup.RetryModelChanged?.Invoke(option.Model);
+        foreach (var row in _rows) row.Fix.Refresh();
+        UpdateBulk();
+    }
 
     internal Task RefineRows(IReadOnlyList<ReviewRow> rows, string instruction)
     {
@@ -630,24 +700,30 @@ public sealed class SentenceReviewWindow : Window
     }
 
     /// <summary>여러 줄을 차례로(모델은 한 번에 하나씩 받는다). 진행은 "n/m", [멈추기]나 [넣기]면 그 줄에서 멈춘다.</summary>
-    private async Task RunRowsAsync(IReadOnlyList<ReviewRow> rows, string label, Func<FixRowViewModel, Task> act)
+    private Task RunRowsAsync(IReadOnlyList<ReviewRow> rows, string label, Func<FixRowViewModel, Task> act)
     {
-        if (rows.Count == 0) return;
-        StopBulk();
-        var cts = new CancellationTokenSource();
-        _bulk = cts;
-        UpdateBulk();
         int changed = 0;
-        try
+        return BulkAsync(rows.Count, async stop =>
         {
-            for (int i = 0; i < rows.Count && !cts.IsCancellationRequested; i++)
+            for (int i = 0; i < rows.Count && !stop.IsCancellationRequested; i++)
             {
                 Report($"{label} {i + 1}/{rows.Count}");
                 var before = rows[i].Fix.Current;
                 await act(rows[i].Fix);
                 if (!ReferenceEquals(before, rows[i].Fix.Current)) changed++;
             }
-        }
+        }, stopped => stopped ? $"멈췄습니다 — {changed}줄 바뀜" : $"{rows.Count}줄 중 {changed}줄 바뀜. 줄마다 ↶로 앞 문장으로 돌아갑니다.");
+    }
+
+    /// <summary>여러 줄 일 하나: 하던 것은 멈추고, [멈추기] · [넣기]면 <paramref name="work"/>가 받는 토큰이 멈춘다. 끝 글은 <paramref name="done"/>(멈췄나).</summary>
+    private async Task BulkAsync(int count, Func<CancellationToken, Task> work, Func<bool, string> done)
+    {
+        if (count == 0) return;
+        StopBulk();
+        var cts = new CancellationTokenSource();
+        _bulk = cts;
+        UpdateBulk();
+        try { await work(cts.Token); }
         finally
         {
             bool stopped = cts.IsCancellationRequested;
@@ -657,7 +733,7 @@ public sealed class SentenceReviewWindow : Window
                 UpdateBulk();
             }
             cts.Dispose();
-            Report(stopped ? $"멈췄습니다 — {changed}줄 바뀜" : $"{rows.Count}줄 중 {changed}줄 바뀜. 줄마다 ↶로 앞 문장으로 돌아갑니다.");
+            Report(done(stopped));
         }
     }
 
