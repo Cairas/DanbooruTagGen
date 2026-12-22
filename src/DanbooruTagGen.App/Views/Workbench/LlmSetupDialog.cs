@@ -33,7 +33,7 @@ public sealed class LlmSetupDialog : Window
         _message = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
-            Text = $"그림을 읽어 전제·장면 문장을 만드는 언어 모델(Qwen3-VL 8B, llama.cpp, {LlmModel.ApproxDownloadText})을 처음 한 번 내려받습니다. " +
+            Text = $"그림을 읽어 전제·장면 문장을 만드는 언어 모델(Qwen3-VL 8B, llama.cpp, {LlmModels.Qwen3Vl8B.ApproxDownloadText})을 처음 한 번 내려받습니다. " +
                    "받은 파일은 이 PC에만 두고, 이미지는 어디에도 보내지 않습니다.\n" +
                    "이미 가진 파일이 있으면 llama-server.exe · 모델 .gguf · mmproj .gguf를 차례로 지정해도 됩니다(NVIDIA GPU, CUDA 13 빌드).",
         };
@@ -80,7 +80,7 @@ public sealed class LlmSetupDialog : Window
     {
         var dialog = new LlmSetupDialog(llm) { Owner = owner ?? Application.Current.MainWindow };
         dialog._message.Text = $"언어 모델 서버를 켜지 못했습니다 — {reason}\n" +
-                               $"[받기]로 빠진 파일을 다시 받거나({LlmModel.ApproxDownloadText} 중 없는 것만), 맞는 파일을 지정하세요. " +
+                               $"[받기]로 빠진 파일을 다시 받거나({LlmModels.Qwen3Vl8B.ApproxDownloadText} 중 없는 것만), 맞는 파일을 지정하세요. " +
                                "자세한 내용은 로그 폴더의 llama-server.log에 있습니다.";
         dialog.ShowDialog();
         return dialog._ready;

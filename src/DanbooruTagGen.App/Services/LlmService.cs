@@ -40,23 +40,21 @@ public sealed class LlmService : IDisposable
         _settings = settings;
     }
 
-    private string DownloadFolder => Path.Combine(_modelsDir, LlmModel.FolderName);
-
     private bool UsesOwnFiles => NonEmpty(_settings.LlmServerPath) is not null && NonEmpty(_settings.LlmModelPath) is not null
                                  && NonEmpty(_settings.LlmProjectorPath) is not null;
 
-    public string ServerPath => UsesOwnFiles ? _settings.LlmServerPath! : LlmInstaller.ServerPath(DownloadFolder);
-    public string ModelPath => UsesOwnFiles ? _settings.LlmModelPath! : LlmInstaller.ModelPath(DownloadFolder);
-    public string ProjectorPath => UsesOwnFiles ? _settings.LlmProjectorPath! : LlmInstaller.ProjectorPath(DownloadFolder);
+    public string ServerPath => UsesOwnFiles ? _settings.LlmServerPath! : LlmInstaller.ServerPath(_modelsDir);
+    public string ModelPath => UsesOwnFiles ? _settings.LlmModelPath! : LlmInstaller.ModelPath(_modelsDir, LlmModels.Qwen3Vl8B);
+    public string ProjectorPath => UsesOwnFiles ? _settings.LlmProjectorPath! : LlmInstaller.ProjectorPath(_modelsDir, LlmModels.Qwen3Vl8B);
 
     public bool ModelReady => UsesOwnFiles
         ? File.Exists(ServerPath) && File.Exists(ModelPath) && File.Exists(ProjectorPath)
-        : LlmInstaller.IsInstalled(DownloadFolder);
+        : LlmInstaller.IsInstalled(_modelsDir, LlmModels.Qwen3Vl8B);
 
     /// <summary>서버 실행 파일·CUDA 런타임·모델·투영을 받는다(이미 받은 것은 건너뜀). 진행률은 받을 양 기준(0~1).</summary>
     public async Task DownloadAsync(IProgress<double> progress, CancellationToken ct)
     {
-        await LlmInstaller.InstallAsync(DownloadFolder, progress, ct);
+        await LlmInstaller.InstallAsync(_modelsDir, LlmModels.Qwen3Vl8B, progress, ct);
         _settings.LlmServerPath = _settings.LlmModelPath = _settings.LlmProjectorPath = null;
         SettingsStore.Save(_settings);
     }
@@ -73,7 +71,7 @@ public sealed class LlmService : IDisposable
     /// <summary>서버를 켜고 <paramref name="work"/>를 시킨 뒤 끈다. 메모리가 모자라면 <see cref="LlmMemoryException"/>,
     /// 서버가 켜지지 않으면 <see cref="LlamaServerException"/>. 취소하면 요청을 끊고 서버를 끈다.</summary>
     public Task<T> RunAsync<T>(LlmPhase phase, Func<ILlmChat, Task<T>> work, IProgress<string> status, CancellationToken ct) =>
-        RunOnGpuAsync(phase == LlmPhase.Pages ? LlmModel.PageNeedMb : LlmModel.TextNeedMb, async token =>
+        RunOnGpuAsync(phase == LlmPhase.Pages ? LlmModels.Qwen3Vl8B.PageNeedMb : LlmModels.Qwen3Vl8B.TextNeedMb, async token =>
         {
             status.Report("모델 올리는 중");
             var options = new LlamaServerOptions(ServerPath, ModelPath,
@@ -112,7 +110,7 @@ public sealed class LlmService : IDisposable
     public Task DownloadServerAsync(IProgress<double> progress, CancellationToken ct) =>
         UsesOwnFiles
             ? throw new InvalidOperationException("지정한 언어 모델 서버 파일이 없습니다: " + ServerPath + " — 문장 분석 모델 설정에서 다시 지정하세요.")
-            : LlmInstaller.InstallServerAsync(DownloadFolder, progress, ct);
+            : LlmInstaller.InstallServerAsync(_modelsDir, progress, ct);
 
     /// <summary>사용자 규칙: ComfyUI가 생성 중이면 대기열이 빌 때까지 기다리고, 쉬고 있으면 올려 둔 모델만 내린다. 꺼져 있으면 그냥 지나간다.
     /// 내리게 한 뒤에는 필요한 만큼 빌 때까지만 기다린다(이미 비어 있으면 바로). 반환: 빈 GPU 메모리(MB), 모르면 null.</summary>

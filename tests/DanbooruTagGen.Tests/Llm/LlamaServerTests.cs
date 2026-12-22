@@ -37,6 +37,13 @@ public sealed class LlamaServerTests : IDisposable
     }
 
     [Fact]
+    public void BuildArguments_Extra()
+    {
+        var args = LlamaServer.BuildArguments(new LlamaServerOptions("s.exe", "m.gguf", "p.gguf", 4096, TextOnly: false, "log.txt", Extra: ["--reasoning", "off"]), 5125);
+        Assert.Contains("--reasoning off --host 127.0.0.1", args);
+    }
+
+    [Fact]
     public async Task Start_ExitsEarly_ThrowsWithLogTail()
     {
         var exe = Path.Combine(_dir, "fake-server.cmd");

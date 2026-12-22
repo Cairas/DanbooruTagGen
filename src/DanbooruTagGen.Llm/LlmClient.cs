@@ -6,7 +6,7 @@ using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.Llm;
 
-/// <summary>llama.cpp 서버의 OpenAI 호환 대화 API(<c>/v1/chat/completions</c>). 답은 늘 JSON 모드로 받는다.
+/// <summary>llama.cpp 서버의 OpenAI 호환 대화 API(<c>/v1/chat/completions</c>). 답은 JSON 모드로 받는다(<see cref="ChatAsk.Plain"/>이면 그냥 글).
 /// 스키마가 있으면 그 모양으로 묶어 달라고 하고, 서버가 400으로 거절하면 이 클라이언트가 사는 동안은 스키마 없이 묻는다.
 /// 제한 시간은 넘겨받은 HttpClient의 것을 쓴다(쪽 하나에 수십 초가 걸릴 수 있다).</summary>
 public sealed class LlmClient(HttpClient http, Uri baseUri) : ILlmChat
@@ -57,34 +57,37 @@ public sealed class LlmClient(HttpClient http, Uri baseUri) : ILlmChat
     {
         var messages = new JsonArray();
         if (ask.System is not null) messages.Add(new JsonObject { ["role"] = "system", ["content"] = ask.System });
-        JsonNode userContent = ask.Jpeg is null
-            ? JsonValue.Create(ask.User)
-            : new JsonArray
+        JsonNode userContent;
+        if (ask.Jpeg is null) userContent = JsonValue.Create(ask.User);
+        else
+        {
+            var text = new JsonObject { ["type"] = "text", ["text"] = ask.User };
+            var image = new JsonObject
             {
-                new JsonObject { ["type"] = "text", ["text"] = ask.User },
-                new JsonObject
-                {
-                    ["type"] = "image_url",
-                    ["image_url"] = new JsonObject { ["url"] = "data:image/jpeg;base64," + Convert.ToBase64String(ask.Jpeg) },
-                },
+                ["type"] = "image_url",
+                ["image_url"] = new JsonObject { ["url"] = "data:image/jpeg;base64," + Convert.ToBase64String(ask.Jpeg) },
             };
+            // 그림 설명 모델은 그림 다음에 묻는 글로 배웠다
+            userContent = ask.Plain ? new JsonArray { image, text } : new JsonArray { text, image };
+        }
         messages.Add(new JsonObject { ["role"] = "user", ["content"] = userContent });
         var body = new JsonObject
         {
             ["messages"] = messages,
             ["temperature"] = ask.Temperature,
             ["max_tokens"] = ask.MaxTokens,
-            ["response_format"] = useSchema && ask.JsonSchema is { } schema
+            ["dry_multiplier"] = DryMultiplier,
+            ["dry_base"] = DryBase,
+            ["dry_allowed_length"] = DryAllowedLength,
+        };
+        if (!ask.Plain)
+            body["response_format"] = useSchema && ask.JsonSchema is { } schema
                 ? new JsonObject
                 {
                     ["type"] = "json_schema",
                     ["json_schema"] = new JsonObject { ["name"] = "answer", ["schema"] = JsonNode.Parse(schema) },
                 }
-                : new JsonObject { ["type"] = "json_object" },
-            ["dry_multiplier"] = DryMultiplier,
-            ["dry_base"] = DryBase,
-            ["dry_allowed_length"] = DryAllowedLength,
-        };
+                : new JsonObject { ["type"] = "json_object" };
         return body.ToJsonString();
     }
 

@@ -10,9 +10,10 @@ namespace DanbooruTagGen.Llm;
 
 /// <summary>서버를 켜는 데 필요한 것. <paramref name="TextOnly"/>면 그림 투영(mmproj)을 싣지 않고 KV를 8비트로 줄여
 /// 긴 글(모든 쪽의 대사)을 적은 VRAM으로 담는다. <paramref name="Embedding"/>이면 뜻 벡터 서버(<see cref="EmbeddingModel"/>)로,
-/// <paramref name="Batch"/>는 한 입력이 다 들어갈 배치. <paramref name="Cpu"/>면 GPU를 아예 보지 않는다(VRAM 0, 우선순위 낮춤).</summary>
+/// <paramref name="Batch"/>는 한 입력이 다 들어갈 배치. <paramref name="Cpu"/>면 GPU를 아예 보지 않는다(VRAM 0, 우선순위 낮춤).
+/// <paramref name="Extra"/>: 모델마다 더 줄 옵션(<see cref="LlmModelSpec.Extra"/>, 예: 생각 끄기).</summary>
 public sealed record LlamaServerOptions(string ServerExe, string ModelPath, string? ProjectorPath, int ContextSize, bool TextOnly, string LogPath,
-    bool Embedding = false, bool Cpu = false, int Batch = 0);
+    bool Embedding = false, bool Cpu = false, int Batch = 0, IReadOnlyList<string>? Extra = null);
 
 /// <summary>서버를 켜지 못했다(파일 없음 · CUDA 오류 · 시간 초과 등). 메시지에 서버 로그 끝 몇 줄이 붙는다.</summary>
 public sealed class LlamaServerException(string message, Exception? inner = null) : Exception(message, inner);
@@ -120,6 +121,7 @@ public sealed class LlamaServer : IAsyncDisposable
             var batch = o.Batch.ToString(CultureInfo.InvariantCulture);
             args.AddRange(new[] { "--embedding", "--pooling", "last", "-np", "1", "-b", batch, "-ub", batch });
         }
+        if (o.Extra is { } extra) args.AddRange(extra);
         args.AddRange(new[] { "--host", "127.0.0.1", "--port", port.ToString(CultureInfo.InvariantCulture), "--no-webui" });
         return string.Join(' ', args);
     }

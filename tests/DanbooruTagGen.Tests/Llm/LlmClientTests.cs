@@ -59,6 +59,17 @@ public class LlmClientTests
     }
 
     [Fact]
+    public void BuildBody_Plain_NoJsonMode_ImageFirst()
+    {
+        using var doc = JsonDocument.Parse(LlmClient.BuildBody(new ChatAsk("sys", "describe", new byte[] { 1 }, 0.6, 700, Plain: true)));
+        var root = doc.RootElement;
+        Assert.False(root.TryGetProperty("response_format", out _));
+        var content = root.GetProperty("messages")[1].GetProperty("content");
+        Assert.Equal("image_url", content[0].GetProperty("type").GetString());
+        Assert.Equal("describe", content[1].GetProperty("text").GetString());
+    }
+
+    [Fact]
     public async Task AskAsync_ReadsContentAndFinishReason()
     {
         var handler = new ScriptedHandler(_ => ScriptedHandler.Json(

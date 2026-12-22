@@ -1,8 +1,7 @@
 namespace DanbooruTagGen.Llm;
 
-/// <summary>쓰는 로컬 언어 모델과 실행 파일. 2026-12-06~07 실험으로 고른 조합이다(33쪽을 쪽당 약 9초, VRAM 6.9 GB).
-/// llama.cpp(MIT)와 Qwen3-VL(Apache-2.0)은 앱이 받아 쓸 수 있다. 빌드는 실험한 판으로 고정한다 —
-/// 서버 옵션 이름과 응답 형식이 판마다 바뀐 적이 있어서.</summary>
+/// <summary>쓰는 llama.cpp 서버 판과 단계마다의 문맥 크기. 빌드는 실험한 판으로 고정한다 —
+/// 서버 옵션 이름과 응답 형식이 판마다 바뀐 적이 있어서. llama.cpp(MIT)는 앱이 받아 쓸 수 있다. 모델은 <see cref="LlmModels"/>.</summary>
 public static class LlmModel
 {
     public const string Build = "b13030";
@@ -11,25 +10,45 @@ public static class LlmModel
     public static readonly Uri ServerZipUrl = new($"https://github.com/ggml-org/llama.cpp/releases/download/{Build}/{ServerZipName}");
     public static readonly Uri CudartZipUrl = new($"https://github.com/ggml-org/llama.cpp/releases/download/{Build}/{CudartZipName}");
 
-    public const string ModelRepo = "Qwen/Qwen3-VL-8B-Instruct-GGUF";
-    public const string ModelFileName = "Qwen3VL-8B-Instruct-Q4_K_M.gguf";
-    public const string ProjectorFileName = "mmproj-Qwen3VL-8B-Instruct-F16.gguf";
-
-    /// <summary>모델 폴더(AppPaths.ModelsDir 아래)와 그 안의 실행 파일 폴더.</summary>
-    public const string FolderName = "qwen3-vl-8b";
     public const string ServerFolder = "llama.cpp";
     public const string ServerExe = "llama-server.exe";
-
-    /// <summary>받기 전에 보여 줄 크기(모델 5.03 GB + mmproj 1.16 GB + 실행 파일 압축 약 0.6 GB).</summary>
-    public const string ApproxDownloadText = "약 6.8 GB";
-
-    /// <summary>시작 전에 비어 있어야 하는 VRAM(MB). 측정값(그림 읽기 6.9 GB, 글만 6.1~6.4 GB)에 여유를 더했다.</summary>
-    public const int PageNeedMb = 7200;
-    public const int TextNeedMb = 6600;
 
     /// <summary>그림 읽기는 쪽 하나(그림 약 2,000토큰 + 답)만 담으면 되고, 종합은 모든 쪽의 대사를 한 번에 담는다.</summary>
     public const int PageContextSize = 4096;
     public const int TextContextSize = 16384;
+}
 
-    public static Uri FileUrl(string fileName) => new($"https://huggingface.co/{ModelRepo}/resolve/main/{fileName}");
+/// <summary>받아 쓰는 모델 하나: Hugging Face 저장소와 파일, 받을 크기(GB), 켜기 전에 비어 있어야 하는 VRAM(MB, 그림 · 글 단계), 서버에 더 줄 옵션.</summary>
+public sealed record LlmModelSpec(string Id, string Name, string Repo, string Folder, string ModelFile, string ProjectorFile,
+    double ModelGb, double ProjectorGb, int PageNeedMb, int TextNeedMb, IReadOnlyList<string> Extra)
+{
+    public Uri FileUrl(string file) => new($"https://huggingface.co/{Repo}/resolve/main/{file}");
+
+    /// <summary>받기 전에 보여 줄 크기(모델 + 그림 투영, 서버 실행 파일은 처음 한 번만 약 0.6 GB 더).</summary>
+    public string ApproxDownloadText => $"약 {ModelGb + ProjectorGb:0.0} GB";
+}
+
+/// <summary>고를 수 있는 모델들. 글을 쓰는 모델(<see cref="Writers"/>)은 앱 전체가 하나를 같이 쓰고, JoyCaption은 문장 분석의 그림 묘사에만 쓴다.
+/// 두 모델을 동시에 올리지 않는다(VRAM 한도 약 10 GB, 게임과 함께면 약 7.5 GB).</summary>
+public static class LlmModels
+{
+    /// <summary>2026-12-06~07 실험으로 고른 조합(33쪽을 쪽당 약 9초, VRAM 그림 6.9 GB · 글 6.1~6.4 GB 측정). Apache-2.0.</summary>
+    public static readonly LlmModelSpec Qwen3Vl8B = new("qwen3-vl-8b", "Qwen3-VL 8B", "Qwen/Qwen3-VL-8B-Instruct-GGUF", "qwen3-vl-8b",
+        "Qwen3VL-8B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-8B-Instruct-F16.gguf", 5.03, 1.16, 7200, 6600, []);
+
+    /// <summary>같은 집안의 다음 세대(그림을 처음부터 함께 배움). Apache-2.0. 답 전에 생각하는 기능은 끈다 — 켜 두면 느리고 잘린다.
+    /// 필요량은 측정하지 않은 어림값이다(파일 크기 차이 + 작은 KV) — 사용자가 써 보고 고친다(2026-12-22).</summary>
+    public static readonly LlmModelSpec Qwen35_9B = new("qwen3.5-9b", "Qwen3.5 9B", "unsloth/Qwen3.5-9B-GGUF", "qwen3.5-9b",
+        "Qwen3.5-9B-Q4_K_M.gguf", "mmproj-F16.gguf", 5.7, 0.92, 7300, 6700, ["--reasoning", "off"]);
+
+    /// <summary>그림 생성 학습용으로 길고 자세한 설명을 쓰도록 만든 모델(Llama 3.1 8B + SigLIP2, Llama 3.1 라이선스). 대사는 잘 못 읽어
+    /// 그림 묘사만 맡긴다. 답은 그냥 글이다(JSON 아님). 필요량은 어림값이다.</summary>
+    public static readonly LlmModelSpec JoyCaption = new("joycaption", "JoyCaption Beta One", "concedo/llama-joycaption-beta-one-hf-llava-mmproj-gguf",
+        "joycaption-beta-one", "Llama-Joycaption-Beta-One-Hf-Llava-Q4_K.gguf", "llama-joycaption-beta-one-llava-mmproj-model-f16.gguf",
+        4.9, 0.88, 6800, 6800, []);
+
+    public static IReadOnlyList<LlmModelSpec> Writers { get; } = [Qwen3Vl8B, Qwen35_9B];
+
+    /// <summary>설정의 이름 → 글 모델. 모르는 이름(옛 판 · 손으로 고친 설정)이면 처음부터 쓰던 Qwen3-VL 8B.</summary>
+    public static LlmModelSpec WriterOf(string? id) => Writers.FirstOrDefault(w => w.Id == id) ?? Qwen3Vl8B;
 }
