@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
@@ -361,6 +361,54 @@ public class SentenceAssemblerTests
         Assert.Equal(new[] { "(again:1.7)", "(by hand:1.7)", "x" }, scenes.Groups[0].Tags);
 
         Assert.Equal(0, SentenceAssembler.PlaceUserLine(recipe, meta, "nope", "x y z", ""));   // 연결된 카드가 없다
+    }
+
+    private const string Old = "A woman reads a book by the window", Fixed = "A woman reads a book on the sofa",
+        ByHand = "A woman sits on a bench in the park", Again = "A woman waters the plants on the balcony";
+
+    /// <summary>[세기 한 번에]로 세기만 바꾼 문장: 기록 글과 달라도 본문이 같으면 그 자리에서 본문만 바꾼다(전에는 둘이 되고 1.7로 돌아갔다).</summary>
+    [Fact]
+    public void PlaceUserLine_AfterStrengthChange_KeepsStrengthInPlace()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old)));
+        scenes.Groups[0].Tags[0] = $"({Old}:1.2)";
+        meta.SceneLinks.Add(new SceneLink(0, 1, "c2", "i1"));   // 같은 그림이 카드 둘에
+        scenes.Groups[1].Tags.Insert(0, $"({Old}:1.4)");
+
+        Assert.Equal(2, SentenceAssembler.PlaceUserLine(recipe, meta, "i1", Fixed, "고침"));
+        Assert.Equal(new[] { $"({Fixed}:1.2)", "x" }, scenes.Groups[0].Tags);
+        Assert.Equal(new[] { $"({Fixed}:1.4)", "y" }, scenes.Groups[1].Tags);
+        Assert.Equal(new AutoSentence("i1", $"({Fixed}:1.2)", "고침", true), Assert.Single(meta.AutoSentences));
+    }
+
+    /// <summary>창에 보인 문장(<c>current</c>)을 바꾼다 — 손으로 고쳐 기록과 달라도 그 자리에.</summary>
+    [Fact]
+    public void PlaceUserLine_Current_ReplacesThatSentence()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old)));
+        scenes.Groups[0].Tags[0] = $"({ByHand}:1.5)";
+        Assert.Equal(1, SentenceAssembler.PlaceUserLine(recipe, meta, "i1", Again, "다시", current: ByHand));
+        Assert.Equal(new[] { $"({Again}:1.5)", "x" }, scenes.Groups[0].Tags);
+        Assert.Equal(new AutoSentence("i1", $"({Again}:1.5)", "다시", true), Assert.Single(meta.AutoSentences));
+    }
+
+    [Fact]
+    public void CurrentLine_FindsByBody_OrSingleSentence_OrNull()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old)));
+        scenes.Groups[0].Tags[0] = $"({Old}:1.2)";
+        Assert.Equal((Old, "뜻"), SentenceAssembler.CurrentLine(recipe, meta, "i1"));   // 세기를 바꿨어도 기록 본문으로
+
+        scenes.Groups[0].Tags[0] = $"({ByHand}:1.7)";
+        Assert.Equal((ByHand, ""), SentenceAssembler.CurrentLine(recipe, meta, "i1"));   // 기록과 다르면 하나뿐인 문장
+
+        scenes.Groups[0].Tags.Add($"({Again}:1.7)");
+        Assert.Null(SentenceAssembler.CurrentLine(recipe, meta, "i1"));   // 둘이면 어느 것인지 모른다
+        Assert.Null(SentenceAssembler.CurrentLine(recipe, meta, "i2"));   // 문장이 없다
+        Assert.Null(SentenceAssembler.CurrentLine(recipe, meta, "nope"));   // 이어진 카드가 없다
     }
 
     [Fact]

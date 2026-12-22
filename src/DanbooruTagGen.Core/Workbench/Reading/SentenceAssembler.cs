@@ -197,26 +197,59 @@ public static class SentenceAssembler
         return true;
     }
 
-    /// <summary>읽은 내용 창에서 사람이 고르거나 고친 그 그림의 문장을 넣는다: 전 기록 글이 카드에 있으면 그 자리를 바꾸고, 없으면 카드 맨 앞에.
-    /// 기록은 사람이 고친 것(<see cref="AutoSentence.ByUser"/>)이 되어 분석이 덮지 않는다. 세기는 <see cref="SceneWeight"/>. 넣은 카드 수.</summary>
-    public static int PlaceUserLine(Recipe recipe, WorkbenchMeta meta, string imageId, string en, string ko)
+    /// <summary>사람이 고르거나 고친 그 그림의 문장을 넣는다(문장 다시 만들기 · 문장 확인 창): 카드에서 본문이 <paramref name="current"/>(없으면
+    /// 기록 글의 본문)인 문장을 찾아 본문만 바꾼다 — 세기 · 자주도는 그대로([세기 한 번에]로 세기만 바꿨어도 찾는다). 없으면 카드 맨 앞에
+    /// <see cref="SceneWeight"/>로. 기록은 사람이 고친 것(<see cref="AutoSentence.ByUser"/>)이 되어 분석이 덮지 않는다. 넣은 카드 수.</summary>
+    public static int PlaceUserLine(Recipe recipe, WorkbenchMeta meta, string imageId, string en, string ko, string? current = null)
     {
         var text = Weighted(en, SceneWeight);
         var old = meta.AutoSentences.FirstOrDefault(a => a.ImageId == imageId);
+        var body = current ?? (old is null ? null : SentenceStrength.TextOf(old.Text));
+        string? recorded = null;
         int placed = 0;
         var filled = new HashSet<AlternativeGroup>(ReferenceEqualityComparer.Instance);
         foreach (var (card, _) in Cards(recipe, meta, imageId))
         {
             if (!filled.Add(card)) continue;
-            int at = old is null ? -1 : card.Tags.IndexOf(old.Text);
-            if (at >= 0) card.Tags[at] = text;
+            int at = IndexOf(card.Tags, t => (current is null && t == old?.Text) || (body is not null && SentenceStrength.TextOf(t) == body));
+            string now = text;
+            if (at >= 0)
+            {
+                now = SentenceStrength.WithText(card.Tags[at], en) ?? text;
+                if (card.Tags.IndexOf(now) is var same && same >= 0 && same != at) card.Tags.RemoveAt(at);   // 같은 문장이 이미 있다 — 하나만
+                else card.Tags[at] = now;
+            }
             else if (!card.Tags.Contains(text)) card.Tags.Insert(0, text);
+            recorded ??= now;
             placed++;
         }
         if (placed == 0) return 0;
         meta.AutoSentences.RemoveAll(a => a.ImageId == imageId);
-        meta.AutoSentences.Add(new AutoSentence(imageId, text, ko, true));
+        meta.AutoSentences.Add(new AutoSentence(imageId, recorded!, ko, true));
         return placed;
+    }
+
+    private static int IndexOf(IList<string> tags, Func<string, bool> match)
+    {
+        for (int i = 0; i < tags.Count; i++)
+            if (match(tags[i])) return i;
+        return -1;
+    }
+
+    /// <summary>그 그림의 카드에 지금 든 문장의 본문과 뜻(문장 확인 창을 다시 열 때): 기록 글과 본문이 같은 문장(세기를 바꿨어도),
+    /// 없으면 문장이 하나뿐인 첫 카드의 그 문장(뜻 없음). 찾지 못하면 null.</summary>
+    public static (string En, string Ko)? CurrentLine(Recipe recipe, WorkbenchMeta meta, string imageId)
+    {
+        var record = meta.AutoSentences.FirstOrDefault(a => a.ImageId == imageId);
+        var body = record is null ? null : SentenceStrength.TextOf(record.Text);
+        var cards = Cards(recipe, meta, imageId).Select(c => c.Group).ToList();
+        if (body is not null && cards.Any(c => c.Tags.Any(t => SentenceStrength.TextOf(t) == body))) return (body, record!.Ko);
+        foreach (var card in cards)
+        {
+            var sentences = card.Tags.Where(BundleTags.IsSentence).ToList();
+            if (sentences.Count == 1 && SentenceStrength.TextOf(sentences[0]) is { Length: > 0 } only) return (only, "");
+        }
+        return null;
     }
 
     /// <summary>이미지에 연결된 카드와 그 카드의 끄기 키(대안 순번/그룹 인덱스). 연결을 못 찾으면 없다.</summary>
