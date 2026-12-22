@@ -1,4 +1,4 @@
-using System.Windows.Input;
+﻿using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
@@ -81,12 +81,14 @@ public sealed partial class FixRowViewModel : ObservableObject
     private bool CanRetryNow() => !IsBusy && CanRetry;
 
     [RelayCommand(CanExecute = nameof(CanRefineNow))]
-    private Task Refine()
+    private async Task Refine()
     {
         var instruction = Instruction.Trim();
-        if (instruction.Length == 0) return Task.CompletedTask;
-        if (RemembersInstructions) Instructions.Used(instruction);
-        return RunAsync(ct => _host.RefineAsync(this, instruction, ct), FixSource.Refine, "고치는 중…");
+        if (instruction.Length == 0) return;
+        var before = Current;
+        await RunAsync(ct => _host.RefineAsync(this, instruction, ct), FixSource.Refine, "고치는 중…");
+        // 고쳤을 때만 최근 말에 — 못 고친 말은 지시 칸에 그대로 있어 바꿔서 다시 누르면 된다
+        if (RemembersInstructions && !ReferenceEquals(Current, before) && Current.Source == FixSource.Refine) Instructions.Used(instruction);
     }
 
     private bool CanRefineNow() => !IsBusy && CanRefine && Instruction.Trim().Length > 0;

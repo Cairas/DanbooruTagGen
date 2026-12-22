@@ -1,4 +1,4 @@
-using DanbooruTagGen.App.ViewModels.Fixing;
+﻿using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.Views.Fixing;
 using DanbooruTagGen.Core.Fixing;
 using static DanbooruTagGen.ScreenCheck.Probe;
@@ -12,6 +12,8 @@ internal static partial class Checks
     {
         private int _count;
         public int Delay { get; init; } = 200;
+        /// <summary>말로 고치기가 늘 실패한다.</summary>
+        public bool FailRefine { get; init; }
         public bool CanRetry(FixRowViewModel row) => true;
         public bool CanRefine(FixRowViewModel row) => true;
 
@@ -24,7 +26,7 @@ internal static partial class Checks
         public async Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct)
         {
             await Task.Delay(Delay, ct);
-            return new FixReply($"{row.En} ({instruction})", "고침", null);
+            return FailRefine ? FixReply.Failed("고치지 못했습니다.") : new FixReply($"{row.En} ({instruction})", "고침", null);
         }
 
         public async Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct)
@@ -69,6 +71,11 @@ internal static partial class Checks
         await Do("말로 고치기", () => second.RefineCommand.ExecuteAsync(null), window);
         Expect("지시를 붙여 고침 · 최근 말에 남음", second.En == before + " (더 짧게)" && _main.FixInstructions.Recent.FirstOrDefault() == "더 짧게", second.En);
         Expect("설정에 남음", _main.Settings.FixRecent.FirstOrDefault() == "더 짧게");
+        var failing = new FixRowViewModel(new FixVersion("A woman sits on a bench in the park", "공원 벤치에 앉아 있다", FixSource.First),
+            new FakeFixHost { Delay = 1, FailRefine = true }, _main.FixInstructions) { Instruction = "실패할 지시" };
+        await Do("고치지 못하는 말로 고치기", () => failing.RefineCommand.ExecuteAsync(null), window);
+        Expect("고치지 못한 말은 최근 말에 없음 · 지시 칸은 그대로", !_main.FixInstructions.Recent.Contains("실패할 지시") && failing.Instruction == "실패할 지시"
+            && failing.Message == "고치지 못했습니다.", failing.Message);
 
         var view = Find<FixRowView>(window).First(v => ReferenceEquals(v.DataContext, second));
         await Do("자주 쓰는 말 ▾", view.OpenInstructions, window);

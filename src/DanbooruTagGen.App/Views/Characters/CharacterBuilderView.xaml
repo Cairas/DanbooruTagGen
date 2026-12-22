@@ -1,4 +1,4 @@
-<UserControl x:Class="DanbooruTagGen.App.Views.Characters.CharacterBuilderView"
+﻿<UserControl x:Class="DanbooruTagGen.App.Views.Characters.CharacterBuilderView"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:DanbooruTagGen.App.Views.Characters"
@@ -124,7 +124,12 @@
                                     </TextBlock>
                                 </Grid>
                             </DockPanel>
-                            <TextBlock Text="{Binding Ko}" Style="{StaticResource Muted}" Margin="2,2,0,0" Visibility="{Binding Ko, Converter={StaticResource NonEmptyToVis}}"/>
+                            <DockPanel Margin="2,2,0,0" Visibility="{Binding Ko, Converter={StaticResource NonEmptyToVis}}">
+                                <TextBlock DockPanel.Dock="Left" Text="고치기 전 뜻:" Foreground="{StaticResource Wb.Warning}" FontSize="11" Margin="0,0,4,0" VerticalAlignment="Center"
+                                           Visibility="{Binding KoIsOld, Converter={StaticResource BoolToVis}}"
+                                           ToolTip="손으로 고치기 전 문장의 뜻입니다. 다음에 문장을 만들거나 고치면 새 뜻으로 채웁니다."/>
+                                <TextBlock Text="{Binding Ko}" Style="{StaticResource Muted}"/>
+                            </DockPanel>
                             <TextBlock Text="모델이 특징을 자꾸 틀려 앱이 특징을 이어 붙인 문장입니다." Foreground="{StaticResource Wb.Warning}" FontSize="11" Margin="2,2,0,0"
                                        Visibility="{Binding IsPlain, Converter={StaticResource BoolToVis}}"/>
                             <TextBlock Text="특징이 바뀌었습니다 — [문장 만들기]를 누르면 다시 씁니다." Foreground="{StaticResource Wb.Warning}" FontSize="11" Margin="2,2,0,0"

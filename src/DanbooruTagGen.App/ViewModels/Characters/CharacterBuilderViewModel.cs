@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -250,7 +250,6 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
         if (row.Spec is not { } spec || en.Length == 0) { Status = $"{row.Title}: 고칠 문장이 없습니다 — 먼저 [문장 만들기]를 누르세요."; return; }
         if (PersonGuard.Repair(instruction, out var word) is null) { Status = $"{row.Title}: {GuardMessage(word)}"; return; }
         if (!_host.EnsureModel()) { Status = "언어 모델이 준비되지 않아 고치지 않았습니다."; return; }
-        _host.Instructions.Used(instruction);
 
         IsBusy = true;
         var cts = _cts = new CancellationTokenSource();
@@ -266,6 +265,7 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
             if (row.En.Trim() != en) { Status = $"{row.Title}: 고치는 사이 문장을 손으로 바꿔서, 받은 문장은 넣지 않았습니다."; return; }
             if (!row.ApplyRefined(text.En)) { Status = $"{row.Title}: 모델이 같은 문장을 돌려줬습니다 — 지시를 바꿔 보세요."; return; }
             changed = true;
+            _host.Instructions.Used(instruction);   // 고쳤을 때만 최근 말에
             row.Instruction = "";
             Status = $"{row.Title}: 지시대로 고쳤습니다(↶로 되돌림). 한국어 뜻은 이어서 채웁니다.";
         }
@@ -394,7 +394,7 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
     /// <summary>뜻이 빈 줄들의 한국어 뜻을 채운다. 문장은 이미 다 있으므로 그동안 저장하거나 고쳐도 된다. 실패해도 문장은 그대로다.</summary>
     private async Task FillKoreanAsync()
     {
-        var rows = NamedRows.Concat(MixedRows).Where(r => r.HasText && r.Ko.Length == 0).ToList();
+        var rows = NamedRows.Concat(MixedRows).Where(r => r.HasText && (r.Ko.Length == 0 || r.KoIsOld)).ToList();
         var cts = _koreanCts = new CancellationTokenSource();
         string left = "";
         try
@@ -406,7 +406,7 @@ public sealed partial class CharacterBuilderViewModel : ObservableObject
             var got = new Progress<(int Start, IReadOnlyList<string> Texts)>(part =>
             {
                 for (int i = 0; i < part.Texts.Count; i++)
-                    if (rows[part.Start + i] is var row && row.En == asked[part.Start + i]) row.Ko = part.Texts[i];   // 그사이 고쳤으면 다른 문장의 뜻이다
+                    if (rows[part.Start + i] is var row && row.En == asked[part.Start + i]) (row.Ko, row.KoIsOld) = (part.Texts[i], false);   // 그사이 고쳤으면 다른 문장의 뜻이다
                 done += part.Texts.Count;
                 if (KoreanStatus.Length > 0) KoreanStatus = $"한국어 뜻 채우는 중 {done}/{rows.Count} — 영어 문장은 지금 저장해도 됩니다";
             });

@@ -1,4 +1,4 @@
-using System.Windows.Controls.Primitives;
+﻿using System.Windows.Controls.Primitives;
 using DanbooruTagGen.App.ViewModels.Characters;
 using DanbooruTagGen.App.Views.Characters;
 using DanbooruTagGen.Core.Characters;
@@ -42,7 +42,7 @@ internal static partial class Checks
         public async Task<WriterCall<PersonText>> RefineAsync(PersonSpec person, string en, string instruction, CancellationToken ct)
         {
             await Task.Delay(Delay, CancellationToken.None);
-            return new(new PersonText($"{en} ({instruction})", "", false, []), null);
+            return instruction == "실패" ? new(null, "고치지 못했습니다.") : new(new PersonText($"{en} ({instruction})", "", false, []), null);
         }
 
         public MixChoices LoadChoices() => new();
@@ -75,8 +75,14 @@ internal static partial class Checks
         Expect("문장과 뜻", first.Contains("write") && firstKo == "뜻 " + first, $"{first} / {firstKo}");
         Expect("처음엔 ↶ 없음", !row.CanUndo);
 
+        var other = vm.MixedRows[1];
+        string otherKo = other.Ko;
+        await Do("다른 줄 손으로 고치기", () => other.En += " by hand", window);
+        Expect("손으로 고친 줄의 뜻에 '고치기 전 뜻' 표시", other.KoIsOld && other.Ko == otherKo, other.Ko);
+
         row.Instruction = "  더 짧게  ";
         await Do("말로 고치기", () => vm.RefinePersonCommand.ExecuteAsync(row), window, Settled);
+        Expect("뜻을 채울 때 손으로 고친 줄도 새로", other.Ko == "뜻 " + other.En && !other.KoIsOld, other.Ko);
         Expect("지시대로 고침 · 지시 칸 비움", row.En == first + " (더 짧게)" && row.Instruction.Length == 0, row.En);
         Expect("고친 문장의 뜻을 다시 받음", row.Ko == "뜻 " + row.En, row.Ko);
         Expect("최근 말에 남음", _main.FixInstructions.Recent.FirstOrDefault() == "더 짧게");
@@ -99,6 +105,9 @@ internal static partial class Checks
         row.En = first + " typed";
         await Do("고치는 사이 손으로 바꾸기", () => pending, window);
         Expect("손으로 바꾼 글을 덮지 않음", row.En == first + " typed", row.En);
+        row.Instruction = "실패";
+        await Do("고치지 못하는 말로 고치기", () => vm.RefinePersonCommand.ExecuteAsync(row), window, Settled);
+        Expect("고치지 못한 말은 최근 말에 없음 · 지시 칸은 그대로", !_main.FixInstructions.Recent.Contains("실패") && row.Instruction == "실패", vm.Status);
         host.Delay = 20;
 
         _main.FixInstructions.Save("머리를 더 길게");
@@ -131,7 +140,8 @@ internal static partial class Checks
         }
 
         public Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct) =>
-            Task.FromResult(new WriterCall<RefineResult>(new RefineResult(new WriterCandidate($"{original.En} ({instruction})", "고침"), RefineOutcome.Changed), null));
+            Task.FromResult(instruction == "실패" ? new WriterCall<RefineResult>(null, "고치지 못했습니다.")
+                : new WriterCall<RefineResult>(new RefineResult(new WriterCandidate($"{original.En} ({instruction})", "고침"), RefineOutcome.Changed), null));
 
         public Task<WriterCall<IReadOnlyList<string>>> SynonymsAsync(IReadOnlyList<string> words, IReadOnlyList<string> sentences, CancellationToken ct) =>
             Task.FromResult(new WriterCall<IReadOnlyList<string>>([], null));
@@ -167,6 +177,10 @@ internal static partial class Checks
         Expect("고친 지시가 최근 말에 남음", _main.FixInstructions.Recent.FirstOrDefault() == "카메라를 보게");
         var candidate = Find<TextBox>(window).First(t => t.Text.StartsWith("A woman reads"));
         Expect("후보가 고쳐짐", candidate.Text.EndsWith("(카메라를 보게)"), candidate.Text);
+        await Do("다듬기 다시 열기", () => Click(Find<Button>(window).First(b => Equals(b.Content, "다듬기"))), window);
+        instruction.Text = "실패";
+        await Do("고치지 못하는 말로 고치기", () => Click(Find<Button>(window).First(b => Equals(b.Content, "고치기"))), window, () => window.Pending.IsCompleted);
+        Expect("고치지 못한 말은 최근 말에 없음", !_main.FixInstructions.Recent.Contains("실패"));
         _main.FixInstructions.Remove("배경을 숲으로");
         _main.FixInstructions.Remove("카메라를 보게");
         window.Close();

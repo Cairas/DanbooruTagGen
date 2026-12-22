@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DanbooruTagGen.Core.Characters;
 using DanbooruTagGen.Core.Fixing;
@@ -92,6 +92,8 @@ public sealed partial class PersonRow : ObservableObject
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasText))] private string _en = "";
     [ObservableProperty] private string _ko = "";
+    /// <summary>보이는 뜻이 손으로 고치기 전 문장의 것이다 — "고치기 전 뜻"이라고 붙이고, 다음에 뜻을 채울 때 새로 받는다.</summary>
+    [ObservableProperty] private bool _koIsOld;
     [ObservableProperty] private bool _isPlain;
     /// <summary>문장을 받은 뒤 특징이 바뀌었다 — [문장 만들기]가 다시 쓴다.</summary>
     [ObservableProperty] private bool _isStale;
@@ -106,13 +108,16 @@ public sealed partial class PersonRow : ObservableObject
         IsKept = false;
         if (_showing || History is null) return;
         History.SetHand(value);   // 손으로 친 글자마다 쌓이지 않게 손 판 하나를 덮는다
+        if (Ko.Length > 0) KoIsOld = true;
         OnPropertyChanged(nameof(CanUndo));
     }
 
     /// <summary>뜻을 나중에 받으면(한국어 뜻 채우기) 그 판에도 남긴다 — 되돌렸다 다시 와도 뜻이 있게.</summary>
     partial void OnKoChanged(string value)
     {
-        if (!_showing && History is not null && History.Current.En == En) History.SetKo(value);
+        if (_showing) return;
+        KoIsOld = false;
+        if (History is not null && History.Current.En == En) History.SetKo(value);
     }
 
     /// <summary>받은 문장의 판(처음 · 다시 쓰기 · 말로 고침 · 손으로). 문장이 없으면 null. 사람이 바뀌면(다시 섞기 · 다른 캐릭터) 비운다.</summary>
@@ -305,6 +310,7 @@ public sealed partial class PersonRow : ObservableObject
         _showing = true;
         (En, Ko) = (version.En, version.Ko);
         _showing = false;
+        KoIsOld = false;
         IsPlain = version.Payload is WrittenFrom { Plain: true };
     }
 

@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -545,7 +545,6 @@ public sealed class SentenceWriterWindow : Window
         var instruction = row.Instruction.Text.Trim();
         var en = SentenceGuard.Clean(row.En.Text);
         if (_busy || instruction.Length == 0 || en.Length == 0 || SelectedTarget is not { } target) return;
-        InstructionStore?.Used(instruction);
         var original = new WriterCandidate(en, en == row.Model.En ? row.Model.Ko : "");
         bool showConcept = ShowConcept;
         Run(async ct =>
@@ -561,6 +560,7 @@ public sealed class SentenceWriterWindow : Window
             {
                 row.Previous.Push(en == row.Model.En ? row.Model : original);   // 그대로였으면 표시(뜻이 같은 문장)도 함께 되돌린다
                 Show(row, changed);
+                InstructionStore?.Used(instruction);   // 고쳤을 때만 최근 말에
                 row.RefineBox.Visibility = Visibility.Collapsed;
             }
             _status.Text = WriterReport.Refine(result);
