@@ -410,9 +410,58 @@ public class SentenceReadingTests
         Assert.Equal(new[] { 0.8, 1.0 }, chat.Asks.Select(a => a.Temperature));
         Assert.All(chat.Asks, a => Assert.DoesNotContain("reads a book", a.User));   // 앞 문장은 묻지 않는다 — 따라 쓴다
 
-        var differs = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman sleeps","line_ko":"잔다"}"""));
+        var differs = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman sleeps on a sofa","line_ko":"잔다"}"""));
         await new SentenceReading(differs).RetryPictureLineAsync(Note("1", "A woman sleeps"), "A woman reads a book", CancellationToken.None);
         Assert.Single(differs.Asks);
+    }
+
+    private const string FullBefore = "A woman kneels on the kitchen floor with a tray in her hands while a man stands behind her";
+
+    /// <summary>[다시 받기]가 문장을 짧게 돌려주던 것: 처음 받기는 잘 고른 답(0.3)인데 다시 받기는 더 뜨겁게(0.8) 묻고 앞 문장과 다르기만 하면 받았다.
+    /// 질문은 길이의 위만 정해(최대 70낱말) 뜨거운 답이 짧게 끝나도 그대로 들어갔다. 앞 문장보다 많이 짧으면 한 번 더 묻는다.</summary>
+    [Fact]
+    public async Task RetryPictureLine_ShorterThanBefore_AsksAgain_TakesTheFull()
+    {
+        const string full = "A woman kneels on the tiled kitchen floor holding a tray as a man leans over her shoulder";
+        var chat = new ScriptedChat(
+            ScriptedChat.Ok("""{"line":"A woman kneels","line_ko":"무릎을 꿇는다"}"""),
+            ScriptedChat.Ok($$"""{"line":"{{full}}","line_ko":"부엌 바닥"}"""));
+        var line = await new SentenceReading(chat).RetryPictureLineAsync(Note("1", "A woman kneels"), FullBefore, CancellationToken.None);
+        Assert.Equal(full, line?.En);
+        Assert.Equal(new[] { 0.8, 1.0 }, chat.Asks.Select(a => a.Temperature));
+
+        var story = new ScriptedChat(
+            ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a woman kneels","line_ko":"여자"}"""),
+            ScriptedChat.Ok($$"""{"nude_or_sex":true,"line":"{{full}}","line_ko":"여자"}"""));
+        Assert.Equal(full, (await new SentenceReading(story).RetryLineAsync("p", Note("1", "s"), FullBefore, CancellationToken.None))?.En);
+    }
+
+    /// <summary>두 번 다 짧으면 더 긴 쪽(앞 문장과 다른 것 중에서).</summary>
+    [Fact]
+    public async Task RetryPictureLine_BothShort_TakesTheFuller()
+    {
+        var chat = new ScriptedChat(
+            ScriptedChat.Ok("""{"line":"A woman kneels by a man","line_ko":"남자 곁"}"""),
+            ScriptedChat.Ok("""{"line":"A woman kneels","line_ko":"무릎"}"""));
+        Assert.Equal("A woman kneels by a man", (await new SentenceReading(chat).RetryPictureLineAsync(Note("1", "s"), FullBefore, CancellationToken.None))?.En);
+
+        var later = new ScriptedChat(
+            ScriptedChat.Ok("""{"line":"A woman kneels","line_ko":"무릎"}"""),
+            ScriptedChat.Ok("""{"line":"A woman kneels by a man","line_ko":"남자 곁"}"""));
+        Assert.Equal("A woman kneels by a man", (await new SentenceReading(later).RetryPictureLineAsync(Note("1", "s"), FullBefore, CancellationToken.None))?.En);
+    }
+
+    /// <summary>JoyCaption만의 [다시 받기]도 같은 규칙: 앞 문장과 같거나 많이 짧으면 한 번 더, 둘 다면 더 긴 쪽.</summary>
+    [Fact]
+    public async Task CaptionLine_Again_ShorterOrSame_AsksAgain()
+    {
+        const string full = "The woman kneels on the tiled kitchen floor holding a tray as a man leans over her shoulder.";
+        var chat = new ScriptedChat(new ChatReply("The woman kneels.", "stop"), new ChatReply(full, "stop"));
+        Assert.Equal(full.TrimEnd('.'), (await new SentenceReading(chat).CaptionLineAsync(new byte[] { 1 }, again: true, CancellationToken.None, FullBefore))?.En);
+        Assert.Equal(new[] { 0.8, 1.0 }, chat.Asks.Select(a => a.Temperature));
+
+        var same = new ScriptedChat(new ChatReply(FullBefore, "stop"), new ChatReply("The woman kneels by a man.", "stop"));
+        Assert.Equal("The woman kneels by a man", (await new SentenceReading(same).CaptionLineAsync(new byte[] { 1 }, again: true, CancellationToken.None, FullBefore))?.En);
     }
 
     [Fact]

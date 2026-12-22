@@ -107,19 +107,29 @@ public sealed class SentenceReading(ILlmChat chat)
 
     /// <summary>JoyCaption만: 그림 한 장을 보고 카드 문장 하나(70단어 이하)를 받는다. 글 그대로 받는다(JSON 아님).
     /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더. 끝까지 금지어면 문장마다 고치고 못 고친 문장만 뺀다. 넣기 전 다듬기는 Qwen 문장과 같다.
-    /// 답이 하나도 없으면 null. <paramref name="again"/>: [다시 받기] — 더 뜨겁게.</summary>
-    public async Task<SceneLine?> CaptionLineAsync(byte[] jpeg, bool again, CancellationToken ct)
+    /// 답이 하나도 없으면 null. <paramref name="again"/>: [다시 받기] — 더 뜨겁게, 앞 문장(<paramref name="previousEn"/>)과 같거나 많이 짧으면
+    /// 한 번 더(<see cref="RetryAsync"/>와 같은 규칙).</summary>
+    public async Task<SceneLine?> CaptionLineAsync(byte[] jpeg, bool again, CancellationToken ct, string previousEn = "")
     {
         string? banned = null;
+        SceneLine? first = null, fuller = null;
         foreach (var temperature in again ? RetryTemperatures : CaptionTemperatures)
         {
             var reply = await chat.AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.CaptionLine(), jpeg, temperature, CaptionLineTokens, Plain: true), ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("JoyCaption 문장", reply); continue; }
-            if (!HasBanned(text)) return Finished(new SceneLine(true, text, ""));
-            banned = text;
+            if (HasBanned(text)) { banned = text; continue; }
+            var line = Finished(new SceneLine(true, text, ""));
+            if (!again) return line;
+            if (line.En.Length > 0 && !Same(line.En, previousEn))
+            {
+                if (FullAgainst(line.En, previousEn)) return line;
+                fuller = Fuller(fuller, line);
+            }
+            first ??= line;
         }
+        if ((fuller ?? first) is { } got) return got;
         if (banned is null) return null;
         var repaired = SentenceGuard.RepairLong(banned);
         return repaired.Length == 0 ? new SceneLine(true, "", "") : Finished(new SceneLine(true, repaired, ""));
@@ -268,8 +278,8 @@ public sealed class SentenceReading(ILlmChat chat)
     }
 
     /// <summary>고치기 도구의 "다시 받기": 그 그림의 문장을 같은 질문으로 더 뜨겁게(0.8) 받는다. 앞 문장(<paramref name="previousEn"/>)은
-    /// 질문에 넣지 않는다 — 넣으면 따라 쓴다. 같은 문장이거나 쓸 수 없으면 한 번 더(1.0). 그래도면 그 답을 돌려준다(부르는 쪽이 알린다).
-    /// 두 번 다 못 읽으면 null.</summary>
+    /// 질문에 넣지 않는다 — 넣으면 따라 쓴다. 같은 문장이거나 쓸 수 없거나 앞 문장보다 많이 짧으면(<see cref="FullShare"/>) 한 번 더(1.0).
+    /// 두 번 다 짧으면 더 긴 쪽, 쓸 것이 없으면 첫 답을 돌려준다(부르는 쪽이 알린다). 두 번 다 못 읽으면 null.</summary>
     public Task<SceneLine?> RetryPictureLineAsync(PageNote page, string previousEn, CancellationToken ct) =>
         string.IsNullOrWhiteSpace(page.Reading.Scene)
             ? Task.FromResult<SceneLine?>(new SceneLine(true, "", ""))
@@ -281,7 +291,7 @@ public sealed class SentenceReading(ILlmChat chat)
 
     private async Task<SceneLine?> RetryAsync(string prompt, int tokens, Func<string, SceneLine?> parse, string previousEn, CancellationToken ct)
     {
-        SceneLine? first = null;
+        SceneLine? first = null, fuller = null;
         int room = tokens;
         foreach (var temperature in RetryTemperatures)
         {
@@ -289,11 +299,27 @@ public sealed class SentenceReading(ILlmChat chat)
             room = More(reply, tokens);
             if (parse(reply.Content) is not { } parsed) { Unreadable("장면 문장 다시 받기", reply); continue; }
             var line = Finished(parsed);
-            if (line.NudeOrSex && line.En.Length > 0 && !line.En.Trim().Equals(previousEn.Trim(), StringComparison.OrdinalIgnoreCase)) return line;
+            if (line.NudeOrSex && line.En.Length > 0 && !Same(line.En, previousEn))
+            {
+                if (FullAgainst(line.En, previousEn)) return line;
+                fuller = Fuller(fuller, line);
+            }
             first ??= line;
         }
-        return first;
+        return fuller ?? first;
     }
+
+    /// <summary>다시 받은 문장은 앞 문장 낱말 수의 이만큼은 되어야 바로 받는다. 처음 받기는 차가운 온도(0.3)의 꼼꼼한 답인데 다시 받기는 더 뜨겁고,
+    /// 질문은 길이의 위만 정해(최대 몇 낱말) 뜨거운 답이 짧게 끝나곤 했다 — 사용자가 본 "다시 받으면 문장이 짧아짐"(2026-12-22).</summary>
+    private const double FullShare = 0.8;
+
+    private static int Words(string text) => text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+
+    private static bool FullAgainst(string en, string previousEn) => Words(en) >= Math.Ceiling(Words(previousEn) * FullShare);
+
+    private static SceneLine Fuller(SceneLine? kept, SceneLine line) => kept is not null && Words(kept.En) >= Words(line.En) ? kept : line;
+
+    private static bool Same(string a, string b) => a.Trim().Equals(b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private static readonly double[] RetryTemperatures = [0.8, 1.0];
     private static readonly double[] FirstTemperatures = [0.3, 0.6];

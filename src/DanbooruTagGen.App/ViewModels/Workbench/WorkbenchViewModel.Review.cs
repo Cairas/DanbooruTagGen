@@ -36,7 +36,7 @@ public sealed partial class WorkbenchViewModel
         public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct)
         {
             if (row.Key is not string id || !pages.TryGetValue(id, out var page)) return Task.FromResult(FixReply.Failed("이 그림은 읽은 내용이 없어 다시 받을 수 없습니다."));
-            if (direct) return owner.DirectRetryAsync(session, id, ct);
+            if (direct) return owner.DirectRetryAsync(session, id, row.En, ct);
             return RetryLineAsync(session, owner.Reader, page, story, story ? Premise() : "", row.En, ct);
         }
 
@@ -63,8 +63,8 @@ public sealed partial class WorkbenchViewModel
         return LineReply(call);
     }
 
-    /// <summary>JoyCaption만의 [다시 받기]: 그 그림의 원본을 JoyCaption이 더 뜨겁게 다시 보고 문장 하나.</summary>
-    private async Task<FixReply> DirectRetryAsync(FixSession session, string imageId, CancellationToken ct)
+    /// <summary>JoyCaption만의 [다시 받기]: 그 그림의 원본을 JoyCaption이 더 뜨겁게 다시 보고 문장 하나(앞 문장 <paramref name="previous"/>과 같거나 많이 짧으면 한 번 더).</summary>
+    private async Task<FixReply> DirectRetryAsync(FixSession session, string imageId, string previous, CancellationToken ct)
     {
         if (Document.Meta.Images.FirstOrDefault(i => i.Id == imageId)?.SourcePath is not { } path || !File.Exists(path))
             return FixReply.Failed("원본 파일이 없어 다시 받을 수 없습니다 — 원래 문장을 둡니다.");
@@ -72,7 +72,7 @@ public sealed partial class WorkbenchViewModel
         try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(path), ct); }
         catch (ImageLoadException ex) { return FixReply.Failed($"{ex.Reason} — 원래 문장을 둡니다."); }
         var call = await session.CaptionAsync(async (chat, token) =>
-            new Answer(await new SentenceReading(chat) { Log = LogUnreadable }.CaptionLineAsync(jpeg, again: true, token)), ct);
+            new Answer(await new SentenceReading(chat) { Log = LogUnreadable }.CaptionLineAsync(jpeg, again: true, token, previous)), ct);
         return LineReply(call);
     }
 
