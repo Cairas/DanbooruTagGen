@@ -1,5 +1,6 @@
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
+using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.Tests;
 
@@ -35,6 +36,43 @@ public sealed class WorkbenchStoreTests : IDisposable
         Assert.Equal(saved.Lines["i1"], back.Lines["i1"]);
         Assert.Equal(["i1"], back.Edited);
         Assert.True(back.Direct);   // JoyCaption만으로 받은 결과
+    }
+
+    /// <summary>읽은 내용 지우기: 지난 결과 파일도 지운다(다시 열어도 돌아오지 않게). 없어도 오류가 아니다.</summary>
+    [Fact]
+    public void DeleteAnalysis_RemovesFile_MissingIsFine()
+    {
+        var saved = new DanbooruTagGen.Core.Workbench.Reading.SavedAnalysis(ImagesKind.Story, DateTime.Now, null, [],
+            new Dictionary<string, DanbooruTagGen.Core.Workbench.Reading.SceneLine>(), "");
+        WorkbenchStore.SaveAnalysis(_root, "r1", saved);
+        WorkbenchStore.DeleteAnalysis(_root, "r1");
+        Assert.Null(WorkbenchStore.LoadAnalysis(_root, "r1"));
+        WorkbenchStore.DeleteAnalysis(_root, "r1");
+        WorkbenchStore.DeleteAnalysis(_root, "none");
+    }
+
+    /// <summary>레시피를 열 때 고르는 지난 결과: 파일이 기록 것보다 새로우면 파일, 지운 뒤면 지운 때보다 오래된 것은 버린다 —
+    /// 기록(meta.json)에 남은 옛 결과가 지운 뒤 다시 열 때 돌아오지 않게. 지운 뒤 새로 돌린 결과는 남는다.</summary>
+    [Fact]
+    public void PickAnalysis_FileNewerWins_ClearedDropsOlder()
+    {
+        SavedAnalysis At(DateTime at) => new(ImagesKind.Story, at, null, [], new Dictionary<string, SceneLine>(), "");
+        var kept = At(DateTime.Now.AddHours(-2));
+        Assert.Same(kept, WorkbenchStore.PickAnalysis(_root, "r1", kept));          // 파일도 지운 적도 없으면 기록 것
+        Assert.Null(WorkbenchStore.PickAnalysis(_root, "r1", null));
+        var older = At(DateTime.Now.AddHours(-3));
+        WorkbenchStore.SaveAnalysis(_root, "r1", older);
+        Assert.Same(kept, WorkbenchStore.PickAnalysis(_root, "r1", kept));          // 파일이 더 오래되면 기록 것
+        var newer = At(DateTime.Now.AddHours(-1));
+        WorkbenchStore.SaveAnalysis(_root, "r1", newer);
+        Assert.Equal(newer.At, WorkbenchStore.PickAnalysis(_root, "r1", kept)?.At); // 파일이 더 새로우면 파일
+
+        WorkbenchStore.DeleteAnalysis(_root, "r1");
+        Assert.Null(WorkbenchStore.PickAnalysis(_root, "r1", kept));                // 지운 뒤에는 기록에 남은 옛 결과도 버린다
+        var after = At(DateTime.Now.AddMinutes(1));
+        WorkbenchStore.SaveAnalysis(_root, "r1", after);
+        Assert.Equal(after.At, WorkbenchStore.PickAnalysis(_root, "r1", kept)?.At); // 지운 뒤 새로 돌린 결과는 남는다
+        Assert.Same(after, WorkbenchStore.PickAnalysis(_root, "r1", after));
     }
 
     [Fact]

@@ -202,9 +202,8 @@ public sealed partial class WorkbenchViewModel : ObservableObject
                 var opened = WorkbenchDocument.Open(copy, meta);
                 try
                 {
-                    // 지난 문장 분석은 레시피를 저장하지 않아도 폴더에 남는다 — 기록 것보다 새로우면 그것을
-                    if (WorkbenchStore.LoadAnalysis(AppPaths.WorkbenchDir, copy.Id) is { } analysis && !(opened.Meta.LastAnalysis?.At >= analysis.At))
-                        opened.Meta.LastAnalysis = analysis;
+                    // 지난 문장 분석은 레시피를 저장하지 않아도 폴더에 남는다 — 기록 것보다 새로우면 그것을, 지운 뒤면 그보다 오래된 것은 버린다
+                    opened.Meta.LastAnalysis = WorkbenchStore.PickAnalysis(AppPaths.WorkbenchDir, copy.Id, opened.Meta.LastAnalysis);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Exception("지난 문장 분석 읽기 실패", ex); }
                 return (opened, trouble);

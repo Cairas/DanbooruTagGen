@@ -90,7 +90,8 @@ public sealed partial class WorkbenchViewModel
             return;
         }
         var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) { Direct = l.Text.Direct } : null;
-        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun) is not { } start) return;
+        Func<Window, bool>? clear = Document.Meta.Images.Any(i => i.Reading is not null) || Document.Meta.LastAnalysis is not null ? AskClearReadings : null;
+        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear) is not { } start) return;
         if (start.Reopen && last is { } reopen)
         {
             await ReopenAsync(reopen);
@@ -221,6 +222,60 @@ public sealed partial class WorkbenchViewModel
         if (stopped is null && describe.Count > 0)
             stopped = await Run(LlmPhase.Caption, chat => DescribePagesAsync(chat, describe, readings, failures, job, ct, again));
         return stopped;
+    }
+
+    /// <summary>읽은 내용 지우기에서 지울 것: 원본이 있는 그림의 읽은 내용 수, 원본이 없어 남길 수, 지난 결과가 있는지.</summary>
+    internal (int Cleared, int Kept, bool Last) ClearCounts()
+    {
+        int cleared = 0, kept = 0;
+        foreach (var image in Document.Meta.Images.Where(i => i.Reading is not null))
+            if (image.SourcePath is { } path && File.Exists(path)) cleared++;
+            else kept++;
+        return (cleared, kept, Document.Meta.LastAnalysis is not null);
+    }
+
+    /// <summary>읽은 내용 지우기(설계 2026-12-22): 원본이 있는 그림의 읽은 내용을 사본으로 바꿔 지우고(되돌리기 한 번으로 돌아온다),
+    /// 지난 결과를 문서와 파일에서 지운다(돌아오지 않는다 — 되돌리기와 상관없이 남는 것이라). 원본이 없는 그림은 다시 읽을 수 없어 남긴다. 지운 그림 수.</summary>
+    internal int ClearReadings()
+    {
+        var images = Document.Meta.Images;
+        int cleared = 0;
+        for (int i = 0; i < images.Count; i++)
+            if (images[i].Reading is not null && images[i].SourcePath is { } path && File.Exists(path))
+            {
+                images[i] = images[i].WithReading(null);
+                cleared++;
+            }
+        Document.Meta.LastAnalysis = null;
+        var (root, id) = (AppPaths.WorkbenchDir, Document.Recipe.Id);
+        _analysisWrite = _analysisWrite.ContinueWith(_ =>   // 쓰던 지난 결과가 끝난 뒤에 지운다
+        {
+            try { WorkbenchStore.DeleteAnalysis(root, id); }
+            catch (Exception ex) { AppLog.Exception("지난 문장 분석 지우기 실패", ex); }
+        }, TaskScheduler.Default);
+        if (cleared > 0) Commit("읽은 내용 지우기");
+        SaveDraft();
+        return cleared;
+    }
+
+    /// <summary>첫 창의 [읽은 내용 지우기…]: 무엇을 지우는지 보이고 확인을 받아 지운다. 지웠으면 참.</summary>
+    private bool AskClearReadings(Window owner)
+    {
+        var (cleared, kept, last) = ClearCounts();
+        var keptNote = kept > 0 ? $" 원본이 없는 {kept}장은 다시 읽을 수 없어 남깁니다." : "";
+        if (cleared == 0 && !last)
+        {
+            ChoiceDialog.Ask(owner, "읽은 내용 지우기", "지울 것이 없습니다." + keptNote, 0, "확인");
+            return false;
+        }
+        var what = cleared > 0 && last ? $"그림 {cleared}장의 읽은 내용과 지난 결과를" : cleared > 0 ? $"그림 {cleared}장의 읽은 내용을" : "지난 결과를";
+        var undo = cleared > 0 && last ? " 읽은 내용은 되돌리기(Ctrl+Z)로 돌아오지만 지난 결과는 돌아오지 않습니다."
+            : cleared > 0 ? " 되돌리기(Ctrl+Z)로 돌아옵니다." : " 지난 결과는 되돌리기로 돌아오지 않습니다.";
+        var message = $"{what} 지웁니다. 다음 [시작]에서 처음부터 다시 읽습니다. 카드에 넣은 문장은 그대로 둡니다.{keptNote}{undo}";
+        if (ChoiceDialog.Ask(owner, "읽은 내용 지우기", message, 1, "지우기", "취소") != 0) return false;
+        int n = ClearReadings();
+        StatusText = (n > 0 ? $"그림 {n}장의 읽은 내용을 지웠습니다" : "지난 결과를 지웠습니다") + " — 다음 문장 분석은 처음부터 읽습니다.";
+        return true;
     }
 
     /// <summary>JoyCaption만(설계 2026-12-22): 읽기 단계 없이 JoyCaption이 카드에 이어진 그림을 하나씩 보고 문장을 바로 쓴다 → 서로 다른 그림과 같은 확인 창 · 넣기.

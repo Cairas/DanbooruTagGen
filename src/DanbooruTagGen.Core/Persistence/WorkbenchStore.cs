@@ -1,3 +1,4 @@
+using System.Globalization;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench;
 
@@ -15,6 +16,7 @@ public static class WorkbenchStore
     private const string ThumbExtension = ".jpg";
     private const string DraftFileName = "draft.json";
     private const string AnalysisFileName = "last-analysis.json";
+    private const string ClearedFileName = "last-analysis.cleared";
 
     /// <summary>레시피 Id로 폴더를 만든다. Id가 경로처럼 생겼으면(구분자·"..") 거부한다 — 부가 파일이 엉뚱한 곳에 써지지 않게.</summary>
     public static string DirFor(string root, string recipeId)
@@ -34,6 +36,32 @@ public static class WorkbenchStore
         var dir = DirFor(root, recipeId);
         Directory.CreateDirectory(dir);
         JsonStore.SaveAtomic(analysis, Path.Combine(dir, AnalysisFileName));
+    }
+
+    /// <summary>지난 문장 분석 파일을 지우고(읽은 내용 지우기) 지운 때를 적는다 — 저장해 둔 기록(meta.json)에 남은 옛 결과가
+    /// 다시 열 때 돌아오지 않게(<see cref="PickAnalysis"/>). 파일이 없어도 오류가 아니다.</summary>
+    public static void DeleteAnalysis(string root, string recipeId)
+    {
+        var dir = DirFor(root, recipeId);
+        var path = Path.Combine(dir, AnalysisFileName);
+        if (File.Exists(path)) File.Delete(path);
+        if (!Directory.Exists(dir)) return;   // 아무것도 남긴 적 없는 레시피 — 돌아올 것도 없다
+        File.WriteAllText(Path.Combine(dir, ClearedFileName), DateTime.Now.ToString("O", CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>레시피를 열 때 쓸 지난 결과: 폴더의 파일이 기록 것(<paramref name="kept"/>)보다 새로우면 파일, 아니면 기록 것.
+    /// 고른 것이 마지막으로 지운 때보다 오래됐으면 null(지운 뒤 새로 돌린 결과는 남는다).</summary>
+    public static Workbench.Reading.SavedAnalysis? PickAnalysis(string root, string recipeId, Workbench.Reading.SavedAnalysis? kept)
+    {
+        var file = LoadAnalysis(root, recipeId);
+        var best = file is not null && !(kept?.At >= file.At) ? file : kept;
+        return best is not null && ClearedAt(root, recipeId) is { } cleared && cleared >= best.At ? null : best;
+    }
+
+    private static DateTime? ClearedAt(string root, string recipeId)
+    {
+        var path = Path.Combine(DirFor(root, recipeId), ClearedFileName);
+        return File.Exists(path) && DateTime.TryParse(File.ReadAllText(path), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null;
     }
 
     public static WorkbenchMeta? LoadMeta(string root, string recipeId) =>

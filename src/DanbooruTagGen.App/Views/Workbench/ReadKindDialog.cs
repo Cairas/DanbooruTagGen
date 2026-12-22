@@ -38,12 +38,17 @@ public sealed class ReadKindDialog : Window
     private readonly Func<ImagesKind, ReadMode, ReadCounts> _count;
     private readonly ImagesKind? _remembered;
     private readonly List<Button> _starts = new();
+    private readonly StackPanel _panel;
+    private UIElement? _lastPanel;
+    private Func<Window, bool>? _clear;
     private ReadStart? _result;
 
-    internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last)
+    /// <param name="clear">[읽은 내용 지우기…]가 할 일(확인을 받아 지웠으면 참). 지울 것이 없으면 null — 버튼이 없다.</param>
+    internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last, Func<Window, bool>? clear = null)
     {
         _count = counts;
         _remembered = remembered;
+        _clear = clear;
         Title = "문장 분석 — 어떤 그림인가요?";
         Width = 520;
         SizeToContent = SizeToContent.Height;
@@ -51,8 +56,8 @@ public sealed class ReadKindDialog : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         var first = counts(remembered ?? ImagesKind.Story, mode);
-        var panel = new StackPanel { Margin = new Thickness(14) };
-        if (last is not null) panel.Children.Add(LastPanel(last));
+        var panel = _panel = new StackPanel { Margin = new Thickness(14) };
+        if (last is not null) panel.Children.Add(_lastPanel = LastPanel(last));
         panel.Children.Add(new TextBlock { Text = $"참고 이미지 {first.ToRead + first.AlreadyRead}장", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
         _story = Option("이어지는 작품", "만화 한 편이나 같은 인물이 이어지는 CG. 전체 줄거리를 정리해 공통 전제를 만들고, 장면마다 문장을 씁니다.", remembered == ImagesKind.Story);
         _separate = Option("서로 다른 그림", "인물도 상황도 제각각인 그림 모음. 줄거리와 전제 없이 그림마다 문장을 하나씩 씁니다.", remembered == ImagesKind.Separate);
@@ -97,9 +102,10 @@ public sealed class ReadKindDialog : Window
         spec.Id == LlmModels.Qwen3Vl8B.Id ? $"{spec.Name} (지금까지 쓰던 것)" : $"{spec.Name} (새 세대, {spec.ApproxDownloadText} 받음)";
 
     /// <summary>고른 것, 취소면 null. <paramref name="counts"/>: 종류 · 방식으로 읽을 그림 수를 센다(고를 때마다 부른다).</summary>
-    public static ReadStart? Ask(Window? owner, ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last = null)
+    public static ReadStart? Ask(Window? owner, ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last = null,
+        Func<Window, bool>? clear = null)
     {
-        var dialog = new ReadKindDialog(remembered, counts, mode, last) { Owner = owner ?? Application.Current.MainWindow };
+        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear) { Owner = owner ?? Application.Current.MainWindow };
         dialog.ShowDialog();
         return dialog._result;
     }
@@ -118,6 +124,7 @@ public sealed class ReadKindDialog : Window
         _caption.IsEnabled = !mode.Direct;
         _buttons.Children.Clear();
         _starts.Clear();
+        if (_clear is not null) _buttons.Children.Add(ClearButton());
         if (mode.Direct)
         {
             // JoyCaption만: 읽은 내용을 쓰지 않으니 이미 읽은 수 · 다시 읽기는 없다. 그림 종류와 상관없이 그림마다 한 문장
@@ -146,6 +153,25 @@ public sealed class ReadKindDialog : Window
         }
         _buttons.Children.Add(new Button { Content = "취소", IsCancel = true, Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(6, 0, 0, 0) });
         foreach (var b in _starts) b.IsEnabled = _story.IsChecked == true || _separate.IsChecked == true;
+    }
+
+    /// <summary>[읽은 내용 지우기…]: 지웠으면 지난 결과 칸과 이 버튼을 없애고 수를 다시 센다(다음 [시작]은 처음부터).</summary>
+    private Button ClearButton()
+    {
+        var b = new Button { Content = "읽은 내용 지우기…", Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(0, 0, 18, 0),
+            ToolTip = "그림마다 읽은 내용과 지난 결과를 지우고 처음부터 다시 읽습니다. 카드에 넣은 문장은 그대로입니다." };
+        b.Click += (_, _) =>
+        {
+            if (_clear?.Invoke(this) != true) return;
+            _clear = null;
+            if (_lastPanel is not null)
+            {
+                _panel.Children.Remove(_lastPanel);
+                _lastPanel = null;
+            }
+            Recount();
+        };
+        return b;
     }
 
     private Button Start(string text, bool isDefault, Func<ReadStart, ReadStart> shape)
