@@ -3,9 +3,50 @@ namespace DanbooruTagGen.Core.Workbench.Reading;
 /// <summary>문장 분석의 질문 순서: 쪽 읽기(그림) → 사실 묻기(글) → 전제 후보 → 장면 문장. 서로 다른 그림이면 쪽 읽기 → 그림마다 한 문장.
 /// 한 번에 전제를 물으면 흔들려서(실험) 작게 나눠 묻는다. 모델은 <see cref="ILlmChat"/> 뒤에 있어 가짜로 시험한다.
 /// 금지어는 지시로 막고, 나오면 한 번 다시 묻고, 그래도 있으면 고치거나(<see cref="SentenceGuard.Repair"/>) 그 문장을 버린다.</summary>
+/// <summary>장면 문장을 줄마다 받은 것. 도중에 멈춰도 그때까지 받은 것이 남는다. 질문이 오류로 끝난 줄(서버 오류 · 제한 시간)은 비워 두고
+/// 다른 줄은 계속 묻는다 — 연달아 <see cref="SentenceReading.ErrorStreak"/>번 오류면(서버가 멎은 것) 나머지는 묻지 않는다(<see cref="GaveUp"/>).</summary>
+public sealed class LineAnswers(int count)
+{
+    internal readonly object Gate = new();
+    private int _streak;
+    private volatile bool _gaveUp;
+
+    /// <summary>줄마다 받은 문장. 못 읽었거나 오류 · 묻지 않은 줄은 null.</summary>
+    public SceneLine?[] Lines { get; } = new SceneLine?[count];
+
+    /// <summary>물어서 끝났다(답 · 못 읽음 · 오류). 거짓이면 묻기 전에 멈췄다.</summary>
+    public bool[] Asked { get; } = new bool[count];
+
+    public int Errors { get; private set; }
+    public Exception? LastError { get; private set; }
+    public bool GaveUp => _gaveUp;
+    public int Unasked => Asked.Count(a => !a);
+
+    internal void Answer(int index, SceneLine? line)
+    {
+        Lines[index] = line;
+        Asked[index] = true;
+        _streak = 0;
+    }
+
+    internal void Fail(int index, Exception error)
+    {
+        Asked[index] = true;
+        Errors++;
+        LastError = error;
+        if (++_streak >= SentenceReading.ErrorStreak) _gaveUp = true;
+    }
+}
+
 public sealed class SentenceReading(ILlmChat chat)
 {
     private const string LengthFinish = "length";
+
+    /// <summary>연달아 이만큼 오류면 나머지 장면 문장은 묻지 않는다.</summary>
+    public const int ErrorStreak = 3;
+
+    /// <summary>답을 읽지 못했을 때 남길 곳(끝난 이유와 길이만 — 문장 내용은 넘기지 않는다).</summary>
+    public Action<string>? Log { get; init; }
 
     /// <summary>레시피에 표정 칸이 있다 — 표정은 거기서 고르니 문장에 쓰지 말라고 한다(한 줄에서 부딪힌다).</summary>
     public bool ExpressionElsewhere { get; init; }
@@ -21,7 +62,7 @@ public sealed class SentenceReading(ILlmChat chat)
         {
             var reply = await chat.AskAsync(new ChatAsk(ReadingPrompts.System, prompt, jpeg, temperature, 1200), ct).ConfigureAwait(false);
             var page = ReadingParser.Page(reply.Content);
-            if (page is null) continue;
+            if (page is null) { Unreadable("그림 읽기", reply); continue; }
             bool complete = reply.FinishReason != LengthFinish;
             if (complete && !HasBanned(page.Scene, page.SceneKo)) return page;
             if (best is null || complete) best = page;
@@ -99,10 +140,12 @@ public sealed class SentenceReading(ILlmChat chat)
     {
         var prompt = LinePrompt(premise, page);
         SceneLine? line = null;
+        int tokens = LineTokens;
         foreach (var temperature in new[] { 0.3, 0.6 })
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, LineTokens), ct).ConfigureAwait(false);
-            if (ReadingParser.Line(reply.Content) is not { } parsed) continue;
+            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, tokens), ct).ConfigureAwait(false);
+            tokens = More(reply, LineTokens);
+            if (ReadingParser.Line(reply.Content) is not { } parsed) { Unreadable("장면 문장", reply); continue; }
             line = parsed;
             if (!parsed.NudeOrSex || !HasBanned(parsed.En, parsed.Ko)) break;
         }
@@ -112,22 +155,42 @@ public sealed class SentenceReading(ILlmChat chat)
     /// <summary>쪽마다 장면 문장(<see cref="LineAsync"/>)을 한꺼번에 묻는다 — 쪽끼리는 기대지 않는다. 결과는 <paramref name="pages"/> 순서,
     /// <paramref name="done"/>에는 끝난 수를 알린다(끝나는 순서는 섞인다).</summary>
     public Task<IReadOnlyList<SceneLine?>> LinesAsync(string premise, IReadOnlyList<PageNote> pages, IProgress<int>? done, CancellationToken ct) =>
-        EachAsync(pages, p => LinePrompt(premise, p), LineTokens, (p, token) => LineAsync(premise, p, token), done, ct);
+        AllAsync(pages.Count, into => LinesAsync(premise, pages, into, done, ct));
+
+    /// <summary><see cref="LinesAsync(string, IReadOnlyList{PageNote}, IProgress{int}?, CancellationToken)"/>와 같되 받는 대로 <paramref name="into"/>에 —
+    /// 한 줄의 오류는 그 줄만 비우고, 멈추면(취소) 예외를 올려도 받은 것은 <paramref name="into"/>에 남는다.</summary>
+    public Task LinesAsync(string premise, IReadOnlyList<PageNote> pages, LineAnswers into, IProgress<int>? done, CancellationToken ct) =>
+        EachAsync(pages, p => LinePrompt(premise, p), LineTokens, (p, token) => LineAsync(premise, p, token), into, done, ct);
 
     /// <summary>서로 다른 그림: 줄거리도 전제도 묻지 않고 그림마다 혼자서 온전한 문장 하나. 순서와 <paramref name="done"/>은 <see cref="LinesAsync"/>와 같다.
     /// 쓸 문장을 못 받은 그림은 빈 문장(답을 아예 못 읽었으면 null).</summary>
     public Task<IReadOnlyList<SceneLine?>> PictureLinesAsync(IReadOnlyList<PageNote> pages, IProgress<int>? done, CancellationToken ct) =>
-        EachAsync(pages, PicturePrompt, PictureTokens, PictureLineAsync, done, ct);
+        AllAsync(pages.Count, into => PictureLinesAsync(pages, into, done, ct));
+
+    /// <summary>받는 대로 <paramref name="into"/>에(<see cref="LinesAsync(string, IReadOnlyList{PageNote}, LineAnswers, IProgress{int}?, CancellationToken)"/>와 같은 규칙).</summary>
+    public Task PictureLinesAsync(IReadOnlyList<PageNote> pages, LineAnswers into, IProgress<int>? done, CancellationToken ct) =>
+        EachAsync(pages, PicturePrompt, PictureTokens, PictureLineAsync, into, done, ct);
+
+    /// <summary>결과만 받는 쪽: 서버가 멎어 그만 물었으면 그 오류를 올린다(받은 것을 보일 곳이 없다).</summary>
+    private static async Task<IReadOnlyList<SceneLine?>> AllAsync(int count, Func<LineAnswers, Task> run)
+    {
+        var into = new LineAnswers(count);
+        await run(into).ConfigureAwait(false);
+        if (into is { GaveUp: true, LastError: { } error }) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+        return into.Lines;
+    }
 
     private async Task<SceneLine?> PictureLineAsync(PageNote page, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(page.Reading.Scene)) return new SceneLine(true, "", "");   // 설명이 없으면 지어낼 뿐이다
         var prompt = PicturePrompt(page);
         SceneLine? line = null;
+        int tokens = PictureTokens;
         foreach (var temperature in new[] { 0.3, 0.6 })
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, PictureTokens), ct).ConfigureAwait(false);
-            if (ReadingParser.Picture(reply.Content) is not { } parsed) continue;
+            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, tokens), ct).ConfigureAwait(false);
+            tokens = More(reply, PictureTokens);
+            if (ReadingParser.Picture(reply.Content) is not { } parsed) { Unreadable("장면 문장", reply); continue; }
             if (line is null || parsed.En.Length > 0) line = parsed;
             if (parsed.En.Length > 0 && !HasBanned(parsed.En, parsed.Ko)) break;
         }
@@ -149,10 +212,12 @@ public sealed class SentenceReading(ILlmChat chat)
     private async Task<SceneLine?> RetryAsync(string prompt, int tokens, Func<string, SceneLine?> parse, string previousEn, CancellationToken ct)
     {
         SceneLine? first = null;
+        int room = tokens;
         foreach (var temperature in RetryTemperatures)
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, tokens), ct).ConfigureAwait(false);
-            if (parse(reply.Content) is not { } parsed) continue;
+            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, room), ct).ConfigureAwait(false);
+            room = More(reply, tokens);
+            if (parse(reply.Content) is not { } parsed) { Unreadable("장면 문장 다시 받기", reply); continue; }
             var line = Finished(parsed);
             if (line.NudeOrSex && line.En.Length > 0 && !line.En.Trim().Equals(previousEn.Trim(), StringComparison.OrdinalIgnoreCase)) return line;
             first ??= line;
@@ -180,20 +245,41 @@ public sealed class SentenceReading(ILlmChat chat)
         return string.IsNullOrEmpty(en) ? new SceneLine(true, "", "") : new SceneLine(true, en, LineFinish.Ko(line.Ko));
     }
 
-    private static async Task<IReadOnlyList<SceneLine?>> EachAsync(IReadOnlyList<PageNote> pages, Func<PageNote, string> prompt, int tokens,
-        Func<PageNote, CancellationToken, Task<SceneLine?>> ask, IProgress<int>? done, CancellationToken ct)
+    private static async Task EachAsync(IReadOnlyList<PageNote> pages, Func<PageNote, string> prompt, int tokens,
+        Func<PageNote, CancellationToken, Task<SceneLine?>> ask, LineAnswers into, IProgress<int>? done, CancellationToken ct)
     {
         // 가장 큰 쪽의 질문으로 동시 개수를 정한다(재시도는 그 요청 안에서 차례로).
         int largest = pages.Select(p => ChatParallel.Cost(new ChatAsk(null, prompt(p), null, 0, tokens))).DefaultIfEmpty(0).Max();
-        var gate = new object();
         int finished = 0;
-        return await ChatParallel.MapAsync(pages, ChatParallel.Degree(largest), async (page, _, token) =>
+        await ChatParallel.MapAsync(pages, ChatParallel.Degree(largest), async (page, index, token) =>
         {
-            var line = await ask(page, token).ConfigureAwait(false);
-            lock (gate) done?.Report(++finished);
-            return line;
+            if (into.GaveUp) return 0;   // 서버가 멎었다 — 기다리던 것은 묻지 않는다
+            try
+            {
+                var line = await ask(page, token).ConfigureAwait(false);
+                lock (into.Gate)
+                {
+                    into.Answer(index, line);
+                    done?.Report(++finished);
+                }
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)   // 서버 오류 · 제한 시간 — 그 줄만. 멈춘 것(취소)은 그대로 올린다
+            {
+                lock (into.Gate)
+                {
+                    into.Fail(index, ex);
+                    done?.Report(++finished);
+                }
+            }
+            return 0;
         }, ct).ConfigureAwait(false);
     }
+
+    /// <summary>답이 최대 길이에서 잘렸으면 다음 물음은 두 배로 — 같은 길이면 또 잘린다.</summary>
+    private static int More(ChatReply reply, int tokens) => reply.FinishReason == LengthFinish ? tokens * 2 : tokens;
+
+    private void Unreadable(string what, ChatReply reply) =>
+        Log?.Invoke($"문장 분석 · {what}: 답을 읽지 못함 — 끝난 이유 {reply.FinishReason ?? "없음"}, {reply.Content.Length}자");
 
     private const int LineTokens = 200;
     private const int PictureTokens = 260;   // 전제 몫까지 담아 문장이 길다

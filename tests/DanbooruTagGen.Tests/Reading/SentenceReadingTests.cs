@@ -144,6 +144,75 @@ public class SentenceReadingTests
         Assert.Equal(new[] { 1, 2, 3 }, done.Order());
     }
 
+    // 한 건이 서버 오류 · 제한 시간이어도 나머지는 받는다(전에는 하나가 실패하면 받은 것까지 버렸다)
+    [Fact]
+    public async Task Lines_OneRequestFails_OthersStillAnswered()
+    {
+        var pages = new[] { Note("1", "first scene"), Note("2", "second scene"), Note("3", "third scene") };
+        var chat = new AsyncChat((ask, _) => ask.User.Contains("second scene")
+            ? throw new HttpRequestException("server error")
+            : Task.FromResult(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"A woman kneels on the bed by the window","line_ko":"장면"}""")));
+        var into = new LineAnswers(pages.Length);
+        var done = new List<int>();
+        await new SentenceReading(chat).LinesAsync("premise", pages, into, new SyncProgress(done.Add), CancellationToken.None);
+
+        Assert.NotNull(into.Lines[0]);
+        Assert.Null(into.Lines[1]);
+        Assert.NotNull(into.Lines[2]);
+        Assert.Equal(1, into.Errors);
+        Assert.IsType<HttpRequestException>(into.LastError);
+        Assert.False(into.GaveUp);
+        Assert.Equal(0, into.Unasked);
+        Assert.Equal(new[] { 1, 2, 3 }, done.Order());
+    }
+
+    // 서버가 멎으면 모든 요청이 오류다 — 연달아 몇 번이면 나머지는 묻지 않는다
+    [Fact]
+    public async Task PictureLines_ErrorsInARow_StopAsking()
+    {
+        var pages = Enumerable.Range(0, 30).Select(i => Note($"{i}", $"scene {i}")).ToList();
+        var chat = new AsyncChat(async (_, ct) => { await Task.Delay(5, ct); throw new HttpRequestException("refused"); });
+        var into = new LineAnswers(pages.Count);
+        await new SentenceReading(chat).PictureLinesAsync(pages, into, null, CancellationToken.None);
+
+        Assert.True(into.GaveUp);
+        Assert.True(chat.Asks.Count < 10, $"{chat.Asks.Count}번 물음");
+        Assert.Equal(pages.Count - chat.Asks.Count, into.Unasked);
+        Assert.All(into.Lines, Assert.Null);
+    }
+
+    // 사용자가 멈추면 오류로 세지 않고 멈춘다 — 그때까지 받은 것은 남는다
+    [Fact]
+    public async Task Lines_Cancelled_ThrowsAndKeepsFinished()
+    {
+        var pages = new[] { Note("1", "first scene"), Note("2", "second scene") };
+        using var cts = new CancellationTokenSource();
+        var chat = new AsyncChat(async (ask, ct) =>
+        {
+            if (ask.User.Contains("second scene")) { cts.Cancel(); await Task.Delay(Timeout.Infinite, ct); }
+            return ScriptedChat.Ok("""{"nude_or_sex":true,"line":"A woman kneels on the bed by the window","line_ko":"장면"}""");
+        });
+        var into = new LineAnswers(pages.Length);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new SentenceReading(chat).LinesAsync("premise", pages, into, null, cts.Token));
+        Assert.Equal(0, into.Errors);
+        Assert.NotNull(into.Lines[0]);
+    }
+
+    // 길어서 잘린 답은 같은 길이로 다시 물으면 또 잘린다 — 두 번째는 두 배로. 못 읽은 답은 끝난 이유와 길이만 기록
+    [Fact]
+    public async Task PictureLine_Truncated_AsksAgainWithMoreRoom_AndLogs()
+    {
+        var chat = new ScriptedChat(new ChatReply("""{"line":"A woman reads a book by the""", "length"),
+            ScriptedChat.Ok("""{"line":"A woman reads a book by the window","line_ko":"읽는다"}"""));
+        var log = new List<string>();
+        var line = Assert.Single(await new SentenceReading(chat) { Log = log.Add }.PictureLinesAsync(new[] { Note("1", "scene") }, null, CancellationToken.None));
+        Assert.Equal("A woman reads a book by the window", line?.En);
+        Assert.Equal(chat.Asks[0].MaxTokens * 2, chat.Asks[1].MaxTokens);
+        var entry = Assert.Single(log);
+        Assert.Contains("length", entry);
+        Assert.DoesNotContain("woman", entry);   // 문장 내용은 남기지 않는다
+    }
+
     private sealed class SyncProgress(Action<int> report) : IProgress<int>
     {
         private readonly object _gate = new();
