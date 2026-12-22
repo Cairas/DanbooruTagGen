@@ -52,6 +52,56 @@ internal static partial class Checks
         Expect("그림 묘사는 묘사 세션만", FixSession.Serves(LlmPhase.Caption, LlmPhase.Caption) && !FixSession.Serves(LlmPhase.Pages, LlmPhase.Caption)
             && !FixSession.Serves(LlmPhase.Caption, LlmPhase.Text));
         Expect("다른 모델을 못 켰을 때 알릴 말", LlmSetupDialog.RepairText(LlmModels.Qwen35_9B).StartsWith("Qwen3.5 9B을(를) 켜지 못했습니다 — 이 서버 판이", StringComparison.Ordinal));
-        return Task.CompletedTask;
+        return RemoveModelsAsync();
+    }
+
+    /// <summary>받은 모델 지우기: 점검용 임시 모델 폴더에 가짜 파일을 두고 지운다(진짜 모델 폴더는 건드리지 않는다).</summary>
+    private static async Task RemoveModelsAsync()
+    {
+        Section("받은 모델 지우기");
+        var settings = _main.Settings;
+        var dir = Path.Combine(Path.GetTempPath(), "dtg-models-" + Guid.NewGuid().ToString("N"));
+        var (id, withCaption, direct) = (settings.LlmModelId, settings.CaptionInReading, settings.ReadingDirect);
+        void Put(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, new byte[16]);
+        }
+        try
+        {
+            Put(LlmInstaller.ServerPath(dir));
+            Put(Path.Combine(Path.GetDirectoryName(LlmInstaller.ServerPath(dir))!, "cudart64_13.dll"));
+            foreach (var spec in LlmModels.All)
+            {
+                Put(LlmInstaller.ModelPath(dir, spec));
+                Put(LlmInstaller.ProjectorPath(dir, spec));
+            }
+            var llm = new LlmService(dir, settings);
+            llm.UseWriter(LlmModels.Qwen35_9B.Id);
+            var said = llm.Remove(LlmModels.Qwen35_9B);
+            Expect("지금 쓰는 글 모델을 지우면 받아 둔 다른 것으로", llm.Writer == LlmModels.Qwen3Vl8B && said.Contains("Qwen3-VL 8B", StringComparison.Ordinal)
+                && !llm.IsReady(LlmModels.Qwen35_9B) && File.Exists(LlmInstaller.ServerPath(dir)), said);
+            llm.Caption = true;
+            llm.Direct = true;
+            said = llm.Remove(LlmModels.JoyCaption);
+            Expect("JoyCaption을 지우면 문장 분석에서 끔", !llm.Caption && !llm.Direct && said.Contains("JoyCaption 쓰기를 껐습니다", StringComparison.Ordinal), said);
+            Expect("받지 않은 것은 지울 수 없다고", llm.CannotRemove(LlmModels.Qwen35_9B) is { } why && why.Contains("받지 않은", StringComparison.Ordinal));
+
+            var window = OffScreen(new LlmModelsWindow(llm), 600, 520);
+            await Do("언어 모델 창", window.Show, window);
+            string Texts() => string.Join(" | ", Find<TextBlock>(window).Select(t => t.Text));
+            Expect("모델 셋 · 상태 · 버튼", LlmModels.All.All(s => Texts().Contains(s.Name, StringComparison.Ordinal))
+                && Find<Button>(window).Count(b => b.Content as string == "받기…") == 2 && Find<Button>(window).Count(b => b.Content as string == "지우기") == 1
+                && Texts().Contains("글 모델로 쓰는 중", StringComparison.Ordinal) && Texts().Contains("서버 파일(약 0.6 GB)", StringComparison.Ordinal), Texts());
+            window.Close();
+        }
+        finally
+        {
+            settings.LlmModelId = id;
+            settings.CaptionInReading = withCaption;
+            settings.ReadingDirect = direct;
+            SettingsStore.Save(settings);
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
     }
 }

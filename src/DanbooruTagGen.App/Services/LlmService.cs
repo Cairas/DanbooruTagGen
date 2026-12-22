@@ -79,11 +79,55 @@ public sealed class LlmService : IDisposable
     }
 
     /// <summary>"가진 파일 지정"은 처음 모델(Qwen3-VL 8B)의 모델 · mmproj만 바꾼다. 서버는 모든 모델이 같이 쓴다.</summary>
-    private bool Own(LlmModelSpec spec) => UsesOwnFiles && spec.Id == LlmModels.Qwen3Vl8B.Id;
+    public bool IsOwn(LlmModelSpec spec) => UsesOwnFiles && spec.Id == LlmModels.Qwen3Vl8B.Id;
 
     public string ServerPath => UsesOwnFiles ? _settings.LlmServerPath! : LlmInstaller.ServerPath(_modelsDir);
-    public string ModelPathOf(LlmModelSpec spec) => Own(spec) ? _settings.LlmModelPath! : LlmInstaller.ModelPath(_modelsDir, spec);
-    public string ProjectorPathOf(LlmModelSpec spec) => Own(spec) ? _settings.LlmProjectorPath! : LlmInstaller.ProjectorPath(_modelsDir, spec);
+    public string ModelPathOf(LlmModelSpec spec) => IsOwn(spec) ? _settings.LlmModelPath! : LlmInstaller.ModelPath(_modelsDir, spec);
+    public string ProjectorPathOf(LlmModelSpec spec) => IsOwn(spec) ? _settings.LlmProjectorPath! : LlmInstaller.ProjectorPath(_modelsDir, spec);
+
+    /// <summary>모델(또는 뜻 비교 색인)이 GPU 차례를 잡고 일하는 중.</summary>
+    public bool Busy => _gate.CurrentCount == 0;
+
+    /// <summary>앱 모델 폴더에 받아 둔 그 모델의 크기(가진 파일 지정은 세지 않는다).</summary>
+    public long InstalledBytes(LlmModelSpec spec) => LlmInstaller.InstalledBytes(_modelsDir, spec);
+
+    private const string BusyText = "모델이 일하는 중이라 지금은 지울 수 없습니다 — 끝난 뒤에 지우세요.";
+
+    /// <summary>지우지 못하는 까닭, 지울 수 있으면 null.</summary>
+    public string? CannotRemove(LlmModelSpec spec) =>
+        IsOwn(spec) ? "가진 파일을 지정해 쓰는 모델이라 지우지 않습니다."
+        : InstalledBytes(spec) == 0 ? "받지 않은 모델입니다."
+        : Busy ? BusyText
+        : null;
+
+    /// <summary>받아 둔 그 모델의 파일을 지운다(서버는 남긴다). 지우는 동안에는 모델을 켜지 않게 GPU 차례를 잡는다.
+    /// 지금 글을 쓰는 모델이면 받아 둔 다른 글 모델로 바꾸고, JoyCaption이면 문장 분석에서 끈다. 사용자에게 알릴 말을 돌려준다.
+    /// 지울 수 없으면 <see cref="InvalidOperationException"/>(까닭은 <see cref="CannotRemove"/>), 파일 오류는 그대로 올린다.</summary>
+    public string Remove(LlmModelSpec spec)
+    {
+        if (CannotRemove(spec) is { } why) throw new InvalidOperationException(why);
+        if (!_gate.Wait(0)) throw new InvalidOperationException(BusyText);
+        long freed;
+        try { freed = LlmInstaller.Remove(_modelsDir, spec); }
+        finally { _gate.Release(); }
+        var notes = new List<string> { $"{spec.Name}을(를) 지웠습니다({freed / 1e9:0.0} GB)." };
+        if (Writer.Id == spec.Id)
+        {
+            if (LlmModels.Writers.FirstOrDefault(w => w.Id != spec.Id && IsReady(w)) is { } other)
+            {
+                UseWriter(other.Id);
+                notes.Add($"글 모델을 {other.Name}(으)로 바꿨습니다.");
+            }
+            else notes.Add("받아 둔 글 모델이 없어 다음에 쓸 때 받을지 묻습니다.");
+        }
+        if (spec.Id == LlmModels.JoyCaption.Id && (Caption || Direct))
+        {
+            Caption = false;
+            Direct = false;
+            notes.Add("문장 분석의 JoyCaption 쓰기를 껐습니다.");
+        }
+        return string.Join(" ", notes);
+    }
 
     public bool IsReady(LlmModelSpec spec) => UsesOwnFiles
         ? File.Exists(ServerPath) && File.Exists(ModelPathOf(spec)) && File.Exists(ProjectorPathOf(spec))

@@ -23,6 +23,26 @@ public static class LlmInstaller
     public static bool IsInstalled(string modelsDir, LlmModelSpec spec) =>
         IsServerInstalled(modelsDir) && File.Exists(ModelPath(modelsDir, spec)) && File.Exists(ProjectorPath(modelsDir, spec));
 
+    /// <summary>받아 둔 그 모델의 크기(모델 + 그림 투영, 있는 것만 — 받다 만 것은 세지 않는다).</summary>
+    public static long InstalledBytes(string modelsDir, LlmModelSpec spec) =>
+        new[] { ModelPath(modelsDir, spec), ProjectorPath(modelsDir, spec) }.Where(File.Exists).Sum(p => new FileInfo(p).Length);
+
+    /// <summary>그 모델의 모델 · 그림 투영 파일과 받다 만 파일(.part)을 지우고 지운 크기를 돌려준다. 폴더가 비면 폴더도.
+    /// 서버(Qwen3-VL 8B 폴더 안의 llama.cpp)는 건드리지 않는다 — 모델 셋과 뜻 비교가 같이 쓴다.</summary>
+    public static long Remove(string modelsDir, LlmModelSpec spec)
+    {
+        long freed = 0;
+        foreach (var path in new[] { ModelPath(modelsDir, spec), ProjectorPath(modelsDir, spec) }.SelectMany(p => new[] { p, p + ".part" }))
+        {
+            if (!File.Exists(path)) continue;
+            freed += new FileInfo(path).Length;
+            File.Delete(path);
+        }
+        var dir = Path.Combine(modelsDir, spec.Folder);
+        if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+        return freed;
+    }
+
     /// <summary>서버 실행 파일과 CUDA 런타임만 받는다(뜻 비교 모델만 쓰려는데 언어 모델을 받지 않았을 때). 진행률 0~1.</summary>
     public static Task InstallServerAsync(string modelsDir, IProgress<double>? progress, CancellationToken ct) =>
         InstallCoreAsync(modelsDir, null, progress, ct);

@@ -72,7 +72,7 @@ public sealed class LlmSetupDialog : Window
 
     private static bool IsOriginal(LlmModelSpec spec) => spec.Id == LlmModels.Qwen3Vl8B.Id;
 
-    private static string Purpose(LlmModelSpec spec) =>
+    internal static string Purpose(LlmModelSpec spec) =>
         spec.Id == LlmModels.JoyCaption.Id ? "그림을 자세히 묘사하는 모델" : "그림을 읽어 전제·장면 문장을 만드는 언어 모델";
 
     /// <summary>모델이 준비됐으면(이미 있었거나 받았거나 지정했으면) true. <paramref name="spec"/>이 없으면 글을 쓰는 모델(<see cref="LlmService.Writer"/>).</summary>

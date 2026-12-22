@@ -44,6 +44,14 @@ public sealed partial class MainViewModel : ObservableObject
 
     private Views.LogWindow? _logWindow;
 
+    /// <summary>도구 ▾ → 언어 모델…: 받은 모델을 보고 지운다(설계 2026-12-22). 시작 준비가 끝나기 전에는 아무것도 하지 않는다.</summary>
+    [RelayCommand]
+    private void OpenLlmModels()
+    {
+        if (_llm is null) return;
+        Views.Workbench.LlmModelsWindow.Show(System.Windows.Application.Current.MainWindow, _llm);
+    }
+
     /// <summary>문제 로그 창(도구 ▾ → 로그…). 예전 '상태 기록'(📜)을 대신한다 — 평범한 상태 문장은 남기지 않고 문제만.</summary>
     [RelayCommand]
     private void OpenLog()

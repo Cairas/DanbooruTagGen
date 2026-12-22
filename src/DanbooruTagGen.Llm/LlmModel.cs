@@ -49,6 +49,9 @@ public static class LlmModels
 
     public static IReadOnlyList<LlmModelSpec> Writers { get; } = [Qwen3Vl8B, Qwen35_9B];
 
+    /// <summary>받을 수 있는 모델 모두(언어 모델 창의 순서).</summary>
+    public static IReadOnlyList<LlmModelSpec> All { get; } = [Qwen3Vl8B, Qwen35_9B, JoyCaption];
+
     /// <summary>설정의 이름 → 글 모델. 모르는 이름(옛 판 · 손으로 고친 설정)이면 처음부터 쓰던 Qwen3-VL 8B.</summary>
     public static LlmModelSpec WriterOf(string? id) => Writers.FirstOrDefault(w => w.Id == id) ?? Qwen3Vl8B;
 }

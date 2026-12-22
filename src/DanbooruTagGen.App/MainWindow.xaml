@@ -38,6 +38,8 @@
                 <Separator/>
                 <Menu Background="Transparent" VerticalAlignment="Center">
                     <MenuItem Header="도구 ▾" Padding="6,2">
+                        <MenuItem Header="언어 모델…" Command="{Binding OpenLlmModelsCommand}"
+                                  ToolTip="받은 언어 모델(Qwen3-VL 8B · Qwen3.5 9B · JoyCaption)을 보고, 안 쓰는 것은 지웁니다."/>
                         <MenuItem Header="로그…" Command="{Binding OpenLogCommand}"
                                   ToolTip="프로그램 문제·컨셉 제작 문제만 잘라 남긴 로그(최근 7일)."/>
                         <MenuItem Header="백업·복원…" Command="{Binding OpenBackupsCommand}"/>
