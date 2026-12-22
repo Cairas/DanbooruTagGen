@@ -90,8 +90,8 @@ internal static partial class Checks
             var window = OffScreen(new LlmModelsWindow(llm), 600, 520);
             await Do("언어 모델 창", window.Show, window);
             string Texts() => string.Join(" | ", Find<TextBlock>(window).Select(t => t.Text));
-            Expect("모델 셋 · 상태 · 버튼", LlmModels.All.All(s => Texts().Contains(s.Name, StringComparison.Ordinal))
-                && Find<Button>(window).Count(b => b.Content as string == "받기…") == 2 && Find<Button>(window).Count(b => b.Content as string == "지우기") == 1
+            Expect("모델 넷 · 상태 · 버튼", LlmModels.All.All(s => Texts().Contains(s.Name, StringComparison.Ordinal))
+                && Find<Button>(window).Count(b => b.Content as string == "받기…") == 2 && Find<Button>(window).Count(b => b.Content as string == "지우기") == 2
                 && Texts().Contains("글 모델로 쓰는 중", StringComparison.Ordinal) && Texts().Contains("서버 파일(약 0.6 GB)", StringComparison.Ordinal), Texts());
             window.Close();
         }

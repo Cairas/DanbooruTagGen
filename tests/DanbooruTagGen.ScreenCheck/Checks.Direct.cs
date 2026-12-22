@@ -18,15 +18,16 @@ internal static partial class Checks
         bool HasButton(string text) => Find<Button>(dialog).Any(b => b.Content as string == text && b.IsVisible && b.IsEnabled);
         var models = Find<ComboBox>(dialog).Single();
         var joy = Find<CheckBox>(dialog).Single();
-        Expect("모델 목록에 JoyCaption만", models.Items.Count == 3 && models.Items[2] is string direct && direct.StartsWith("JoyCaption만", StringComparison.Ordinal));
-        await Do("JoyCaption만 고르기", () => models.SelectedIndex = 2, dialog);
+        int directAt = LlmModels.Writers.Count;   // 글 모델들 다음 맨 끝
+        Expect("모델 목록에 JoyCaption만", models.Items.Count == directAt + 1 && models.Items[directAt] is string direct && direct.StartsWith("JoyCaption만", StringComparison.Ordinal));
+        await Do("JoyCaption만 고르기", () => models.SelectedIndex = directAt, dialog);
         Expect("JoyCaption 칸은 회색 · [시작]만", !joy.IsEnabled && HasButton("시작") && !HasButton("모두 다시 읽기") && !HasButton("읽은 것으로 정리만")
             && Texts().Contains("JoyCaption이 그림을 보고 문장을 쓸 그림 4장", StringComparison.Ordinal), Texts());
         dialog.Close();
 
         var fresh = OffScreen(new ReadKindDialog(null, (_, _) => new ReadCounts(4, 2, 0), ReadMode.JoyCaptionOnly, null), 560, 640);
         await Do("JoyCaption만으로 연 창", fresh.Show, fresh);
-        Expect("고른 것이 남고 종류를 안 골라도 [시작]", Find<ComboBox>(fresh).Single().SelectedIndex == 2
+        Expect("고른 것이 남고 종류를 안 골라도 [시작]", Find<ComboBox>(fresh).Single().SelectedIndex == directAt
             && Find<Button>(fresh).Any(b => b.Content as string == "시작" && b.IsEnabled));
         fresh.Close();
 

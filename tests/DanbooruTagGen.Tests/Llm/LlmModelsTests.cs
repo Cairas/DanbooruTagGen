@@ -10,7 +10,22 @@ public sealed class LlmModelsTests
         Assert.Same(LlmModels.Qwen3Vl8B, LlmModels.WriterOf("x"));
         Assert.Same(LlmModels.Qwen3Vl8B, LlmModels.WriterOf(null));
         Assert.Same(LlmModels.Qwen35_9B, LlmModels.WriterOf("qwen3.5-9b"));
+        Assert.Same(LlmModels.Qwen3Vl4B, LlmModels.WriterOf("qwen3-vl-4b"));
         Assert.DoesNotContain(LlmModels.JoyCaption, LlmModels.Writers);
+    }
+
+    /// <summary>가벼운 글 모델(2026-12-23): 8B와 같은 집안 · 같은 서버 옵션, Q4_K_M 2.50 GB + 그림 투영 F16 0.84 GB. 필요량은 어림값.</summary>
+    [Fact]
+    public void Qwen3Vl4B_Spec()
+    {
+        var spec = LlmModels.Qwen3Vl4B;
+        Assert.Equal(["qwen3-vl-8b", "qwen3.5-9b", "qwen3-vl-4b"], LlmModels.Writers.Select(w => w.Id));
+        Assert.Equal("https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf", spec.FileUrl(spec.ModelFile).ToString());
+        Assert.Equal("https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-4B-Instruct-F16.gguf", spec.FileUrl(spec.ProjectorFile).ToString());
+        Assert.Equal("약 3.3 GB", spec.ApproxDownloadText);
+        Assert.Empty(spec.Extra);
+        Assert.True(spec.PageNeedMb < LlmModels.Qwen3Vl8B.PageNeedMb && spec.TextNeedMb < LlmModels.Qwen3Vl8B.TextNeedMb);
+        Assert.Equal((4400, 4000), (spec.PageNeedMb, spec.TextNeedMb));
     }
 
     [Fact]

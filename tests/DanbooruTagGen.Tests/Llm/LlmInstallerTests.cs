@@ -38,6 +38,6 @@ public sealed class LlmInstallerTests : IDisposable
         Assert.False(File.Exists(LlmInstaller.ProjectorPath(_dir, LlmModels.Qwen3Vl8B)));
         Assert.True(File.Exists(LlmInstaller.ServerPath(_dir)));   // 서버는 남는다 — 그 폴더도
         Assert.Equal(0, LlmInstaller.Remove(_dir, LlmModels.JoyCaption));   // 받지 않은 것은 아무것도 안 한다
-        Assert.Equal([LlmModels.Qwen3Vl8B, LlmModels.Qwen35_9B, LlmModels.JoyCaption], LlmModels.All);
+        Assert.Equal([LlmModels.Qwen3Vl8B, LlmModels.Qwen35_9B, LlmModels.Qwen3Vl4B, LlmModels.JoyCaption], LlmModels.All);
     }
 }

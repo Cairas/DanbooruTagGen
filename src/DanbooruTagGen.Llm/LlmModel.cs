@@ -47,10 +47,15 @@ public static class LlmModels
         "joycaption-beta-one", "Llama-Joycaption-Beta-One-Hf-Llava-Q4_K.gguf", "llama-joycaption-beta-one-llava-mmproj-model-f16.gguf",
         4.9, 0.88, 6800, 6800, []);
 
-    public static IReadOnlyList<LlmModelSpec> Writers { get; } = [Qwen3Vl8B, Qwen35_9B];
+    /// <summary>8B와 같은 집안의 작은 판(사용자 요청 2026-12-23): 파일이 절반쯤이라 게임과 함께 써도 여유가 있고 빠르다. 대신 덜 자세하고 틀리기 쉽다.
+    /// Apache-2.0. 필요량은 측정하지 않은 어림값이다 — 8B 측정값에서 파일 크기 차이(약 2.9 GB)를 뺐다(층 · KV 머리 수가 같아 문맥 몫은 같다).</summary>
+    public static readonly LlmModelSpec Qwen3Vl4B = new("qwen3-vl-4b", "Qwen3-VL 4B", "Qwen/Qwen3-VL-4B-Instruct-GGUF", "qwen3-vl-4b",
+        "Qwen3VL-4B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-4B-Instruct-F16.gguf", 2.50, 0.84, 4400, 4000, []);
+
+    public static IReadOnlyList<LlmModelSpec> Writers { get; } = [Qwen3Vl8B, Qwen35_9B, Qwen3Vl4B];
 
     /// <summary>받을 수 있는 모델 모두(언어 모델 창의 순서).</summary>
-    public static IReadOnlyList<LlmModelSpec> All { get; } = [Qwen3Vl8B, Qwen35_9B, JoyCaption];
+    public static IReadOnlyList<LlmModelSpec> All { get; } = [Qwen3Vl8B, Qwen35_9B, Qwen3Vl4B, JoyCaption];
 
     /// <summary>설정의 이름 → 글 모델. 모르는 이름(옛 판 · 손으로 고친 설정)이면 처음부터 쓰던 Qwen3-VL 8B.</summary>
     public static LlmModelSpec WriterOf(string? id) => Writers.FirstOrDefault(w => w.Id == id) ?? Qwen3Vl8B;
