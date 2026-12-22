@@ -199,7 +199,15 @@ public sealed partial class WorkbenchViewModel : ObservableObject
                     if (meta is null && WorkbenchStore.MetaExists(AppPaths.WorkbenchDir, copy.Id)) trouble = "기록 파일이 손상됐습니다(사본은 meta.json.bak). [도구 ▾ → 백업·복원]에서 되돌릴 수 있습니다.";
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { trouble = ex.Message; }
-                return (WorkbenchDocument.Open(copy, meta), trouble);
+                var opened = WorkbenchDocument.Open(copy, meta);
+                try
+                {
+                    // 지난 문장 분석은 레시피를 저장하지 않아도 폴더에 남는다 — 기록 것보다 새로우면 그것을
+                    if (WorkbenchStore.LoadAnalysis(AppPaths.WorkbenchDir, copy.Id) is { } analysis && !(opened.Meta.LastAnalysis?.At >= analysis.At))
+                        opened.Meta.LastAnalysis = analysis;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Exception("지난 문장 분석 읽기 실패", ex); }
+                return (opened, trouble);
             });
         }
         finally { IsOpening = false; }

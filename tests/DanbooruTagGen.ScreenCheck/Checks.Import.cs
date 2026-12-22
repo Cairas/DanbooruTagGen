@@ -1,3 +1,4 @@
+using System.Net.Http;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Tagging;
@@ -126,9 +127,10 @@ internal static partial class Checks
         var failures = new List<string>();
         var steps = workbench.Document.ChangeCount;
         using var job = _main.Progress.Begin(WorkKind.SentenceReading, "문장 분석");
+        using var stop = new CancellationTokenSource();
         await Do($"그림 읽기(도중에 끊김)", async () =>
         {
-            try { await workbench.ReadPagesAsync(new FakeChat(stopAt), workbench.Document.Meta.Images.ToList(), 0.35f, readings, failures, job, default); }
+            try { await workbench.ReadPagesAsync(new FakeChat(stopAt, stop), workbench.Document.Meta.Images.ToList(), 0.35f, readings, failures, job, stop.Token); }
             catch (OperationCanceledException) { }
         }, _window);
         int saved = 0;
@@ -140,6 +142,63 @@ internal static partial class Checks
         }
         Expect($"{WorkbenchViewModel.StoreEvery}장마다 임시 저장됨", saved == WorkbenchViewModel.StoreEvery * 2 && failures.Count == 0, $"{saved}장 · 실패 {failures.Count}장");
         Expect("읽는 동안에는 되돌리기 단계가 안 생김", workbench.Document.ChangeCount == steps);
+        await RequestErrorsAsync(workbench, job);
+    }
+
+    /// <summary>요청 하나가 오류여도 분석 전체를 잃지 않는다 · 받은 것은 지난 결과로 남아 모델 없이 창을 다시 연다(사용자 요청 2026-12-22).</summary>
+    private static async Task RequestErrorsAsync(WorkbenchViewModel workbench, WorkJobViewModel job)
+    {
+        Section("문장 분석: 요청 오류 · 지난 결과");
+        var some = workbench.Document.Meta.Images.Take(6).ToList();
+        var got = new Dictionary<string, ImageReading>();
+        var failures = new List<string>();
+        await Do("그림 6장 읽기(둘째 장만 서버 오류)", () => workbench.ReadPagesAsync(new BrokenChat(failAsk: 2), some, 0.35f, got, failures, job, default), _window);
+        Expect("그 한 장만 실패로 적고 나머지는 읽음", got.Count == 5 && failures.Count == 1 && failures[0].Contains("답하지 않았습니다", StringComparison.Ordinal),
+            $"{got.Count}장 · {string.Join(" / ", failures)}");
+
+        failures.Clear();
+        Exception? thrown = null;
+        var dead = new BrokenChat(failAsk: 0);
+        await Do("서버가 멎음(모든 요청 오류)", async () =>
+        {
+            try { await workbench.ReadPagesAsync(dead, some, 0.35f, new(), failures, job, default); }
+            catch (HttpRequestException ex) { thrown = ex; }
+        }, _window);
+        Expect("연달아 3장이면 멈춤", thrown is not null && failures.Count == SentenceReading.ErrorStreak && dead.Asked == SentenceReading.ErrorStreak, $"{failures.Count}장 · {dead.Asked}번");
+
+        var pages = some.Select((i, n) => new PageNote(i.Id, i.DisplayName, new ImageReading { Scene = $"A baker sets bread on counter number {n}." })).ToList();
+        var composing = new WorkbenchViewModel.Composing(pages, pages);
+        await Do("장면 문장 6장(넷째만 오류)", () => workbench.ComposePicturesAsync(new LineChat("number 3"), composing, job, default), _window);
+        var result = composing.Result();
+        Expect("오류인 그림만 빈 줄 · 나머지는 받음 · 알림 한 줄", result.Lines.Count == 6 && result.Lines[some[3].Id].En.Length == 0
+            && result.Lines.Values.Count(l => l.En.Length > 0) == 5 && composing.Problems().Count() == 1, string.Join(" / ", composing.Problems()));
+
+        var lines = new Dictionary<string, SceneLine>(result.Lines) { ["gone"] = new(true, "A baker closes the shop late at night", "") };
+        workbench.KeepAnalysis(new SavedAnalysis(ImagesKind.Separate, DateTime.Now, null, [], lines, "") { Edited = [some[0].Id] });
+        workbench.WaitForAnalysisWrite();
+        Expect("레시피 폴더에 파일로 남음", WorkbenchStore.LoadAnalysis(AppPaths.WorkbenchDir, workbench.Document.Recipe.Id)?.Lines.Count == 7);
+        var last = workbench.LastAnalysisOf();
+        Expect("지금 없는 그림은 빼고 다시 열 줄", last is { Dropped: 1, Kind: ImagesKind.Separate } l && l.Text.Lines.Count == 6 && l.Pages.Count == 6 && l.Text.Edited.SetEquals([some[0].Id]),
+            $"{last?.Text.Lines.Count} · 뺀 {last?.Dropped}");
+        workbench.Document.Meta.LastAnalysis = null;
+    }
+
+    /// <summary>그림 읽기: <c>failAsk</c>번째 요청만(0이면 모두) 서버 오류.</summary>
+    private sealed class BrokenChat(int failAsk) : ILlmChat
+    {
+        public int Asked { get; private set; }
+
+        public Task<ChatReply> AskAsync(ChatAsk ask, CancellationToken ct) => ++Asked == failAsk || failAsk == 0
+            ? throw new HttpRequestException("언어 모델 서버가 요청을 거절했습니다(500)")
+            : Task.FromResult(new ChatReply("""{"text":[],"page_type":"illustration","scene":"A baker sets bread on a counter.","scene_ko":"제빵사가 빵을 진열한다.","story_ko":""}""", "stop"));
+    }
+
+    /// <summary>장면 문장: 질문에 <c>fail</c>이 든 것만 서버 오류.</summary>
+    private sealed class LineChat(string fail) : ILlmChat
+    {
+        public Task<ChatReply> AskAsync(ChatAsk ask, CancellationToken ct) => ask.User.Contains(fail, StringComparison.Ordinal)
+            ? throw new HttpRequestException("언어 모델 서버가 요청을 거절했습니다(500)")
+            : Task.FromResult(new ChatReply("""{"line":"A baker sets fresh bread on the counter","line_ko":"빵을 놓는다"}""", "stop"));
     }
 
     /// <summary>화면이 도는 동안 자주 들여다본다. Dispose하면 그만.</summary>
@@ -181,12 +240,19 @@ internal static partial class Checks
         }
     }
 
-    private sealed class FakeChat(int stopAt) : ILlmChat
+    /// <summary><paramref name="stopAt"/>번 답한 뒤에는 멈춘다(사용자가 [멈추기]를 누른 것처럼 <paramref name="stop"/>을 끊는다).</summary>
+    private sealed class FakeChat(int stopAt, CancellationTokenSource stop) : ILlmChat
     {
         private int _asked;
 
         public Task<ChatReply> AskAsync(ChatAsk ask, CancellationToken ct) => ++_asked > stopAt
-            ? throw new OperationCanceledException()
+            ? Stop()
             : Task.FromResult(new ChatReply("""{"text":[],"page_type":"illustration","scene":"A baker sets bread on a counter.","scene_ko":"제빵사가 빵을 진열한다.","story_ko":""}""", "stop"));
+
+        private Task<ChatReply> Stop()
+        {
+            stop.Cancel();
+            throw new OperationCanceledException(stop.Token);
+        }
     }
 }

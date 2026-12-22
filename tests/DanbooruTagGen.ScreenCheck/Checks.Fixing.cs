@@ -114,7 +114,8 @@ internal static partial class Checks
         var rows = Enumerable.Range(0, 300)
             .Select(i => new ReviewRow($"i{i}", $"{i:000}.png", Fix(host, i % 25 == 0 ? "" : $"A woman reads a book by the window in scene {i}"), _ => null))
             .ToList();
-        var setup = new ReviewSetup(rows, _ => (null, false), EmptyDoubts) { StoryCardsOff = 3, OldPremises = 2, LineWeight = 1.3 };
+        ReviewState? kept = null;
+        var setup = new ReviewSetup(rows, _ => (null, false), EmptyDoubts) { StoryCardsOff = 3, OldPremises = 2, LineWeight = 1.3, Keep = s => kept = s };
         var window = OffScreen(new SentenceReviewWindow(setup), 920, 860);
         await Do("창 열기", window.Show, window);
         var bulkBox = Find<TextBox>(window).First(t => Equals(t.ToolTip, "고른 줄마다 같은 말로 고칩니다(차례로)."));
@@ -150,6 +151,8 @@ internal static partial class Checks
         Expect("넣기는 도는 요청을 멈추고 늦은 답은 버림", rows.All(r => !r.Fix.IsBusy) && rows.Select(r => r.Fix.En).SequenceEqual(atInsert)
             && rows.Skip(100).Take(20).Any(r => !r.Fix.En.StartsWith("retried ", StringComparison.Ordinal)));
         Expect("넣을 문장 289장 · 고른 세기 1.5", window.Choice is { Lines.Count: 289, LineWeight: 1.5 }, $"{window.Choice?.Lines.Count} · {window.Choice?.LineWeight}");
+        Expect("닫을 때 지금 글을 돌려줌(고친 줄 · 다시 받은 줄 표시)", kept is { Lines.Count: 300 } k && k.Lines["i0"].En == "A woman waters the plants on a balcony at noon"
+            && k.Edited.Contains("i0") && picked.All(r => k.Edited.Contains(r.ImageId)) && k.Lines["i25"].En.Length == 0, $"{kept?.Lines.Count} · 고친 {kept?.Edited.Count}");
 
         Section("문장 확인 창: 이어지는 작품 300장 · 전제 3 · 이야기 쪽 40");
         var fast = new FakeFixHost { Delay = 1 };

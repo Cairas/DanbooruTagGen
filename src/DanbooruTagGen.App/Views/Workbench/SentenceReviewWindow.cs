@@ -107,7 +107,12 @@ public sealed record ReviewSetup(
     public string? Title { get; init; }
     /// <summary>[넣기]할 장면 문장의 세기 — 처음 값(마지막에 고른 값). <see cref="LinesOnly"/>면 고르지 않는다(있던 세기를 지킨다).</summary>
     public double LineWeight { get; init; } = SentenceAssembler.SceneWeight;
+    /// <summary>창을 닫을 때(넣기 · 취소) 지금 글을 받는다 — 모델 없이 다시 열려고.</summary>
+    public Action<ReviewState>? Keep { get; init; }
 }
+
+/// <summary>창을 닫을 때의 글: 그림마다 지금 문장(이야기 쪽은 거짓 + 빈 문장), 글이 있는 전제, 고치거나 다시 받은 줄, 장면 문장의 맥락이던 전제.</summary>
+public sealed record ReviewState(IReadOnlyDictionary<string, SceneLine> Lines, IReadOnlyList<PremiseCandidate> Premises, IReadOnlySet<string> Edited, string LinesPremise);
 
 /// <summary>고른 것: 전제(비면 넣지 않음), 이야기 카드를 끌지, 넣을 문장(이미지 Id → 문장), 카드를 끌 그림(뺀 그림 · 이야기 쪽), 뺀 그림,
 /// 꺼진 카드를 다시 켤지, 사람이 고친 줄.</summary>
@@ -221,6 +226,7 @@ public sealed class SentenceReviewWindow : Window
             Finish();
         };
         Closing += OnClosing;
+        Closed += (_, _) => _setup.Keep?.Invoke(State());
         Closed += (_, _) => _doubtTimer.Stop();
     }
 
@@ -245,6 +251,13 @@ public sealed class SentenceReviewWindow : Window
     }
 
     internal bool LineWeightShown => !_setup.LinesOnly;
+
+    /// <summary>지금 글(<see cref="ReviewSetup.Keep"/>에 넘기는 것).</summary>
+    internal ReviewState State() => new(
+        _rows.ToDictionary(r => r.ImageId, r => new SceneLine(!r.IsStory, r.Fix.En.Trim(), r.Fix.Current.Ko), StringComparer.Ordinal),
+        _premises.Where(p => p.Fix.En.Trim().Length > 0).Select(p => new PremiseCandidate(p.Fix.En.Trim(), p.Fix.Current.Ko)).ToList(),
+        _rows.Where(r => r.Fix.IsChanged).Select(r => r.ImageId).ToHashSet(StringComparer.Ordinal),
+        _linesPremise);
 
     /// <summary>고른 전제가 장면 문장을 만들 때의 전제와 다르다(이어지는 작품).</summary>
     internal bool PremiseChanged => _setup.Story && !Same(CurrentPremise, _linesPremise);

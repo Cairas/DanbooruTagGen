@@ -372,8 +372,8 @@ public sealed partial class WorkbenchViewModel
     private void ReportFailures(IReadOnlyList<string> failures)
     {
         if (failures.Count == 0) return;
-        ChoiceDialog.Ask(OwnerWindow, "분석하지 못한 이미지",
-            $"{failures.Count}장 실패:\n" + string.Join("\n", failures.Take(15)) + (failures.Count > 15 ? $"\n… 외 {failures.Count - 15}장" : ""),
+        ChoiceDialog.Ask(OwnerWindow, "분석하지 못한 것",
+            $"{failures.Count}건:\n" + string.Join("\n", failures.Take(15)) + (failures.Count > 15 ? $"\n… 외 {failures.Count - 15}건" : ""),
             cancelIndex: 0, "확인");
     }
 

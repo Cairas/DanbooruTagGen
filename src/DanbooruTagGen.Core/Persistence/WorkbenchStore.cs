@@ -14,6 +14,7 @@ public static class WorkbenchStore
     private const string ThumbsFolder = "thumbs";
     private const string ThumbExtension = ".jpg";
     private const string DraftFileName = "draft.json";
+    private const string AnalysisFileName = "last-analysis.json";
 
     /// <summary>레시피 Id로 폴더를 만든다. Id가 경로처럼 생겼으면(구분자·"..") 거부한다 — 부가 파일이 엉뚱한 곳에 써지지 않게.</summary>
     public static string DirFor(string root, string recipeId)
@@ -22,6 +23,17 @@ public static class WorkbenchStore
             || recipeId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new ArgumentException($"레시피 Id를 폴더 이름으로 쓸 수 없습니다: '{recipeId}'", nameof(recipeId));
         return Path.Combine(root, recipeId);
+    }
+
+    /// <summary>지난 문장 분석(<c>{root}/{recipeId}/last-analysis.json</c>) — 레시피를 저장하지 않아도 남는다. 없거나 읽을 수 없으면 null.</summary>
+    public static Workbench.Reading.SavedAnalysis? LoadAnalysis(string root, string recipeId) =>
+        JsonStore.LoadOrDefault<Workbench.Reading.SavedAnalysis?>(Path.Combine(DirFor(root, recipeId), AnalysisFileName), null);
+
+    public static void SaveAnalysis(string root, string recipeId, Workbench.Reading.SavedAnalysis analysis)
+    {
+        var dir = DirFor(root, recipeId);
+        Directory.CreateDirectory(dir);
+        JsonStore.SaveAtomic(analysis, Path.Combine(dir, AnalysisFileName));
     }
 
     public static WorkbenchMeta? LoadMeta(string root, string recipeId) =>

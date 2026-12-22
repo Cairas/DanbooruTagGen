@@ -21,6 +21,21 @@ public sealed class WorkbenchStoreTests : IDisposable
         return meta;
     }
 
+    /// <summary>지난 문장 분석은 레시피를 저장하지 않아도 그 레시피 폴더에 따로 남는다(창을 취소만 했을 때도 다음에 다시 열게).</summary>
+    [Fact]
+    public void Analysis_SaveLoad_RoundTrip()
+    {
+        Assert.Null(WorkbenchStore.LoadAnalysis(_root, "r1"));
+        var saved = new DanbooruTagGen.Core.Workbench.Reading.SavedAnalysis(ImagesKind.Separate, new DateTime(2026, 12, 22, 9, 30, 0), null, [],
+            new Dictionary<string, DanbooruTagGen.Core.Workbench.Reading.SceneLine> { ["i1"] = new(true, "A baker sets bread on a counter", "빵을 놓는다") }, "")
+            { Edited = ["i1"] };
+        WorkbenchStore.SaveAnalysis(_root, "r1", saved);
+        var back = WorkbenchStore.LoadAnalysis(_root, "r1")!;
+        Assert.Equal((saved.Kind, saved.At), (back.Kind, back.At));
+        Assert.Equal(saved.Lines["i1"], back.Lines["i1"]);
+        Assert.Equal(["i1"], back.Edited);
+    }
+
     [Fact]
     public void Meta_SaveLoad_RoundTrip()
     {

@@ -6,6 +6,7 @@ using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Fixing;
+using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Llm;
@@ -23,7 +24,51 @@ public sealed partial class WorkbenchViewModel
     /// <summary>그림을 이만큼 읽을 때마다 읽은 것을 기록에 넣고 임시 저장한다 — 300장이면 한 시간 넘게 걸려, 도중에 꺼지면 다 잃었다.</summary>
     internal const int StoreEvery = 20;
 
-    private sealed record TextResult(StoryFacts? Facts, IReadOnlyList<PremiseCandidate> Premises, Dictionary<string, SceneLine> Lines);
+    internal sealed record TextResult(StoryFacts? Facts, IReadOnlyList<PremiseCandidate> Premises, Dictionary<string, SceneLine> Lines)
+    {
+        /// <summary>장면 문장을 쓸 때 맥락으로 준 전제.</summary>
+        public string LinesPremise { get; init; } = Premises.FirstOrDefault()?.En ?? "";
+
+        /// <summary>전에 창에서 사람이 고치거나 다시 받은 줄(지난 결과로 다시 열 때).</summary>
+        public IReadOnlySet<string> Edited { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+    }
+
+    /// <summary>2단계에서 받는 것 — 도중에 멈추거나 오류여도 받은 것까지 남기려고 받는 대로 담는다(사용자 요청 2026-12-22).</summary>
+    internal sealed class Composing(IReadOnlyList<PageNote> pages, IReadOnlyList<PageNote> linked)
+    {
+        public IReadOnlyList<PageNote> Pages { get; } = pages;
+        public IReadOnlyList<PageNote> Linked { get; } = linked;
+        public LineAnswers Answers { get; } = new(linked.Count);
+        public StoryFacts? Facts { get; set; }
+        public IReadOnlyList<PremiseCandidate> Premises { get; set; } = [];
+
+        /// <summary>줄거리 정리가 오류로 끝났다(그 까닭) — 전제 없이 장면 문장만 받았다.</summary>
+        public string? FactsError { get; set; }
+
+        /// <summary>장면 문장을 하나라도 물었다.</summary>
+        public bool AnyAsked => Answers.Asked.Any(a => a);
+
+        /// <summary>받은 것 — 못 받은 그림은 빈 문장(확인 창에서 "문장을 만들지 못함"으로 보이고 [다시 받기]로 받는다).</summary>
+        public TextResult Result() => new(Facts, Premises,
+            Linked.Select((p, i) => (p.ImageId, Line: Answers.Lines[i] ?? new SceneLine(true, "", ""))).ToDictionary(x => x.ImageId, x => x.Line, StringComparer.Ordinal));
+
+        /// <summary>분석하지 못한 것 알림에 더할 줄.</summary>
+        public IEnumerable<string> Problems()
+        {
+            if (FactsError is { } facts) yield return $"줄거리 정리 — 언어 모델이 답하지 않아 전제 없이 장면 문장만 받았습니다({facts})";
+            if (Answers is { Errors: > 0, LastError: { } error })
+                yield return $"장면 문장 {Answers.Errors}장 — 언어 모델이 오류로 답했습니다({Why(error)}). 확인 창에서 [다시 받기]로 받을 수 있습니다";
+            if (Answers.GaveUp) yield return $"연달아 오류가 나서 장면 문장 {Answers.Unasked}장은 묻지 않았습니다";
+        }
+    }
+
+    /// <summary>요청이 실패한 까닭(짧게).</summary>
+    private static string Why(Exception ex) => ex is OperationCanceledException
+        ? "제한 시간 안에 답하지 않음"
+        : ex.Message.Length <= 120 ? ex.Message : ex.Message[..120] + "…";
+
+    /// <summary>답을 읽지 못한 일을 남긴다(끝난 이유와 길이만 — <see cref="SentenceReading.Log"/>).</summary>
+    private static void LogUnreadable(string line) => AppLog.Program("문장 분석 답을 읽지 못함", line);
 
     [RelayCommand]
     private Task ReadSentences() => StartAnalysisWork(ReadSentencesCoreAsync);
@@ -31,15 +76,22 @@ public sealed partial class WorkbenchViewModel
     private async Task ReadSentencesCoreAsync()
     {
         if (!HasImages) { StatusText = "먼저 참고 이미지를 넣으세요."; return; }
-        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) { StatusText = "언어 모델이 준비되지 않아 문장 분석을 하지 않았습니다."; return; }
 
         var plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: false);
-        if (plan.ToRead.Count == 0 && plan.AlreadyRead.Count == 0)
+        var last = LastAnalysisOf();
+        if (plan.ToRead.Count == 0 && plan.AlreadyRead.Count == 0 && last is null)
         {
             StatusText = "읽을 수 있는 이미지가 없습니다 — 원본 파일이 없거나 이 기능 전에 분석한 이미지입니다. 이미지를 다시 넣어 주세요.";
             return;
         }
-        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, plan.ToRead.Count, plan.AlreadyRead.Count) is not { } start) return;
+        var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) : null;
+        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, plan.ToRead.Count, plan.AlreadyRead.Count, lastRun) is not { } start) return;
+        if (start.Reopen && last is { } reopen)
+        {
+            await ReopenAsync(reopen);
+            return;
+        }
+        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) { StatusText = "언어 모델이 준비되지 않아 문장 분석을 하지 않았습니다."; return; }
         if (start.Reread) plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: true);
         bool separate = start.Kind == ImagesKind.Separate;
         var missingNote = MissingNote(plan.Missing);
@@ -48,7 +100,7 @@ public sealed partial class WorkbenchViewModel
         var threshold = Document.Meta.Settings.Threshold;
         var readings = new Dictionary<string, ImageReading>(StringComparer.Ordinal);
         var failures = new List<string>();
-        TextResult? text = null;
+        Composing? composing = null;
         IReadOnlyList<PageNote> textPages = [];
         string? stopped = null;   // 도중에 멈춘 이유(취소 · 오류). null이면 끝까지 갔다
         using var cts = new CancellationTokenSource();
@@ -65,7 +117,11 @@ public sealed partial class WorkbenchViewModel
                 var pages = Pages(plan, readings);
                 textPages = pages;
                 if (pages.Count == 0) stopped = "읽은 그림이 없습니다";
-                else stopped = await RunLlmAsync(LlmPhase.Text, async chat => text = await (separate ? ComposePicturesAsync(chat, pages, job, cts.Token) : ComposeAsync(chat, pages, job, cts.Token)), status, cts.Token);
+                else
+                {
+                    var into = composing = new Composing(pages, LinkedPages(pages));
+                    stopped = await RunLlmAsync(LlmPhase.Text, chat => separate ? ComposePicturesAsync(chat, into, job, cts.Token) : ComposeAsync(chat, into, job, cts.Token), status, cts.Token);
+                }
             }
         }
         catch (OperationCanceledException) { stopped = "멈췄습니다"; }
@@ -87,11 +143,23 @@ public sealed partial class WorkbenchViewModel
         }
         Document.Meta.ImagesKind = start.Kind;   // 다음에는 이것을 골라 둔다
         int stored = StoreReadings(readings);
+        TextResult? text = null;
+        if (composing is { } got)
+        {
+            failures.AddRange(got.Problems());
+            if (got.Answers.LastError is { } error) AppLog.Exception("장면 문장 요청 실패", error);
+            if (stopped is null || got.AnyAsked)   // 끝났거나 받은 것이 있으면 남긴다 — 멈춰도 다시 돌리지 않고 창을 열 수 있게
+            {
+                text = got.Result();
+                KeepAnalysis(Saved(start.Kind, text));
+            }
+        }
         if (stopped is not null || text is null)
         {
             if (stored > 0) Commit("그림 읽기");
+            var kept = text is null ? "" : $"받은 장면 문장 {text.Lines.Values.Count(x => x.En.Length > 0)}장은 남겨 두었습니다([문장 분석] → [지난 결과로 창 열기]). ";
             StatusText = $"문장 분석을 끝내지 못했습니다({stopped ?? "결과 없음"}). " +
-                         (stored > 0 ? $"그림 {stored}장을 읽어 두었습니다(다음에 이어서 읽습니다). " : "") + "아무것도 넣지 않았습니다." + missingNote;
+                         (stored > 0 ? $"그림 {stored}장을 읽어 두었습니다(다음에 이어서 읽습니다). " : "") + kept + "아무것도 넣지 않았습니다." + missingNote;
             ReportFailures(failures);
             return;
         }
@@ -137,10 +205,11 @@ public sealed partial class WorkbenchViewModel
     internal async Task ReadPagesAsync(ILlmChat chat, IReadOnlyList<AnalyzedImage> images, float threshold,
         Dictionary<string, ImageReading> readings, List<string> failures, WorkJobViewModel job, CancellationToken ct, bool again = false)
     {
-        var reader = new SentenceReading(chat);
+        var reader = new SentenceReading(chat) { Log = LogUnreadable };
         var recipeId = Document.Recipe.Id;
         var ctx = Context;   // 생김새 판단에 쓴다 — 장마다 풀 목록을 다시 훑지 않게 한 번만
         bool IsLook(string tag) => TagJudge.IsCharacterLook(tag, ctx.Lookup, ctx.AppearanceKeys);
+        int streak = 0;
         job.Phase("그림 읽기", images.Count);
         for (int i = 0; i < images.Count; i++)
         {
@@ -151,7 +220,17 @@ public sealed partial class WorkbenchViewModel
             byte[] jpeg;
             try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
             catch (ImageLoadException ex) { failures.Add($"{ex.FileName} — {ex.Reason}"); continue; }
-            var reading = await reader.ReadPageAsync(jpeg, TagHints.From(image, threshold, IsLook), ct, again: again && image.Reading is not null);
+            ImageReading? reading;
+            try { reading = await reader.ReadPageAsync(jpeg, TagHints.From(image, threshold, IsLook), ct, again: again && image.Reading is not null); }
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
+            {
+                // 그 한 장만 실패로 — 전에는 분석 전체가 멈추고, 이어 읽으면 같은 그림에서 또 멈췄다. 연달아면 서버가 멎은 것이라 멈춘다(읽은 것은 남는다).
+                AppLog.Exception("그림 읽기 요청 실패", ex);
+                failures.Add($"{image.DisplayName} — 언어 모델이 답하지 않았습니다({Why(ex)})");
+                if (++streak >= SentenceReading.ErrorStreak) throw;
+                continue;
+            }
+            streak = 0;
             if (reading is null) failures.Add($"{image.DisplayName} — 모델의 답을 읽지 못했습니다");
             else readings[image.Id] = reading;
         }
@@ -176,35 +255,33 @@ public sealed partial class WorkbenchViewModel
             .ToList();
 
     /// <summary>2단계: 사실 → 전제 후보 → 카드에 연결된 쪽마다 장면 문장. 장면 문장의 맥락에는 첫 후보를 준다(고르기 전이라).</summary>
-    private async Task<TextResult> ComposeAsync(ILlmChat chat, IReadOnlyList<PageNote> pages, WorkJobViewModel job, CancellationToken ct)
+    /// <summary>줄거리 정리가 오류면 전제 없이 장면 문장만 받는다(<see cref="Composing.FactsError"/>).</summary>
+    internal async Task ComposeAsync(ILlmChat chat, Composing into, WorkJobViewModel job, CancellationToken ct)
     {
         var reader = Reader(chat);
         AnalysisText = "줄거리 정리 중";
         job.Phase("줄거리 정리");
-        var facts = await reader.FactsAsync(pages, ct);
-        var premises = facts is null ? Array.Empty<PremiseCandidate>() : await reader.PremisesAsync(facts, ct);
-        var context = premises.FirstOrDefault()?.En ?? "";
-        var linked = LinkedPages(pages);
-        var results = await reader.LinesAsync(context, linked, LineProgress(linked.Count, job), ct);
-        var lines = new Dictionary<string, SceneLine>(StringComparer.Ordinal);
-        for (int i = 0; i < linked.Count; i++)
-            if (results[i] is { } line) lines[linked[i].ImageId] = line;
-        return new TextResult(facts, premises, lines);
+        try
+        {
+            into.Facts = await reader.FactsAsync(into.Pages, ct);
+            into.Premises = into.Facts is null ? [] : await reader.PremisesAsync(into.Facts, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
+        {
+            AppLog.Exception("줄거리 정리 요청 실패", ex);
+            into.FactsError = Why(ex);
+        }
+        var context = into.Premises.FirstOrDefault()?.En ?? "";
+        await reader.LinesAsync(context, into.Linked, into.Answers, LineProgress(into.Linked.Count, job), ct);
     }
 
     /// <summary>2단계(서로 다른 그림): 줄거리와 전제를 묻지 않고 카드에 연결된 그림마다 한 문장. 답을 못 읽은 그림은 빈 문장으로 남겨 확인 창에서 알린다.</summary>
-    private async Task<TextResult> ComposePicturesAsync(ILlmChat chat, IReadOnlyList<PageNote> pages, WorkJobViewModel job, CancellationToken ct)
-    {
-        var linked = LinkedPages(pages);
-        var results = await Reader(chat).PictureLinesAsync(linked, LineProgress(linked.Count, job), ct);
-        var lines = linked.Select((p, i) => (p.ImageId, Line: results[i] ?? new SceneLine(true, "", "")))
-            .ToDictionary(x => x.ImageId, x => x.Line, StringComparer.Ordinal);
-        return new TextResult(null, Array.Empty<PremiseCandidate>(), lines);
-    }
+    internal Task ComposePicturesAsync(ILlmChat chat, Composing into, WorkJobViewModel job, CancellationToken ct) =>
+        Reader(chat).PictureLinesAsync(into.Linked, into.Answers, LineProgress(into.Linked.Count, job), ct);
 
     /// <summary>장면 문장을 묻는 쪽. 켜진 표정 축이 있으면 표정은 묻지 않는다 — 문장의 표정과 축의 표정이 한 줄에서 부딪힌다.</summary>
     private SentenceReading Reader(ILlmChat chat) =>
-        new(chat) { ExpressionElsewhere = WorkbenchWarnings.HasExpressionAxis(Document.Recipe, Context) };
+        new(chat) { ExpressionElsewhere = WorkbenchWarnings.HasExpressionAxis(Document.Recipe, Context), Log = LogUnreadable };
 
     /// <summary>장면 카드에 연결된 그림만(넣을 자리가 있는 것).</summary>
     private List<PageNote> LinkedPages(IReadOnlyList<PageNote> pages)
@@ -278,11 +355,12 @@ public sealed partial class WorkbenchViewModel
                 Premises = premises,
                 StoryKo = facts?.StoryKo ?? "",
                 StoryCardNames = storyCards,
-                LinesPremise = text.Premises.FirstOrDefault()?.En ?? "",
+                LinesPremise = text.LinesPremise,
                 MorePremises = facts is null ? null : ct => session.TextAsync((chat, token) => Reader(chat).PremisesAsync(facts, token), ct),
                 NewPremise = Premise,
                 Session = session,
                 LineWeight = _main.SceneSentenceWeight,
+                Keep = state => KeepReview(ImagesKind.Story, facts, text.Edited, state),
             };
             choice = text.Lines.Count == 0 && text.Premises.Count == 0 && facts is null ? null : SentenceReviewWindow.Ask(OwnerWindow, setup);
         }
@@ -290,15 +368,15 @@ public sealed partial class WorkbenchViewModel
         if (choice is null)
         {
             if (stored > 0) Commit("그림 읽기");
-            StatusText = "문장을 넣지 않았습니다(읽은 결과는 남겨 두어 다음에는 빠릅니다)." + missingNote;
+            StatusText = NotInserted + missingNote;
             ReportFailures(failures);
             return;
         }
 
         _main.SceneSentenceWeight = choice.LineWeight;
-        var plan = new SentencePlan(choice.Premises, choice.Lines, choice.TurnOff) { LineWeight = choice.LineWeight };
+        var plan = new SentencePlan(choice.Premises, choice.Lines, choice.TurnOff) { LineWeight = choice.LineWeight, Overwrite = choice.Edited };
         var result = SentenceAssembler.Apply(Document.Recipe, Document.Meta, plan);
-        MarkEdited(choice);
+        MarkEdited(choice, text.Edited);
         Commit("문장 분석");
         var summary = $"전제 {result.PremisesPlaced}개" + (result.PremisesPlaced > 1 ? "(줄마다 하나)" : "") + $" · 장면 문장 {result.LinesPlaced}장을 넣었습니다";
         if (result.LinesKeptByUser > 0) summary += $"(고친 문장 {result.LinesKeptByUser}장은 그대로)";
@@ -308,10 +386,12 @@ public sealed partial class WorkbenchViewModel
         ReportFailures(failures);
     }
 
-    /// <summary>확인 창에서 사람이 고친 줄은 다시 분석해도 덮지 않게 표시한다.</summary>
-    private void MarkEdited(SentenceReviewChoice choice)
+    private const string NotInserted = "문장을 넣지 않았습니다 — 창의 글(고친 것 · 다시 받은 것)은 남겨 두어 [문장 분석] → [지난 결과로 창 열기]로 모델 없이 다시 엽니다.";
+
+    /// <summary>확인 창에서 사람이 고친 줄은 다시 분석해도 덮지 않게 표시한다. <paramref name="before"/>: 전에 열었던 창에서 고친 줄(지난 결과).</summary>
+    private void MarkEdited(SentenceReviewChoice choice, IReadOnlySet<string> before)
     {
-        foreach (var id in choice.Edited)
+        foreach (var id in choice.Edited.Concat(before).Distinct())
             if (choice.Lines.TryGetValue(id, out var line))
             {
                 var text = SentenceAssembler.Weighted(line.En, choice.LineWeight);
@@ -383,6 +463,7 @@ public sealed partial class WorkbenchViewModel
                 OldPremises = Document.Meta.AutoSentences.Count(a => a.ImageId is null && !a.ByUser),
                 Session = session,
                 LineWeight = _main.SceneSentenceWeight,
+                Keep = state => KeepReview(ImagesKind.Separate, null, text.Edited, state),
             };
             choice = SentenceReviewWindow.Ask(OwnerWindow, setup);
         }
@@ -390,8 +471,7 @@ public sealed partial class WorkbenchViewModel
         if (choice is null)
         {
             if (stored > 0) Commit("그림 읽기");
-            StatusText = (!any ? "장면 카드에 연결된 그림이 없어 문장을 만들지 않았습니다" : "문장을 넣지 않았습니다") +
-                         "(읽은 결과는 남겨 두어 다음에는 빠릅니다)." + missingNote;
+            StatusText = (!any ? "장면 카드에 연결된 그림이 없어 문장을 만들지 않았습니다(읽은 결과는 남겨 두어 다음에는 빠릅니다)." : NotInserted) + missingNote;
             ReportFailures(failures);
             return;
         }
@@ -401,10 +481,11 @@ public sealed partial class WorkbenchViewModel
         {
             ClearPremises = true,
             LineWeight = choice.LineWeight,
+            Overwrite = choice.Edited,
             EnableImageIds = choice.TurnOnStoryCards ? offAsStory.Except(choice.LeftOut).ToHashSet(StringComparer.Ordinal) : new HashSet<string>(),
         };
         var result = SentenceAssembler.Apply(Document.Recipe, Document.Meta, plan);
-        MarkEdited(choice);
+        MarkEdited(choice, text.Edited);
         Commit("문장 분석");
         var summary = $"그림마다 한 문장씩 {result.LinesPlaced}장에 넣었습니다";
         if (result.LinesKeptByUser > 0) summary += $"(고친 문장 {result.LinesKeptByUser}장은 그대로)";
@@ -414,6 +495,65 @@ public sealed partial class WorkbenchViewModel
         if (result.PremisesLeft > 0) summary += $" · 직접 고치거나 넣은 전제 {result.PremisesLeft}개는 남아 모든 그림에 붙습니다(필요 없으면 지우세요)";
         StatusText = summary + "." + missingNote;
         ReportFailures(failures);
+    }
+
+    // ───────────── 지난 결과 ─────────────
+
+    private Task _analysisWrite = Task.CompletedTask;
+
+    private static SavedAnalysis Saved(ImagesKind kind, TextResult text) =>
+        new(kind, DateTime.Now, text.Facts, text.Premises, new Dictionary<string, SceneLine>(text.Lines, StringComparer.Ordinal), text.LinesPremise)
+        {
+            Edited = text.Edited.ToList(),
+        };
+
+    /// <summary>지난 결과로 남긴다: 문서(되돌리기와 상관없이)와 레시피 폴더의 파일(레시피를 저장하지 않아도 다음에 열리게). 파일은 뒤에서 차례로 쓴다.</summary>
+    internal void KeepAnalysis(SavedAnalysis saved)
+    {
+        Document.Meta.LastAnalysis = saved;
+        var (root, id) = (AppPaths.WorkbenchDir, Document.Recipe.Id);
+        _analysisWrite = _analysisWrite.ContinueWith(_ =>
+        {
+            try { WorkbenchStore.SaveAnalysis(root, id, saved); }
+            catch (Exception ex) { AppLog.Exception("지난 문장 분석 저장 실패", ex); }
+        }, TaskScheduler.Default);
+    }
+
+    /// <summary>쓰고 있는 지난 결과 파일이 끝나길 기다린다(점검 · 닫기 전).</summary>
+    internal void WaitForAnalysisWrite() => _analysisWrite.Wait();
+
+    /// <summary>확인 창을 닫을 때(넣기 · 취소): 창의 지금 글로 지난 결과를 바꾼다.</summary>
+    private void KeepReview(ImagesKind kind, StoryFacts? facts, IReadOnlySet<string> before, ReviewState state)
+    {
+        var edited = before.Concat(state.Edited).Where(state.Lines.ContainsKey).Distinct(StringComparer.Ordinal).ToList();
+        KeepAnalysis(new SavedAnalysis(kind, DateTime.Now, facts, state.Premises, state.Lines, state.LinesPremise) { Edited = edited });
+    }
+
+    /// <summary>지난 결과를 지금 문서에 맞춰: 지금 없는 그림은 뺀다(<c>Dropped</c>). 남은 그림도 전제도 없으면 null.</summary>
+    internal (ImagesKind Kind, TextResult Text, List<PageNote> Pages, int Dropped)? LastAnalysisOf()
+    {
+        if (Document.Meta.LastAnalysis is not { } saved) return null;
+        var images = Document.Meta.Images.ToDictionary(i => i.Id, StringComparer.Ordinal);
+        var lines = saved.Lines.Where(l => images.ContainsKey(l.Key)).ToDictionary(l => l.Key, l => l.Value, StringComparer.Ordinal);
+        if (lines.Count == 0 && saved.Premises.Count == 0) return null;
+        var pages = lines.Keys.Select(id => images[id]).Where(i => i.Reading is not null)
+            .OrderBy(i => i.DisplayName, Comparer<string>.Create(PageOrder.Compare))
+            .Select(i => new PageNote(i.Id, i.DisplayName, i.Reading!))
+            .ToList();
+        var text = new TextResult(saved.Facts, saved.Premises, lines)
+        {
+            LinesPremise = saved.LinesPremise,
+            Edited = saved.Edited.Where(lines.ContainsKey).ToHashSet(StringComparer.Ordinal),
+        };
+        return (saved.Kind, text, pages, saved.Lines.Count - lines.Count);
+    }
+
+    /// <summary>[지난 결과로 창 열기]: 모델을 돌리지 않고 지난 확인 창을 연다. 창 안의 [다시 받기] · 말로 고치기만 그때 모델을 켠다.</summary>
+    private async Task ReopenAsync((ImagesKind Kind, TextResult Text, List<PageNote> Pages, int Dropped) last)
+    {
+        var note = last.Dropped > 0 ? $" 지난 결과 중 지금 없는 그림 {last.Dropped}장은 뺐습니다." : "";
+        if (last.Kind == ImagesKind.Separate) await InsertPicturesAsync(last.Text, last.Pages, 0, [], note);
+        else await InsertAsync(last.Text, last.Pages, 0, [], note);
     }
 
     private static string MissingNote(IReadOnlyList<AnalyzedImage> missing)
