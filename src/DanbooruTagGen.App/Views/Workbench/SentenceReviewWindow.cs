@@ -1,0 +1,806 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using DanbooruTagGen.App.Services;
+using DanbooruTagGen.App.ViewModels.Fixing;
+using DanbooruTagGen.App.Views.Fixing;
+using DanbooruTagGen.Core.Workbench.Reading;
+
+namespace DanbooruTagGen.App.Views.Workbench;
+
+/// <summary>확인 창의 한 줄: 그림 하나와 그 문장(고치기 줄). 썸네일은 화면에 보일 때 읽는다.
+/// 이어지는 작품의 이야기 쪽(<see cref="IsStory"/>)은 흐리게 두고 넣지 않는다 — 문장을 받거나 쓰면 넣을 줄이 된다.</summary>
+public sealed partial class ReviewRow : ObservableObject
+{
+    private readonly bool _story;
+    private readonly Func<string, ImageSource?> _thumbnail;
+    private bool _promoted;
+
+    public ReviewRow(string imageId, string name, FixRowViewModel fix, Func<string, ImageSource?> thumbnail, bool story = false)
+    {
+        (ImageId, Name, Fix, _thumbnail, _story) = (imageId, name, fix, thumbnail, story);
+        _use = !story;
+        fix.VersionChanged += _ =>
+        {
+            if (_story && !IsStory && !_promoted)
+            {
+                _promoted = true;
+                Use = true;   // 이야기 쪽에 문장이 생겼다 — 넣을 줄로
+            }
+            OnPropertyChanged(nameof(IsStory));
+            OnPropertyChanged(nameof(CanUse));
+            OnPropertyChanged(nameof(Dimmed));
+            Changed?.Invoke(this);
+        };
+    }
+
+    public string ImageId { get; }
+    public string Name { get; }
+    public FixRowViewModel Fix { get; }
+    public ImageSource? Thumbnail => _thumbnail(ImageId);
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Dimmed))] private bool _use;
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasDoubts), nameof(DoubtText))]
+    private IReadOnlyList<string> _doubts = [];
+
+    public bool HasDoubts => Doubts.Count > 0;
+    public string DoubtText => Doubts.Count > 0 ? "⚠ " + string.Join(" · ", Doubts) : "";
+
+    /// <summary>이야기 쪽이고 아직 문장이 없다.</summary>
+    public bool IsStory => _story && Fix.En.Trim().Length == 0;
+    public bool CanUse => !IsStory;
+    public bool Dimmed => !Use || IsStory;
+
+    public bool WillInsert => Use && !IsStory && SentenceGuard.Clean(Fix.En).Length > 0;
+
+    /// <summary>처음과 다르다(고쳤거나 넣기/빼기를 바꿨다) — 닫을 때 묻는다.</summary>
+    public bool IsChanged => Fix.IsChanged || Use == _story;
+
+    /// <summary>넣을 문장. 사람이 고친 문장이라 가중치 문법을 깨는 글자만 뺀다.</summary>
+    public SceneLine Result => new(true, SentenceGuard.Clean(Fix.En), Fix.Current.Ko);
+
+    /// <summary>문장이 바뀌었다(받기 · 고치기 · 손 고침 · ↶).</summary>
+    public event Action<ReviewRow>? Changed;
+}
+
+/// <summary>전제 후보 한 줄: 체크하면 넣는다(여럿이면 줄마다 하나).</summary>
+public sealed partial class PremiseRow(FixRowViewModel fix) : ObservableObject
+{
+    public FixRowViewModel Fix { get; } = fix;
+    [ObservableProperty] private bool _use = true;
+}
+
+/// <summary>창에 줄 것. <see cref="Premises"/>가 있으면 이어지는 작품(전제 · 줄거리 · 이야기 쪽), 없으면 서로 다른 그림.</summary>
+/// <param name="File">그림 파일(크게 보기).</param>
+/// <param name="Doubts">확인해 볼 것(<see cref="PictureLineCheck"/>) — 이야기 쪽을 뺀 줄로 부른다.</param>
+public sealed record ReviewSetup(
+    IReadOnlyList<ReviewRow> Rows,
+    Func<string, (string? Path, bool FromThumbnail)> File,
+    Func<IReadOnlyList<ReviewRow>, IReadOnlyDictionary<string, IReadOnlyList<string>>> Doubts)
+{
+    public IReadOnlyList<PremiseRow>? Premises { get; init; }
+    public bool Story => Premises is not null;
+    public string StoryKo { get; init; } = "";
+    /// <summary>이야기 쪽으로 보이는 켜진 카드 이름(이어지는 작품).</summary>
+    public IReadOnlyList<string> StoryCardNames { get; init; } = [];
+    /// <summary>장면 문장을 만들 때 맥락으로 준 전제 — 고른 전제가 이것과 다르면 알린다.</summary>
+    public string LinesPremise { get; init; } = "";
+    /// <summary>전제 후보를 더 받는다(줄거리가 없으면 null).</summary>
+    public Func<CancellationToken, Task<WriterCall<IReadOnlyList<PremiseCandidate>>>>? MorePremises { get; init; }
+    /// <summary>후보 · 직접 쓴 전제의 줄을 만든다.</summary>
+    public Func<PremiseCandidate, PremiseRow>? NewPremise { get; init; }
+    /// <summary>서로 다른 그림: 지난번 이야기 쪽으로 꺼진 것으로 보이는 카드 수, 지난번 자동 전제 수.</summary>
+    public int StoryCardsOff { get; init; }
+    public int OldPremises { get; init; }
+    public FixSession? Session { get; init; }
+}
+
+/// <summary>고른 것: 전제(비면 넣지 않음), 이야기 카드를 끌지, 넣을 문장(이미지 Id → 문장), 카드를 끌 그림(뺀 그림 · 이야기 쪽), 뺀 그림,
+/// 꺼진 카드를 다시 켤지, 사람이 고친 줄.</summary>
+public sealed record SentenceReviewChoice(IReadOnlyList<PremiseCandidate> Premises, bool DisableStoryCards, IReadOnlyDictionary<string, SceneLine> Lines,
+    IReadOnlySet<string> TurnOff, IReadOnlySet<string> LeftOut, bool TurnOnStoryCards)
+{
+    public IReadOnlySet<string> Edited { get; init; } = new HashSet<string>();
+}
+
+public enum ReviewFilter { Doubts, All, Out, Story }
+
+/// <summary>문장 분석의 확인 창(두 종류 하나로, 설계 2026-12-22). 수백 장이라도 하나씩 고르지 않게: 처음부터 모두 넣기로 되어 있고, 앱이 고른
+/// "확인할 것"만 먼저 보인다. 줄마다 손으로 고치거나 [다시 받기] · 말로 고치기 · ↶, 고른 줄은 한꺼번에(차례로, 멈출 수 있다).
+/// 이어지는 작품이면 위에 줄거리와 전제 후보(고치기 줄)를 두고, 전제를 바꾸면 보이는 줄을 다시 받을지 알린다.
+/// [넣기]는 돌던 요청을 멈추고 보이는 문장을 넣는다.</summary>
+public sealed class SentenceReviewWindow : Window
+{
+    private static readonly Brush Muted = Brushes.Gray;
+    private static readonly Brush Warning = Frozen(Color.FromRgb(0xB2, 0x5E, 0x00));
+    private static readonly Brush NoticeBack = Frozen(Color.FromRgb(0xFF, 0xF4, 0xD6));
+    private static readonly Brush Canvas = Frozen(Color.FromRgb(0xF2, 0xF2, 0xF2));
+
+    private readonly ReviewSetup _setup;
+    private readonly IReadOnlyList<ReviewRow> _rows;
+    private readonly ObservableCollection<PremiseRow> _premises = new();
+    private readonly ListCollectionView _view;
+    private readonly ListBox _list = new()
+    {
+        SelectionMode = SelectionMode.Extended, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+    };
+    private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
+    private readonly RadioButton _showDoubts = Radio(), _showAll = Radio(), _showOut = Radio(), _showStory = Radio();
+    private readonly TextBox _search = new() { VerticalContentAlignment = VerticalAlignment.Center,
+        ToolTip = "한국어 뜻 · 영어 문장 · 파일 이름에서 찾습니다. 공백으로 나눈 낱말이 전부 든 것만, '-낱말'은 그 낱말이 없는 것만." };
+    private readonly TextBlock _empty = new() { Text = "여기에 해당하는 그림이 없습니다.", Foreground = Muted, HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+    private readonly Button _insert = new() { Padding = new Thickness(14, 4, 14, 4), MinWidth = 110, FontWeight = FontWeights.SemiBold };
+    private readonly Button _allIn = Plain("보이는 것 모두 넣기"), _allOut = Plain("보이는 것 모두 빼기"), _browse = Plain("크게 보며 넘기기");
+    private readonly Button _retryPicked = Plain("고른 줄 다시 받기"), _refinePicked = Plain("고치기"), _stopBulk = Plain("멈추기");
+    private readonly TextBox _bulkInstruction = new() { MinWidth = 200, VerticalContentAlignment = VerticalAlignment.Center,
+        ToolTip = "고른 줄마다 같은 말로 고칩니다(차례로)." };
+    private readonly TextBlock _bulkText = new() { Foreground = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), TextWrapping = TextWrapping.Wrap };
+    private readonly CheckBox _offWhenOut = new() { Content = "뺀 그림은 카드도 끄기(다시 켤 수 있음)", Margin = new Thickness(0, 0, 0, 4),
+        ToolTip = "끄지 않으면 문장만 빼고, 카드는 지금 상태 그대로 둡니다." };
+    private readonly CheckBox _turnOn = new() { IsChecked = true, Margin = new Thickness(0, 0, 0, 4),
+        ToolTip = "전에 한 작품으로 읽었을 때 노출이 없다고 꺼진 것으로 보이는 카드입니다. 뺀 그림의 카드는 켜지 않습니다." };
+    private readonly CheckBox _disableStory = new() { IsChecked = true, Margin = new Thickness(0, 0, 0, 2) };
+    private readonly Border _premiseNotice = new() { Background = NoticeBack, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 6, 0, 6), Visibility = Visibility.Collapsed };
+    private readonly TextBlock _premiseNote = new() { Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+    private readonly DispatcherTimer _doubtTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    private string _linesPremise;
+    private CancellationTokenSource? _bulk;
+    private CancellationTokenSource? _morePremises;
+    private bool _batch;
+
+    internal SentenceReviewWindow(ReviewSetup setup)
+    {
+        _setup = setup;
+        _rows = setup.Rows;
+        _linesPremise = setup.LinesPremise;
+        Title = setup.Story ? "문장 분석 — 전제와 장면 문장 확인" : "문장 분석 — 그림마다 한 문장";
+        Width = 940;
+        Height = setup.Story ? 900 : 780;
+        MinWidth = 640;
+        MinHeight = 460;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ShowInTaskbar = false;
+
+        _view = new ListCollectionView(_rows.ToList());
+        _list.ItemsSource = _view;
+        _list.ItemTemplate = RowTemplate();
+        _list.ItemContainerStyle = RowStyle();
+        ScrollViewer.SetHorizontalScrollBarVisibility(_list, ScrollBarVisibility.Disabled);
+        VirtualizingPanel.SetIsVirtualizing(_list, true);
+        VirtualizingPanel.SetVirtualizationMode(_list, VirtualizationMode.Recycling);
+        VirtualizingPanel.SetScrollUnit(_list, ScrollUnit.Pixel);
+        _list.AddHandler(MouseLeftButtonUpEvent, new MouseButtonEventHandler(OnThumbClick), handledEventsToo: true);
+        _list.PreviewKeyDown += OnRowsKey;
+        _list.SelectionChanged += (_, _) => UpdateBulk();
+
+        foreach (var p in setup.Premises ?? []) AddPremise(p);
+        foreach (var row in _rows)
+        {
+            row.PropertyChanged += OnRowChanged;
+            row.Changed += _ => { _doubtTimer.Stop(); _doubtTimer.Start(); };
+        }
+        _doubtTimer.Tick += (_, _) =>
+        {
+            _doubtTimer.Stop();
+            FindDoubts();
+        };
+        FindDoubts();
+
+        Content = Layout();
+        int doubts = _rows.Count(r => r.HasDoubts && !r.IsStory);
+        (doubts > 0 ? _showDoubts : _showAll).IsChecked = true;
+        foreach (var r in new[] { _showDoubts, _showAll, _showOut, _showStory }) r.Checked += (_, _) => Filter();
+        _search.TextChanged += (_, _) => Filter();
+        Filter();
+        UpdateCounts();
+        UpdateBulk();
+        UpdatePremiseNotice();
+
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.Control || !_insert.IsEnabled) return;
+            e.Handled = true;
+            Finish();
+        };
+        Closing += OnClosing;
+        Closed += (_, _) => _doubtTimer.Stop();
+    }
+
+    /// <summary>고른 것, 취소면 null.</summary>
+    internal SentenceReviewChoice? Choice { get; private set; }
+
+    /// <summary>지금 목록에 보이는 줄.</summary>
+    internal IReadOnlyList<ReviewRow> Shown => _view.Cast<ReviewRow>().ToList();
+
+    internal string InsertText => _insert.Content as string ?? "";
+
+    /// <summary>고른 전제가 장면 문장을 만들 때의 전제와 다르다(이어지는 작품).</summary>
+    internal bool PremiseChanged => _setup.Story && !Same(CurrentPremise, _linesPremise);
+
+    /// <summary>여러 줄을 차례로 할 때마다 진행 글("다시 받는 중 2/5").</summary>
+    internal event Action<string>? BulkProgress;
+
+    internal static SentenceReviewChoice? Ask(Window? owner, ReviewSetup setup)
+    {
+        var window = new SentenceReviewWindow(setup) { Owner = owner ?? Application.Current.MainWindow };
+        window.ShowDialog();
+        return window.Choice;
+    }
+
+    private string CurrentPremise => _premises.FirstOrDefault(p => p.Use && p.Fix.En.Trim().Length > 0)?.Fix.En.Trim() ?? "";
+
+    private UIElement Layout()
+    {
+        var root = new DockPanel { Margin = new Thickness(12) };
+        DockTop(root, _summary);
+        if (_setup.Story) DockTop(root, PremisePanel());
+        DockTop(root, FilterBar());
+        DockBottom(root, Buttons());
+        DockBottom(root, Options());
+        if (_setup.Session is { } session)
+        {
+            var model = new TextBlock { Foreground = Muted, FontSize = 11, Margin = new Thickness(0, 6, 0, 0) };
+            model.SetBinding(TextBlock.TextProperty, new Binding(nameof(FixSession.StatusText)) { Source = session });
+            DockBottom(root, model);
+        }
+        DockBottom(root, BulkBar());
+        var center = new Grid();
+        center.Children.Add(_list);
+        center.Children.Add(_empty);
+        root.Children.Add(center);
+        return root;
+    }
+
+    private UIElement PremisePanel()
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(Header("줄거리"));
+        panel.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 90, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new TextBlock { Text = _setup.StoryKo.Length > 0 ? _setup.StoryKo : "(줄거리를 정리하지 못했습니다)", TextWrapping = TextWrapping.Wrap },
+        });
+        var head = new DockPanel { Margin = new Thickness(0, 8, 0, 2) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+        if (_setup.MorePremises is not null && _setup.NewPremise is not null)
+        {
+            var more = Plain("후보 더 받기");
+            more.ToolTip = "같은 줄거리로 전제 후보를 더 받아 목록에 보탭니다(체크해야 들어갑니다).";
+            more.Click += async (_, _) => await MorePremisesAsync(more);
+            buttons.Children.Add(more);
+        }
+        if (_setup.NewPremise is not null)
+        {
+            var write = Plain("+ 직접 쓰기");
+            write.Click += (_, _) => AddPremise(_setup.NewPremise(new PremiseCandidate("", "")));
+            buttons.Children.Add(write);
+        }
+        DockPanel.SetDock(buttons, Dock.Right);
+        head.Children.Add(buttons);
+        head.Children.Add(new TextBlock { Text = "전제 — 체크한 것 중 줄마다 하나가 들어갑니다(가중치 1.3)", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(head);
+        if (_premises.Count == 0 && _setup.NewPremise is not null) AddPremise(_setup.NewPremise(new PremiseCandidate("", "")));
+        var items = new ItemsControl { ItemsSource = _premises, ItemTemplate = PremiseTemplate() };
+        panel.Children.Add(new ScrollViewer { MaxHeight = 230, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = items });
+        panel.Children.Add(_premiseNote);
+        _premiseNote.Visibility = Visibility.Collapsed;
+
+        var notice = new DockPanel();
+        var retry = Plain("보이는 줄 다시 받기");
+        retry.ToolTip = "지금 고른 첫 전제를 맥락으로, 목록에 보이는 줄을 차례로 다시 받습니다(앞 문장은 줄마다 ↶로).";
+        retry.Click += async (_, _) => await RetryShown();
+        DockPanel.SetDock(retry, Dock.Right);
+        notice.Children.Add(retry);
+        notice.Children.Add(new TextBlock { Text = "전제가 바뀌었습니다 — 장면 문장은 앞 전제를 맥락으로 만들었습니다.", TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+        _premiseNotice.Child = notice;
+        panel.Children.Add(_premiseNotice);
+
+        return new Expander { Header = "줄거리 · 전제", IsExpanded = true, Content = panel, Margin = new Thickness(0, 0, 0, 8) };
+    }
+
+    private UIElement FilterBar()
+    {
+        var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var radios = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        radios.Children.Add(_showDoubts);
+        radios.Children.Add(_showAll);
+        radios.Children.Add(_showOut);
+        if (_setup.Story) radios.Children.Add(_showStory);
+        DockPanel.SetDock(radios, Dock.Left);
+        bar.Children.Add(radios);
+        _browse.ToolTip = "그림을 크게 띄웁니다. ←/→로 넘기고 스페이스로 넣기/빼기를 바꿉니다. 지금 보이는 것만 넘깁니다.";
+        _browse.Click += (_, _) => Preview(_list.SelectedItem as ReviewRow);
+        DockPanel.SetDock(_browse, Dock.Right);
+        bar.Children.Add(_browse);
+        var find = new TextBlock { Text = "찾기", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+        DockPanel.SetDock(find, Dock.Left);
+        bar.Children.Add(find);
+        bar.Children.Add(_search);
+        return bar;
+    }
+
+    private UIElement BulkBar()
+    {
+        var panel = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var first = new StackPanel { Orientation = Orientation.Horizontal };
+        _allIn.Click += (_, _) => SetUse(Shown.Where(r => r.CanUse).ToList(), true);
+        _allOut.Click += (_, _) => SetUse(Shown.Where(r => r.CanUse).ToList(), false);
+        first.Children.Add(_allIn);
+        first.Children.Add(_allOut);
+        first.Children.Add(new TextBlock { Foreground = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0),
+            Text = "여러 줄을 골라(Shift · Ctrl) 스페이스를 누르면 넣기/빼기가 한꺼번에 바뀝니다." });
+        panel.Children.Add(first);
+
+        var second = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+        _retryPicked.ToolTip = "고른 줄마다 같은 질문을 다시 해 새 문장을 받습니다(차례로).";
+        _retryPicked.Click += async (_, _) => await RetryRows(Picked());
+        _refinePicked.ToolTip = "고른 줄마다 왼쪽 말로 고칩니다(차례로).";
+        _refinePicked.Click += async (_, _) => await RefineRows(Picked(), _bulkInstruction.Text);
+        _bulkInstruction.TextChanged += (_, _) => UpdateBulk();
+        _stopBulk.Click += (_, _) => StopBulk();
+        var left = new StackPanel { Orientation = Orientation.Horizontal };
+        left.Children.Add(_retryPicked);
+        left.Children.Add(new TextBlock { Text = "고른 줄에 같은 말로:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) });
+        var box = new Grid();
+        box.Children.Add(_bulkInstruction);
+        var example = new TextBlock { Text = FixRowView.InstructionExample, Foreground = Brushes.Silver, IsHitTestVisible = false, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        _bulkInstruction.TextChanged += (_, _) => example.Visibility = _bulkInstruction.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        box.Children.Add(example);
+        left.Children.Add(box);
+        left.Children.Add(_refinePicked);
+        left.Children.Add(_stopBulk);
+        DockPanel.SetDock(left, Dock.Left);
+        second.Children.Add(left);
+        second.Children.Add(_bulkText);
+        panel.Children.Add(second);
+        return panel;
+    }
+
+    private UIElement Options()
+    {
+        var panel = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        panel.Children.Add(_offWhenOut);
+        if (_setup.Story)
+        {
+            panel.Children.Add(_disableStory);
+            if (_setup.StoryCardNames.Count > 0)
+            {
+                const int listed = 15;
+                var names = string.Join(", ", _setup.StoryCardNames.Take(listed)) + (_setup.StoryCardNames.Count > listed ? $" 외 {_setup.StoryCardNames.Count - listed}장" : "");
+                panel.Children.Add(new TextBlock { Text = names, Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(18, 0, 0, 4) });
+            }
+        }
+        else
+        {
+            _turnOn.Content = $"지난 분석에서 이야기 쪽으로 꺼진 것으로 보이는 카드 {_setup.StoryCardsOff}장 다시 켜기";
+            _turnOn.Visibility = _setup.StoryCardsOff > 0 ? Visibility.Visible : Visibility.Collapsed;
+            panel.Children.Add(_turnOn);
+            if (_setup.OldPremises > 0)
+                panel.Children.Add(new TextBlock { Text = $"지난번에 자동으로 넣은 전제 {_setup.OldPremises}개는 뺍니다(직접 고치거나 넣은 전제는 남깁니다).", Foreground = Muted, TextWrapping = TextWrapping.Wrap });
+        }
+        return panel;
+    }
+
+    private UIElement Buttons()
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+        _insert.ToolTip = "보이는 문장을 넣습니다(Ctrl+Enter). 받는 중인 줄은 멈추고 지금 문장을 넣습니다.";
+        _insert.Click += (_, _) => Finish();
+        row.Children.Add(_insert);
+        if (_setup.Story)
+        {
+            var noPremise = Plain("전제 빼고 넣기");
+            noPremise.Margin = new Thickness(6, 0, 0, 0);
+            noPremise.Click += (_, _) => Finish(withPremises: false);
+            row.Children.Add(noPremise);
+        }
+        var cancel = new Button { Content = "취소", IsCancel = true, Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(6, 0, 0, 0) };
+        row.Children.Add(cancel);
+        return row;
+    }
+
+    private DataTemplate RowTemplate()
+    {
+        var dock = new FrameworkElementFactory(typeof(DockPanel));
+        dock.SetValue(MarginProperty, new Thickness(0, 4, 0, 4));
+
+        var use = new FrameworkElementFactory(typeof(CheckBox));
+        use.SetValue(DockPanel.DockProperty, Dock.Left);
+        use.SetValue(VerticalAlignmentProperty, VerticalAlignment.Top);
+        use.SetValue(MarginProperty, new Thickness(2, 6, 8, 0));
+        use.SetValue(FocusableProperty, false);
+        use.SetValue(ToolTipProperty, "체크하면 넣습니다.");
+        use.SetBinding(ToggleButton.IsCheckedProperty, new Binding(nameof(ReviewRow.Use)));
+        use.SetBinding(IsEnabledProperty, new Binding(nameof(ReviewRow.CanUse)));
+        dock.AppendChild(use);
+
+        var thumb = new FrameworkElementFactory(typeof(Border));
+        thumb.SetValue(DockPanel.DockProperty, Dock.Left);
+        thumb.SetValue(WidthProperty, 96.0);
+        thumb.SetValue(HeightProperty, 96.0);
+        thumb.SetValue(Border.BackgroundProperty, Canvas);
+        thumb.SetValue(MarginProperty, new Thickness(0, 0, 10, 0));
+        thumb.SetValue(VerticalAlignmentProperty, VerticalAlignment.Top);
+        thumb.SetValue(CursorProperty, Cursors.Hand);
+        thumb.SetValue(ToolTipProperty, "눌러서 크게 보기");
+        thumb.SetValue(TagProperty, ThumbTag);
+        var image = new FrameworkElementFactory(typeof(Image));
+        image.SetValue(Image.StretchProperty, Stretch.Uniform);
+        image.SetBinding(Image.SourceProperty, new Binding(nameof(ReviewRow.Thumbnail)));
+        thumb.AppendChild(image);
+        dock.AppendChild(thumb);
+
+        var body = new FrameworkElementFactory(typeof(StackPanel));
+        var title = new FrameworkElementFactory(typeof(WrapPanel));
+        title.SetValue(MarginProperty, new Thickness(0, 0, 0, 2));
+        var name = new FrameworkElementFactory(typeof(TextBlock));
+        name.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        name.SetValue(MarginProperty, new Thickness(0, 0, 8, 0));
+        name.SetBinding(TextBlock.TextProperty, new Binding(nameof(ReviewRow.Name)) { Mode = BindingMode.OneTime });
+        title.AppendChild(name);
+        var doubt = new FrameworkElementFactory(typeof(TextBlock));
+        doubt.SetValue(TextBlock.ForegroundProperty, Warning);
+        doubt.SetBinding(TextBlock.TextProperty, new Binding(nameof(ReviewRow.DoubtText)));
+        title.AppendChild(doubt);
+        var story = new FrameworkElementFactory(typeof(TextBlock));
+        story.SetValue(TextBlock.ForegroundProperty, Muted);
+        story.SetValue(TextBlock.TextProperty, "이야기 쪽 — 문장을 받거나 쓰면 넣을 줄이 됩니다");
+        story.SetBinding(VisibilityProperty, new Binding(nameof(ReviewRow.IsStory)) { Converter = new BooleanToVisibilityConverter() });
+        title.AppendChild(story);
+        body.AppendChild(title);
+        var fix = new FrameworkElementFactory(typeof(FixRowView));
+        fix.SetBinding(DataContextProperty, new Binding(nameof(ReviewRow.Fix)));
+        body.AppendChild(fix);
+        dock.AppendChild(body);
+        return new DataTemplate { VisualTree = dock };
+    }
+
+    private static DataTemplate PremiseTemplate()
+    {
+        var dock = new FrameworkElementFactory(typeof(DockPanel));
+        dock.SetValue(MarginProperty, new Thickness(0, 4, 0, 6));
+        var use = new FrameworkElementFactory(typeof(CheckBox));
+        use.SetValue(DockPanel.DockProperty, Dock.Left);
+        use.SetValue(VerticalAlignmentProperty, VerticalAlignment.Top);
+        use.SetValue(MarginProperty, new Thickness(0, 6, 8, 0));
+        use.SetValue(ToolTipProperty, "체크하면 넣습니다(여럿이면 줄마다 하나).");
+        use.SetBinding(ToggleButton.IsCheckedProperty, new Binding(nameof(PremiseRow.Use)));
+        dock.AppendChild(use);
+        var fix = new FrameworkElementFactory(typeof(FixRowView));
+        fix.SetBinding(DataContextProperty, new Binding(nameof(PremiseRow.Fix)));
+        dock.AppendChild(fix);
+        return new DataTemplate { VisualTree = dock };
+    }
+
+    private static Style RowStyle()
+    {
+        var style = new Style(typeof(ListBoxItem));
+        style.Setters.Add(new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
+        var dim = new DataTrigger { Binding = new Binding(nameof(ReviewRow.Dimmed)), Value = true };
+        dim.Setters.Add(new Setter(OpacityProperty, 0.55));
+        style.Triggers.Add(dim);
+        return style;
+    }
+
+    private const string ThumbTag = "thumb";
+
+    private void AddPremise(PremiseRow row)
+    {
+        _premises.Add(row);
+        row.PropertyChanged += (_, _) => { UpdatePremiseNotice(); UpdateCounts(); };
+        row.Fix.VersionChanged += _ => { UpdatePremiseNotice(); UpdateCounts(); };
+    }
+
+    private async Task MorePremisesAsync(Button button)
+    {
+        if (_setup.MorePremises is not { } more || _setup.NewPremise is not { } make) return;
+        _morePremises?.Cancel();
+        var cts = new CancellationTokenSource();
+        _morePremises = cts;
+        button.IsEnabled = false;
+        ShowPremiseNote("전제 후보를 받는 중…");
+        try
+        {
+            var call = await more(cts.Token);
+            if (call.Value is not { } got)
+            {
+                ShowPremiseNote(call.Error ?? "후보를 받지 못했습니다.");
+                return;
+            }
+            int added = 0;
+            foreach (var candidate in got.Where(c => c.En.Length > 0))
+            {
+                if (_premises.Any(p => Same(p.Fix.En, candidate.En))) continue;
+                var row = make(candidate);
+                row.Use = false;
+                AddPremise(row);
+                added++;
+            }
+            ShowPremiseNote(added > 0 ? $"후보 {added}개를 더했습니다 — 체크해야 들어갑니다." : "새 후보가 나오지 않았습니다 — 한 번 더 해 보세요.");
+        }
+        catch (OperationCanceledException) { /* 닫거나 넣었다 */ }
+        finally
+        {
+            if (_morePremises == cts) _morePremises = null;
+            cts.Dispose();
+            button.IsEnabled = true;
+        }
+    }
+
+    private void ShowPremiseNote(string text)
+    {
+        _premiseNote.Text = text;
+        _premiseNote.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdatePremiseNotice()
+    {
+        _premiseNotice.Visibility = PremiseChanged && _rows.Any(r => !r.IsStory) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>목록에 보이는 줄을 지금 고른 전제로 차례로 다시 받는다. 누르는 순간 알림은 내린다.</summary>
+    internal Task RetryShown()
+    {
+        _linesPremise = CurrentPremise;
+        UpdatePremiseNotice();
+        return RetryRows(Shown.Where(r => !r.IsStory).ToList());
+    }
+
+    internal Task RetryRows(IReadOnlyList<ReviewRow> rows) =>
+        RunRowsAsync(rows.Where(r => r.Fix.CanRetry).ToList(), "다시 받는 중", fix => fix.RetryCommand.ExecuteAsync(null));
+
+    internal Task RefineRows(IReadOnlyList<ReviewRow> rows, string instruction)
+    {
+        var text = instruction.Trim();
+        if (text.Length == 0) return Task.CompletedTask;
+        return RunRowsAsync(rows.Where(r => r.Fix.CanRefine && r.Fix.En.Trim().Length > 0).ToList(), "고치는 중", fix =>
+        {
+            fix.Instruction = text;
+            return fix.RefineCommand.ExecuteAsync(null);
+        });
+    }
+
+    /// <summary>여러 줄을 차례로(모델은 한 번에 하나씩 받는다). 진행은 "n/m", [멈추기]나 [넣기]면 그 줄에서 멈춘다.</summary>
+    private async Task RunRowsAsync(IReadOnlyList<ReviewRow> rows, string label, Func<FixRowViewModel, Task> act)
+    {
+        if (rows.Count == 0) return;
+        StopBulk();
+        var cts = new CancellationTokenSource();
+        _bulk = cts;
+        UpdateBulk();
+        int changed = 0;
+        try
+        {
+            for (int i = 0; i < rows.Count && !cts.IsCancellationRequested; i++)
+            {
+                Report($"{label} {i + 1}/{rows.Count}");
+                var before = rows[i].Fix.Current;
+                await act(rows[i].Fix);
+                if (!ReferenceEquals(before, rows[i].Fix.Current)) changed++;
+            }
+        }
+        finally
+        {
+            bool stopped = cts.IsCancellationRequested;
+            if (_bulk == cts)
+            {
+                _bulk = null;
+                UpdateBulk();
+            }
+            cts.Dispose();
+            Report(stopped ? $"멈췄습니다 — {changed}줄 바뀜" : $"{rows.Count}줄 중 {changed}줄 바뀜. 줄마다 ↶로 앞 문장으로 돌아갑니다.");
+        }
+    }
+
+    private void Report(string text)
+    {
+        _bulkText.Text = text;
+        BulkProgress?.Invoke(text);
+    }
+
+    private void StopBulk()
+    {
+        var bulk = _bulk;
+        if (bulk is null) return;
+        _bulk = null;
+        bulk.Cancel();
+        foreach (var row in _rows.Where(r => r.Fix.IsBusy)) row.Fix.Stop();
+        UpdateBulk();
+    }
+
+    /// <summary>모든 요청을 멈춘다(넣기 · 닫기). 늦게 온 답은 줄을 바꾸지 않는다.</summary>
+    private void StopAll()
+    {
+        StopBulk();
+        _morePremises?.Cancel();
+        foreach (var row in _rows) row.Fix.Stop();
+        foreach (var premise in _premises) premise.Fix.Stop();
+    }
+
+    private List<ReviewRow> Picked() => _list.SelectedItems.Cast<ReviewRow>().ToList();
+
+    private void UpdateBulk()
+    {
+        bool running = _bulk is not null;
+        int picked = _list.SelectedItems.Count;
+        _retryPicked.IsEnabled = !running && picked > 0;
+        _refinePicked.IsEnabled = !running && picked > 0 && _bulkInstruction.Text.Trim().Length > 0;
+        _stopBulk.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        _retryPicked.Content = picked > 0 ? $"고른 줄 {picked}개 다시 받기" : "고른 줄 다시 받기";
+    }
+
+    /// <summary>보기와 찾기를 바꿀 때만 다시 거른다 — 체크를 끄는 순간 그 줄이 사라지면 잘못 누른 것을 되돌릴 수 없다.</summary>
+    private void Filter()
+    {
+        var terms = new SearchTerms(_search.Text);
+        var filter = Selected();
+        var shown = _rows.Where(r => filter switch
+            {
+                ReviewFilter.Doubts => r.HasDoubts && !r.IsStory,
+                ReviewFilter.Out => !r.IsStory && !r.Use,
+                ReviewFilter.Story => r.IsStory,
+                _ => !r.IsStory,
+            } && (terms.IsEmpty || terms.Matches(SearchTerms.Normalize($"{r.Name} {r.Fix.Ko} {r.Fix.En}")))).ToHashSet();
+        _view.Filter = o => shown.Contains((ReviewRow)o);
+        _empty.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _browse.IsEnabled = _allIn.IsEnabled = _allOut.IsEnabled = shown.Count > 0;
+    }
+
+    /// <summary>보기를 바꾼다(화면 점검 · 단축).</summary>
+    internal void ShowRows(ReviewFilter filter)
+    {
+        var radio = filter switch { ReviewFilter.Doubts => _showDoubts, ReviewFilter.Out => _showOut, ReviewFilter.Story => _showStory, _ => _showAll };
+        if (radio.IsChecked == true) Filter();
+        else radio.IsChecked = true;
+    }
+
+    private ReviewFilter Selected() =>
+        _showDoubts.IsChecked == true ? ReviewFilter.Doubts : _showOut.IsChecked == true ? ReviewFilter.Out : _showStory.IsChecked == true ? ReviewFilter.Story : ReviewFilter.All;
+
+    private void FindDoubts()
+    {
+        var found = _setup.Doubts(_rows.Where(r => !r.IsStory).ToList());
+        foreach (var row in _rows) row.Doubts = row.IsStory ? [] : found.GetValueOrDefault(row.ImageId, []);
+        UpdateCounts();
+    }
+
+    private void OnRowChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_batch && e.PropertyName is nameof(ReviewRow.Use) or nameof(ReviewRow.IsStory)) UpdateCounts();
+    }
+
+    private void UpdateCounts()
+    {
+        int insert = _rows.Count(r => r.WillInsert);
+        int story = _rows.Count(r => r.IsStory);
+        int doubts = _rows.Count(r => r.HasDoubts && !r.IsStory);
+        bool premises = _setup.Story && _premises.Any(p => p.Use && p.Fix.En.Trim().Length > 0);
+        _insert.Content = insert > 0 || !premises ? $"{insert}장 넣기" : "전제만 넣기";
+        _insert.IsEnabled = insert > 0 || premises;
+        _showDoubts.Content = $"확인할 것 {doubts}";
+        _showDoubts.IsEnabled = doubts > 0 || _showDoubts.IsChecked == true;
+        _showAll.Content = $"전체 {_rows.Count - story}";
+        _showOut.Content = $"뺀 것 {_rows.Count(r => !r.IsStory && !r.Use)}";
+        _showStory.Content = $"이야기 쪽 {story}";
+        _disableStory.Content = $"이야기 쪽 그림 {story}장의 카드 끄기(비중 0, 다시 켤 수 있음)";
+        _disableStory.Visibility = story > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _summary.Text = _setup.Story
+            ? $"장면 문장 {_rows.Count - story}장 · 이야기 쪽 {story}장입니다. 위에서 전제를 고르고, 문장은 처음부터 모두 넣기로 되어 있으니 뺄 것만 체크를 끄면 됩니다. " + DoubtNote(doubts)
+            : $"그림 {_rows.Count}장의 문장입니다. 처음부터 모두 넣기로 되어 있으니 뺄 것만 체크를 끄면 됩니다. " + DoubtNote(doubts);
+    }
+
+    private static string DoubtNote(int doubts) =>
+        (doubts > 0 ? $"확인해 볼 만한 {doubts}장이 있습니다. " : "따로 확인할 것은 없습니다. ") + "줄마다 손으로 고치거나 [다시 받기] · 말로 고치기를 쓸 수 있습니다.";
+
+    private void SetUse(IReadOnlyList<ReviewRow> rows, bool use)
+    {
+        _batch = true;
+        foreach (var row in rows) row.Use = use;
+        _batch = false;
+        UpdateCounts();
+    }
+
+    private void OnRowsKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Space || e.OriginalSource is TextBox) return;   // 문장을 고치는 중에는 그냥 빈칸
+        var selected = Picked().Where(r => r.CanUse).ToList();
+        if (selected.Count == 0) return;
+        SetUse(selected, !selected.All(r => r.Use));
+        e.Handled = true;
+    }
+
+    private void OnThumbClick(object sender, MouseButtonEventArgs e)
+    {
+        for (var o = e.OriginalSource as DependencyObject; o is not null && o != _list; o = VisualTreeHelper.GetParent(o))
+            if (o is Border { Tag: ThumbTag, DataContext: ReviewRow row })
+            {
+                Preview(row);
+                return;
+            }
+    }
+
+    /// <summary>지금 보이는 것만 크게 보며 넘긴다: ←/→, 스페이스로 넣기/빼기.</summary>
+    private void Preview(ReviewRow? start)
+    {
+        var rows = Shown;
+        if (rows.Count == 0) return;
+        ImagePreviewWindow.Browse(this, rows.Count, start is null ? 0 : Math.Max(0, rows.ToList().IndexOf(start)),
+            i =>
+            {
+                var (path, small) = _setup.File(rows[i].ImageId);
+                return new CardPreview($"{rows[i].Name} {rows[i].DoubtText}", path, small, rows[i].Use, $"{rows[i].Fix.Ko}\n{rows[i].Fix.En}");
+            },
+            (i, on) => { if (rows[i].CanUse) rows[i].Use = on; },
+            onText: "이 그림 넣기 (스페이스)", textLabel: "");
+    }
+
+    /// <summary>[넣기] · [전제 빼고 넣기]: 돌던 요청을 멈추고 지금 보이는 문장으로.</summary>
+    internal void Finish(bool withPremises = true)
+    {
+        StopAll();
+        var leftOut = _rows.Where(r => !r.IsStory && !r.Use).Select(r => r.ImageId).ToHashSet(StringComparer.Ordinal);
+        var storyIds = _rows.Where(r => r.IsStory).Select(r => r.ImageId).ToHashSet(StringComparer.Ordinal);
+        bool disableStory = _setup.Story && storyIds.Count > 0 && _disableStory.IsChecked == true;
+        var premises = new List<PremiseCandidate>();
+        if (_setup.Story && withPremises)
+            foreach (var p in _premises.Where(p => p.Use))
+            {
+                // 가중치 문법을 깨는 글자만 뺀다. 사람이 고르고 고친 문장이라 낱말은 거르지 않는다.
+                var en = SentenceGuard.Clean(p.Fix.En);
+                if (en.Length > 0 && !premises.Any(x => Same(x.En, en))) premises.Add(new PremiseCandidate(en, p.Fix.Current.Ko));
+            }
+        var turnOff = new HashSet<string>(_offWhenOut.IsChecked == true ? leftOut : [], StringComparer.Ordinal);
+        if (disableStory) turnOff.UnionWith(storyIds);
+        var lines = _rows.Where(r => r.WillInsert).ToDictionary(r => r.ImageId, r => r.Result, StringComparer.Ordinal);
+        Choice = new SentenceReviewChoice(premises, disableStory, lines, turnOff, leftOut,
+            !_setup.Story && _setup.StoryCardsOff > 0 && _turnOn.IsChecked == true)
+        {
+            Edited = _rows.Where(r => r.WillInsert && r.Fix.IsChanged).Select(r => r.ImageId).ToHashSet(StringComparer.Ordinal),
+        };
+        Close();
+    }
+
+    /// <summary>고르거나 고친 뒤 실수로 닫으면 되돌릴 수 없다 — 그때만 한 번 묻는다. 닫으면 돌던 요청은 멈춘다.</summary>
+    private void OnClosing(object? sender, CancelEventArgs e)
+    {
+        if (Choice is null && (_rows.Any(r => r.IsChanged) || _premises.Any(p => p.Fix.IsChanged)))
+            e.Cancel = ChoiceDialog.Ask(this, "문장 분석", "고르거나 고친 것이 사라집니다. 넣지 않고 닫을까요?", cancelIndex: 1, "넣지 않고 닫기", "돌아가기") != 0;
+        if (!e.Cancel) StopAll();
+    }
+
+    private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private static void DockTop(DockPanel root, UIElement child)
+    {
+        DockPanel.SetDock(child, Dock.Top);
+        root.Children.Add(child);
+    }
+
+    private static void DockBottom(DockPanel root, UIElement child)
+    {
+        DockPanel.SetDock(child, Dock.Bottom);
+        root.Children.Add(child);
+    }
+
+    private static TextBlock Header(string text) => new() { Text = text, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) };
+
+    private static RadioButton Radio() => new() { GroupName = "review", Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+
+    private static Button Plain(string text) => new() { Content = text, Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 0, 6, 0) };
+
+    private static Brush Frozen(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+}

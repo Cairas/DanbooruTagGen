@@ -1,8 +1,11 @@
 using System.IO;
 using System.Net.Http;
+using System.Windows;
 using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
+using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.Views.Workbench;
+using DanbooruTagGen.Core.Fixing;
 using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Llm;
@@ -46,6 +49,7 @@ public sealed partial class WorkbenchViewModel
         var readings = new Dictionary<string, ImageReading>(StringComparer.Ordinal);
         var failures = new List<string>();
         TextResult? text = null;
+        IReadOnlyList<PageNote> textPages = [];
         string? stopped = null;   // 도중에 멈춘 이유(취소 · 오류). null이면 끝까지 갔다
         using var cts = new CancellationTokenSource();
         _analysisCts = cts;
@@ -59,6 +63,7 @@ public sealed partial class WorkbenchViewModel
             if (stopped is null)
             {
                 var pages = Pages(plan, readings);
+                textPages = pages;
                 if (pages.Count == 0) stopped = "읽은 그림이 없습니다";
                 else stopped = await RunLlmAsync(LlmPhase.Text, async chat => text = await (separate ? ComposePicturesAsync(chat, pages, job, cts.Token) : ComposeAsync(chat, pages, job, cts.Token)), status, cts.Token);
             }
@@ -90,8 +95,8 @@ public sealed partial class WorkbenchViewModel
             ReportFailures(failures);
             return;
         }
-        if (separate) InsertPictures(text, stored, failures, missingNote);
-        else Insert(text, stored, failures, missingNote);
+        if (separate) await InsertPicturesAsync(text, textPages, stored, failures, missingNote);
+        else await InsertAsync(text, textPages, stored, failures, missingNote);
     }
 
     /// <summary>서버를 켜고 일을 시킨다. 메모리가 모자라면 [다시 확인]으로 되풀이할 수 있다.
@@ -240,8 +245,9 @@ public sealed partial class WorkbenchViewModel
         return stored;
     }
 
-    /// <summary>확인 창 → 레시피에 넣기(되돌리기 한 번). 취소해도 읽은 결과는 기록에 남긴다.</summary>
-    private void Insert(TextResult text, int stored, IReadOnlyList<string> failures, string missingNote)
+    /// <summary>확인 창 → 레시피에 넣기(되돌리기 한 번). 취소해도 읽은 결과는 기록에 남긴다.
+    /// 창이 열려 있는 동안 고치기 도구가 쓸 모델은 처음 요청 때 켜고, 닫으면 내린다.</summary>
+    private async Task InsertAsync(TextResult text, IReadOnlyList<PageNote> pages, int stored, IReadOnlyList<string> failures, string missingNote)
     {
         var storyIds = text.Lines.Where(l => !l.Value.NudeOrSex).Select(l => l.Key).ToHashSet(StringComparer.Ordinal);
         var storyCards = Document.Meta.SceneLinks
@@ -252,8 +258,29 @@ public sealed partial class WorkbenchViewModel
             .Distinct()
             .Select(g => g.Label.Length > 0 ? g.Label : "(이름 없음)")
             .ToList();
-        int lineCount = text.Lines.Values.Count(l => l.NudeOrSex && l.En.Length > 0);
-        var choice = PremiseConfirmDialog.Ask(OwnerWindow, text.Facts?.StoryKo ?? "", text.Premises, storyCards, lineCount);
+
+        SentenceReviewChoice? choice;
+        await using (var session = ReviewSession())
+        {
+            var host = ReviewHost(session, pages, story: true);
+            PremiseRow Premise(PremiseCandidate c) => new(new FixRowViewModel(new FixVersion(c.En, c.Ko, FixSource.First), host, _main.FixInstructions, ReviewFixHost.PremiseKey)
+                { RefineText = "고치기" });
+            var premises = text.Premises.Select(Premise).ToList();
+            host.Premise = () => premises.FirstOrDefault(p => p.Use && p.Fix.En.Trim().Length > 0)?.Fix.En.Trim() ?? "";
+            var facts = text.Facts;
+            var setup = new ReviewSetup(ReviewRows(text.Lines, host), ImageFileOf, Doubts)
+            {
+                Premises = premises,
+                StoryKo = facts?.StoryKo ?? "",
+                StoryCardNames = storyCards,
+                LinesPremise = text.Premises.FirstOrDefault()?.En ?? "",
+                MorePremises = facts is null ? null : ct => session.TextAsync((chat, token) => Reader(chat).PremisesAsync(facts, token), ct),
+                NewPremise = Premise,
+                Session = session,
+            };
+            choice = text.Lines.Count == 0 && text.Premises.Count == 0 && facts is null ? null : SentenceReviewWindow.Ask(OwnerWindow, setup);
+        }
+        if (_closed) return;
         if (choice is null)
         {
             if (stored > 0) Commit("그림 읽기");
@@ -262,14 +289,53 @@ public sealed partial class WorkbenchViewModel
             return;
         }
 
-        var plan = new SentencePlan(choice.Premises, text.Lines, choice.DisableStoryCards ? storyIds : new HashSet<string>());
+        var plan = new SentencePlan(choice.Premises, choice.Lines, choice.TurnOff);
         var result = SentenceAssembler.Apply(Document.Recipe, Document.Meta, plan);
+        MarkEdited(choice);
         Commit("문장 분석");
         var summary = $"전제 {result.PremisesPlaced}개" + (result.PremisesPlaced > 1 ? "(줄마다 하나)" : "") + $" · 장면 문장 {result.LinesPlaced}장을 넣었습니다";
         if (result.LinesKeptByUser > 0) summary += $"(고친 문장 {result.LinesKeptByUser}장은 그대로)";
-        if (result.CardsDisabled > 0) summary += $" · 이야기 카드 {result.CardsDisabled}장을 껐습니다";
-        StatusText = summary + "." + LooksNote(choice.Premises, text.Lines) + missingNote;
+        if (result.CardsDisabled > 0)
+            summary += $" · 카드 {result.CardsDisabled}장을 껐습니다" + (!choice.DisableStoryCards ? "(뺀 그림)" : choice.TurnOff.Overlaps(choice.LeftOut) ? "(이야기 쪽 · 뺀 그림)" : "(이야기 쪽)");
+        StatusText = summary + "." + LooksNote(choice.Premises, choice.Lines) + missingNote;
         ReportFailures(failures);
+    }
+
+    /// <summary>확인 창에서 사람이 고친 줄은 다시 분석해도 덮지 않게 표시한다.</summary>
+    private void MarkEdited(SentenceReviewChoice choice)
+    {
+        foreach (var id in choice.Edited)
+            if (choice.Lines.TryGetValue(id, out var line))
+            {
+                var text = SentenceAssembler.Weighted(line.En, SentenceAssembler.SceneWeight);
+                SentenceAssembler.MarkByUser(Document.Meta, text, text);
+            }
+    }
+
+    private FixSession ReviewSession() =>
+        new(_llm, () => Application.Current?.Windows.OfType<SentenceReviewWindow>().FirstOrDefault() ?? OwnerWindow, "문장 확인");
+
+    private ReviewFixHost ReviewHost(FixSession session, IReadOnlyList<PageNote> pages, bool story) =>
+        new(this, session, pages.ToDictionary(p => p.ImageId, StringComparer.Ordinal), story,
+            WorkbenchWarnings.HasExpressionAxis(Document.Recipe, Context));
+
+    /// <summary>확인 창의 줄: 작업대 쪽 순서대로, 이야기 쪽은 흐리게.</summary>
+    private List<ReviewRow> ReviewRows(IReadOnlyDictionary<string, SceneLine> lines, ReviewFixHost host) =>
+        Document.Meta.Images.Where(i => lines.ContainsKey(i.Id))
+            .OrderBy(i => i.DisplayName, Comparer<string>.Create(PageOrder.Compare))
+            .Select(i =>
+            {
+                var line = lines[i.Id];
+                var fix = new FixRowViewModel(new FixVersion(line.En, line.Ko, FixSource.First), host, _main.FixInstructions, i.Id);
+                return new ReviewRow(i.Id, i.DisplayName, fix, ThumbnailOf, story: !line.NudeOrSex);
+            })
+            .ToList();
+
+    /// <summary>확인해 볼 것(이야기 쪽을 뺀 줄로).</summary>
+    private IReadOnlyDictionary<string, IReadOnlyList<string>> Doubts(IReadOnlyList<ReviewRow> rows)
+    {
+        var images = Document.Meta.Images.ToDictionary(i => i.Id, StringComparer.Ordinal);
+        return PictureLineCheck.Find(rows.Where(r => images.ContainsKey(r.ImageId)).Select(r => (images[r.ImageId], r.Fix.En)).ToList());
     }
 
     /// <summary>지우고도 여자의 생김새가 남은 전제 · 장면 문장을 알린다(캐릭터 쪽 생김새와 한 줄에서 부딪힌다). 카드 이름은 셋까지.</summary>
@@ -290,22 +356,28 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>서로 다른 그림: 확인 창(기본 모두 넣기) → 그림마다 제 카드에(되돌리기 한 번). 전에 자동으로 넣은 전제는 걷어 낸다.</summary>
-    private void InsertPictures(TextResult text, int stored, IReadOnlyList<string> failures, string missingNote)
+    private async Task InsertPicturesAsync(TextResult text, IReadOnlyList<PageNote> pages, int stored, IReadOnlyList<string> failures, string missingNote)
     {
-        var images = Document.Meta.Images.Where(i => text.Lines.ContainsKey(i.Id))
-            .OrderBy(i => i.DisplayName, Comparer<string>.Create(PageOrder.Compare)).ToList();
         var offAsStory = SentenceAssembler.CardsOffAsStory(Document.Recipe, Document.Meta).Where(text.Lines.ContainsKey).ToHashSet(StringComparer.Ordinal);
-        PictureLinesChoice? choice = null;
-        if (images.Count > 0)
+        SentenceReviewChoice? choice = null;
+        bool any = Document.Meta.Images.Any(i => text.Lines.ContainsKey(i.Id));
+        if (any)
         {
-            var doubts = PictureLineCheck.Find(images.Select(i => (i, text.Lines[i.Id].En)).ToList());
-            var rows = images.Select(i => new PictureLineRow(i.Id, i.DisplayName, text.Lines[i.Id], doubts.GetValueOrDefault(i.Id, Array.Empty<string>()), ThumbnailOf)).ToList();
-            choice = PictureLinesWindow.Ask(OwnerWindow, rows, offAsStory.Count, Document.Meta.AutoSentences.Count(a => a.ImageId is null), ImageFileOf);
+            await using var session = ReviewSession();
+            var host = ReviewHost(session, pages, story: false);
+            var setup = new ReviewSetup(ReviewRows(text.Lines, host), ImageFileOf, Doubts)
+            {
+                StoryCardsOff = offAsStory.Count,
+                OldPremises = Document.Meta.AutoSentences.Count(a => a.ImageId is null && !a.ByUser),
+                Session = session,
+            };
+            choice = SentenceReviewWindow.Ask(OwnerWindow, setup);
         }
+        if (_closed) return;
         if (choice is null)
         {
             if (stored > 0) Commit("그림 읽기");
-            StatusText = (images.Count == 0 ? "장면 카드에 연결된 그림이 없어 문장을 만들지 않았습니다" : "문장을 넣지 않았습니다") +
+            StatusText = (!any ? "장면 카드에 연결된 그림이 없어 문장을 만들지 않았습니다" : "문장을 넣지 않았습니다") +
                          "(읽은 결과는 남겨 두어 다음에는 빠릅니다)." + missingNote;
             ReportFailures(failures);
             return;
@@ -317,6 +389,7 @@ public sealed partial class WorkbenchViewModel
             EnableImageIds = choice.TurnOnStoryCards ? offAsStory.Except(choice.LeftOut).ToHashSet(StringComparer.Ordinal) : new HashSet<string>(),
         };
         var result = SentenceAssembler.Apply(Document.Recipe, Document.Meta, plan);
+        MarkEdited(choice);
         Commit("문장 분석");
         var summary = $"그림마다 한 문장씩 {result.LinesPlaced}장에 넣었습니다";
         if (result.LinesKeptByUser > 0) summary += $"(고친 문장 {result.LinesKeptByUser}장은 그대로)";

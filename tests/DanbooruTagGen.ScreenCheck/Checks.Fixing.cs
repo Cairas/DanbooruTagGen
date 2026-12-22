@@ -11,18 +11,19 @@ internal static partial class Checks
     private sealed class FakeFixHost : IFixHost
     {
         private int _count;
+        public int Delay { get; init; } = 200;
         public bool CanRetry(FixRowViewModel row) => true;
         public bool CanRefine(FixRowViewModel row) => true;
 
         public async Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct)
         {
-            await Task.Delay(200, CancellationToken.None);
+            await Task.Delay(Delay, CancellationToken.None);
             return new FixReply($"retried {++_count}", "다시 받음", null);
         }
 
         public async Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct)
         {
-            await Task.Delay(200, ct);
+            await Task.Delay(Delay, ct);
             return new FixReply($"{row.En} ({instruction})", "고침", null);
         }
 
@@ -90,5 +91,78 @@ internal static partial class Checks
         _ = row1.RetryCommand.ExecuteAsync(null);
         await Do("받는 중에 넣기", dialog.Accept, dialog);
         Expect("넣기는 하던 요청을 멈추고 보이던 문장을 넣음", dialog.Result?.En == "A woman sits on a bench in the park" && !row1.IsBusy, dialog.Result?.En ?? "(없음)");
+    }
+
+    private static FixRowViewModel Fix(IFixHost host, string en) =>
+        new(new FixVersion(en, en.Length > 0 ? "창가에서 책을 읽는다" : "", FixSource.First), host, _main.FixInstructions);
+
+    /// <summary>문장이 빈 줄만 "확인할 것"(진짜는 <see cref="Core.Workbench.Reading.PictureLineCheck"/>).</summary>
+    private static IReadOnlyDictionary<string, IReadOnlyList<string>> EmptyDoubts(IReadOnlyList<ReviewRow> rows) =>
+        rows.Where(r => r.Fix.En.Trim().Length == 0).ToDictionary(r => r.ImageId, _ => (IReadOnlyList<string>)["문장을 만들지 못함"]);
+
+    private static async Task ReviewAsync()
+    {
+        Section("문장 확인 창: 서로 다른 그림 300장");
+        var host = new FakeFixHost { Delay = 60 };
+        var rows = Enumerable.Range(0, 300)
+            .Select(i => new ReviewRow($"i{i}", $"{i:000}.png", Fix(host, i % 25 == 0 ? "" : $"A woman reads a book by the window in scene {i}"), _ => null))
+            .ToList();
+        var setup = new ReviewSetup(rows, _ => (null, false), EmptyDoubts) { StoryCardsOff = 3, OldPremises = 2 };
+        var window = OffScreen(new SentenceReviewWindow(setup), 920, 860);
+        await Do("창 열기", window.Show, window);
+        Expect("확인할 것만 먼저", window.Shown.Count == 12, $"{window.Shown.Count}줄");
+        Expect("[넣기] 수", window.InsertText == "288장 넣기", window.InsertText);
+        await Do("전체 보기", () => window.ShowRows(ReviewFilter.All), window);
+        Expect("전체 300줄", window.Shown.Count == 300, $"{window.Shown.Count}줄");
+        await Do("빈 줄 하나 손으로 채우기", () => rows[0].Fix.En = "A woman waters the plants on a balcony at noon", window);
+        await Do("확인할 것 다시 세기", () => Task.Delay(500), window);
+        Expect("고친 줄은 확인할 것에서 빠지고 넣기 수가 늚", rows[0].Doubts.Count == 0 && window.InsertText == "289장 넣기", window.InsertText);
+
+        var picked = rows.Skip(1).Take(5).ToList();
+        var progress = new List<string>();
+        window.BulkProgress += progress.Add;
+        await Do("고른 줄 5개 다시 받기", () => window.RetryRows(picked), window);
+        Expect("진행 n/m", progress.Contains("다시 받는 중 1/5") && progress.Contains("다시 받는 중 5/5"), string.Join(" · ", progress));
+        Expect("5줄 다 바뀜", picked.All(r => r.Fix.En.StartsWith("retried ", StringComparison.Ordinal)));
+        await Do("고른 줄에 같은 말로 고치기", () => window.RefineRows(picked.Take(2).ToList(), "카메라를 보게"), window);
+        Expect("지시를 붙여 고침", picked.Take(2).All(r => r.Fix.En.EndsWith("(카메라를 보게)", StringComparison.Ordinal)));
+        await Do("끝까지 내리기", () => Find<ScrollViewer>(window).First(s => s.ScrollableHeight > 1000).ScrollToEnd(), window);
+
+        var running = window.RetryRows(rows.Skip(100).Take(20).ToList());
+        List<string> atInsert = [];
+        await Do("받는 중에 넣기", () => { window.Finish(); atInsert = rows.Select(r => r.Fix.En).ToList(); }, window);
+        await running;
+        Expect("넣기는 도는 요청을 멈추고 늦은 답은 버림", rows.All(r => !r.Fix.IsBusy) && rows.Select(r => r.Fix.En).SequenceEqual(atInsert)
+            && rows.Skip(100).Take(20).Any(r => !r.Fix.En.StartsWith("retried ", StringComparison.Ordinal)));
+        Expect("넣을 문장 289장", window.Choice?.Lines.Count == 289, $"{window.Choice?.Lines.Count}");
+
+        Section("문장 확인 창: 이어지는 작품 300장 · 전제 3 · 이야기 쪽 40");
+        var fast = new FakeFixHost { Delay = 1 };
+        var story = Enumerable.Range(0, 300)
+            .Select(i => new ReviewRow($"s{i}", $"{i:000}.png", Fix(fast, i < 40 ? "" : $"A woman kneels on the bed in scene {i}"), _ => null, story: i < 40))
+            .ToList();
+        var premises = new[] { "A wife films herself for her husband", "A woman meets a stranger at a bar", "A couple spends a night in a hotel" }
+            .Select(p => new PremiseRow(Fix(fast, p))).ToList();
+        var storySetup = new ReviewSetup(story, _ => (null, false), EmptyDoubts)
+        {
+            Premises = premises, StoryKo = "아내가 남편을 위해 자신을 찍는다.", StoryCardNames = ["표지", "대화"], LinesPremise = premises[0].Fix.En,
+        };
+        var storyWindow = OffScreen(new SentenceReviewWindow(storySetup), 920, 900);
+        await Do("창 열기", storyWindow.Show, storyWindow);
+        Expect("이야기 쪽은 처음 목록에 없음", storyWindow.Shown.Count == 260 && storyWindow.InsertText == "260장 넣기", $"{storyWindow.Shown.Count}줄 · {storyWindow.InsertText}");
+        await Do("이야기 쪽 보기", () => storyWindow.ShowRows(ReviewFilter.Story), storyWindow);
+        Expect("이야기 쪽 40줄", storyWindow.Shown.Count == 40, $"{storyWindow.Shown.Count}줄");
+        Expect("처음엔 전제가 그대로", !storyWindow.PremiseChanged);
+        await Do("첫 전제 빼기", () => premises[0].Use = false, storyWindow);
+        Expect("'전제가 바뀌었습니다' 줄이 보임", storyWindow.PremiseChanged);
+        await Do("전체 보기", () => storyWindow.ShowRows(ReviewFilter.All), storyWindow);
+        await Do("보이는 줄 다시 받기(260줄)", storyWindow.RetryShown, storyWindow);
+        Expect("다시 받은 뒤 줄이 사라짐", !storyWindow.PremiseChanged);
+        await Do("이야기 쪽 하나에 문장 쓰기", () => story[0].Fix.En = "A woman undresses in front of the mirror", storyWindow);
+        Expect("문장이 생긴 이야기 쪽은 넣을 줄이 됨", !story[0].IsStory && story[0].Use && storyWindow.InsertText == "261장 넣기", storyWindow.InsertText);
+        await Do("넣기", () => storyWindow.Finish(), storyWindow);
+        var choice = storyWindow.Choice;
+        Expect("고른 전제 2개 · 이야기 카드 39장 끄기", choice is { Premises.Count: 2, DisableStoryCards: true } && choice.TurnOff.Count == 39 && choice.Lines.Count == 261,
+            $"{choice?.Premises.Count} · {choice?.TurnOff.Count} · {choice?.Lines.Count}");
     }
 }
