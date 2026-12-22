@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;

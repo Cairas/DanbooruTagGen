@@ -1,4 +1,4 @@
-﻿using DanbooruTagGen.App.ViewModels.Fixing;
+using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.Views.Fixing;
 using DanbooruTagGen.Core.Fixing;
 using static DanbooruTagGen.ScreenCheck.Probe;

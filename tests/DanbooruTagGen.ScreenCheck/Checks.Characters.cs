@@ -1,4 +1,4 @@
-﻿using System.Windows.Controls.Primitives;
+using System.Windows.Controls.Primitives;
 using DanbooruTagGen.App.ViewModels.Characters;
 using DanbooruTagGen.App.Views.Characters;
 using DanbooruTagGen.Core.Characters;
