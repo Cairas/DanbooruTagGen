@@ -10,6 +10,7 @@
     <!-- 이 사전은 App.xaml의 MergedDictionaries로 먼저 읽혀서, 안의 템플릿이 앱 쪽 키(NonEmptyToVis 등)를 StaticResource로 못 찾는다.
          여기서 쓰는 변환기는 이 사전 안에 따로 둔다. -->
     <conv:StringToVisibilityConverter x:Key="Wb.NonEmptyToVis"/>
+    <BooleanToVisibilityConverter x:Key="Wb.BoolToVis"/>
 
     <Style x:Key="Wb.ChipCloseButton" TargetType="Button">
         <Setter Property="Background" Value="Transparent"/>
@@ -47,6 +48,8 @@
                 Background="{DynamicResource Wb.Fixed.Fill}" BorderBrush="{DynamicResource Wb.Fixed.Border}">
             <Border.ContextMenu>
                 <ContextMenu>
+                    <MenuItem Header="고치기…" Command="{Binding FixCommand}" Visibility="{Binding CanFix, Converter={StaticResource Wb.BoolToVis}}"
+                              ToolTip="이 문장을 손으로 · 다시 받기 · 말로 고칩니다(세기 그대로, 되돌리기 한 번)."/>
                     <MenuItem Header="원문 고치기…" Command="{Binding EditRawCommand}"/>
                     <MenuItem Header="지우기" Command="{Binding RemoveCommand}"/>
                 </ContextMenu>

@@ -1,4 +1,5 @@
 using DanbooruTagGen.App.ViewModels.Fixing;
+using DanbooruTagGen.Core.Fixing;
 using DanbooruTagGen.Core.Workbench.Reading;
 using static DanbooruTagGen.ScreenCheck.Probe;
 
@@ -75,5 +76,43 @@ internal static partial class Checks
         await Do("이 그림 읽기", () => unread.Scene.RetryCommand.ExecuteAsync(null), unread);
         unread.Save(remake: true);
         Expect("읽은 뒤 저장하고 문장 다시 만들기", unread.Result is { Remake: true } r && r.Reading.Scene == FakeReadingHost.Again);
+    }
+
+    /// <summary>카드 안 문장 고치기: 세기는 그대로, 되돌리기 한 번, 사람이 고친 것으로 표시돼 다시 분석해도 덮이지 않는다.</summary>
+    private static async Task ChipFixAsync(WorkbenchViewModel workbench, SceneBundleViewModel bundle)
+    {
+        Section("카드 안 문장 고치기");
+        const string old = "(A woman reads by the window:1.2)";
+        var card = ((AlternativeSlot)workbench.Document.Recipe.Slots[bundle.SlotIndex]).Groups[10];
+        var link = workbench.Document.Meta.SceneLinks.First(l => SceneLinks.Resolve(workbench.Document.Recipe, l) == card);
+        card.Tags.Insert(0, old);
+        workbench.Document.Meta.AutoSentences.Add(new AutoSentence(link.ImageId, old, "창가에서 읽는다"));
+        workbench.Commit("점검 문장");
+        var chip = bundle.Cards[10].Chips.First(c => c.Raw == old);
+        Expect("문장 칩은 고칠 수 있음", chip.CanFix && !bundle.Cards[10].Chips.First(c => c.Raw != old).CanFix);
+
+        await using var session = workbench.ChipSession();
+        var row = workbench.ChipFixRow(chip, session)!;
+        Expect("세기를 뺀 문장 · 뜻에서 시작, 읽은 그림이 없으면 다시 받기 없음", row.Current.En == "A woman reads by the window" && row.Ko == "창가에서 읽는다" && !row.CanRetry && row.CanRefine,
+            row.Current.En);
+
+        int steps = workbench.Document.ChangeCount;
+        await Do("고친 문장 넣기", () => workbench.ApplyChipFix(chip, new FixVersion("A woman reads on the sofa", "", FixSource.Hand)), _window);
+        const string edited = "(A woman reads on the sofa:1.2)";
+        var record = workbench.Document.Meta.AutoSentences.First(a => a.ImageId == link.ImageId);
+        Expect("세기 그대로 그 자리에 · 되돌리기 한 단계", card.Tags[0] == edited && !card.Tags.Contains(old) && workbench.Document.ChangeCount == steps + 1, card.Tags[0]);
+        Expect("사람이 고친 것으로 표시", record is { Text: edited, ByUser: true }, record.Text);
+
+        var plan = new SentencePlan([], new Dictionary<string, SceneLine> { [link.ImageId] = new(true, "A brand new line from the model", "") }, new HashSet<string>());
+        var probe = WorkbenchDocument.Clone(workbench.Document.Recipe);
+        var probeMeta = System.Text.Json.JsonSerializer.Deserialize<WorkbenchMeta>(System.Text.Json.JsonSerializer.Serialize(workbench.Document.Meta, JsonStore.Options), JsonStore.Options)!;
+        var result = SentenceAssembler.Apply(probe, probeMeta, plan);
+        var probeCard = ((AlternativeSlot)probe.Slots[bundle.SlotIndex]).Groups[10];
+        Expect("다시 분석해도 덮지 않음", probeCard.Tags.Contains(edited) && result.LinesKeptByUser == 1, string.Join(" | ", probeCard.Tags.Take(2)));
+
+        await Do("되돌리기", () => workbench.UndoCommand.Execute(null), _window);
+        var back = ((AlternativeSlot)workbench.Document.Recipe.Slots[bundle.SlotIndex]).Groups[10];
+        Expect("되돌리기 한 번에 원래 문장", back.Tags[0] == old && workbench.Document.Meta.AutoSentences.First(a => a.ImageId == link.ImageId) is { ByUser: false }, back.Tags[0]);
+        workbench.UndoCommand.Execute(null);   // 점검 문장도 뺀다
     }
 }

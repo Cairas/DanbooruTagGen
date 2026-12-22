@@ -1,0 +1,127 @@
+using DanbooruTagGen.App.Services;
+using DanbooruTagGen.App.ViewModels.Fixing;
+using DanbooruTagGen.App.Views.Fixing;
+using DanbooruTagGen.Core.Fixing;
+using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench;
+using DanbooruTagGen.Core.Workbench.Reading;
+using DanbooruTagGen.Core.Workbench.Writing;
+
+namespace DanbooruTagGen.App.ViewModels.Workbench;
+
+/// <summary>넣은 뒤 카드 · 축 · 고정 줄 안의 문장을 그 자리에서 고친다(칩 메뉴 [고치기…], 설계 2026-12-22). 세기 · 자주도는 그대로,
+/// 되돌리기 한 번. 사람이 고친 문장으로 표시해 다시 분석해도 덮지 않는다.</summary>
+public sealed partial class WorkbenchViewModel
+{
+    /// <summary>칩 문장의 고치기 줄이 맡기는 일: 다시 받기는 그림이 이어진 카드이고 읽은 내용이 있을 때만, 말로 고치기는 그 자리의 맥락으로.
+    /// 생김새는 그림이 이어진 카드의 문장에서만 뺀다(사람이 쓴 전제 · 축 문장은 일부러 쓴 것일 수 있다).</summary>
+    private sealed class ChipFixHost(WorkbenchViewModel owner, FixSession session, WriterTarget target, string request,
+        PageNote? page, bool linked, bool story, string premise, bool expressionElsewhere) : IFixHost
+    {
+        public bool CanRetry(FixRowViewModel row) => page is not null;
+
+        public bool CanRefine(FixRowViewModel row) => true;
+
+        public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct) => page is null
+            ? Task.FromResult(FixReply.Failed("이 문장은 읽은 그림이 없어 다시 받을 수 없습니다 — 말로 고치거나 손으로 고치세요."))
+            : RetryLineAsync(session, page, story, premise, expressionElsewhere, row.En, ct);
+
+        public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct) =>
+            owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: linked, ct);
+
+        public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => KoreanOf(session, row.En, ct);
+    }
+
+    internal FixSession ChipSession() => new(_llm, () => System.Windows.Application.Current?.Windows.OfType<FixDialog>().FirstOrDefault() ?? OwnerWindow, "문장 고치기");
+
+    /// <summary>칩 메뉴 [고치기…]: 작은 창에서 고치고 [넣기]면 그 자리에. 분석이 도는 동안에는 열지 않는다(그 분석이 같은 자리를 바꿀 수 있다).</summary>
+    internal async Task FixChipAsync(ChipViewModel chip)
+    {
+        if (IsAnalyzing) { StatusText = AlreadyAnalyzing; return; }
+        await using var session = ChipSession();
+        if (ChipFixRow(chip, session) is not { } row)
+        {
+            StatusText = "이 문장은 고치기 도구로 고칠 수 없습니다 — [원문 고치기…]를 쓰세요.";
+            return;
+        }
+        var where = WhereOf(chip.Location!.Value);
+        var note = $"{where} · 세기 {chip.StrengthText}는 그대로 둡니다." + (row.CanRetry ? "" : " 이어진 그림의 읽은 내용이 없어 [다시 받기]는 없습니다.");
+        if (FixDialog.Ask(OwnerWindow, "문장 고치기", row, "넣기", session, note) is not { } picked || _closed) return;
+        ApplyChipFix(chip, picked);
+    }
+
+    /// <summary>칩 문장의 고치기 줄(세기를 뺀 본문에서 시작). 고칠 수 없는 칩이면 null.</summary>
+    internal FixRowViewModel? ChipFixRow(ChipViewModel chip, FixSession session)
+    {
+        if (!chip.CanFix || chip.Location is not { } at || SentenceStrength.TextOf(chip.Raw) is not { } text) return null;
+        if (at.SlotIndex >= Document.Recipe.Slots.Count) return null;
+        var slot = Document.Recipe.Slots[at.SlotIndex];
+        var card = slot is AlternativeSlot alt && at.GroupIndex >= 0 && at.GroupIndex < alt.Groups.Count ? alt.Groups[at.GroupIndex] : null;
+        WriterTarget target = card is not null ? new WriteToCard(card)
+            : slot switch
+            {
+                RandomPoolSlot { Label: SentenceAssembler.PremiseLabel } => new WriteToPremise(),
+                RandomPoolSlot axis => new WriteToAxis(axis),
+                _ => new WriteToPremise(),
+            };
+        var request = target switch
+        {
+            WriteToCard => "one sentence describing this scene",
+            WriteToAxis => "one short sentence for this variation axis that fits any scene",
+            _ => "the premise of the concept, one sentence",
+        };
+        var link = card is null ? null : LinkOf(card);
+        var image = link is null ? null : Document.Meta.Images.FirstOrDefault(i => i.Id == link.ImageId);
+        PageNote? page = image?.Reading is { Scene.Length: > 0 } reading ? new PageNote(image.Id, image.DisplayName, reading) : null;
+        var host = new ChipFixHost(this, session, target, request, page, link is not null, Document.Meta.ImagesKind == ImagesKind.Story, CurrentPremise(),
+            WorkbenchWarnings.HasExpressionAxis(Document.Recipe, Context));
+        var ko = Document.Meta.AutoSentences.FirstOrDefault(a => a.Text == chip.Raw)?.Ko ?? "";
+        return new FixRowViewModel(new FixVersion(text, ko, FixSource.First), host, _main.FixInstructions, chip.Raw);
+    }
+
+    /// <summary>고친 문장을 그 칩 자리에 넣는다: 본문만 바꾸고 세기 · 자주도는 그대로, 사람이 고친 것으로 표시, 되돌리기 한 번. 넣었으면 true.</summary>
+    internal bool ApplyChipFix(ChipViewModel chip, FixVersion picked)
+    {
+        if (chip.Location is not { } at || SentenceStrength.TextOf(chip.Raw) is not { } text) return false;
+        var en = SentenceGuard.Clean(picked.En);
+        if (en.Length == 0 || string.Equals(en, text, StringComparison.Ordinal)) { StatusText = "문장을 그대로 두었습니다."; return false; }
+        var raw = chip.Raw;
+        var tags = RecipeEdits.TagsAt(Document.Recipe, at);
+        int i = tags?.IndexOf(raw) ?? -1;
+        if (tags is null || i < 0)
+        {
+            StatusText = "그사이 이 문장이 바뀌어 넣지 않았습니다.";
+            return false;
+        }
+        if (SentenceStrength.WithText(raw, en) is not { } edited) return false;
+        if (tags.Contains(edited)) { StatusText = "같은 문장이 이미 그 자리에 있습니다."; return false; }
+        tags[i] = edited;
+        if (!SentenceAssembler.MarkByUser(Document.Meta, raw, edited, picked.Ko))
+        {
+            // 세기를 바꾼 뒤라 기록 글이 칩과 다르면 그 그림의 기록을 본문으로 찾는다
+            var card = Document.Recipe.Slots[at.SlotIndex] is AlternativeSlot alt && at.GroupIndex >= 0 && at.GroupIndex < alt.Groups.Count ? alt.Groups[at.GroupIndex] : null;
+            if (card is not null && LinkOf(card) is { } link
+                && Document.Meta.AutoSentences.FirstOrDefault(a => a.ImageId == link.ImageId && SentenceStrength.TextOf(a.Text) == text) is { } record)
+                SentenceAssembler.MarkByUser(Document.Meta, record.Text, edited, picked.Ko);
+        }
+        Document.Meta.Pin(edited);
+        Document.Meta.AutoPlaced.RemoveAll(a => a.Tag == raw);
+        _selected = (chip.Column, chip.Location, edited);
+        Commit("문장 고치기");
+        StatusText = $"문장을 고쳤습니다(세기 {chip.StrengthText} 그대로 · 다시 분석해도 덮지 않습니다).";
+        return true;
+    }
+
+    /// <summary>안내에 쓰는 자리 이름.</summary>
+    private string WhereOf(TagLocation at)
+    {
+        var slot = Document.Recipe.Slots[at.SlotIndex];
+        return slot switch
+        {
+            AlternativeSlot alt when at.GroupIndex >= 0 && at.GroupIndex < alt.Groups.Count => $"장면 '{alt.Groups[at.GroupIndex].Label}'의 문장",
+            RandomPoolSlot { Label: SentenceAssembler.PremiseLabel } => "전제",
+            RandomPoolSlot axis => $"변주 축 '{axis.Label}'의 문장",
+            _ => $"'{slot.Label}' 줄의 문장",
+        };
+    }
+}

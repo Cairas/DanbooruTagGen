@@ -31,42 +31,55 @@ public sealed partial class WorkbenchViewModel
 
         public bool CanRefine(FixRowViewModel row) => true;
 
-        public async Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct)
+        public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct)
         {
-            if (row.Key is not string id || !pages.TryGetValue(id, out var page)) return FixReply.Failed("이 그림은 읽은 내용이 없어 다시 받을 수 없습니다.");
-            var previous = row.En;
-            var premise = story ? Premise() : "";
-            var call = await session.TextAsync(async (chat, token) =>
-            {
-                var reader = new SentenceReading(chat) { ExpressionElsewhere = expressionElsewhere };
-                return new Answer(story ? await reader.RetryLineAsync(premise, page, previous, token) : await reader.RetryPictureLineAsync(page, previous, token));
-            }, ct);
-            if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "받지 못했습니다 — 원래 문장을 둡니다.");
-            return answer.Line switch
-            {
-                null => FixReply.Failed("모델의 답을 읽지 못했습니다 — 원래 문장을 둡니다."),
-                { NudeOrSex: false } => FixReply.Failed("이야기 쪽이라고 답했습니다 — 원래 문장을 둡니다."),
-                { En.Length: 0 } => FixReply.Failed("쓸 문장을 받지 못했습니다(못 쓰는 낱말 등) — 원래 문장을 둡니다."),
-                var line => new FixReply(line.En, line.Ko, null),
-            };
+            if (row.Key is not string id || !pages.TryGetValue(id, out var page)) return Task.FromResult(FixReply.Failed("이 그림은 읽은 내용이 없어 다시 받을 수 없습니다."));
+            return RetryLineAsync(session, page, story, story ? Premise() : "", expressionElsewhere, row.En, ct);
         }
 
-        public async Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct)
+        public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct)
         {
             bool premise = ReferenceEquals(row.Key, PremiseKey);
             WriterTarget target = premise ? new WriteToPremise() : owner.CardOf(row.Key as string) is { } card ? new WriteToCard(card) : new WriteToNewAxis();
-            var ctx = WriterContexts.For(owner.Document.Recipe, target, showConcept: true);
-            var original = new WriterCandidate(row.En.Trim(), row.Current.Ko);
             var request = premise ? "the premise of the story, one sentence" : "one sentence describing this picture's scene";
-            var call = await session.TextAsync((chat, token) => new SentenceWriter(chat, WriterLog.Append, null).RefineAsync(original, instruction, request, ctx, token), ct);
-            if (call.Value is not { } result) return FixReply.Failed(call.Error ?? "고치지 못했습니다 — 원래 문장을 둡니다.");
-            if (result is not { Outcome: RefineOutcome.Changed, Candidate: { } changed }) return FixReply.Failed(WriterReport.Refine(result));
-            return LineFinish.En(changed.En) is { Length: > 0 } en
-                ? new FixReply(en, LineFinish.Ko(changed.Ko), null)
-                : FixReply.Failed("고친 문장에 못 쓰는 낱말이 있어 버렸습니다 — 원래 문장을 둡니다.");
+            return owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: true, ct);
         }
 
         public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => KoreanOf(session, row.En, ct);
+    }
+
+    /// <summary>[다시 받기] 공통: 그 그림을 같은 질문으로(이어지는 작품이면 <paramref name="premise"/>를 맥락으로), 앞 문장과 다르게.</summary>
+    private static async Task<FixReply> RetryLineAsync(FixSession session, PageNote page, bool story, string premise, bool expressionElsewhere, string previous, CancellationToken ct)
+    {
+        var call = await session.TextAsync(async (chat, token) =>
+        {
+            var reader = new SentenceReading(chat) { ExpressionElsewhere = expressionElsewhere };
+            return new Answer(story ? await reader.RetryLineAsync(premise, page, previous, token) : await reader.RetryPictureLineAsync(page, previous, token));
+        }, ct);
+        if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "받지 못했습니다 — 원래 문장을 둡니다.");
+        return answer.Line switch
+        {
+            null => FixReply.Failed("모델의 답을 읽지 못했습니다 — 원래 문장을 둡니다."),
+            { NudeOrSex: false } => FixReply.Failed("이야기 쪽이라고 답했습니다 — 원래 문장을 둡니다."),
+            { En.Length: 0 } => FixReply.Failed("쓸 문장을 받지 못했습니다(못 쓰는 낱말 등) — 원래 문장을 둡니다."),
+            var line => new FixReply(line.En, line.Ko, null),
+        };
+    }
+
+    /// <summary>말로 고치기 공통: 문장 만들기의 다듬기(<paramref name="target"/>의 맥락으로). 그림에서 나온 문장이면(<paramref name="stripLooks"/>)
+    /// 분석과 같은 거름(<see cref="LineFinish"/> — 생김새를 뺀다), 아니면 가중치 문법을 깨는 글자와 못 쓰는 낱말만 고친다.</summary>
+    private async Task<FixReply> RefineLineAsync(FixSession session, WriterTarget target, FixRowViewModel row, string instruction, string request, bool stripLooks, CancellationToken ct)
+    {
+        var ctx = WriterContexts.For(Document.Recipe, target, showConcept: true);
+        var original = new WriterCandidate(row.En.Trim(), row.Current.Ko);
+        var call = await session.TextAsync((chat, token) => new SentenceWriter(chat, WriterLog.Append, null).RefineAsync(original, instruction, request, ctx, token), ct);
+        if (call.Value is not { } result) return FixReply.Failed(call.Error ?? "고치지 못했습니다 — 원래 문장을 둡니다.");
+        if (result is not { Outcome: RefineOutcome.Changed, Candidate: { } changed }) return FixReply.Failed(WriterReport.Refine(result));
+        var en = stripLooks ? LineFinish.En(changed.En) : SentenceGuard.Repair(SentenceGuard.Clean(changed.En));
+        var ko = stripLooks ? LineFinish.Ko(changed.Ko) : SentenceGuard.Repair(SentenceGuard.Clean(changed.Ko)) ?? "";
+        return en is { Length: > 0 }
+            ? new FixReply(en, ko, null)
+            : FixReply.Failed("고친 문장에 못 쓰는 낱말이 있어 버렸습니다 — 원래 문장을 둡니다.");
     }
 
     /// <summary>그림에 연결된 첫 장면 카드. 없으면 null.</summary>

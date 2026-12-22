@@ -82,6 +82,9 @@ public sealed partial class ChipViewModel : ObservableObject
     public double? Strength => _facts.Strength;
     /// <summary>−/+를 보일까: 레시피 안의 문장 칩만(제외 칸은 레시피 밖이다).</summary>
     public bool CanAdjustStrength => Strength is not null && Column != WorkbenchColumn.Excluded && Location is not null;
+
+    /// <summary>고치기 도구로 고칠 수 있는 문장 칩(세기를 조절할 수 있는 문장과 같다).</summary>
+    public bool CanFix => CanAdjustStrength;
     public string StrengthText => Strength is { } w ? w.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) : "";
 
     /// <summary>변주 축 후보가 켜진 장면 카드와 겹칠 때의 알림("카드 3장에도 있음 · 카드 2장과 모순"). 없으면 null.</summary>
@@ -105,6 +108,10 @@ public sealed partial class ChipViewModel : ObservableObject
 
     [RelayCommand]
     private void EditRaw() => _owner.EditChipRaw(this);
+
+    /// <summary>문장 칩 [고치기…]: 손으로 · 다시 받기 · 말로 고치기 · ↶.</summary>
+    [RelayCommand]
+    private Task Fix() => _owner.FixChipAsync(this);
 
     [RelayCommand]
     private void Select() => _owner.SelectChip(this);
