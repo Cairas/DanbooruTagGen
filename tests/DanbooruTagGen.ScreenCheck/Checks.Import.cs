@@ -65,6 +65,7 @@ internal static partial class Checks
 
         await RepeatsAsync(workbench, files);
         await ReadingAsync(workbench);
+        await ReadingWindowAsync(workbench);
     }
 
     /// <summary>똑같은 그림은 건너뛰고, 거의 같은 그림은 찾아서 고른 것만 카드째 뺀다.</summary>

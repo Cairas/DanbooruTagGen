@@ -404,4 +404,13 @@ public class SentenceReadingTests
         Assert.Equal("", await new SentenceReading(none).KoreanAsync("  ", CancellationToken.None));
         Assert.Empty(none.Asks);
     }
+
+    /// <summary>[다시 읽기]: 처음과 같은 온도로 물으면 같은 답이 나온다 — 더 뜨겁게.</summary>
+    [Fact]
+    public async Task ReadPage_Again_AsksHotter()
+    {
+        var chat = new ScriptedChat(new ChatReply(PageJson("cut"), "length"), ScriptedChat.Ok(PageJson("A woman kneels.")));
+        await new SentenceReading(chat).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None, again: true);
+        Assert.Equal(new[] { 0.7, 0.9 }, chat.Asks.Select(a => a.Temperature));
+    }
 }

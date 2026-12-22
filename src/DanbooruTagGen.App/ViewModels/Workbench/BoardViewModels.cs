@@ -231,6 +231,14 @@ public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemo
     [RelayCommand]
     private void DeletePicked() => _owner.DeleteCards(SlotIndex, AltOrdinal, PickedIndexes);
 
+    /// <summary>고른 카드의 그림을 다시 읽는다(문장은 그대로).</summary>
+    [RelayCommand]
+    private Task RereadPicked() => _owner.RereadPickedAsync(SlotIndex, PickedIndexes);
+
+    /// <summary>고른 카드의 그림마다 지금 읽은 내용으로 문장을 새로 받아 확인 창에.</summary>
+    [RelayCommand]
+    private Task RemakePicked() => _owner.RemakePickedAsync(SlotIndex, PickedIndexes);
+
     // ───── 태그 모아 보기: 카드마다 따로 든 태그를 묶음 전체로 세어 한 번에 빼거나 옮긴다 ─────
 
     /// <summary>태그 모아 보기를 열었는가(화면 상태 — 작업대가 슬롯마다 기억). 닫으면 카드 거르기도 풀린다(고른 태그는 기억).</summary>
@@ -615,6 +623,10 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
 
     [RelayCommand]
     private void Reanalyze() => _owner.ReanalyzeCard(SlotIndex, AltOrdinal, GroupIndex);
+
+    /// <summary>이 카드 그림에서 모델이 읽은 것을 보고 고친다 · 다시 읽는다.</summary>
+    [RelayCommand]
+    private Task OpenReading() => _owner.OpenCardReadingAsync(SlotIndex, GroupIndex);
 
     /// <summary>말로 요청해 이 카드에 넣을 문장을 만든다.</summary>
     [RelayCommand]

@@ -133,9 +133,9 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>1단계: 그림마다 원본을 줄여 JPEG로 → 태그 힌트와 함께 읽는다. 읽은 것은 바로 <paramref name="readings"/>에(멈춰도 남게),
-    /// <see cref="StoreEvery"/>장마다 기록에도(앱이 꺼져도 남게).</summary>
+    /// <see cref="StoreEvery"/>장마다 기록에도(앱이 꺼져도 남게). <paramref name="again"/>: [그림 다시 읽기] — 전에 읽은 그림은 더 뜨겁게 묻는다.</summary>
     internal async Task ReadPagesAsync(ILlmChat chat, IReadOnlyList<AnalyzedImage> images, float threshold,
-        Dictionary<string, ImageReading> readings, List<string> failures, WorkJobViewModel job, CancellationToken ct)
+        Dictionary<string, ImageReading> readings, List<string> failures, WorkJobViewModel job, CancellationToken ct, bool again = false)
     {
         var reader = new SentenceReading(chat);
         var recipeId = Document.Recipe.Id;
@@ -146,22 +146,22 @@ public sealed partial class WorkbenchViewModel
         {
             var image = images[i];
             job.Report(i);
-            if (i > 0 && i % StoreEvery == 0) KeepReadings(recipeId, readings);
+            if (i > 0 && i % StoreEvery == 0) KeepReadings(recipeId, readings, again);
             AnalysisText = $"그림 읽는 중 {i + 1}/{images.Count} — {image.DisplayName}";
             byte[] jpeg;
             try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
             catch (ImageLoadException ex) { failures.Add($"{ex.FileName} — {ex.Reason}"); continue; }
-            var reading = await reader.ReadPageAsync(jpeg, TagHints.From(image, threshold, IsLook), ct);
+            var reading = await reader.ReadPageAsync(jpeg, TagHints.From(image, threshold, IsLook), ct, again: again && image.Reading is not null);
             if (reading is null) failures.Add($"{image.DisplayName} — 모델의 답을 읽지 못했습니다");
             else readings[image.Id] = reading;
         }
-        KeepReadings(recipeId, readings);
+        KeepReadings(recipeId, readings, again);
     }
 
     /// <summary>지금까지 읽은 것을 이미지 기록에 넣고 뒤에서 임시 저장한다. 되돌리기 단계는 만들지 않는다(끝날 때 한 번).</summary>
-    private void KeepReadings(string recipeId, IReadOnlyDictionary<string, ImageReading> readings)
+    private void KeepReadings(string recipeId, IReadOnlyDictionary<string, ImageReading> readings, bool undoable)
     {
-        if (_closed || Document.Recipe.Id != recipeId || StoreReadings(readings) == 0) return;
+        if (_closed || Document.Recipe.Id != recipeId || StoreReadings(readings, undoable) == 0) return;
         _hasLooseReadings = true;
         SaveDraft();
     }
@@ -232,14 +232,19 @@ public sealed partial class WorkbenchViewModel
         });
     }
 
-    /// <summary>읽은 결과를 지금 문서의 이미지 기록에 넣는다(분석 중 되돌리기로 기록이 바뀌었을 수 있어 Id로 찾는다). 넣은 수.</summary>
-    private int StoreReadings(IReadOnlyDictionary<string, ImageReading> readings)
+    /// <summary>읽은 결과를 지금 문서의 이미지 기록에 넣는다(분석 중 되돌리기로 기록이 바뀌었을 수 있어 Id로 찾는다). 넣은 수.
+    /// <paramref name="undoable"/>: 그 이미지를 사본으로 바꿔 되돌리면 앞의 읽은 내용이 돌아오게 한다(다시 읽기 · 고치기).
+    /// 아니면 제자리에서 — 문장 분석의 첫 읽기는 되돌려도 남긴다(한 시간 넘게 걸린 것을 잃지 않게).</summary>
+    private int StoreReadings(IReadOnlyDictionary<string, ImageReading> readings, bool undoable = false)
     {
+        var images = Document.Meta.Images;
+        var at = images.Select((image, index) => (image.Id, index)).ToDictionary(x => x.Id, x => x.index, StringComparer.Ordinal);
         int stored = 0;
         foreach (var (id, reading) in readings)
-            if (Document.Meta.Images.FirstOrDefault(i => i.Id == id) is { } image)
+            if (at.TryGetValue(id, out int index))
             {
-                image.Reading = reading;
+                if (undoable) images[index] = images[index].WithReading(reading);
+                else images[index].Reading = reading;
                 stored++;
             }
         return stored;
@@ -326,7 +331,12 @@ public sealed partial class WorkbenchViewModel
             .Select(i =>
             {
                 var line = lines[i.Id];
-                var fix = new FixRowViewModel(new FixVersion(line.En, line.Ko, FixSource.First), host, _main.FixInstructions, i.Id);
+                FixRowViewModel? fix = null;
+                fix = new FixRowViewModel(new FixVersion(line.En, line.Ko, FixSource.First), host, _main.FixInstructions, i.Id)
+                {
+                    ExtraText = "읽은 내용",
+                    ExtraCommand = ReadingCommand(i.Id, host, () => fix!),
+                };
                 return new ReviewRow(i.Id, i.DisplayName, fix, ThumbnailOf, story: !line.NudeOrSex);
             })
             .ToList();

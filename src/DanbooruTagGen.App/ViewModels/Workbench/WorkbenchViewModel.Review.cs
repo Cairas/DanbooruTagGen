@@ -13,9 +13,14 @@ public sealed partial class WorkbenchViewModel
 {
     private sealed record Answer(SceneLine? Line);
 
-    private sealed class ReviewFixHost(WorkbenchViewModel owner, FixSession session, IReadOnlyDictionary<string, PageNote> pages, bool story, bool expressionElsewhere)
+    private sealed class ReviewFixHost(WorkbenchViewModel owner, FixSession session, Dictionary<string, PageNote> pages, bool story, bool expressionElsewhere)
         : IFixHost
     {
+        public FixSession Session => session;
+
+        /// <summary>그 그림의 읽은 내용을 고쳤다 — 다음 [다시 받기]는 새 내용으로.</summary>
+        public void SetPage(PageNote page) => pages[page.ImageId] = page;
+
         /// <summary>전제 줄의 <see cref="FixRowViewModel.Key"/>.</summary>
         public static readonly object PremiseKey = new();
 
@@ -61,12 +66,7 @@ public sealed partial class WorkbenchViewModel
                 : FixReply.Failed("고친 문장에 못 쓰는 낱말이 있어 버렸습니다 — 원래 문장을 둡니다.");
         }
 
-        public async Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct)
-        {
-            var en = row.En;
-            var call = await session.TextAsync((chat, token) => new SentenceReading(chat).KoreanAsync(en, token), ct);
-            return call.Value is { Length: > 0 } ko ? new FixReply(null, ko, null) : FixReply.Failed(call.Error ?? "뜻을 받지 못했습니다.");
-        }
+        public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => KoreanOf(session, row.En, ct);
     }
 
     /// <summary>그림에 연결된 첫 장면 카드. 없으면 null.</summary>

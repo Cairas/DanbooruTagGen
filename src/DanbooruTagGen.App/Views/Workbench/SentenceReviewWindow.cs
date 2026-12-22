@@ -101,6 +101,10 @@ public sealed record ReviewSetup(
     public int StoryCardsOff { get; init; }
     public int OldPremises { get; init; }
     public FixSession? Session { get; init; }
+    /// <summary>고른 카드의 문장만 바꾼다([문장 다시 만들기]) — 카드를 켜고 끄는 고르기를 숨긴다.</summary>
+    public bool LinesOnly { get; init; }
+    /// <summary>창 제목(없으면 종류에 따라).</summary>
+    public string? Title { get; init; }
 }
 
 /// <summary>고른 것: 전제(비면 넣지 않음), 이야기 카드를 끌지, 넣을 문장(이미지 Id → 문장), 카드를 끌 그림(뺀 그림 · 이야기 쪽), 뺀 그림,
@@ -162,7 +166,7 @@ public sealed class SentenceReviewWindow : Window
         _setup = setup;
         _rows = setup.Rows;
         _linesPremise = setup.LinesPremise;
-        Title = setup.Story ? "문장 분석 — 전제와 장면 문장 확인" : "문장 분석 — 그림마다 한 문장";
+        Title = setup.Title ?? (setup.Story ? "문장 분석 — 전제와 장면 문장 확인" : "문장 분석 — 그림마다 한 문장");
         Width = 940;
         Height = setup.Story ? 900 : 780;
         MinWidth = 640;
@@ -368,6 +372,12 @@ public sealed class SentenceReviewWindow : Window
     private UIElement Options()
     {
         var panel = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        if (_setup.LinesOnly)
+        {
+            _offWhenOut.IsChecked = false;
+            panel.Children.Add(new TextBlock { Text = "넣는 그림의 문장만 바꿉니다. 뺀 그림은 지금 문장 그대로 두고, 카드는 켜고 끄지 않습니다.", Foreground = Muted, TextWrapping = TextWrapping.Wrap });
+            return panel;
+        }
         panel.Children.Add(_offWhenOut);
         if (_setup.Story)
         {

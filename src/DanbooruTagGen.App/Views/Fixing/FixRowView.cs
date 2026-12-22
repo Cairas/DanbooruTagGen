@@ -13,7 +13,7 @@ namespace DanbooruTagGen.App.Views.Fixing;
 /// [다시 받기] · 지시 칸과 ▾(저장한 말 ☆/✕ · 최근 10) · [고치기] · ↶ · 그 자리만의 버튼, 알림 한 줄. 목록에 수백 개가 들어가도 되게 가볍게 만든다.</summary>
 public sealed class FixRowView : UserControl
 {
-    public const string InstructionExample = "예: 카메라를 보게 / 더 노골적으로 / 배경을 숲으로";
+    public const string InstructionExample = FixRowViewModel.DefaultInstructionHint;
 
     private static readonly IValueConverter BoolToVis = new BooleanToVisibilityConverter();
     private static readonly IValueConverter EmptyToVis = new Converter(v => string.IsNullOrEmpty(v as string) ? Visibility.Visible : Visibility.Collapsed);
@@ -54,7 +54,8 @@ public sealed class FixRowView : UserControl
             e.Handled = true;
             if (row.RefineCommand.CanExecute(null)) row.RefineCommand.Execute(null);
         };
-        var example = new TextBlock { Text = InstructionExample, Foreground = HintBrush, IsHitTestVisible = false, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var example = new TextBlock { Foreground = HintBrush, IsHitTestVisible = false, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        example.SetBinding(TextBlock.TextProperty, nameof(FixRowViewModel.InstructionHint));
         example.SetBinding(VisibilityProperty, new Binding(nameof(FixRowViewModel.Instruction)) { Converter = EmptyToVis });
         var box = new Grid();
         box.Children.Add(instruction);
@@ -62,6 +63,7 @@ public sealed class FixRowView : UserControl
 
         _drop = Small("▾", "자주 쓰는 말: 저장한 말(☆)과 최근에 쓴 말");
         _drop.Click += (_, _) => OpenInstructions();
+        _drop.SetBinding(VisibilityProperty, new Binding(nameof(FixRowViewModel.RemembersInstructions)) { Converter = BoolToVis });
         var refine = Small("", "지시대로 고칩니다(앞 문장은 ↶로).");
         refine.SetBinding(ContentProperty, nameof(FixRowViewModel.RefineText));
         refine.SetBinding(ButtonBase.CommandProperty, nameof(FixRowViewModel.RefineCommand));

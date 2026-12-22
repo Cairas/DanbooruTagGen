@@ -11,12 +11,13 @@ public sealed class SentenceReading(ILlmChat chat)
     public bool ExpressionElsewhere { get; init; }
 
     /// <summary>그림 한 장을 읽는다. 잘리거나 JSON이 아니거나 금지어가 있으면 조금 더 따뜻하게 한 번 다시 묻는다.
-    /// 두 번 다 못 읽으면 null. <paramref name="note"/>: 다시 읽을 때 사람이 적은 메모(한국어일 수 있다) — 태그보다 믿으라고 한다.</summary>
-    public async Task<ImageReading?> ReadPageAsync(byte[] jpeg, TagHintGroups? hints, CancellationToken ct, string? note = null)
+    /// 두 번 다 못 읽으면 null. <paramref name="note"/>: 다시 읽을 때 사람이 적은 메모(한국어일 수 있다) — 태그보다 믿으라고 한다.
+    /// <paramref name="again"/>: [다시 읽기] — 처음 온도로 물으면 같은 답이 나오니 더 뜨겁게 묻는다.</summary>
+    public async Task<ImageReading?> ReadPageAsync(byte[] jpeg, TagHintGroups? hints, CancellationToken ct, string? note = null, bool again = false)
     {
         var prompt = ReadingPrompts.Page(hints, note);
         ImageReading? best = null;
-        foreach (var temperature in new[] { 0.3, 0.6 })
+        foreach (var temperature in again ? AgainTemperatures : FirstTemperatures)
         {
             var reply = await chat.AskAsync(new ChatAsk(ReadingPrompts.System, prompt, jpeg, temperature, 1200), ct).ConfigureAwait(false);
             var page = ReadingParser.Page(reply.Content);
@@ -160,6 +161,8 @@ public sealed class SentenceReading(ILlmChat chat)
     }
 
     private static readonly double[] RetryTemperatures = [0.8, 1.0];
+    private static readonly double[] FirstTemperatures = [0.3, 0.6];
+    private static readonly double[] AgainTemperatures = [0.7, 0.9];
 
     /// <summary>문장 하나의 한국어 뜻(손으로 고친 문장에 쓴다). 한글로 안 오면 빈 글.</summary>
     public async Task<string> KoreanAsync(string en, CancellationToken ct)

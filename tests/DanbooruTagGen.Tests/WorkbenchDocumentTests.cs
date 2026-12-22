@@ -251,6 +251,24 @@ public class WorkbenchDocumentTests
         Assert.Same(reading, doc.Meta.Images[0].Reading);
     }
 
+    /// <summary>읽은 내용 고치기 · 다시 읽기는 되돌릴 수 있어야 한다 — 이미지 객체는 단계끼리 함께 쓰므로 그 한 장만 사본으로 바꾼다.</summary>
+    [Fact]
+    public void Undo_BringsBackReadingReplacedByCopy()
+    {
+        var doc = WorkbenchDocument.Open(Everything(), new WorkbenchMeta { Images = { Image("i1", "smile") } });
+        doc.Meta.Images[0].Reading = new DanbooruTagGen.Core.Workbench.Reading.ImageReading { Scene = "before" };
+        doc.Commit("그림 읽기");
+        var old = doc.Meta.Images[0];
+        doc.Meta.Images[0] = old.WithReading(new DanbooruTagGen.Core.Workbench.Reading.ImageReading { Scene = "after" });
+        doc.Commit("읽은 내용 고치기");
+
+        Assert.Equal("after", doc.Meta.Images[0].Reading!.Scene);
+        Assert.Equal(old.Id, doc.Meta.Images[0].Id);
+        Assert.Same(old.General, doc.Meta.Images[0].General);
+        doc.Undo();
+        Assert.Equal("before", doc.Meta.Images[0].Reading!.Scene);
+    }
+
     /// <summary>끝나는 대로 넣기: 지금까지 끝난 것 전부를 "넣기 전"에서부터 다시 넣는다.</summary>
     private static int Put(WorkbenchDocument doc, int replace, params string[] tags) =>
         doc.Apply(doc.Prepare("넣기", (recipe, _) => { foreach (var t in tags) recipe.Slots.OfType<FixedSlot>().First().Tags.Add(t); }, replace)())!.Value;

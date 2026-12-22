@@ -15,7 +15,7 @@ public sealed class FixDialog : Window
 {
     private readonly FixRowViewModel _row;
 
-    internal FixDialog(string title, FixRowViewModel row, string okText, FixSession? session, string? note)
+    internal FixDialog(string title, FixRowViewModel row, string okText, FixSession? session, string? note, bool startRetry = false)
     {
         _row = row;
         Title = title;
@@ -51,6 +51,8 @@ public sealed class FixDialog : Window
             Accept();
         };
         Closing += (_, _) => _row.Stop();
+        if (startRetry)
+            Loaded += (_, _) => { if (_row.RetryCommand.CanExecute(null)) _row.RetryCommand.Execute(null); };
     }
 
     /// <summary>[넣기]로 닫았으면 그때의 판.</summary>
@@ -71,9 +73,10 @@ public sealed class FixDialog : Window
 
     /// <param name="session">있으면 모델 상태를 한 줄로 보인다.</param>
     /// <param name="note">맨 위 안내(이 문장이 어디에 들어가는지 등).</param>
-    public static FixVersion? Ask(Window? owner, string title, FixRowViewModel row, string okText = "넣기", FixSession? session = null, string? note = null)
+    /// <param name="startRetry">열자마자 [다시 받기]를 누른다(문장 다시 만들기).</param>
+    public static FixVersion? Ask(Window? owner, string title, FixRowViewModel row, string okText = "넣기", FixSession? session = null, string? note = null, bool startRetry = false)
     {
-        var dialog = new FixDialog(title, row, okText, session, note) { Owner = owner ?? Application.Current.MainWindow };
+        var dialog = new FixDialog(title, row, okText, session, note, startRetry) { Owner = owner ?? Application.Current.MainWindow };
         dialog.ShowDialog();
         return dialog.Result;
     }

@@ -13,6 +13,8 @@ public sealed partial class FixRowViewModel : ObservableObject
     /// <summary>손으로 고쳐 뜻을 아직 받지 않은 문장의 뜻 자리.</summary>
     public const string EditedKo = "(고친 문장)";
 
+    public const string DefaultInstructionHint = "예: 카메라를 보게 / 더 노골적으로 / 배경을 숲으로";
+
     private readonly IFixHost _host;
     private CancellationTokenSource? _cts;
     private int _request;
@@ -50,6 +52,10 @@ public sealed partial class FixRowViewModel : ObservableObject
     public string RefineText { get; init; } = "고치기";
     public string RetryTip { get; init; } = "같은 질문을 다시 해 새 문장을 받습니다(앞 문장은 ↶로).";
     public bool ShowKo { get; init; } = true;
+    /// <summary>지시 칸이 비었을 때 보이는 보기.</summary>
+    public string InstructionHint { get; init; } = DefaultInstructionHint;
+    /// <summary>쓴 지시를 ▾의 최근 말에 남긴다. 그 그림에만 맞는 메모(다시 읽기)면 끈다 — ▾도 숨긴다.</summary>
+    public bool RemembersInstructions { get; init; } = true;
     public string? ExtraText { get; init; }
     public ICommand? ExtraCommand { get; init; }
     public bool HasExtra => ExtraText is not null && ExtraCommand is not null;
@@ -79,7 +85,7 @@ public sealed partial class FixRowViewModel : ObservableObject
     {
         var instruction = Instruction.Trim();
         if (instruction.Length == 0) return Task.CompletedTask;
-        Instructions.Used(instruction);
+        if (RemembersInstructions) Instructions.Used(instruction);
         return RunAsync(ct => _host.RefineAsync(this, instruction, ct), FixSource.Refine, "고치는 중…");
     }
 

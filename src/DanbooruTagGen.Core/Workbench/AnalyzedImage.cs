@@ -23,4 +23,13 @@ public sealed class AnalyzedImage
 
     /// <summary>언어 모델이 이 이미지를 읽은 결과. 아직 안 읽었으면 null.</summary>
     public ImageReading? Reading { get; set; }
+
+    /// <summary>읽은 내용만 바꾼 사본(점수 표는 함께 쓴다). 되돌리기 단계는 이미지 객체를 함께 쓰므로, 되돌릴 수 있게 바꾸려면
+    /// 그 자리에 이 사본을 넣는다(읽은 내용 고치기 · 다시 읽기). 문장 분석의 첫 읽기는 되돌려도 남기려고 제자리에서 바꾼다.</summary>
+    public AnalyzedImage WithReading(ImageReading? reading)
+    {
+        var copy = (AnalyzedImage)MemberwiseClone();
+        copy.Reading = reading;
+        return copy;
+    }
 }
