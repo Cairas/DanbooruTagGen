@@ -117,6 +117,12 @@ internal static partial class Checks
         var setup = new ReviewSetup(rows, _ => (null, false), EmptyDoubts) { StoryCardsOff = 3, OldPremises = 2 };
         var window = OffScreen(new SentenceReviewWindow(setup), 920, 860);
         await Do("창 열기", window.Show, window);
+        var bulkBox = Find<TextBox>(window).First(t => Equals(t.ToolTip, "고른 줄마다 같은 말로 고칩니다(차례로)."));
+        var (boxWidth, listHeight) = (bulkBox.ActualWidth, Find<ListBox>(window).First().ActualHeight);
+        await Do("같은 말 칸에 긴 글", () => bulkBox.Text = string.Concat(Enumerable.Repeat("창가 쪽을 보며 조금 웃게 하고 손은 무릎 위에 두게 ", 12)), window);
+        Expect("칸이 글자 수로 넓어지지 않고 아래 줄도 커지지 않음", Math.Abs(bulkBox.ActualWidth - boxWidth) < 1 && Math.Abs(Find<ListBox>(window).First().ActualHeight - listHeight) < 1,
+            $"칸 {boxWidth:0}→{bulkBox.ActualWidth:0} · 목록 {listHeight:0}→{Find<ListBox>(window).First().ActualHeight:0}");
+        await Do("같은 말 칸 비우기", () => bulkBox.Text = "", window);
         Expect("확인할 것만 먼저", window.Shown.Count == 12, $"{window.Shown.Count}줄");
         Expect("[넣기] 수", window.InsertText == "288장 넣기", window.InsertText);
         await Do("전체 보기", () => window.ShowRows(ReviewFilter.All), window);

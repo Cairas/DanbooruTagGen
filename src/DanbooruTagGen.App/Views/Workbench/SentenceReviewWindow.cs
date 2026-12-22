@@ -147,7 +147,7 @@ public sealed class SentenceReviewWindow : Window
     private readonly Button _retryPicked = Plain("고른 줄 다시 받기"), _refinePicked = Plain("고치기"), _stopBulk = Plain("멈추기");
     private readonly TextBox _bulkInstruction = new() { MinWidth = 200, VerticalContentAlignment = VerticalAlignment.Center,
         ToolTip = "고른 줄마다 같은 말로 고칩니다(차례로)." };
-    private readonly TextBlock _bulkText = new() { Foreground = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _bulkText = new() { Foreground = Muted, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
     private readonly CheckBox _offWhenOut = new() { Content = "뺀 그림은 카드도 끄기(다시 켤 수 있음)", Margin = new Thickness(0, 0, 0, 4),
         ToolTip = "끄지 않으면 문장만 빼고, 카드는 지금 상태 그대로 둡니다." };
     private readonly CheckBox _turnOn = new() { IsChecked = true, Margin = new Thickness(0, 0, 0, 4),
@@ -351,21 +351,26 @@ public sealed class SentenceReviewWindow : Window
         _refinePicked.Click += async (_, _) => await RefineRows(Picked(), _bulkInstruction.Text);
         _bulkInstruction.TextChanged += (_, _) => UpdateBulk();
         _stopBulk.Click += (_, _) => StopBulk();
+        // 칸은 남은 너비를 채우고 글이 길어도 넓어지지 않는다(넘치는 글은 칸 안에서 밀린다). 진행 글은 아래 제 줄에.
         var left = new StackPanel { Orientation = Orientation.Horizontal };
         left.Children.Add(_retryPicked);
         left.Children.Add(new TextBlock { Text = "고른 줄에 같은 말로:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) });
+        DockPanel.SetDock(left, Dock.Left);
+        second.Children.Add(left);
+        var right = new StackPanel { Orientation = Orientation.Horizontal };
+        right.Children.Add(_refinePicked);
+        right.Children.Add(_stopBulk);
+        DockPanel.SetDock(right, Dock.Right);
+        second.Children.Add(right);
         var box = new Grid();
         box.Children.Add(_bulkInstruction);
         var example = new TextBlock { Text = FixRowView.InstructionExample, Foreground = Brushes.Silver, IsHitTestVisible = false, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         _bulkInstruction.TextChanged += (_, _) => example.Visibility = _bulkInstruction.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         box.Children.Add(example);
-        left.Children.Add(box);
-        left.Children.Add(_refinePicked);
-        left.Children.Add(_stopBulk);
-        DockPanel.SetDock(left, Dock.Left);
-        second.Children.Add(left);
-        second.Children.Add(_bulkText);
+        second.Children.Add(box);
         panel.Children.Add(second);
+        _bulkText.Visibility = Visibility.Collapsed;
+        panel.Children.Add(_bulkText);
         return panel;
     }
 
@@ -614,6 +619,7 @@ public sealed class SentenceReviewWindow : Window
     private void Report(string text)
     {
         _bulkText.Text = text;
+        _bulkText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         BulkProgress?.Invoke(text);
     }
 
