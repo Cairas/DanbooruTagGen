@@ -114,6 +114,13 @@ public sealed class Settings
     public string? LlmModelPath { get; set; }
     public string? LlmProjectorPath { get; set; }
 
+    /// <summary>문장 분석 · 문장 만들기 · 고치기가 쓰는 언어 모델(<c>LlmModels.WriterOf</c>). 모르는 이름이면 Qwen3-VL 8B.
+    /// "가진 파일 지정"의 모델 · mmproj는 Qwen3-VL 8B일 때만 쓴다(서버는 모든 모델이 같이 쓴다).</summary>
+    public string LlmModelId { get; set; } = "qwen3-vl-8b";
+
+    /// <summary>문장 분석의 그림 묘사를 JoyCaption이 한다(고른 언어 모델은 대사와 글 단계만).</summary>
+    public bool CaptionInReading { get; set; }
+
     /// <summary>문장 분석 전에 생성이 끝나길 기다리고 모델을 내리게 할 ComfyUI 주소.</summary>
     public string ComfyUiUrl { get; set; } = "http://127.0.0.1:8188";
 }

@@ -133,6 +133,7 @@ internal static partial class Checks
 
     private static async Task WindowsAsync()
     {
+        await ModelChoiceAsync();
         await FixRowsAsync();
         await ReviewAsync();
         await CharacterFixAsync();

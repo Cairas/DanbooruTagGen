@@ -8,11 +8,12 @@ using Microsoft.Win32;
 
 namespace DanbooruTagGen.App.Views.Workbench;
 
-/// <summary>문장 분석 언어 모델이 없을 때: [받기](진행률 · 취소) / [가진 파일 지정…] / [취소]. 준비되면 true.
+/// <summary>문장 분석 언어 모델(고른 모델 또는 그림 묘사 모델)이 없을 때: [받기](진행률 · 취소) / [가진 파일 지정…](처음 모델만) / [취소]. 준비되면 true.
 /// 태그 분석 모델 창(<see cref="ModelSetupDialog"/>)과 같은 모양이다.</summary>
 public sealed class LlmSetupDialog : Window
 {
     private readonly LlmService _llm;
+    private readonly LlmModelSpec _spec;
     private readonly TextBlock _message;
     private readonly ProgressBar _progress;
     private readonly Button _download;
@@ -21,9 +22,11 @@ public sealed class LlmSetupDialog : Window
     private CancellationTokenSource? _cts;
     private bool _ready;
 
-    private LlmSetupDialog(LlmService llm)
+    private LlmSetupDialog(LlmService llm, LlmModelSpec spec)
     {
         _llm = llm;
+        _spec = spec;
+        bool original = IsOriginal(spec);
         Title = "문장 분석 언어 모델";
         Width = 520;
         SizeToContent = SizeToContent.Height;
@@ -33,13 +36,14 @@ public sealed class LlmSetupDialog : Window
         _message = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
-            Text = $"그림을 읽어 전제·장면 문장을 만드는 언어 모델(Qwen3-VL 8B, llama.cpp, {LlmModels.Qwen3Vl8B.ApproxDownloadText})을 처음 한 번 내려받습니다. " +
-                   "받은 파일은 이 PC에만 두고, 이미지는 어디에도 보내지 않습니다.\n" +
-                   "이미 가진 파일이 있으면 llama-server.exe · 모델 .gguf · mmproj .gguf를 차례로 지정해도 됩니다(NVIDIA GPU, CUDA 13 빌드).",
+            Text = $"{Purpose(spec)}({spec.Name}, llama.cpp, {spec.ApproxDownloadText})을 처음 한 번 내려받습니다. " +
+                   "받은 파일은 이 PC에만 두고, 이미지는 어디에도 보내지 않습니다." +
+                   (original ? "\n이미 가진 파일이 있으면 llama-server.exe · 모델 .gguf · mmproj .gguf를 차례로 지정해도 됩니다(NVIDIA GPU, CUDA 13 빌드)." : ""),
         };
         _progress = new ProgressBar { Height = 14, Minimum = 0, Maximum = 1, Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
         _download = MakeButton("받기", isDefault: true);
         _useExisting = MakeButton("가진 파일 지정…");
+        _useExisting.Visibility = original ? Visibility.Visible : Visibility.Collapsed;   // 지정한 파일은 처음 모델 자리에만 쓴다
         _cancel = MakeButton("취소", isCancel: true);
         _download.Click += async (_, _) => await DownloadAsync();
         _useExisting.Click += (_, _) => UseExisting();
@@ -66,25 +70,47 @@ public sealed class LlmSetupDialog : Window
         IsCancel = isCancel,
     };
 
-    /// <summary>모델이 준비됐으면(이미 있었거나 받았거나 지정했으면) true.</summary>
-    public static bool EnsureReady(Window? owner, LlmService llm)
+    private static bool IsOriginal(LlmModelSpec spec) => spec.Id == LlmModels.Qwen3Vl8B.Id;
+
+    private static string Purpose(LlmModelSpec spec) =>
+        spec.Id == LlmModels.JoyCaption.Id ? "그림을 자세히 묘사하는 모델" : "그림을 읽어 전제·장면 문장을 만드는 언어 모델";
+
+    /// <summary>모델이 준비됐으면(이미 있었거나 받았거나 지정했으면) true. <paramref name="spec"/>이 없으면 글을 쓰는 모델(<see cref="LlmService.Writer"/>).</summary>
+    public static bool EnsureReady(Window? owner, LlmService llm, LlmModelSpec? spec = null)
     {
-        if (llm.ModelReady) return true;
-        var dialog = new LlmSetupDialog(llm) { Owner = owner ?? Application.Current.MainWindow };
+        spec ??= llm.Writer;
+        if (llm.IsReady(spec)) return true;
+        var dialog = new LlmSetupDialog(llm, spec) { Owner = owner ?? Application.Current.MainWindow };
         dialog.ShowDialog();
         return dialog._ready;
     }
 
-    /// <summary>서버가 켜지지 않았을 때(파일 손상 · 맞지 않는 빌드 · CUDA 오류): 이유(서버 로그 끝)를 보이고 다시 받거나 다른 파일을 지정하게 한다. 고쳤으면 true.</summary>
-    public static bool Repair(Window? owner, LlmService llm, string reason)
+    /// <summary>문장 분석에 쓸 모델이 모두 준비됐으면 true: 글을 쓰는 모델, 그림 묘사를 켰으면(<paramref name="caption"/>) JoyCaption도.</summary>
+    public static bool EnsureReadyForReading(Window? owner, LlmService llm, bool caption) =>
+        EnsureReady(owner, llm) && (!caption || EnsureReady(owner, llm, LlmModels.JoyCaption));
+
+    /// <summary>서버가 켜지지 않았을 때(파일 손상 · 맞지 않는 빌드 · CUDA 오류): 이유(서버 로그 끝)를 보이고 다시 받거나 다른 파일을 지정하게 한다. 고쳤으면 true.
+    /// 처음 모델(Qwen3-VL 8B)이 아니면 받기 창 대신 알림만 — 다시 받아도 낫지 않을 때가 많다(서버 판이 그 모델을 모를 수 있다).</summary>
+    public static bool Repair(Window? owner, LlmService llm, string reason, LlmModelSpec? spec = null)
     {
-        var dialog = new LlmSetupDialog(llm) { Owner = owner ?? Application.Current.MainWindow };
+        spec ??= llm.Writer;
+        if (!IsOriginal(spec))
+        {
+            ChoiceDialog.Ask(owner ?? Application.Current.MainWindow, "문장 분석 언어 모델", RepairText(spec) + "\n\n서버가 남긴 말: " + reason, 0, "확인");
+            return false;
+        }
+        var dialog = new LlmSetupDialog(llm, spec) { Owner = owner ?? Application.Current.MainWindow };
         dialog._message.Text = $"언어 모델 서버를 켜지 못했습니다 — {reason}\n" +
-                               $"[받기]로 빠진 파일을 다시 받거나({LlmModels.Qwen3Vl8B.ApproxDownloadText} 중 없는 것만), 맞는 파일을 지정하세요. " +
+                               $"[받기]로 빠진 파일을 다시 받거나({spec.ApproxDownloadText} 중 없는 것만), 맞는 파일을 지정하세요. " +
                                "자세한 내용은 로그 폴더의 llama-server.log에 있습니다.";
         dialog.ShowDialog();
         return dialog._ready;
     }
+
+    /// <summary>처음 모델이 아닌 모델을 켜지 못했을 때 알리는 말.</summary>
+    internal static string RepairText(LlmModelSpec spec) =>
+        $"{spec.Name}을(를) 켜지 못했습니다 — 이 서버 판이 이 모델을 지원하지 않거나 파일이 손상됐을 수 있습니다. " +
+        "[문장 분석]에서 다른 모델로 바꿔 보세요. 자세한 내용은 로그 폴더의 llama-server.log에 있습니다.";
 
     private async Task DownloadAsync()
     {
@@ -94,8 +120,8 @@ public sealed class LlmSetupDialog : Window
         _message.Text = "내려받는 중… (창을 닫거나 [취소]를 누르면 멈춥니다. 다 받은 파일은 다음에 다시 받지 않습니다)";
         try
         {
-            await _llm.DownloadAsync(new Progress<double>(p => _progress.Value = p), _cts.Token);
-            _ready = _llm.ModelReady;
+            await _llm.DownloadAsync(_spec, new Progress<double>(p => _progress.Value = p), _cts.Token);
+            _ready = _llm.IsReady(_spec);
             _cts = null;
             Close();
             return;
@@ -133,7 +159,7 @@ public sealed class LlmSetupDialog : Window
         };
         if (projector.ShowDialog(this) != true) return;
         _llm.UseExistingFiles(server.FileName, model.FileName, projector.FileName);
-        _ready = _llm.ModelReady;
+        _ready = _llm.IsReady(_spec);
         Close();
     }
 }

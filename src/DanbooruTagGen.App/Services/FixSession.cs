@@ -7,7 +7,8 @@ using DanbooruTagGen.Llm;
 namespace DanbooruTagGen.App.Services;
 
 /// <summary>고치기 도구가 쓰는 모델 하나(설계 2026-12-22): 처음 요청 때 켜고(수십 초) 창이 열려 있는 동안 켜 둔다. GPU에는 서버 하나만 —
-/// 그림을 다시 읽어야 하면 그림까지 읽는 차림으로 바꿔 켜고, 그 뒤 글 요청도 그 서버가 받는다. 요청은 하나씩 차례로.
+/// 그림을 다시 읽어야 하면 그림까지 읽는 차림으로 바꿔 켜고, 그 뒤 글 요청도 그 서버가 받는다. 그림 묘사(JoyCaption)는 다른 모델이라
+/// 그 차림으로 바꿔 켜고, 다음 글 요청 때 다시 바꾼다(<see cref="Serves"/>). 요청은 하나씩 차례로.
 /// 실패 문구는 <see cref="ModelCalls.RunAsync"/> 그대로. 창을 닫을 때 <see cref="DisposeAsync"/>로 내린다(하던 요청은 먼저 멈춘다).</summary>
 public sealed partial class FixSession : ObservableObject, IAsyncDisposable
 {
@@ -22,6 +23,7 @@ public sealed partial class FixSession : ObservableObject, IAsyncDisposable
     private readonly IProgress<string> _status;
     private WarmSession? _session;
     private LlmPhase _phase;
+    private string _model = "";
     private bool _disposed;
 
     /// <param name="owner">메모리 부족 · 복구 창의 주인 — 부를 때의 창.</param>
@@ -39,24 +41,38 @@ public sealed partial class FixSession : ObservableObject, IAsyncDisposable
     public Task<WriterCall<T>> PagesAsync<T>(Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class =>
         RunAsync(LlmPhase.Pages, work, ct);
 
+    /// <summary>그림 묘사 모델(JoyCaption)에게.</summary>
+    public Task<WriterCall<T>> CaptionAsync<T>(Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class =>
+        RunAsync(LlmPhase.Caption, work, ct);
+
+    /// <summary>켜 둔 차림(<paramref name="have"/>)이 이 요청(<paramref name="want"/>)을 받는가: 글 요청은 글 · 그림 읽기 차림이(같은 모델),
+    /// 그림 읽기는 그림 읽기 차림만, 그림 묘사는 묘사 차림만(다른 모델).</summary>
+    internal static bool Serves(LlmPhase have, LlmPhase want) => want == LlmPhase.Text ? have is LlmPhase.Text or LlmPhase.Pages : have == want;
+
     private async Task<WriterCall<T>> RunAsync<T>(LlmPhase phase, Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class
     {
         await _gate.WaitAsync(ct);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_session is null || (phase == LlmPhase.Pages && _phase != LlmPhase.Pages))
+            var model = LlmService.SpecFor(phase, _llm.Writer).Id;
+            if (_session is null || !Serves(_phase, phase) || _model != model)
             {
                 if (_session is not null)
                 {
-                    StatusText = "모델: 그림 읽는 차림으로 바꾸는 중…";
+                    StatusText = phase switch
+                    {
+                        LlmPhase.Pages => "모델: 그림 읽는 차림으로 바꾸는 중…",
+                        LlmPhase.Caption => "모델: 그림 묘사 모델로 바꾸는 중…",
+                        _ => "모델: 글 쓰는 모델로 바꾸는 중…",
+                    };
                     await _session.DisposeAsync();
                 }
                 _session = ModelCalls.NewSession(_llm, _status, phase);
-                _phase = phase;
+                (_phase, _model) = (phase, model);
             }
             if (!_session.IsRunning) StatusText = StartingText;
-            return await new ModelCalls(_llm, _session, _owner, _purpose).RunAsync(work, ct);
+            return await new ModelCalls(_llm, _session, _owner, _purpose, _phase).RunAsync(work, ct);
         }
         finally
         {

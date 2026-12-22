@@ -10,7 +10,8 @@ namespace DanbooruTagGen.App.Services;
 /// <summary>창이 열려 있는 동안 켜 둔 글 모델(<see cref="WarmSession"/>)에 일을 시킨다(문장 만들기 · 캐릭터 만들기). 켜기 실패 · 메모리 부족 ·
 /// 세션 잃음은 한국어 한 줄로 바꿔 돌려주고(창은 받아 둔 것을 그대로 둔다), 사용자가 멈춘 것은 그대로 올린다.</summary>
 /// <param name="owner">대화 상자의 주인 — 부를 때의 창.</param>
-public sealed class ModelCalls(LlmService llm, WarmSession session, Func<Window?> owner, string purpose)
+/// <param name="phase">세션의 차림 — 켜지 못했을 때 어느 모델 이야기인지 알린다.</param>
+public sealed class ModelCalls(LlmService llm, WarmSession session, Func<Window?> owner, string purpose, LlmPhase phase = LlmPhase.Text)
 {
     /// <summary>요청 하나의 제한 시간. 넘으면 그 요청을 끊고 서버를 내린다(다음 요청 때 다시 켠다).</summary>
     public static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(90);
@@ -37,7 +38,7 @@ public sealed class ModelCalls(LlmService llm, WarmSession session, Func<Window?
             {
                 WriterLog.Append("start failed: " + ex.Message);
                 AppLog.Exception($"{purpose} 언어 모델 서버를 켜지 못함", ex);
-                bool repaired = LlmSetupDialog.Repair(owner(), llm, ex.Message);
+                bool repaired = LlmSetupDialog.Repair(owner(), llm, ex.Message, LlmService.SpecFor(phase, llm.Writer));
                 return new WriterCall<T>(null, repaired ? "모델 파일을 고쳤습니다 — 다시 해 보세요." : "언어 모델 서버를 켜지 못했습니다.");
             }
             catch (SessionLostException ex)

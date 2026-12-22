@@ -185,8 +185,9 @@ public sealed partial class WorkbenchViewModel
             catch (LlamaServerException ex)
             {
                 AppLog.Exception("문장 분석 언어 모델 서버를 켜지 못함", ex);
-                LlmSetupDialog.Repair(OwnerWindow, _llm, ex.Message);
-                return "언어 모델 서버를 켜지 못했습니다";
+                var spec = LlmService.SpecFor(phase, _llm.Writer);
+                LlmSetupDialog.Repair(OwnerWindow, _llm, ex.Message, spec);
+                return $"{spec.Name} 서버를 켜지 못했습니다";
             }
             catch (HttpRequestException ex)
             {
