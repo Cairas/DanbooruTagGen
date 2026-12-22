@@ -19,6 +19,9 @@ public sealed record SentencePlan(IReadOnlyList<PremiseCandidate> Premises, IRea
 
     /// <summary>다시 켤 카드의 이미지(<see cref="SentenceAssembler.CardsOffAsStory"/>).</summary>
     public IReadOnlySet<string> EnableImageIds { get; init; } = new HashSet<string>();
+
+    /// <summary>장면 문장을 넣을 세기(문장 확인 창에서 고른 것).</summary>
+    public double LineWeight { get; init; } = SentenceAssembler.SceneWeight;
 }
 
 public sealed record SentenceApplyResult(int PremisesPlaced, int LinesPlaced, int LinesKeptByUser, int CardsDisabled)
@@ -41,13 +44,13 @@ public static class SentenceAssembler
     public const string PremiseLabel = "전제";
     private const string FixedLabel = "고정";
 
-    public static string Weighted(string text, double weight) => $"({text}:{weight.ToString(CultureInfo.InvariantCulture)})";
+    public static string Weighted(string text, double weight) => $"({text}:{Math.Round(weight, 2).ToString(CultureInfo.InvariantCulture)})";
 
     public static SentenceApplyResult Apply(Recipe recipe, WorkbenchMeta meta, SentencePlan plan)
     {
         int removed = plan.ClearPremises ? RemoveAutoPremises(recipe, meta) : 0;
         int premises = PlacePremises(recipe, meta, plan.Premises);
-        var (placed, kept) = PlaceLines(recipe, meta, plan.Lines);
+        var (placed, kept) = PlaceLines(recipe, meta, plan.Lines, plan.LineWeight);
         int disabled = 0;
         foreach (var imageId in plan.DisableImageIds)
             foreach (var (group, key) in Cards(recipe, meta, imageId))
@@ -159,14 +162,14 @@ public static class SentenceAssembler
         return slot;
     }
 
-    private static (int Placed, int Kept) PlaceLines(Recipe recipe, WorkbenchMeta meta, IReadOnlyDictionary<string, SceneLine> lines)
+    private static (int Placed, int Kept) PlaceLines(Recipe recipe, WorkbenchMeta meta, IReadOnlyDictionary<string, SceneLine> lines, double weight)
     {
         int placed = 0, kept = 0;
         var filled = new HashSet<AlternativeGroup>(ReferenceEqualityComparer.Instance);
         foreach (var (imageId, line) in lines.OrderBy(l => meta.Images.FindIndex(i => i.Id == l.Key)))   // 작업대 순서대로
         {
             if (!line.NudeOrSex || line.En.Length == 0) continue;
-            var text = Weighted(line.En, SceneWeight);
+            var text = Weighted(line.En, weight);
             var old = meta.AutoSentences.FirstOrDefault(a => a.ImageId == imageId);
             foreach (var (card, _) in Cards(recipe, meta, imageId))
             {
@@ -199,10 +202,10 @@ public static class SentenceAssembler
 
     /// <summary>사람이 고르거나 고친 그 그림의 문장을 넣는다(문장 다시 만들기 · 문장 확인 창): 카드에서 본문이 <paramref name="current"/>(없으면
     /// 기록 글의 본문)인 문장을 찾아 본문만 바꾼다 — 세기 · 자주도는 그대로([세기 한 번에]로 세기만 바꿨어도 찾는다). 없으면 카드 맨 앞에
-    /// <see cref="SceneWeight"/>로. 기록은 사람이 고친 것(<see cref="AutoSentence.ByUser"/>)이 되어 분석이 덮지 않는다. 넣은 카드 수.</summary>
-    public static int PlaceUserLine(Recipe recipe, WorkbenchMeta meta, string imageId, string en, string ko, string? current = null)
+    /// <paramref name="weight"/>로. 기록은 사람이 고친 것(<see cref="AutoSentence.ByUser"/>)이 되어 분석이 덮지 않는다. 넣은 카드 수.</summary>
+    public static int PlaceUserLine(Recipe recipe, WorkbenchMeta meta, string imageId, string en, string ko, string? current = null, double weight = SceneWeight)
     {
-        var text = Weighted(en, SceneWeight);
+        var text = Weighted(en, weight);
         var old = meta.AutoSentences.FirstOrDefault(a => a.ImageId == imageId);
         var body = current ?? (old is null ? null : SentenceStrength.TextOf(old.Text));
         string? recorded = null;

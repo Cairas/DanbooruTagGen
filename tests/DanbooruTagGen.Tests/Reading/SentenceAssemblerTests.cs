@@ -394,6 +394,31 @@ public class SentenceAssemblerTests
         Assert.Equal(new AutoSentence("i1", $"({Again}:1.5)", "다시", true), Assert.Single(meta.AutoSentences));
     }
 
+    /// <summary>문장 확인 창에서 고른 세기로 넣는다 — 새로 넣는 것도, 전에 자동으로 넣은 것을 바꾸는 것도.</summary>
+    [Fact]
+    public void Apply_LineWeight_ForNewAndReplacedLines()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old)));
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Fixed), ("i2", Again)) with { LineWeight = 1.3 });
+        Assert.Equal(new[] { $"({Fixed}:1.3)", "x" }, scenes.Groups[0].Tags);
+        Assert.Equal(new[] { $"({Again}:1.3)", "y" }, scenes.Groups[1].Tags);
+        Assert.Contains(new AutoSentence("i2", $"({Again}:1.3)", "뜻"), meta.AutoSentences);
+    }
+
+    /// <summary>카드에 문장이 없으면 받은 세기로 맨 앞에 — 있던 문장을 바꿀 때는 그 문장의 세기를 지킨다.</summary>
+    [Fact]
+    public void PlaceUserLine_NewLine_UsesWeight()
+    {
+        var (recipe, meta, _, scenes) = Setup();
+        Assert.Equal(1, SentenceAssembler.PlaceUserLine(recipe, meta, "i2", Again, "다시", weight: 1.2));
+        Assert.Equal(new[] { $"({Again}:1.2)", "y" }, scenes.Groups[1].Tags);
+
+        SentenceAssembler.Apply(recipe, meta, Plan(null, ("i1", Old)));
+        SentenceAssembler.PlaceUserLine(recipe, meta, "i1", Fixed, "고침", weight: 1.2);
+        Assert.Equal(new[] { $"({Fixed}:1.7)", "x" }, scenes.Groups[0].Tags);
+    }
+
     [Fact]
     public void CurrentLine_FindsByBody_OrSingleSentence_OrNull()
     {
