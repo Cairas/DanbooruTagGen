@@ -57,4 +57,18 @@ public class FixHistoryTests
         Assert.Equal(3, history.Versions.Count);
         Assert.Equal("got", history.Undo().En);
     }
+
+    /// <summary>손으로 고친 판에 [뜻 받기]로 받은 뜻을 채운다 — 되돌렸다 와도 뜻이 남는다.</summary>
+    [Fact]
+    public void SetKo_FillsCurrentMeaning()
+    {
+        var history = new FixHistory(First);
+        history.SetHand("mine");
+        history.SetKo("내 것");
+        Assert.Equal(new FixVersion("mine", "내 것", FixSource.Hand), history.Current);
+        history.SetHand("mine!");   // 다시 손대면 뜻은 다시 비어야 한다
+        Assert.Equal("", history.Current.Ko);
+        history.Undo();
+        Assert.Equal("처음", history.Current.Ko);
+    }
 }

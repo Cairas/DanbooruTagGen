@@ -34,9 +34,12 @@ public sealed class FixHistory(FixVersion first)
     public void SetHand(string en)
     {
         if (string.Equals(en, Current.En, StringComparison.Ordinal)) return;
-        if (Current.Source == FixSource.Hand && _versions.Count > 1) _versions[^1] = Current with { En = en };
+        if (Current.Source == FixSource.Hand && _versions.Count > 1) _versions[^1] = Current with { En = en, Ko = "" };   // 받아 둔 뜻은 이제 맞지 않는다
         else _versions.Add(new FixVersion(en, "", FixSource.Hand));
     }
+
+    /// <summary>지금 판의 뜻을 채운다(손으로 고친 판에 [뜻 받기]).</summary>
+    public void SetKo(string ko) => _versions[^1] = Current with { Ko = ko };
 
     /// <summary>한 판 되돌린다. 처음 판이면 그대로. 되돌린 뒤의 지금 판.</summary>
     public FixVersion Undo()

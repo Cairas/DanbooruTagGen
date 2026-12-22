@@ -15,8 +15,9 @@ public sealed class ModelCalls(LlmService llm, WarmSession session, Func<Window?
     /// <summary>요청 하나의 제한 시간. 넘으면 그 요청을 끊고 서버를 내린다(다음 요청 때 다시 켠다).</summary>
     public static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(90);
 
-    public static WarmSession NewSession(LlmService llm, IProgress<string> status) =>
-        new((work, ct) => llm.RunAsync(LlmPhase.Text, work, status, ct), RequestLimit);
+    /// <param name="phase">글만(기본) 또는 그림까지 읽는 차림(<see cref="LlmPhase.Pages"/> — 글 요청도 받는다).</param>
+    public static WarmSession NewSession(LlmService llm, IProgress<string> status, LlmPhase phase = LlmPhase.Text) =>
+        new((work, ct) => llm.RunAsync(phase, work, status, ct), RequestLimit);
 
     public async Task<WriterCall<T>> RunAsync<T>(Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class
     {

@@ -81,6 +81,10 @@ public sealed class Settings
     /// <summary>프리셋 갱신으로 새로 들어왔거나(🆕) 바뀐(✏️) 레시피 id → 표시. 라이브러리에서 그 레시피를 열면 지운다.</summary>
     public Dictionary<string, Core.Persistence.RecipeChangeMark> RecipeChangeMarks { get; set; } = new();
 
+    /// <summary>고치기 도구 "말로 고치기"에 저장해 둔 말(☆, 30개까지)과 최근에 쓴 말(10개). 모든 창이 함께 쓴다.</summary>
+    public List<string> FixSaved { get; set; } = new();
+    public List<string> FixRecent { get; set; } = new();
+
     /// <summary>즐겨찾기한 태그명(⭐). 태그 검색의 "⭐ 즐겨찾기" 카테고리가 이 목록을 보여준다.</summary>
     public List<string> FavoriteTags { get; set; } = new();
 

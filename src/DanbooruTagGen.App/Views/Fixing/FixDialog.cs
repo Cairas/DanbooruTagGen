@@ -1,0 +1,80 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using DanbooruTagGen.App.Services;
+using DanbooruTagGen.App.ViewModels.Fixing;
+using DanbooruTagGen.Core.Fixing;
+
+namespace DanbooruTagGen.App.Views.Fixing;
+
+/// <summary>문장 하나를 고치는 작은 창(카드 문장 · 결과 줄 · 읽은 장면). [넣기]면 지금 판, 닫거나 [취소]면 null. 어느 쪽이든 하던 요청은 멈춘다.
+/// Ctrl+Enter = 넣기.</summary>
+public sealed class FixDialog : Window
+{
+    private readonly FixRowViewModel _row;
+
+    internal FixDialog(string title, FixRowViewModel row, string okText, FixSession? session, string? note)
+    {
+        _row = row;
+        Title = title;
+        Width = 760;
+        SizeToContent = SizeToContent.Height;
+        MinWidth = 480;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ShowInTaskbar = false;
+
+        var panel = new StackPanel { Margin = new Thickness(12) };
+        if (!string.IsNullOrWhiteSpace(note))
+            panel.Children.Add(new TextBlock { Text = note, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, Margin = new Thickness(0, 0, 0, 8) });
+        panel.Children.Add(new FixRowView { DataContext = row });
+        if (session is not null)
+        {
+            var model = new TextBlock { Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
+            model.SetBinding(TextBlock.TextProperty, new Binding(nameof(FixSession.StatusText)) { Source = session });
+            panel.Children.Add(model);
+        }
+        var ok = new Button { Content = okText, Padding = new Thickness(14, 2, 14, 2), Margin = new Thickness(0, 0, 6, 0), ToolTip = "지금 보이는 문장을 넣습니다(Ctrl+Enter). 받는 중이면 멈춥니다." };
+        var cancel = new Button { Content = "취소", IsCancel = true, Padding = new Thickness(14, 2, 14, 2) };
+        ok.Click += (_, _) => Accept();
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+        buttons.Children.Add(ok);
+        buttons.Children.Add(cancel);
+        panel.Children.Add(buttons);
+        Content = panel;
+
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.Control) return;
+            e.Handled = true;
+            Accept();
+        };
+        Closing += (_, _) => _row.Stop();
+    }
+
+    /// <summary>[넣기]로 닫았으면 그때의 판.</summary>
+    internal FixVersion? Result { get; private set; }
+
+    /// <summary>[넣기]: 하던 요청을 멈추고 보이는 문장을 넣는다. 빈 문장이면 넣지 않는다.</summary>
+    internal void Accept()
+    {
+        _row.Stop();
+        if (_row.Current.En.Trim().Length == 0)
+        {
+            _row.Message = "빈 문장은 넣지 않습니다.";
+            return;
+        }
+        Result = _row.Current with { En = _row.Current.En.Trim() };
+        Close();
+    }
+
+    /// <param name="session">있으면 모델 상태를 한 줄로 보인다.</param>
+    /// <param name="note">맨 위 안내(이 문장이 어디에 들어가는지 등).</param>
+    public static FixVersion? Ask(Window? owner, string title, FixRowViewModel row, string okText = "넣기", FixSession? session = null, string? note = null)
+    {
+        var dialog = new FixDialog(title, row, okText, session, note) { Owner = owner ?? Application.Current.MainWindow };
+        dialog.ShowDialog();
+        return dialog.Result;
+    }
+}

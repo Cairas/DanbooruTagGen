@@ -79,6 +79,9 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>오래 걸리는 일의 진행 표시(창 아래 한 곳).</summary>
     public WorkProgressViewModel Progress { get; }
 
+    /// <summary>고치기 도구의 자주 쓰는 말(모든 창이 함께 쓴다, 설정에 남는다).</summary>
+    public FixInstructionsStore FixInstructions { get; }
+
     private void SaveProgressSettings()
     {
         try { SettingsStore.Save(Settings); }
@@ -145,6 +148,7 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Exception("지운 것 보관함 정리 실패", ex); }
         Settings = SettingsStore.Load();
         Progress = new WorkProgressViewModel(Settings, SaveProgressSettings);
+        FixInstructions = new FixInstructionsStore(Settings, SaveProgressSettings);
         Pools = PoolStore.Load(AppPaths.PoolsFile);
         SavedRecipes = RecipeLibraryStore.Load(AppPaths.RecipesFile);
         Hooks = HookStore.Load(AppPaths.HooksFile);

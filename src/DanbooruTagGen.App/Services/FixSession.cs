@@ -1,0 +1,80 @@
+using System.Windows;
+using CommunityToolkit.Mvvm.ComponentModel;
+using DanbooruTagGen.App.Views.Workbench;
+using DanbooruTagGen.Core.Workbench.Reading;
+using DanbooruTagGen.Llm;
+
+namespace DanbooruTagGen.App.Services;
+
+/// <summary>고치기 도구가 쓰는 모델 하나(설계 2026-12-22): 처음 요청 때 켜고(수십 초) 창이 열려 있는 동안 켜 둔다. GPU에는 서버 하나만 —
+/// 그림을 다시 읽어야 하면 그림까지 읽는 차림으로 바꿔 켜고, 그 뒤 글 요청도 그 서버가 받는다. 요청은 하나씩 차례로.
+/// 실패 문구는 <see cref="ModelCalls.RunAsync"/> 그대로. 창을 닫을 때 <see cref="DisposeAsync"/>로 내린다(하던 요청은 먼저 멈춘다).</summary>
+public sealed partial class FixSession : ObservableObject, IAsyncDisposable
+{
+    public const string OffText = "모델: 꺼짐 — 처음 요청 때 켭니다(수십 초)";
+    public const string StartingText = "모델: 켜는 중… (처음엔 수십 초)";
+    public const string OnText = "모델: 켜짐 — 창을 닫으면 내려갑니다";
+
+    private readonly LlmService _llm;
+    private readonly Func<Window?> _owner;
+    private readonly string _purpose;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly IProgress<string> _status;
+    private WarmSession? _session;
+    private LlmPhase _phase;
+    private bool _disposed;
+
+    /// <param name="owner">메모리 부족 · 복구 창의 주인 — 부를 때의 창.</param>
+    public FixSession(LlmService llm, Func<Window?> owner, string purpose)
+    {
+        (_llm, _owner, _purpose) = (llm, owner, purpose);
+        _status = new Progress<string>(s => { if (_session?.IsRunning != true) StatusText = $"모델: {s}…"; });
+    }
+
+    [ObservableProperty] private string _statusText = OffText;
+
+    public Task<WriterCall<T>> TextAsync<T>(Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class =>
+        RunAsync(LlmPhase.Text, work, ct);
+
+    public Task<WriterCall<T>> PagesAsync<T>(Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class =>
+        RunAsync(LlmPhase.Pages, work, ct);
+
+    private async Task<WriterCall<T>> RunAsync<T>(LlmPhase phase, Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_session is null || (phase == LlmPhase.Pages && _phase != LlmPhase.Pages))
+            {
+                if (_session is not null)
+                {
+                    StatusText = "모델: 그림 읽는 차림으로 바꾸는 중…";
+                    await _session.DisposeAsync();
+                }
+                _session = ModelCalls.NewSession(_llm, _status, phase);
+                _phase = phase;
+            }
+            if (!_session.IsRunning) StatusText = StartingText;
+            return await new ModelCalls(_llm, _session, _owner, _purpose).RunAsync(work, ct);
+        }
+        finally
+        {
+            StatusText = _session?.IsRunning == true ? OnText : OffText;
+            _gate.Release();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        await _gate.WaitAsync();
+        try
+        {
+            if (_session is not null) await _session.DisposeAsync();
+            _session = null;
+            StatusText = OffText;
+        }
+        finally { _gate.Release(); }
+    }
+}
