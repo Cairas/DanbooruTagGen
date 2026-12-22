@@ -20,4 +20,10 @@ public sealed class ImageReading
 
     /// <summary>금지어를 고쳐 넣었다(소녀→여자 등). 다시 읽을 때 참고용.</summary>
     public bool AdultFixed { get; set; }
+
+    /// <summary>그림 속 글 · 쪽 종류 · 줄거리를 읽은 모델(<see cref="ReadMode.Model"/>). 빈 값은 이 표시 전에 읽은 것.</summary>
+    public string ReadBy { get; set; } = "";
+
+    /// <summary>장면 묘사(<see cref="Scene"/>)를 쓴 모델 — 글 모델이거나 <see cref="ReadMode.CaptionId"/>. 빈 값은 이 표시 전에 읽은 것.</summary>
+    public string DescribedBy { get; set; } = "";
 }

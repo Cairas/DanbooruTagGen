@@ -77,7 +77,7 @@ public sealed partial class WorkbenchViewModel
     {
         if (!HasImages) { StatusText = "먼저 참고 이미지를 넣으세요."; return; }
 
-        var plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: false);
+        var plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: false, new ReadMode("qwen3-vl-8b", Caption: false), Document.Meta.ImagesKind ?? ImagesKind.Story);
         var last = LastAnalysisOf();
         if (plan.ToRead.Count == 0 && plan.AlreadyRead.Count == 0 && last is null)
         {
@@ -92,7 +92,7 @@ public sealed partial class WorkbenchViewModel
             return;
         }
         if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) { StatusText = "언어 모델이 준비되지 않아 문장 분석을 하지 않았습니다."; return; }
-        if (start.Reread) plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: true);
+        if (start.Reread) plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: true, new ReadMode("qwen3-vl-8b", Caption: false), start.Kind);
         bool separate = start.Kind == ImagesKind.Separate;
         var missingNote = MissingNote(plan.Missing);
 
