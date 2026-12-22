@@ -907,10 +907,10 @@ public sealed class SentenceReviewWindow : Window
         Close();
     }
 
-    /// <summary>고르거나 고친 뒤 실수로 닫으면 되돌릴 수 없다 — 그때만 한 번 묻는다. 닫으면 돌던 요청은 멈춘다.</summary>
+    /// <summary>고르거나 고친 뒤(둘 다 받기로 받아 둔 고를 문장도) 실수로 닫으면 되돌릴 수 없다 — 그때만 한 번 묻는다. 닫으면 돌던 요청은 멈춘다.</summary>
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (Choice is null && (_rows.Any(r => r.IsChanged) || _premises.Any(p => p.Fix.IsChanged)))
+        if (Choice is null && (_rows.Any(r => r.IsChanged || r.Fix.HasChoices) || _premises.Any(p => p.Fix.IsChanged)))
             e.Cancel = ChoiceDialog.Ask(this, "문장 분석", "고르거나 고친 것이 사라집니다. 넣지 않고 닫을까요?", cancelIndex: 1, "넣지 않고 닫기", "돌아가기") != 0;
         if (!e.Cancel) StopAll();
     }

@@ -63,12 +63,12 @@ public sealed partial class FixRowViewModel : ObservableObject
     public bool HasExtra => ExtraText is not null && ExtraCommand is not null;
 
     public bool CanRetry => _host.CanRetry(this);
+    public bool CanRefine => _host.CanRefine(this);
 
     /// <summary>둘 다 받기(<see cref="RetryModel.Both"/>)로 받은 고를 문장. 지금 문장은 바꾸지 않고, [이걸로](<see cref="PickCommand"/>)를 누른 것이 새 판이 된다.</summary>
     public ObservableCollection<FixChoice> Choices { get; } = new();
 
     public bool HasChoices => Choices.Count > 0;
-    public bool CanRefine => _host.CanRefine(this);
 
     /// <summary>판이 바뀌었다(받기 · 고치기 · 손 고침 · ↶).</summary>
     public event Action<FixRowViewModel>? VersionChanged;
@@ -115,8 +115,9 @@ public sealed partial class FixRowViewModel : ObservableObject
         var label = host.NameOf(model);
         return await RunAsync(ct => host.RetryWithAsync(this, model, ct), FixSource.Retry, $"{label}: 받는 중…", reply =>
         {
-            Choices.Add(FixChoice.Of(model, label, reply));
-            Message = next is not null ? $"{label}의 문장을 받았습니다 — {next} 차례를 기다립니다."
+            var choice = FixChoice.Of(model, label, reply);
+            Choices.Add(choice);
+            Message = next is not null ? (choice.CanPick ? $"{label}의 문장을 받았습니다" : $"{label}: 받지 못했습니다") + $" — {next} 차례를 기다립니다."
                 : Choices.Any(c => c.CanPick) ? "고를 문장입니다 — [이걸로]를 누른 것이 들어갑니다(고르지 않으면 지금 문장 그대로)."
                 : "받지 못했습니다 — 지금 문장 그대로입니다.";
             return true;
