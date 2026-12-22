@@ -16,7 +16,8 @@ namespace DanbooruTagGen.App.ViewModels.Workbench;
 /// <summary>[문장 분석]: 작업대 이미지를 로컬 언어 모델이 읽어 문장을 만든다. 시작할 때 고른 종류(<see cref="ImagesKind"/>)에 따라
 /// 이어지는 작품이면 전제 문장과 장면 문장, 서로 다른 그림이면 전제 없이 그림마다 한 문장.
 /// 1단계(그림 읽기)는 그림 투영을 실은 서버, 2단계(줄거리·전제·장면 문장)는 글만 다루는 서버로 따로 켠다 — VRAM을 덜 쓰려고.
-/// 읽은 결과는 이미지 기록에 남아 다음에는 다시 읽지 않는다. 넣기는 확인 창에서 고른 뒤 되돌리기 한 번으로 묶는다.</summary>
+/// JoyCaption을 켜면 1단계가 둘로 나뉜다: 고른 모델이 대사만 읽고(이어지는 작품), JoyCaption이 그림을 묘사한다 — 모델은 한 번에 하나씩, 그림 전체를 돈 뒤 다음 모델.
+/// 읽은 결과는 누가 읽었는지와 함께 이미지 기록에 남아 다음에는 모자란 단계만 돈다. 넣기는 확인 창에서 고른 뒤 되돌리기 한 번으로 묶는다.</summary>
 public sealed partial class WorkbenchViewModel
 {
     private const int MaxListedMissing = 5;
@@ -77,7 +78,8 @@ public sealed partial class WorkbenchViewModel
     {
         if (!HasImages) { StatusText = "먼저 참고 이미지를 넣으세요."; return; }
 
-        var plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: false, new ReadMode("qwen3-vl-8b", Caption: false), Document.Meta.ImagesKind ?? ImagesKind.Story);
+        var mode = CurrentMode();
+        var plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: false, mode, Document.Meta.ImagesKind ?? ImagesKind.Story);
         var last = LastAnalysisOf();
         if (plan.ToRead.Count == 0 && plan.AlreadyRead.Count == 0 && last is null)
         {
@@ -85,14 +87,16 @@ public sealed partial class WorkbenchViewModel
             return;
         }
         var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) : null;
-        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, plan.ToRead.Count, plan.AlreadyRead.Count, lastRun) is not { } start) return;
+        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, mode, lastRun) is not { } start) return;
         if (start.Reopen && last is { } reopen)
         {
             await ReopenAsync(reopen);
             return;
         }
-        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) { StatusText = "언어 모델이 준비되지 않아 문장 분석을 하지 않았습니다."; return; }
-        if (start.Reread) plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: true, new ReadMode("qwen3-vl-8b", Caption: false), start.Kind);
+        _llm.UseWriter(start.Mode.Model);
+        _llm.Caption = start.Mode.Caption;
+        if (!LlmSetupDialog.EnsureReadyForReading(OwnerWindow, _llm, start.Mode.Caption)) { StatusText = "언어 모델이 준비되지 않아 문장 분석을 하지 않았습니다."; return; }
+        plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: start.Reread, start.Mode, start.Kind, start.RereadDifferent);
         bool separate = start.Kind == ImagesKind.Separate;
         var missingNote = MissingNote(plan.Missing);
 
@@ -111,7 +115,7 @@ public sealed partial class WorkbenchViewModel
         try
         {
             if (plan.ToRead.Count > 0)
-                stopped = await RunLlmAsync(LlmPhase.Pages, chat => ReadPagesAsync(chat, plan.ToRead, threshold, readings, failures, job, cts.Token), status, cts.Token);
+                stopped = await ReadImagesAsync(plan.ToRead, start.Mode, start.Kind, again: start.Reread, readings, failures, job, status, cts.Token);
             if (stopped is null)
             {
                 var pages = Pages(plan, readings);
@@ -167,6 +171,40 @@ public sealed partial class WorkbenchViewModel
         else await InsertAsync(text, textPages, stored, failures, missingNote);
     }
 
+    /// <summary>지금 고른 읽기 방식(앱 설정): 글을 쓰는 모델과 JoyCaption 켜기.</summary>
+    internal ReadMode CurrentMode() => new(_llm.Writer.Id, _llm.Caption);
+
+    /// <summary>첫 창의 수: 그 종류 · 방식으로 새로 읽을 그림, 이미 읽은 그림, 그 가운데 다르게 읽어 다시 읽을 수 있는 그림.</summary>
+    private ReadCounts CountReadable(ImagesKind kind, ReadMode mode)
+    {
+        var plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: false, mode, kind);
+        return new ReadCounts(plan.ToRead.Count, plan.AlreadyRead.Count, plan.Different.Count(i => i.SourcePath is { } p && File.Exists(p)));
+    }
+
+    /// <summary>화면 점검이 모델 대신 끼우는 것: 단계와 할 일을 받아 멈춘 이유(끝까지 했으면 null)를 돌려준다.</summary>
+    internal Func<LlmPhase, Func<ILlmChat, Task>, Task<string?>>? RunOverride { get; set; }
+
+    /// <summary>그림 읽기(1단계): 그림마다 <paramref name="mode"/>에 모자란 단계(<see cref="ReadablePages.Needs"/>)만 — 고른 모델로 읽을 것을 먼저 다 읽고,
+    /// 그다음 JoyCaption으로 묘사할 것을 묘사한다(모델은 한 번에 하나). JoyCaption을 켜면 고른 모델은 대사만 읽는다(장면은 묘사가 쓴다).
+    /// 앞 단계가 멈추면 뒤 단계는 하지 않는다. <paramref name="again"/>: 모자란 것과 상관없이 모든 단계를 다시(전에 읽은 그림은 더 뜨겁게).
+    /// 멈춘 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 올린다.</summary>
+    internal async Task<string?> ReadImagesAsync(IReadOnlyList<AnalyzedImage> images, ReadMode mode, ImagesKind kind, bool again,
+        Dictionary<string, ImageReading> readings, List<string> failures, WorkJobViewModel job, IProgress<string> status, CancellationToken ct)
+    {
+        var needs = images.Select(i => (Image: i, Needs: ReadablePages.Needs(again ? null : i.Reading, mode, kind))).ToList();
+        var read = needs.Where(n => n.Needs.Qwen).Select(n => n.Image).ToList();
+        var describe = needs.Where(n => n.Needs.Caption).Select(n => n.Image).ToList();
+        var threshold = Document.Meta.Settings.Threshold;
+        Task<string?> Run(LlmPhase phase, Func<ILlmChat, Task> work) => RunOverride is { } run ? run(phase, work) : RunLlmAsync(phase, work, status, ct);
+
+        string? stopped = null;
+        if (read.Count > 0)
+            stopped = await Run(LlmPhase.Pages, chat => ReadPagesAsync(chat, read, threshold, readings, failures, job, ct, mode, textOnly: mode.Caption, again));
+        if (stopped is null && describe.Count > 0)
+            stopped = await Run(LlmPhase.Caption, chat => DescribePagesAsync(chat, describe, readings, failures, job, ct, again));
+        return stopped;
+    }
+
     /// <summary>서버를 켜고 일을 시킨다. 메모리가 모자라면 [다시 확인]으로 되풀이할 수 있다.
     /// 멈췄으면 그 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 그대로 올린다.</summary>
     private async Task<string?> RunLlmAsync(LlmPhase phase, Func<ILlmChat, Task> work, IProgress<string> status, CancellationToken ct)
@@ -202,9 +240,10 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>1단계: 그림마다 원본을 줄여 JPEG로 → 태그 힌트와 함께 읽는다. 읽은 것은 바로 <paramref name="readings"/>에(멈춰도 남게),
-    /// <see cref="StoreEvery"/>장마다 기록에도(앱이 꺼져도 남게). <paramref name="again"/>: [그림 다시 읽기] — 전에 읽은 그림은 더 뜨겁게 묻는다.</summary>
+    /// <see cref="StoreEvery"/>장마다 기록에도(앱이 꺼져도 남게). <paramref name="again"/>: [그림 다시 읽기] — 전에 읽은 그림은 더 뜨겁게 묻는다.
+    /// 읽은 것에는 <paramref name="mode"/>의 모델을 적는다. <paramref name="textOnly"/>: 대사 · 줄거리만 — 장면 부분은 전에 읽은 것을 그대로 둔다.</summary>
     internal async Task ReadPagesAsync(ILlmChat chat, IReadOnlyList<AnalyzedImage> images, float threshold,
-        Dictionary<string, ImageReading> readings, List<string> failures, WorkJobViewModel job, CancellationToken ct, bool again = false)
+        Dictionary<string, ImageReading> readings, List<string> failures, WorkJobViewModel job, CancellationToken ct, ReadMode mode, bool textOnly, bool again = false)
     {
         var reader = new SentenceReading(chat) { Log = LogUnreadable };
         var recipeId = Document.Recipe.Id;
@@ -222,7 +261,7 @@ public sealed partial class WorkbenchViewModel
             try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
             catch (ImageLoadException ex) { failures.Add($"{ex.FileName} — {ex.Reason}"); continue; }
             ImageReading? reading;
-            try { reading = await reader.ReadPageAsync(jpeg, TagHints.From(image, threshold, IsLook), ct, again: again && image.Reading is not null); }
+            try { reading = await reader.ReadPageAsync(jpeg, TagHints.From(image, threshold, IsLook), ct, again: again && image.Reading is not null, textOnly: textOnly); }
             catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
             {
                 // 그 한 장만 실패로 — 전에는 분석 전체가 멈추고, 이어 읽으면 같은 그림에서 또 멈췄다. 연달아면 서버가 멎은 것이라 멈춘다(읽은 것은 남는다).
@@ -232,8 +271,57 @@ public sealed partial class WorkbenchViewModel
                 continue;
             }
             streak = 0;
-            if (reading is null) failures.Add($"{image.DisplayName} — 모델의 답을 읽지 못했습니다");
-            else readings[image.Id] = reading;
+            if (reading is null) { failures.Add($"{image.DisplayName} — 모델의 답을 읽지 못했습니다"); continue; }
+            reading.ReadBy = mode.Model;
+            if (!textOnly) reading.DescribedBy = mode.Model;
+            else if ((readings.TryGetValue(image.Id, out var had) ? had : image.Reading) is { } before)
+            {
+                reading.Scene = before.Scene;
+                reading.SceneKo = before.SceneKo;
+                reading.DescribedBy = before.DescribedBy;
+                reading.AdultFixed |= before.AdultFixed;
+            }
+            readings[image.Id] = reading;
+        }
+        KeepReadings(recipeId, readings, again);
+    }
+
+    /// <summary>1단계의 그림 묘사(JoyCaption): 그림마다 긴 묘사를 받아 지금 읽기(없으면 새 읽기)의 장면 설명으로 넣는다. 대사 · 줄거리는 그대로 둔다.
+    /// 오류 · 저장 규칙은 <see cref="ReadPagesAsync"/>와 같다(그 한 장만 실패로, 연달아면 멈춘다, <see cref="StoreEvery"/>장마다 기록에).</summary>
+    internal async Task DescribePagesAsync(ILlmChat chat, IReadOnlyList<AnalyzedImage> images, Dictionary<string, ImageReading> readings, List<string> failures,
+        WorkJobViewModel job, CancellationToken ct, bool again = false)
+    {
+        var reader = new SentenceReading(chat) { Log = LogUnreadable };
+        var recipeId = Document.Recipe.Id;
+        int streak = 0;
+        job.Phase("그림 묘사", images.Count);
+        for (int i = 0; i < images.Count; i++)
+        {
+            var image = images[i];
+            job.Report(i);
+            if (i > 0 && i % StoreEvery == 0) KeepReadings(recipeId, readings, again);
+            AnalysisText = $"그림 묘사 중 {i + 1}/{images.Count} — {image.DisplayName}";
+            byte[] jpeg;
+            try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
+            catch (ImageLoadException ex) { failures.Add($"{ex.FileName} — {ex.Reason}"); continue; }
+            CaptionResult? caption;
+            try { caption = await reader.DescribeAsync(jpeg, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
+            {
+                AppLog.Exception("그림 묘사 요청 실패", ex);
+                failures.Add($"{image.DisplayName} — 그림 묘사 모델이 답하지 않았습니다({Why(ex)})");
+                if (++streak >= SentenceReading.ErrorStreak) throw;
+                continue;
+            }
+            streak = 0;
+            if (caption is null) { failures.Add($"{image.DisplayName} — 그림 묘사 모델의 답을 받지 못했습니다"); continue; }
+            // 기록의 읽기를 제자리에서 바꾸지 않는다 — 다시 읽기는 되돌리면 앞 판이 돌아와야 한다
+            var reading = readings.TryGetValue(image.Id, out var now) ? now : image.Reading?.Copy() ?? new ImageReading();
+            reading.Scene = caption.Scene;
+            reading.SceneKo = "";
+            reading.DescribedBy = ReadMode.CaptionId;
+            reading.AdultFixed |= caption.AdultFixed;
+            readings[image.Id] = reading;
         }
         KeepReadings(recipeId, readings, again);
     }
@@ -281,9 +369,29 @@ public sealed partial class WorkbenchViewModel
         Reader(chat).PictureLinesAsync(into.Linked, into.Answers, LineProgress(into.Linked.Count, job), ct);
 
     /// <summary>장면 문장을 묻는 쪽(처음 · 다시 만들기 · [다시 받기] 모두). 켜진 축이 고르는 시각 칸(표정 · 시점 · 포즈 · 체위)은 묻지 않는다 —
-    /// 문장의 것과 축의 것이 한 줄에서 부딪힌다.</summary>
-    private SentenceReading Reader(ILlmChat chat) =>
-        new(chat) { Elsewhere = WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context), Log = LogUnreadable };
+    /// 문장의 것과 축의 것이 한 줄에서 부딪힌다. 그 그림의 카드 · 고정 태그를 함께 주어 거기에 맞춰 쓰게 한다(사용자 선택 2026-12-22).
+    /// 태그는 부를 때 한 번 모아 둔다 — 질문은 한꺼번에 돌아 다른 스레드에서 레시피를 읽지 않게.</summary>
+    private SentenceReading Reader(ILlmChat chat)
+    {
+        var tags = CardTags();
+        return new(chat) { Elsewhere = WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context), TagsOf = tags, Log = LogUnreadable };
+    }
+
+    /// <summary>그 그림의 첫 장면 카드와 켜진 고정 슬롯의 태그를 낱말로(<see cref="TagHints.Words"/> — 장면 문장 · 생김새는 뺀다).</summary>
+    internal string CardTagsOf(string imageId) => CardTags()(imageId);
+
+    private Func<string, string> CardTags()
+    {
+        var ctx = Context;
+        bool IsLook(string tag) => TagJudge.IsCharacterLook(tag, ctx.Lookup, ctx.AppearanceKeys);
+        var fixedTags = Document.Recipe.Slots.OfType<Core.Models.FixedSlot>().Where(s => s.IsEnabled).SelectMany(s => s.Tags).ToList();
+        var words = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var link in Document.Meta.SceneLinks)
+            if (!words.ContainsKey(link.ImageId) && SceneLinks.Resolve(Document.Recipe, link) is { } card)
+                words[link.ImageId] = TagHints.Words(fixedTags.Concat(card.Tags), IsLook);
+        var fixedOnly = TagHints.Words(fixedTags, IsLook);
+        return id => words.GetValueOrDefault(id, fixedOnly);
+    }
 
     /// <summary>장면 카드에 연결된 그림만(넣을 자리가 있는 것).</summary>
     private List<PageNote> LinkedPages(IReadOnlyList<PageNote> pages)

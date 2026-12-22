@@ -24,10 +24,13 @@ public sealed partial class WorkbenchViewModel
 
     private sealed record PageAnswer(ImageReading? Reading);
 
+    private sealed record CaptionAnswer(CaptionResult? Caption);
+
     private sealed record LinesAnswer(IReadOnlyList<SceneLine?> Lines);
 
     /// <summary>읽은 내용 창의 장면 설명 줄이 맡기는 일: [다시 읽기]는 그 그림을 다시(더 뜨겁게), 메모 붙여 다시 읽기는 메모를 태그보다 믿게 해서.
-    /// 답의 Payload는 새로 읽은 내용 전체 — 창이 이야기 · 그림 속 글 칸을 채운다.</summary>
+    /// JoyCaption을 켜 두었으면 [다시 읽기]는 JoyCaption이 장면만 다시 묘사한다(메모는 그 모델이 따르지 못해 고른 모델이 전체를 읽는다).
+    /// 답의 Payload는 새로 읽은 내용 전체 — 창이 이야기 · 그림 속 글 칸을 채운다. 뜻은 비워 둔다(창의 [뜻 받기]가 옮긴다).</summary>
     private sealed class ReadingFixHost(WorkbenchViewModel owner, FixSession session, AnalyzedImage image) : IFixHost
     {
         public bool CanRetry(FixRowViewModel row) => owner.CannotRead(image) is null;
@@ -46,12 +49,29 @@ public sealed partial class WorkbenchViewModel
             byte[] jpeg;
             try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
             catch (ImageLoadException ex) { return FixReply.Failed($"그림을 열지 못했습니다 — {ex.Reason}"); }
+            if (note is null && owner._llm.Caption) return await DescribeAsync(jpeg, ct);
             var hints = owner.HintsOf(image);
+            var model = owner._llm.Writer.Id;
             var call = await session.PagesAsync(async (chat, token) => new PageAnswer(await new SentenceReading(chat).ReadPageAsync(jpeg, hints, token, note, again)), ct);
             if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "읽지 못했습니다 — 지금 내용을 둡니다.");
             if (answer.Reading is not { } reading) return FixReply.Failed("모델의 답을 읽지 못했습니다 — 지금 내용을 둡니다.");
             if (reading.Scene.Trim().Length == 0) return FixReply.Failed("장면 설명 없이 답했습니다(표지 · 글만 있는 쪽 등) — 지금 내용을 둡니다.");
-            return new FixReply(reading.Scene, reading.SceneKo, reading.AdultFixed ? "새로 읽었습니다 — 못 쓰는 낱말은 고쳐 넣었습니다. 앞 판은 ↶로." : null, reading);
+            reading.ReadBy = reading.DescribedBy = model;
+            return new FixReply(reading.Scene, "", reading.AdultFixed ? "새로 읽었습니다 — 못 쓰는 낱말은 고쳐 넣었습니다. 앞 판은 ↶로." : null, reading);
+        }
+
+        /// <summary>JoyCaption이 장면만 다시 묘사한다. 대사 · 이야기 · 쪽 종류는 지금 기록 그대로.</summary>
+        private async Task<FixReply> DescribeAsync(byte[] jpeg, CancellationToken ct)
+        {
+            var call = await session.CaptionAsync(async (chat, token) => new CaptionAnswer(await new SentenceReading(chat) { Log = LogUnreadable }.DescribeAsync(jpeg, token)), ct);
+            if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "묘사를 받지 못했습니다 — 지금 내용을 둡니다.");
+            if (answer.Caption is not { } caption) return FixReply.Failed("그림 묘사 모델의 답을 받지 못했습니다 — 지금 내용을 둡니다.");
+            var reading = image.Reading?.Copy() ?? new ImageReading();
+            reading.Scene = caption.Scene;
+            reading.SceneKo = "";
+            reading.DescribedBy = ReadMode.CaptionId;
+            reading.AdultFixed = caption.AdultFixed;
+            return new FixReply(caption.Scene, "", caption.AdultFixed ? "새로 묘사했습니다 — 못 쓰는 낱말이 든 문장은 고치거나 뺐습니다. 앞 판은 ↶로." : null, reading);
         }
     }
 
@@ -66,6 +86,7 @@ public sealed partial class WorkbenchViewModel
     private string? CannotRead(AnalyzedImage image) =>
         image.SourcePath is not { } path || !File.Exists(path) ? "원본 파일이 없어 다시 읽을 수 없습니다 — 손으로 고칠 수는 있습니다."
         : !_llm.ModelReady ? "언어 모델이 없어 다시 읽을 수 없습니다 — 손으로 고칠 수는 있습니다(모델은 [문장 분석]에서 받습니다)."
+        : _llm.Caption && !_llm.IsReady(LlmModels.JoyCaption) ? "그림 묘사 모델(JoyCaption)이 없어 다시 읽을 수 없습니다 — 손으로 고칠 수는 있습니다(모델은 [문장 분석]에서 받습니다)."
         : null;
 
     /// <summary>그림 읽기에 줄 태그 힌트(캐릭터 생김새는 뺀다).</summary>
@@ -195,14 +216,13 @@ public sealed partial class WorkbenchViewModel
         if (images.Count == 0) { StatusText = "고른 카드에 이어진 그림이 없습니다."; return; }
         var readable = images.Where(i => i.SourcePath is { } p && File.Exists(p)).ToList();
         if (readable.Count == 0) { StatusText = "고른 카드의 원본 파일을 찾지 못해 다시 읽을 수 없습니다."; return; }
-        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) { StatusText = "언어 모델이 준비되지 않아 다시 읽지 않았습니다."; return; }
+        if (!LlmSetupDialog.EnsureReadyForReading(OwnerWindow, _llm, _llm.Caption)) { StatusText = "언어 모델이 준비되지 않아 다시 읽지 않았습니다."; return; }
         int missing = images.Count - readable.Count;
         var question = $"그림 {readable.Count}장을 다시 읽습니다" + (missing > 0 ? $"(원본이 없는 {missing}장은 빼고)" : "") +
                        ".\n\n지금 읽은 내용은 새로 읽은 것으로 바뀝니다(되돌리기 한 번으로 돌아옵니다). 장면 문장은 그대로 둡니다 — 바꾸려면 다 읽은 뒤 [문장 다시 만들기].";
         if (ChoiceDialog.Ask(OwnerWindow, "그림 다시 읽기", question, cancelIndex: 1, "다시 읽기", "취소") != 0) return;
 
         var recipeId = Document.Recipe.Id;
-        var threshold = Document.Meta.Settings.Threshold;
         var readings = new Dictionary<string, ImageReading>(StringComparer.Ordinal);
         var failures = new List<string>();
         string? stopped;
@@ -213,7 +233,7 @@ public sealed partial class WorkbenchViewModel
         var status = new Progress<string>(s => { AnalysisText = s; job.Phase(s); });
         try
         {
-            stopped = await RunLlmAsync(LlmPhase.Pages, chat => ReadPagesAsync(chat, readable, threshold, readings, failures, job, cts.Token, again: true), status, cts.Token);
+            stopped = await ReadImagesAsync(readable, CurrentMode(), Document.Meta.ImagesKind ?? ImagesKind.Story, again: true, readings, failures, job, status, cts.Token);
         }
         catch (OperationCanceledException) { stopped = "멈췄습니다"; }
         catch (ObjectDisposedException) when (_closed) { stopped = "창을 닫았습니다"; }

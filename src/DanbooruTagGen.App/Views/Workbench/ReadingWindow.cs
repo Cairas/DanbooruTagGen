@@ -135,6 +135,8 @@ public sealed class ReadingWindow : Window
             Text = Lines(_texts.Text),
             PageType = basis?.PageType ?? "",
             AdultFixed = basis?.AdultFixed ?? false,
+            ReadBy = basis?.ReadBy ?? "",
+            DescribedBy = basis?.DescribedBy ?? "",
         };
     }
 

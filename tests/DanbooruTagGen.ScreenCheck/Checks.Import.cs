@@ -67,6 +67,7 @@ internal static partial class Checks
         await RepeatsAsync(workbench, files);
         await ReadingAsync(workbench);
         await ReadingWindowAsync(workbench);
+        await DetailedReadingAsync(workbench);
     }
 
     /// <summary>똑같은 그림은 건너뛰고, 거의 같은 그림은 찾아서 고른 것만 카드째 뺀다.</summary>
@@ -130,7 +131,7 @@ internal static partial class Checks
         using var stop = new CancellationTokenSource();
         await Do($"그림 읽기(도중에 끊김)", async () =>
         {
-            try { await workbench.ReadPagesAsync(new FakeChat(stopAt, stop), workbench.Document.Meta.Images.ToList(), 0.35f, readings, failures, job, stop.Token); }
+            try { await workbench.ReadPagesAsync(new FakeChat(stopAt, stop), workbench.Document.Meta.Images.ToList(), 0.35f, readings, failures, job, stop.Token, Qwen3Vl, textOnly: false); }
             catch (OperationCanceledException) { }
         }, _window);
         int saved = 0;
@@ -152,7 +153,7 @@ internal static partial class Checks
         var some = workbench.Document.Meta.Images.Take(6).ToList();
         var got = new Dictionary<string, ImageReading>();
         var failures = new List<string>();
-        await Do("그림 6장 읽기(둘째 장만 서버 오류)", () => workbench.ReadPagesAsync(new BrokenChat(failAsk: 2), some, 0.35f, got, failures, job, default), _window);
+        await Do("그림 6장 읽기(둘째 장만 서버 오류)", () => workbench.ReadPagesAsync(new BrokenChat(failAsk: 2), some, 0.35f, got, failures, job, default, Qwen3Vl, textOnly: false), _window);
         Expect("그 한 장만 실패로 적고 나머지는 읽음", got.Count == 5 && failures.Count == 1 && failures[0].Contains("답하지 않았습니다", StringComparison.Ordinal),
             $"{got.Count}장 · {string.Join(" / ", failures)}");
 
@@ -161,7 +162,7 @@ internal static partial class Checks
         var dead = new BrokenChat(failAsk: 0);
         await Do("서버가 멎음(모든 요청 오류)", async () =>
         {
-            try { await workbench.ReadPagesAsync(dead, some, 0.35f, new(), failures, job, default); }
+            try { await workbench.ReadPagesAsync(dead, some, 0.35f, new(), failures, job, default, Qwen3Vl, textOnly: false); }
             catch (HttpRequestException ex) { thrown = ex; }
         }, _window);
         Expect("연달아 3장이면 멈춤", thrown is not null && failures.Count == SentenceReading.ErrorStreak && dead.Asked == SentenceReading.ErrorStreak, $"{failures.Count}장 · {dead.Asked}번");
@@ -182,6 +183,8 @@ internal static partial class Checks
             $"{last?.Text.Lines.Count} · 뺀 {last?.Dropped}");
         workbench.Document.Meta.LastAnalysis = null;
     }
+
+    private static readonly ReadMode Qwen3Vl = new(DanbooruTagGen.Llm.LlmModels.Qwen3Vl8B.Id, Caption: false);
 
     /// <summary>그림 읽기: <c>failAsk</c>번째 요청만(0이면 모두) 서버 오류.</summary>
     private sealed class BrokenChat(int failAsk) : ILlmChat

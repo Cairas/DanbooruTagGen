@@ -26,4 +26,12 @@ public sealed class ImageReading
 
     /// <summary>장면 묘사(<see cref="Scene"/>)를 쓴 모델 — 글 모델이거나 <see cref="ReadMode.CaptionId"/>. 빈 값은 이 표시 전에 읽은 것.</summary>
     public string DescribedBy { get; set; } = "";
+
+    /// <summary>고쳐 쓸 사본(그림 속 글 목록도 새로) — 기록의 것은 되돌리기를 위해 제자리에서 바꾸지 않는다.</summary>
+    public ImageReading Copy()
+    {
+        var copy = (ImageReading)MemberwiseClone();
+        copy.Text = Text.ToList();
+        return copy;
+    }
 }
