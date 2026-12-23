@@ -13,7 +13,9 @@ public static partial class PictureLineCheck
     public const string ManNotTagged = "문장에는 남자가 있는데 태그 분석에는 없음";
 
     private const int FewestWords = 6;
-    private const int MostWords = 90;   // 70낱말까지 쓰라고 묻는다
+
+    /// <summary>이보다 길면 표시한다. 장면 문장은 50~60낱말까지 쓰라고 묻는다(<see cref="ReadingPrompts.PictureWords"/>) — 말로 고치기도 이만큼까지 받는다.</summary>
+    public const int MostWords = 80;
 
     /// <summary>이보다 낮으면 태거도 남자가 없다고 본 것으로 친다(태그로 칠 기준보다 훨씬 낮게 잡아, 애매하면 표시하지 않는다).</summary>
     private const float ManScore = 0.1f;

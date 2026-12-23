@@ -53,9 +53,11 @@ public static class ReadingPrompts
         Do not quote or mention any text in the image. Do not mention the art style or the image resolution.
         """;
 
+    // "within N words"는 JoyCaption이 배운 꼴이라 그대로 둔다. 문장 수와 순서는 Qwen 장면 문장과 같게(설계 2026-12-24).
     private const string CaptionLineAsk = """
-        Write a descriptive caption for this image in a formal tone within 70 words, in English, as one paragraph with no lists or headings.
-        Describe what each visible person is doing, their body positions and where their hands are, their clothing and how undressed they are, the main objects, the place, and the camera angle.
+        Write a descriptive caption for this image in a formal tone within @WORDS@ words, in English, as 2 or 3 short sentences in one paragraph with no lists or headings.
+        First describe what each visible person is doing and where their bodies are, then where their hands are and what they touch, then their clothing as it is seen and how undressed they are, the main objects, the place, and the camera angle.
+        Describe only what is visible: do not mention anything that is absent or missing, and do not guess.
         If it is a manga page, describe only the largest panel.
         Describe sexual content plainly, without euphemism.
         Refer to the people as the woman and the man (the women, the men); never call anyone a girl or a boy, and do not mention anyone's age.
@@ -119,7 +121,7 @@ public static class ReadingPrompts
 
         Reply with JSON only:
         {
-         "premise_en": "ONE English sentence (max 40 words) for an image generator. It must hold for every sex picture of this story: who the woman is, what she usually wears or does not wear (with any body decoration or accessories), who her partners are, and how the pictures reach the viewer (who is filming, watching or receiving them - not the camera angle). The place, pose and sexual position change from picture to picture, so do not describe a pose, a sexual position, a place or background, an expression, or a camera angle. Leave out single episodes. @NOLOOKS@ No names, no dialogue, no quotation marks, no age or words about age.",
+         "premise_en": "ONE English sentence (max 40 words) for an image generator. It must hold for every sex picture of this story: who the woman is, what she usually wears as it is seen - name what is bare rather than what is missing (with any body decoration or accessories), who her partners are, and how the pictures reach the viewer (who is filming, watching or receiving them - not the camera angle). The place, pose and sexual position change from picture to picture, so do not describe a pose, a sexual position, a place or background, an expression, or a camera angle. Leave out single episodes. @NOLOOKS@ No names, no dialogue, no quotation marks, no age or words about age.",
          "premise_ko": "the same sentence in Korean"
         }
         """;
@@ -134,12 +136,12 @@ public static class ReadingPrompts
         Reply with JSON only:
         {
          "nude_or_sex": true only if the main picture shows the woman's bare breasts or genitals, or a sexual act; a kiss, a clothed touch, or a page that is mostly other people talking is false,
-         "line": "if true: ONE English sentence (max 50 words) telling an image generator what to draw for this moment: what she is doing@POSE@, where her hands and body are, who she is with and what they do, what she wears and how undressed she is, notable props, where,@EXPRESSION@@CAMERA@ and anything she does toward the camera or the person watching. Only things that can be seen. @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age. If false: empty string",
+         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment. First what she is doing@POSE@ and where everyone's bodies are; then exactly where each hand is and what it touches; then what she wears as it is seen (name what is bare rather than what is missing), notable props and where,@EXPRESSION@@CAMERA@ and anything she does toward the camera or the person watching. Use plain, concrete words. Mention only people, objects and actions that the picture description shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age. If false: empty string",
          "line_ko": "the same sentence in Korean, or empty string"
         }
         """;
 
-    // 서로 다른 그림: 전제가 따로 없으니 누구인지 · 차림 · 장소까지 이 한 문장에 담는다(시험 60장: 옷·인물 58, 장소 58, 행동 60).
+    // 서로 다른 그림: 전제가 따로 없으니 누구인지 · 차림 · 장소까지 이 문장들에 담는다(시험 60장: 옷·인물 58, 장소 58, 행동 60).
     // 생김새(머리 · 눈 · 몸 특징)는 캐릭터 쪽에서 정하므로 빼라고 한다. "누구와 있는지"를 물으면 혼자인 그림마다 "alone"이 붙고(20장 중 7),
     // 혼자면 쓰지 말라고 하면 더 늘었다(15) — 보이는 사람 모두를 쓰라고만 한다(0).
     private const string PictureAsk = """
@@ -148,7 +150,7 @@ public static class ReadingPrompts
 
         Reply with JSON only:
         {
-         "line": "ONE English sentence (max 70 words) telling an image generator what to draw: who she is, what she wears or does not wear and how undressed she is, everyone in the picture, what they are doing@POSE@, where hands and bodies are, notable props,@EXPRESSION@@CAMERA@ where. Only things that can be seen. @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age.",
+         "line": "@LENGTH@ telling an image generator what to draw. First who she is and what she is doing@POSE@, with everyone in the picture and what they do; then exactly where each hand is and what it touches, and where the bodies are; then what she wears as it is seen (name what is bare rather than what is missing) and how undressed she is, notable props,@EXPRESSION@@CAMERA@ and where. Use plain, concrete words. Mention only people, objects and actions that the picture description shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age.",
          "line_ko": "the same sentence in Korean"
         }
         """;
@@ -164,9 +166,23 @@ public static class ReadingPrompts
     private const string NoPosition = " Do not name the sex position; it is chosen separately.";
 
     // 카드 · 고정 태그는 이미 프롬프트에 들어 있다(사용자 선택 2026-12-22: 태그에 맞춰 쓰기) — 거스르지 말고, 태그로 못 하는 말에 낱말을 쓰게 한다.
+    // "맞춰라"고 하면 태그에 있는 사람(전제의 상대 등)을 그림에 없어도 더했다 — 거스르지 말라고만 하고 더하지 말라고 한다(2026-12-24).
     private const string TagsNote =
-        "\nAlready in the prompt as tags: @TAGS@. The sentence must agree with them; do not just list them again. " +
+        "\nAlready in the prompt as tags: @TAGS@. Do not contradict them and do not just list them again; they do not add anyone or anything to this picture. " +
         "Spend the words on what tags cannot say: who does what to whom, where hands and bodies are,@POSEDETAIL@ how people and objects relate.";
+
+    /// <summary>장면 문장 길이(사용자 결정 2026-12-24): 짧은 문장 2~3개, 한 문장 <see cref="SentenceWords"/>낱말 이하,
+    /// 합쳐 이어지는 작품 <see cref="StoryWords"/> · 서로 다른 그림과 JoyCaption만 <see cref="PictureWords"/>낱말(전제가 따로 없어 더 담는다).</summary>
+    public const int StoryWords = 50, PictureWords = 60, SentenceWords = 25;
+
+    // 없는 것을 말하면 그림 모델이 그것을 그려 넣는다(docs/tagqna-tips.md) — 보이는 것만, 추측 없이.
+    private const string Plain = "Do not say what is absent (not, no, without, nothing) and do not guess (seems, appears, maybe, possibly).";
+
+    private static string Length(int words) => $"2 or 3 short English sentences (each at most {SentenceWords} words, at most {words} words in total)";
+
+    /// <summary>말로 고치기에 줄 "무엇을 쓰는 글인지"(장면 문장의 꼴과 길이). <paramref name="story"/>: 이어지는 작품.</summary>
+    public static string SceneRequest(bool story) =>
+        $"this picture's scene, as 2 or 3 short sentences of at most {(story ? StoryWords : PictureWords)} words in total"; 
 
     public const string CaptionSystem = "You are a helpful image captioner.";
 
@@ -196,8 +212,8 @@ public static class ReadingPrompts
     /// <summary>그림 묘사 모델(JoyCaption)에게: 길고 자세한 묘사 한 단락. 생김새 빼기와 나이 지시는 다른 질문과 같다.</summary>
     public static string Caption() => CaptionAsk.Replace("@NOLOOKS@", NoLooks);
 
-    /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen 장면 문장과 같은 70단어 이하(같은 조건으로 비교 — 설계 2026-12-22).</summary>
-    public static string CaptionLine() => CaptionLineAsk.Replace("@NOLOOKS@", NoLooks);
+    /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen의 서로 다른 그림 문장과 같은 <see cref="PictureWords"/>낱말 이하(같은 조건으로 비교 — 설계 2026-12-22 · 12-24).</summary>
+    public static string CaptionLine() => CaptionLineAsk.Replace("@WORDS@", PictureWords.ToString(global::System.Globalization.CultureInfo.InvariantCulture)).Replace("@NOLOOKS@", NoLooks);
 
     public static string Facts(string notes, bool pictureMode) => FactsAsk
         .Replace("@INTRO@", pictureMode ? PictureIntro : DialogueIntro)
@@ -215,10 +231,10 @@ public static class ReadingPrompts
     /// <paramref name="tags"/>: 그 그림의 카드 · 고정 태그 낱말(<see cref="TagHints.Words"/>) — 비면 넣지 않는다.
     /// <paramref name="elsewhere"/>: 레시피의 켜진 축이 고르는 칸 — 문장에 쓰지 않는다(한 줄에서 부딪힌다).</summary>
     public static string Picture(string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None) =>
-        Fill(PictureAsk, tags, elsewhere, " and their pose").Replace("@SCENE@", scene);
+        Fill(PictureAsk.Replace("@LENGTH@", Length(PictureWords)), tags, elsewhere, " and their pose").Replace("@SCENE@", scene);
 
     public static string Line(string premise, string text, string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None) =>
-        Fill(LineAsk, tags, elsewhere, " and her pose")
+        Fill(LineAsk.Replace("@LENGTH@", Length(StoryWords)), tags, elsewhere, " and her pose")
             .Replace("@PREMISE@", premise)
             .Replace("@TEXT@", string.IsNullOrWhiteSpace(text) ? "(none)" : text)
             .Replace("@SCENE@", scene);
@@ -231,6 +247,7 @@ public static class ReadingPrompts
             : TagsNote.Replace("@TAGS@", tags.Trim()).Replace("@POSEDETAIL@", posed ? "" : " details of the pose,");
         return ask
             .Replace("@TAGS@", note)
+            .Replace("@PLAIN@", Plain)
             .Replace("@NOLOOKS@", NoLooks)
             .Replace("@POSE@", posed ? "" : pose)
             .Replace("@EXPRESSION@", expression ? "" : " her expression,")

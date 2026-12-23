@@ -584,7 +584,7 @@ public class SentenceReadingTests
     }
 
     [Fact]
-    public async Task CaptionLine_PlainWithPicture_Within70Words()
+    public async Task CaptionLine_PlainWithPicture_Within60Words()
     {
         var jpeg = new byte[] { 1, 2 };
         var chat = new ScriptedChat(new ChatReply("The woman kneels by the counter.", "stop"));
@@ -595,7 +595,8 @@ public class SentenceReadingTests
         Assert.Same(jpeg, ask.Jpeg);
         Assert.Equal(ReadingPrompts.CaptionSystem, ask.System);
         Assert.Equal(0.6, ask.Temperature);
-        Assert.Contains("within 70 words", ask.User, StringComparison.Ordinal);
+        Assert.Contains("within 60 words", ask.User, StringComparison.Ordinal);
+        Assert.Contains("as 2 or 3 short sentences", ask.User, StringComparison.Ordinal);
         Assert.Contains("the woman", ask.User, StringComparison.Ordinal);
     }
 
@@ -661,7 +662,7 @@ public class SentenceReadingTests
         await new SentenceReading(chat) { TagsOf = _ => "one woman, kneeling, office" }.LineAsync("p", Note("1", "s"), CancellationToken.None);
         var ask = Assert.Single(chat.Asks);
         Assert.Contains("Already in the prompt as tags: one woman, kneeling, office.", ask.User);
-        Assert.Contains("max 50 words", ask.User);
+        Assert.Contains("at most 50 words in total", ask.User);
         Assert.Equal(400, ask.MaxTokens);
 
         var picture = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman reads","line_ko":"읽는다"}"""));
@@ -669,12 +670,44 @@ public class SentenceReadingTests
             .PictureLinesAsync(new[] { Note("1", "scene") }, null, CancellationToken.None);
         var p = Assert.Single(picture.Asks);
         Assert.Contains("Already in the prompt as tags: office.", p.User);
-        Assert.Contains("max 70 words", p.User);
+        Assert.Contains("at most 60 words in total", p.User);
         Assert.Equal(520, p.MaxTokens);
 
         var none = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman reads","line_ko":"읽는다"}"""));
         await new SentenceReading(none) { TagsOf = _ => " " }.RetryPictureLineAsync(Note("1", "scene"), "old", CancellationToken.None);
         Assert.DoesNotContain("Already in the prompt", Assert.Single(none.Asks).User);
+    }
+
+    // 영어 우선(사용자 2026-12-24): 짧은 문장 2~3개, 주된 행동 · 손 먼저, 묘사에 없는 사람은 더하지 않기, 없는 것 · 추측은 말하지 않기
+    [Fact]
+    public void ScenePrompts_ShortConcreteSentences_AddNoOne()
+    {
+        var line = ReadingPrompts.Line("premise", "", "scene", "office");
+        var picture = ReadingPrompts.Picture("scene", "office");
+        foreach (var ask in new[] { line, picture })
+        {
+            Assert.Contains("2 or 3 short English sentences", ask);
+            Assert.Contains("each at most 25 words", ask);
+            Assert.Contains("what it touches", ask);
+            Assert.Contains("Mention only people, objects and actions that the picture description shows", ask);
+            Assert.Contains("Do not say what is absent (not, no, without, nothing) and do not guess (seems, appears, maybe, possibly).", ask);
+            Assert.Contains("Use plain, concrete words.", ask);
+            Assert.DoesNotContain("does not wear", ask);
+            Assert.DoesNotContain("ONE English sentence", ask);
+            Assert.Contains("Do not contradict them", ask);
+            Assert.DoesNotContain("must agree with them", ask);
+        }
+        Assert.Contains("at most 50 words in total", line);
+        Assert.Contains("at most 60 words in total", picture);
+        Assert.Contains("the premise and the tags do not add anyone to this picture", line);
+
+        var premise = ReadingPrompts.Premise("{}");
+        Assert.DoesNotContain("does not wear", premise);
+        Assert.Contains("max 40 words", premise);   // 전제는 그대로 한 문장 40낱말
+
+        Assert.Contains("at most 50 words", ReadingPrompts.SceneRequest(story: true));
+        Assert.Contains("at most 60 words", ReadingPrompts.SceneRequest(story: false));
+        Assert.Contains("2 or 3 short sentences", ReadingPrompts.SceneRequest(story: false));
     }
 
     [Fact]

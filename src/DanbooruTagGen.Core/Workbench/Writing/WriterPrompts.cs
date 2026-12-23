@@ -187,9 +187,10 @@ public static class WriterPrompts
         string.Concat(directions.Select(d => $",\"{d.Key}\":{ItemSchema}")) +
         "},\"required\":[\"understood\"" + string.Concat(directions.Select(d => $",\"{d.Key}\"")) + "]}";
 
-    /// <summary>다듬기 답: 바꿀 점(영어) → 새 문장 → 뜻. 속성 순서대로 쓰게 된다(서버가 스키마를 문법으로 바꿀 때 순서를 지킨다).</summary>
+    /// <summary>다듬기 답: 바꿀 점(영어) → 새 문장 → 뜻. 속성 순서대로 쓰게 된다(서버가 스키마를 문법으로 바꿀 때 순서를 지킨다).
+    /// 길이는 장면 문장(2~3문장, 60낱말 남짓)도 담게(2026-12-24 — 영어 300자에서 잘렸다).</summary>
     public const string RefineSchema =
-        "{\"type\":\"object\",\"properties\":{\"change\":{\"type\":\"string\",\"maxLength\":200},\"en\":{\"type\":\"string\",\"maxLength\":300},\"ko\":{\"type\":\"string\",\"maxLength\":200}},\"required\":[\"change\",\"en\",\"ko\"]}";
+        "{\"type\":\"object\",\"properties\":{\"change\":{\"type\":\"string\",\"maxLength\":200},\"en\":{\"type\":\"string\",\"maxLength\":600},\"ko\":{\"type\":\"string\",\"maxLength\":500}},\"required\":[\"change\",\"en\",\"ko\"]}";
 
     private const string ItemSchema =
         "{\"type\":\"object\",\"properties\":{\"en\":{\"type\":\"string\",\"maxLength\":300},\"ko\":{\"type\":\"string\",\"maxLength\":200}},\"required\":[\"en\",\"ko\"]}";

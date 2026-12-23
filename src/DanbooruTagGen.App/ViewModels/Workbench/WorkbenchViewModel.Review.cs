@@ -81,8 +81,8 @@ public sealed partial class WorkbenchViewModel
         {
             bool premise = ReferenceEquals(row.Key, PremiseKey);
             WriterTarget target = premise ? new WriteToPremise() : owner.CardOf(row.Key as string) is { } card ? new WriteToCard(card) : new WriteToNewAxis();
-            var request = premise ? "the premise of the story, one sentence" : "one sentence describing this picture's scene";
-            return owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: true, ct);
+            var request = premise ? "the premise of the story, one sentence" : ReadingPrompts.SceneRequest(story);
+            return owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: true, premise ? PremiseMostWords : PictureLineCheck.MostWords, ct);
         }
 
         public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => KoreanOf(session, row.En, ct);
@@ -165,13 +165,18 @@ public sealed partial class WorkbenchViewModel
         };
     }
 
+    /// <summary>말로 고치기가 받는 전제의 낱말 한도 — 전제는 40낱말까지 묻는다(<see cref="ReadingPrompts"/>). 장면 문장은 <see cref="PictureLineCheck.MostWords"/>.</summary>
+    internal const int PremiseMostWords = 50;
+
     /// <summary>말로 고치기 공통: 문장 만들기의 다듬기(<paramref name="target"/>의 맥락으로). 그림에서 나온 문장이면(<paramref name="stripLooks"/>)
-    /// 분석과 같은 거름(<see cref="LineFinish"/> — 생김새를 뺀다), 아니면 가중치 문법을 깨는 글자와 못 쓰는 낱말만 고친다.</summary>
-    private async Task<FixReply> RefineLineAsync(FixSession session, WriterTarget target, FixRowViewModel row, string instruction, string request, bool stripLooks, CancellationToken ct)
+    /// 분석과 같은 거름(<see cref="LineFinish"/> — 생김새를 뺀다), 아니면 가중치 문법을 깨는 글자와 못 쓰는 낱말만 고친다.
+    /// <paramref name="maxWords"/>: 고친 글이 이보다 길면 버린다(장면 문장 · 전제는 카드 문장보다 길다).</summary>
+    private async Task<FixReply> RefineLineAsync(FixSession session, WriterTarget target, FixRowViewModel row, string instruction, string request, bool stripLooks,
+        int maxWords, CancellationToken ct)
     {
         var ctx = WriterContexts.For(Document.Recipe, target, showConcept: true);
         var original = new WriterCandidate(row.En.Trim(), row.Current.Ko);
-        var call = await session.TextAsync((chat, token) => new SentenceWriter(chat, WriterLog.Append, null).RefineAsync(original, instruction, request, ctx, token), ct);
+        var call = await session.TextAsync((chat, token) => new SentenceWriter(chat, WriterLog.Append, null).RefineAsync(original, instruction, request, ctx, maxWords, token), ct);
         if (call.Value is not { } result) return FixReply.Failed(call.Error ?? "고치지 못했습니다 — 원래 문장을 둡니다.");
         if (result is not { Outcome: RefineOutcome.Changed, Candidate: { } changed }) return FixReply.Failed(WriterReport.Refine(result));
         var en = stripLooks ? LineFinish.En(changed.En) : SentenceGuard.Repair(SentenceGuard.Clean(changed.En));

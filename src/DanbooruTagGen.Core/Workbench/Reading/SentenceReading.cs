@@ -105,7 +105,7 @@ public sealed class SentenceReading(ILlmChat chat)
         return repaired.Length == 0 ? null : new CaptionResult(repaired, true);
     }
 
-    /// <summary>JoyCaption만: 그림 한 장을 보고 카드 문장 하나(70단어 이하)를 받는다. 글 그대로 받는다(JSON 아님).
+    /// <summary>JoyCaption만: 그림 한 장을 보고 카드 문장(짧은 문장 2~3개, <see cref="ReadingPrompts.PictureWords"/>낱말 이하)을 받는다. 글 그대로 받는다(JSON 아님).
     /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더. 끝까지 금지어면 문장마다 고치고 못 고친 문장만 뺀다. 넣기 전 다듬기는 Qwen 문장과 같다.
     /// 답이 하나도 없으면 null. <paramref name="again"/>: [다시 받기] — 더 뜨겁게, 앞 문장(<paramref name="previousEn"/>)과 같거나 많이 짧으면
     /// 한 번 더(<see cref="RetryAsync"/>와 같은 규칙).</summary>
@@ -380,9 +380,9 @@ public sealed class SentenceReading(ILlmChat chat)
 
     private const int PageTokens = 1400;      // 80~150낱말 묘사 + 대사
     private const int CaptionTokens = 700;
-    private const int CaptionLineTokens = 400;   // 70낱말 + 여유
-    private const int LineTokens = 400;       // 한국어 뜻까지 담아 50낱말 문장
-    private const int PictureTokens = 520;    // 전제 몫까지 담아 문장이 길다(70낱말)
+    private const int CaptionLineTokens = 400;   // 60낱말 + 여유
+    private const int LineTokens = 400;       // 한국어 뜻까지 담아 50낱말
+    private const int PictureTokens = 520;    // 전제 몫까지 담아 길다(60낱말)
 
     // 읽어 둔 설명에 생김새가 있으면 모델이 따라 쓴다 — 묻기 전에 덜어 낸다(이미 읽어 둔 그림에도 바로 듣는다).
     private string LinePrompt(string premise, PageNote page) =>

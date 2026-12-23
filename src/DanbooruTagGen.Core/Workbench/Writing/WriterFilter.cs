@@ -30,14 +30,17 @@ public static partial class WriterFilter
     public static bool IsRefusal(string text) => RefusalEn().IsMatch(text) || RefusalKo().IsMatch(text);
 
     /// <summary>넣어도 되면 (다듬은 후보, null), 아니면 (null, 까닭). <paramref name="against"/>는 레시피에 이미 있는 문장과 화면의 다른 후보.</summary>
-    public static (WriterCandidate? Kept, DropReason? Reason) Check(WriterCandidate raw, IReadOnlyCollection<string> against)
+    public static (WriterCandidate? Kept, DropReason? Reason) Check(WriterCandidate raw, IReadOnlyCollection<string> against) => Check(raw, against, MaxWords);
+
+    /// <summary><see cref="Check(WriterCandidate, IReadOnlyCollection{string})"/>와 같되 낱말 한도를 부르는 쪽이 준다(장면 문장 · 전제는 더 길다).</summary>
+    public static (WriterCandidate? Kept, DropReason? Reason) Check(WriterCandidate raw, IReadOnlyCollection<string> against, int maxWords)
     {
         var en = SentenceGuard.Clean(raw.En ?? "");
         if (en.Length == 0) return (null, DropReason.Empty);
         if (IsRefusal(en) || IsRefusal(raw.Ko ?? "")) return (null, DropReason.Refusal);
         if (en.Any(c => char.IsLetter(c) && !IsLatin(c))) return (null, DropReason.NotEnglish);
         if (SentenceGuard.Repair(en) is not { } repaired) return (null, DropReason.Banned);
-        if (repaired.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > MaxWords) return (null, DropReason.TooLong);
+        if (repaired.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > maxWords) return (null, DropReason.TooLong);
         if (against.Any(a => Overlap(repaired, a) >= SimilarAt)) return (null, DropReason.Similar);
 
         var ko = SentenceGuard.Repair(SentenceGuard.Clean(raw.Ko ?? "")) ?? "";

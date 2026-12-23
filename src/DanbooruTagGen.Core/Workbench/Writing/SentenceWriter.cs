@@ -51,7 +51,8 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
     private const int MaxCalls = 3;
     private const double BatchTemp = 0.8, BatchFormatRetryTemp = 0.4, BatchRefusalRetryTemp = 1.0;
     private const double RefineTemp = 0.4, RefineFormatRetryTemp = 0.2, RefineRefusalRetryTemp = 0.8, RefineUnchangedRetryTemp = 0.8;
-    private const int BatchTokens = 900, TokensPerCandidate = 180, RefineTokens = 200;
+    // 다듬기 답은 바꿀 점 · 영어 · 한국어 — 장면 문장(2~3문장)이면 200토큰에서 잘렸다(2026-12-24).
+    private const int BatchTokens = 900, TokensPerCandidate = 180, RefineTokens = 600;
     /// <summary>퍼뜨리기 답 한도: 6방향 × (영어 + 한국어)라 묶음 답보다 길다.</summary>
     public const int SpreadTokens = 1500;
 
@@ -183,7 +184,12 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
     }
 
     /// <summary>한 줄 지시로 후보 하나를 다시 쓴다. 원문 그대로 돌아오면 그 사실을 알리고 조금 더 뜨겁게 한 번 더 묻는다(실측: 8B가 베끼곤 했다).</summary>
-    public async Task<RefineResult> RefineAsync(WriterCandidate original, string instruction, string request, WriterContext ctx, CancellationToken ct)
+    public Task<RefineResult> RefineAsync(WriterCandidate original, string instruction, string request, WriterContext ctx, CancellationToken ct) =>
+        RefineAsync(original, instruction, request, ctx, WriterFilter.MaxWords, ct);
+
+    /// <summary><see cref="RefineAsync(WriterCandidate, string, string, WriterContext, CancellationToken)"/>와 같되 고친 글의 낱말 한도를 준다
+    /// (문장 분석의 장면 문장 · 전제는 카드 문장보다 길다 — 30낱말 한도에 걸려 고친 것이 버려졌다).</summary>
+    public async Task<RefineResult> RefineAsync(WriterCandidate original, string instruction, string request, WriterContext ctx, int maxWords, CancellationToken ct)
     {
         string? system = null;
         double temp = RefineTemp;
@@ -213,7 +219,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
                 temp = RefineRefusalRetryTemp;
                 continue;
             }
-            var (ok, reason) = WriterFilter.Check(candidate, against);
+            var (ok, reason) = WriterFilter.Check(candidate, against, maxWords);
             if (ok is null)
             {
                 Log($"drop {reason}: {candidate.En}");

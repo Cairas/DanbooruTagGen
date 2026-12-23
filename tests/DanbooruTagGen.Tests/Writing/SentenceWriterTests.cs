@@ -231,6 +231,29 @@ public class SentenceWriterTests
         Assert.True(ask.JsonSchema!.IndexOf("\"change\"", StringComparison.Ordinal) is >= 0 and var c && c < ask.JsonSchema.IndexOf("\"en\"", StringComparison.Ordinal));
     }
 
+    // 장면 문장(2~3문장, 50~60낱말)을 말로 고치면 30낱말 한도에 걸려 버려졌다 — 부르는 쪽이 한도를 준다(2026-12-24)
+    private const string SceneText = "A woman kneels on a wide bed in a dim room with her back arched. " +
+                                     "Her right hand grips the white sheet while her left hand rests on her thigh. " +
+                                     "She wears only black stockings and a red ribbon around her neck";
+
+    [Fact]
+    public async Task Refine_LongSceneText_KeptOnlyWithTheCallersLimit()
+    {
+        var plain = new ScriptedChat(ScriptedChat.Ok(Item(SceneText)));
+        var dropped = await Refine(plain);
+        Assert.Equal(RefineOutcome.Dropped, dropped.Outcome);
+        Assert.Equal(DropReason.TooLong, dropped.Reason);
+
+        var scene = new ScriptedChat(ScriptedChat.Ok(Item(SceneText)));
+        var kept = await new SentenceWriter(scene).RefineAsync(Original, "더 크게 웃게", "웃는 장면", Ctx(), maxWords: 80, CancellationToken.None);
+        Assert.Equal(RefineOutcome.Changed, kept.Outcome);
+        Assert.Equal(SceneText, kept.Candidate!.En);
+        var ask = Assert.Single(scene.Asks);
+        Assert.Equal(600, ask.MaxTokens);   // 바꿀 점 · 영어 · 한국어가 다 들어가게
+        Assert.Contains("\"en\":{\"type\":\"string\",\"maxLength\":600}", ask.JsonSchema);
+        Assert.Contains("\"ko\":{\"type\":\"string\",\"maxLength\":500}", ask.JsonSchema);
+    }
+
     [Fact]
     public async Task Refine_SameTextTwice_RetriesWarmerThenUnchanged()
     {

@@ -15,7 +15,7 @@ public sealed partial class WorkbenchViewModel
 {
     /// <summary>칩 문장의 고치기 줄이 맡기는 일: 다시 받기는 그림이 이어진 카드이고 읽은 내용이 있을 때만, 말로 고치기는 그 자리의 맥락으로.
     /// 생김새는 그림이 이어진 카드의 문장에서만 뺀다(사람이 쓴 전제 · 축 문장은 일부러 쓴 것일 수 있다).</summary>
-    private sealed class ChipFixHost(WorkbenchViewModel owner, FixSession session, WriterTarget target, string request,
+    private sealed class ChipFixHost(WorkbenchViewModel owner, FixSession session, WriterTarget target, string request, int maxWords,
         PageNote? page, bool linked, bool story, string premise) : IFixHost
     {
         public bool CanRetry(FixRowViewModel row) => page is not null;
@@ -27,7 +27,7 @@ public sealed partial class WorkbenchViewModel
             : RetryLineAsync(session, owner.Reader, page, story, premise, row.En, ct);
 
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct) =>
-            owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: linked, ct);
+            owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: linked, maxWords, ct);
 
         public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => KoreanOf(session, row.En, ct);
     }
@@ -64,16 +64,19 @@ public sealed partial class WorkbenchViewModel
                 RandomPoolSlot axis => new WriteToAxis(axis),
                 _ => new WriteToPremise(),
             };
-        var request = target switch
-        {
-            WriteToCard => "one sentence describing this scene",
-            WriteToAxis => "one short sentence for this variation axis that fits any scene",
-            _ => "the premise of the concept, one sentence",
-        };
         var link = card is null ? null : LinkOf(card);
+        bool story = Document.Meta.ImagesKind == ImagesKind.Story;
+        // 그림에 이어진 카드의 문장은 분석이 쓴 장면 문장(2~3문장) — 같은 꼴 · 길이로 고친다
+        var (request, maxWords) = target switch
+        {
+            WriteToCard when link is not null => (ReadingPrompts.SceneRequest(story), PictureLineCheck.MostWords),
+            WriteToCard => ("one sentence describing this scene", WriterFilter.MaxWords),
+            WriteToAxis => ("one short sentence for this variation axis that fits any scene", WriterFilter.MaxWords),
+            _ => ("the premise of the concept, one sentence", PremiseMostWords),
+        };
         var image = link is null ? null : Document.Meta.Images.FirstOrDefault(i => i.Id == link.ImageId);
         PageNote? page = image?.Reading is { Scene.Length: > 0 } reading ? new PageNote(image.Id, image.DisplayName, reading) : null;
-        var host = new ChipFixHost(this, session, target, request, page, link is not null, Document.Meta.ImagesKind == ImagesKind.Story, CurrentPremise());
+        var host = new ChipFixHost(this, session, target, request, maxWords, page, link is not null, story, CurrentPremise());
         var ko = Document.Meta.AutoSentences.FirstOrDefault(a => a.Text == chip.Raw)?.Ko ?? "";
         return new FixRowViewModel(new FixVersion(text, ko, FixSource.First), host, _main.FixInstructions, chip.Raw);
     }
