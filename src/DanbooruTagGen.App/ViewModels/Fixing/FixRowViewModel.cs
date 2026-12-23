@@ -21,11 +21,12 @@ public sealed partial class FixRowViewModel : ObservableObject
     private int _request;
     private bool _showing;
 
-    public FixRowViewModel(FixVersion first, IFixHost host, FixInstructionsStore instructions, object? key = null)
+    /// <param name="auto">앱이 고친 판(자동 다듬기) — 있으면 그 판으로 시작하고 ↶로 <paramref name="first"/>(<see cref="FixHistory"/>).</param>
+    public FixRowViewModel(FixVersion first, IFixHost host, FixInstructionsStore instructions, object? key = null, FixVersion? auto = null)
     {
         (_host, Instructions, Key) = (host, instructions, key);
-        History = new FixHistory(first);
-        Show(first);
+        History = new FixHistory(first, auto);
+        Show(History.Current);
         Choices.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasChoices));
     }
 
@@ -158,6 +159,9 @@ public sealed partial class FixRowViewModel : ObservableObject
 
     private bool CanRefineNow() => !IsBusy && CanRefine && Instruction.Trim().Length > 0;
 
+    /// <summary>정해진 지시로 말로 고치기([남자 빼고 고치기] 등): 지시 칸은 그대로 두고 최근 말에 남기지 않는다. 앞 문장은 ↶로. 답을 받았으면 true.</summary>
+    public Task<bool> RefineWithAsync(string instruction) => RunAsync(ct => _host.RefineAsync(this, instruction, ct), FixSource.Refine, "고치는 중…");
+
     [RelayCommand(CanExecute = nameof(CanUndoNow))]
     private void Undo()
     {
@@ -286,8 +290,8 @@ public sealed partial class FixRowViewModel : ObservableObject
 
     private void ShowMeaning(FixVersion version)
     {
-        bool hand = version.Source == FixSource.Hand && version.Ko.Length == 0;
-        Ko = version.Ko.Length > 0 ? version.Ko : hand ? EditedKo : "";
+        bool edited = version.Source is FixSource.Hand or FixSource.Auto && version.Ko.Length == 0;   // 앱이 고친 판도 뜻을 비워 둔다
+        Ko = version.Ko.Length > 0 ? version.Ko : edited ? EditedKo : "";
         KoStale = version.Ko.Length == 0 && version.En.Trim().Length > 0;
     }
 }

@@ -26,7 +26,7 @@ public sealed partial class WorkbenchViewModel
 
     private sealed record CaptionAnswer(CaptionResult? Caption);
 
-    private sealed record LinesAnswer(IReadOnlyList<SceneLine?> Lines);
+    private sealed record LinesAnswer(IReadOnlyList<SceneLine?> Lines, string?[] Mended);
 
     /// <summary>읽은 내용 창의 장면 설명 줄이 맡기는 일: [다시 읽기]는 그 그림을 다시(더 뜨겁게), 메모 붙여 다시 읽기는 메모를 태그보다 믿게 해서.
     /// JoyCaption을 켜 두었으면 [다시 읽기]는 JoyCaption이 장면만 다시 묘사한다(메모는 그 모델이 따르지 못해 고른 모델이 전체를 읽는다).
@@ -270,6 +270,7 @@ public sealed partial class WorkbenchViewModel
         bool story = Document.Meta.ImagesKind == ImagesKind.Story;
         var premise = CurrentPremise();
         var lines = new Dictionary<string, SceneLine>(StringComparer.Ordinal);
+        var before = new Dictionary<string, SceneLine>(StringComparer.Ordinal);   // 앱이 고친 줄의 처음 문장
         string? stopped = null;
         await using var session = ReviewSession();
         using (var cts = new CancellationTokenSource())
@@ -288,10 +289,15 @@ public sealed partial class WorkbenchViewModel
                     var call = await session.TextAsync(async (chat, token) =>
                     {
                         var reader = Reader(chat);
-                        return new LinesAnswer(story ? await reader.LinesAsync(premise, chunk, null, token) : await reader.PictureLinesAsync(chunk, null, token));
+                        var got = story ? await reader.LinesAsync(premise, chunk, null, token) : await reader.PictureLinesAsync(chunk, null, token);
+                        return new LinesAnswer(got, await reader.FixLinesAsync(chunk, got, story, null, token));   // 처음 분석과 같이 자동 다듬기
                     }, cts.Token);
                     if (call.Value is not { } answer) { stopped = call.Error ?? "받지 못했습니다"; break; }
-                    for (int i = 0; i < chunk.Count; i++) lines[chunk[i].ImageId] = answer.Lines[i] ?? new SceneLine(true, "", "");
+                    for (int i = 0; i < chunk.Count; i++)
+                    {
+                        var line = answer.Lines[i] ?? new SceneLine(true, "", "");
+                        lines[chunk[i].ImageId] = answer.Mended[i] is { } en ? Mend(chunk[i].ImageId, line, en, before) : line;
+                    }
                 }
             }
             catch (OperationCanceledException) { stopped = "멈췄습니다"; }
@@ -307,7 +313,7 @@ public sealed partial class WorkbenchViewModel
 
         var host = ReviewHost(session, pages, story);
         host.Premise = () => premise;
-        var setup = WithRetryChoice(new ReviewSetup(ReviewRows(lines, host), ImageFileOf, Doubts)
+        var setup = WithRetryChoice(new ReviewSetup(ReviewRows(lines, host, before), ImageFileOf, Doubts)
         {
             Session = session,
             LinesOnly = true,

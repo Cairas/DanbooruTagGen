@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.Views.Fixing;
@@ -27,6 +28,10 @@ public sealed partial class ReviewRow : ObservableObject
     {
         (ImageId, Name, Fix, _thumbnail, _story) = (imageId, name, fix, thumbnail, story);
         _use = !story;
+        fix.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(FixRowViewModel.IsBusy)) DropManCommand.NotifyCanExecuteChanged();
+        };
         fix.VersionChanged += _ =>
         {
             if (_story && !IsStory && !_promoted)
@@ -48,11 +53,24 @@ public sealed partial class ReviewRow : ObservableObject
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Dimmed))] private bool _use;
 
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasDoubts), nameof(DoubtText))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasDoubts), nameof(DoubtText), nameof(ManFlagged))]
     private IReadOnlyList<string> _doubts = [];
 
     public bool HasDoubts => Doubts.Count > 0;
     public string DoubtText => Doubts.Count > 0 ? "⚠ " + string.Join(" · ", Doubts) : "";
+
+    /// <summary>문장에는 남자가 있는데 태거는 없다고 본 줄 — [남자 빼고 고치기]를 보인다. 자동으로 빼지 않는다(태거가 놓친 남자도 있다 — 손만 보이는 그림 등).</summary>
+    public bool ManFlagged => Doubts.Contains(PictureLineCheck.ManNotTagged);
+
+    /// <summary>[남자 빼고 고치기]가 글 모델에게 주는 지시(문장이 영어라 영어로).</summary>
+    public const string DropManInstruction =
+        "There is no man in this picture. Take out the man, his body and hands, and everything only he does; keep her action, pose, clothing, props and the place as they are.";
+
+    /// <summary>[남자 빼고 고치기]: 정해진 지시로 말로 고친다(지시 칸 · 최근 말은 그대로). 앞 문장은 ↶로.</summary>
+    [RelayCommand(CanExecute = nameof(CanDropMan))]
+    private Task DropMan() => Fix.RefineWithAsync(DropManInstruction);
+
+    private bool CanDropMan() => !Fix.IsBusy && Fix.CanRefine;
 
     /// <summary>이야기 쪽이고 아직 문장이 없다.</summary>
     public bool IsStory => _story && Fix.En.Trim().Length == 0;
@@ -550,6 +568,14 @@ public sealed class SentenceReviewWindow : Window
         story.SetValue(TextBlock.TextProperty, "이야기 쪽 — 문장을 받거나 쓰면 넣을 줄이 됩니다");
         story.SetBinding(VisibilityProperty, new Binding(nameof(ReviewRow.IsStory)) { Converter = new BooleanToVisibilityConverter() });
         title.AppendChild(story);
+        var dropMan = new FrameworkElementFactory(typeof(Button));
+        dropMan.SetValue(ContentControl.ContentProperty, "남자 빼고 고치기");
+        dropMan.SetValue(Control.PaddingProperty, new Thickness(6, 0, 6, 0));
+        dropMan.SetValue(MarginProperty, new Thickness(8, 0, 0, 0));
+        dropMan.SetValue(ToolTipProperty, "그림에 남자가 없으면 문장에서 남자를 빼고 고칩니다(앞 문장은 ↶로). 태거가 놓친 남자(손만 보이는 그림 등)면 그대로 두세요.");
+        dropMan.SetBinding(ButtonBase.CommandProperty, new Binding(nameof(ReviewRow.DropManCommand)));
+        dropMan.SetBinding(VisibilityProperty, new Binding(nameof(ReviewRow.ManFlagged)) { Converter = new BooleanToVisibilityConverter() });
+        title.AppendChild(dropMan);
         body.AppendChild(title);
         var fix = new FrameworkElementFactory(typeof(FixRowView));
         fix.SetBinding(DataContextProperty, new Binding(nameof(ReviewRow.Fix)));
