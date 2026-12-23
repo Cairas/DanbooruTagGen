@@ -263,6 +263,95 @@ public class SentenceReadingTests
         Assert.Empty(chat.Asks);
     }
 
+    // ── 문장 쓸 때 그림도 보기(설계 2026-12-24): 줄 요청에 그 그림을 싣고, 묘사와 다르면 그림을 따르라고 한다.
+    // 그림을 싣는 단계는 문맥이 작아(처리 칸 하나) 하나씩 묻는다 ──
+
+    private static readonly string[] SeenNote = ["The picture itself is attached", "follow the picture"];
+
+    [Fact]
+    public async Task Lines_WithPicture_AttachItAndAskOneAtATime()
+    {
+        var pages = new[] { Note("1", "first scene", "a"), Note("2", "second scene", "b"), Note("3", "third scene", "c") };
+        var jpegs = pages.ToDictionary(p => p.ImageId, p => new byte[] { (byte)p.Name[0] });
+        var chat = new AsyncChat(async (_, ct) =>
+        {
+            await Task.Delay(20, ct);
+            return ScriptedChat.Ok("""{"nude_or_sex":true,"line":"A woman kneels on the bed by the window","line_ko":"장면"}""");
+        });
+        var lines = await new SentenceReading(chat).LinesAsync("premise", pages, null, CancellationToken.None,
+            (page, _) => Task.FromResult<byte[]?>(jpegs[page.ImageId]));
+
+        Assert.Equal(1, chat.MaxInFlight);
+        Assert.All(lines, l => Assert.Equal("A woman kneels on the bed by the window", l?.En));
+        Assert.Equal(3, chat.Asks.Count);
+        foreach (var ask in chat.Asks)
+        {
+            var page = pages.Single(p => ask.User.Contains(p.Reading.Scene, StringComparison.Ordinal));
+            Assert.Same(jpegs[page.ImageId], ask.Jpeg);
+            Assert.All(SeenNote, s => Assert.Contains(s, ask.User));
+            Assert.Contains("Mention only people, objects and actions that the picture shows", ask.User);
+        }
+    }
+
+    // 설명이 빈 그림은 전처럼 묻지 않는다 — 그림도 꺼내지 않는다
+    [Fact]
+    public async Task PictureLines_WithPicture_AttachItAndAskOneAtATime()
+    {
+        var pages = new[] { Note("1", "first scene"), Note("2", "second scene"), Note("3", "third scene"), Note("4", " ") };
+        var jpeg = new byte[] { 9 };
+        var fetched = new List<string>();
+        var chat = new AsyncChat(async (_, ct) =>
+        {
+            await Task.Delay(20, ct);
+            return ScriptedChat.Ok("""{"line":"A woman reads a book by the window","line_ko":"읽는다"}""");
+        });
+        var lines = await new SentenceReading(chat).PictureLinesAsync(pages, null, CancellationToken.None,
+            (page, _) => { lock (fetched) fetched.Add(page.ImageId); return Task.FromResult<byte[]?>(jpeg); });
+
+        Assert.Equal(1, chat.MaxInFlight);
+        Assert.Equal(new[] { "id-1", "id-2", "id-3" }, fetched.Order());
+        Assert.Equal(3, chat.Asks.Count);
+        Assert.All(chat.Asks, a => Assert.Same(jpeg, a.Jpeg));
+        Assert.All(chat.Asks, a => Assert.All(SeenNote, s => Assert.Contains(s, a.User)));
+        Assert.All(chat.Asks, a => Assert.Contains("Mention only people, objects and actions that the picture shows", a.User));
+        Assert.Equal(new SceneLine(true, "", ""), lines[3]);
+    }
+
+    // 원본이 없어 그림을 못 실은 줄은 묘사만으로 — 그림 안내도 넣지 않는다
+    [Fact]
+    public async Task PictureLines_PictureMissing_WrittenFromTheDescriptionAlone()
+    {
+        var pages = new[] { Note("1", "first scene"), Note("2", "second scene") };
+        var chat = new AsyncChat((_, _) => Task.FromResult(ScriptedChat.Ok("""{"line":"A woman reads a book by the window","line_ko":"읽는다"}""")));
+        await new SentenceReading(chat).PictureLinesAsync(pages, null, CancellationToken.None,
+            (page, _) => Task.FromResult(page.ImageId == "id-1" ? null : new byte[] { 1 }));
+
+        var first = chat.Asks.Single(a => a.User.Contains("first scene", StringComparison.Ordinal));
+        var second = chat.Asks.Single(a => a.User.Contains("second scene", StringComparison.Ordinal));
+        Assert.Null(first.Jpeg);
+        Assert.All(SeenNote, s => Assert.DoesNotContain(s, first.User));
+        Assert.Contains("Mention only people, objects and actions that the picture description shows", first.User);
+        Assert.NotNull(second.Jpeg);
+        Assert.All(SeenNote, s => Assert.Contains(s, second.User));
+    }
+
+    // 그림을 보지 않으면(기본) 질문은 그대로 — 그림도 안내도 없이 한꺼번에
+    [Fact]
+    public async Task Lines_WithoutPicture_NoJpegNoNote()
+    {
+        var pages = new[] { Note("1", "first scene"), Note("2", "second scene") };
+        var chat = new AsyncChat(async (_, ct) =>
+        {
+            await Task.Delay(20, ct);
+            return ScriptedChat.Ok("""{"nude_or_sex":true,"line":"A woman kneels on the bed by the window","line_ko":"장면"}""");
+        });
+        await new SentenceReading(chat).LinesAsync("premise", pages, null, CancellationToken.None);
+
+        Assert.Equal(2, chat.MaxInFlight);
+        Assert.All(chat.Asks, a => Assert.Null(a.Jpeg));
+        Assert.All(chat.Asks, a => Assert.All(SeenNote, s => Assert.DoesNotContain(s, a.User)));
+    }
+
     [Fact]
     public async Task Facts_BadThenOk_RetriesOnce()
     {

@@ -216,14 +216,17 @@ public sealed class SentenceReading(ILlmChat chat)
 
     /// <summary>쪽 하나의 장면 문장. 이야기 쪽(<see cref="SceneLine.NudeOrSex"/> 거짓)이면 문장은 비운다.
     /// 성행위 쪽인데 문장을 버려야 하면 참 + 빈 문장 — 카드를 끄지도, 문장을 넣지도 않는다. 두 번 다 못 읽으면 null.</summary>
-    public async Task<SceneLine?> LineAsync(string premise, PageNote page, CancellationToken ct)
+    public Task<SceneLine?> LineAsync(string premise, PageNote page, CancellationToken ct) => LineAsync(premise, page, null, ct);
+
+    /// <summary><paramref name="jpeg"/>: 그 그림(문장 쓸 때 그림도 보기) — 있으면 질문에 싣고 그림을 따르라고 한다.</summary>
+    private async Task<SceneLine?> LineAsync(string premise, PageNote page, byte[]? jpeg, CancellationToken ct)
     {
-        var prompt = LinePrompt(premise, page);
+        var prompt = LinePrompt(premise, page, seen: jpeg is not null);
         SceneLine? line = null;
         int tokens = LineTokens;
         foreach (var temperature in new[] { 0.3, 0.6 })
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, tokens), ct).ConfigureAwait(false);
+            var reply = await chat.AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, LineTokens);
             if (ReadingParser.Line(reply.Content) is not { } parsed) { Unreadable("장면 문장", reply); continue; }
             line = parsed;
@@ -232,24 +235,32 @@ public sealed class SentenceReading(ILlmChat chat)
         return line is null ? null : Finished(line);
     }
 
-    /// <summary>쪽마다 장면 문장(<see cref="LineAsync"/>)을 한꺼번에 묻는다 — 쪽끼리는 기대지 않는다. 결과는 <paramref name="pages"/> 순서,
-    /// <paramref name="done"/>에는 끝난 수를 알린다(끝나는 순서는 섞인다).</summary>
-    public Task<IReadOnlyList<SceneLine?>> LinesAsync(string premise, IReadOnlyList<PageNote> pages, IProgress<int>? done, CancellationToken ct) =>
-        AllAsync(pages.Count, into => LinesAsync(premise, pages, into, done, ct));
+    /// <summary>쪽마다 장면 문장(<see cref="LineAsync(string, PageNote, CancellationToken)"/>)을 한꺼번에 묻는다 — 쪽끼리는 기대지 않는다. 결과는 <paramref name="pages"/> 순서,
+    /// <paramref name="done"/>에는 끝난 수를 알린다(끝나는 순서는 섞인다).
+    /// <paramref name="pictureOf"/>: 문장 쓸 때 그림도 보기 — 쪽마다 그 그림을 실어 하나씩 묻는다(그림을 싣는 서버는 처리 칸이 하나다).
+    /// 그림이 null인 쪽(원본이 없음)은 묘사만으로 쓴다.</summary>
+    public Task<IReadOnlyList<SceneLine?>> LinesAsync(string premise, IReadOnlyList<PageNote> pages, IProgress<int>? done, CancellationToken ct,
+        Func<PageNote, CancellationToken, Task<byte[]?>>? pictureOf = null) =>
+        AllAsync(pages.Count, into => LinesAsync(premise, pages, into, done, ct, pictureOf));
 
     /// <summary><see cref="LinesAsync(string, IReadOnlyList{PageNote}, IProgress{int}?, CancellationToken)"/>와 같되 받는 대로 <paramref name="into"/>에 —
     /// 한 줄의 오류는 그 줄만 비우고, 멈추면(취소) 예외를 올려도 받은 것은 <paramref name="into"/>에 남는다.</summary>
-    public Task LinesAsync(string premise, IReadOnlyList<PageNote> pages, LineAnswers into, IProgress<int>? done, CancellationToken ct) =>
-        EachAsync(pages, p => LinePrompt(premise, p), LineTokens, (p, token) => LineAsync(premise, p, token), into, done, ct);
+    public Task LinesAsync(string premise, IReadOnlyList<PageNote> pages, LineAnswers into, IProgress<int>? done, CancellationToken ct,
+        Func<PageNote, CancellationToken, Task<byte[]?>>? pictureOf = null) =>
+        EachAsync(pages, p => LinePrompt(premise, p), LineTokens,
+            async (p, token) => await LineAsync(premise, p, pictureOf is null ? null : await pictureOf(p, token).ConfigureAwait(false), token).ConfigureAwait(false),
+            into, done, ct, oneAtATime: pictureOf is not null);
 
     /// <summary>서로 다른 그림: 줄거리도 전제도 묻지 않고 그림마다 혼자서 온전한 문장 하나. 순서와 <paramref name="done"/>은 <see cref="LinesAsync"/>와 같다.
-    /// 쓸 문장을 못 받은 그림은 빈 문장(답을 아예 못 읽었으면 null).</summary>
-    public Task<IReadOnlyList<SceneLine?>> PictureLinesAsync(IReadOnlyList<PageNote> pages, IProgress<int>? done, CancellationToken ct) =>
-        AllAsync(pages.Count, into => PictureLinesAsync(pages, into, done, ct));
+    /// 쓸 문장을 못 받은 그림은 빈 문장(답을 아예 못 읽었으면 null). <paramref name="pictureOf"/>는 <see cref="LinesAsync(string, IReadOnlyList{PageNote}, IProgress{int}?, CancellationToken, Func{PageNote, CancellationToken, Task{byte[]}}?)"/>와 같다.</summary>
+    public Task<IReadOnlyList<SceneLine?>> PictureLinesAsync(IReadOnlyList<PageNote> pages, IProgress<int>? done, CancellationToken ct,
+        Func<PageNote, CancellationToken, Task<byte[]?>>? pictureOf = null) =>
+        AllAsync(pages.Count, into => PictureLinesAsync(pages, into, done, ct, pictureOf));
 
     /// <summary>받는 대로 <paramref name="into"/>에(<see cref="LinesAsync(string, IReadOnlyList{PageNote}, LineAnswers, IProgress{int}?, CancellationToken)"/>와 같은 규칙).</summary>
-    public Task PictureLinesAsync(IReadOnlyList<PageNote> pages, LineAnswers into, IProgress<int>? done, CancellationToken ct) =>
-        EachAsync(pages, PicturePrompt, PictureTokens, PictureLineAsync, into, done, ct);
+    public Task PictureLinesAsync(IReadOnlyList<PageNote> pages, LineAnswers into, IProgress<int>? done, CancellationToken ct,
+        Func<PageNote, CancellationToken, Task<byte[]?>>? pictureOf = null) =>
+        EachAsync(pages, p => PicturePrompt(p), PictureTokens, (p, token) => PictureLineAsync(p, pictureOf, token), into, done, ct, oneAtATime: pictureOf is not null);
 
     /// <summary>결과만 받는 쪽: 서버가 멎어 그만 물었으면 그 오류를 올린다(받은 것을 보일 곳이 없다).</summary>
     private static async Task<IReadOnlyList<SceneLine?>> AllAsync(int count, Func<LineAnswers, Task> run)
@@ -260,15 +271,16 @@ public sealed class SentenceReading(ILlmChat chat)
         return into.Lines;
     }
 
-    private async Task<SceneLine?> PictureLineAsync(PageNote page, CancellationToken ct)
+    private async Task<SceneLine?> PictureLineAsync(PageNote page, Func<PageNote, CancellationToken, Task<byte[]?>>? pictureOf, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(page.Reading.Scene)) return new SceneLine(true, "", "");   // 설명이 없으면 지어낼 뿐이다
-        var prompt = PicturePrompt(page);
+        var jpeg = pictureOf is null ? null : await pictureOf(page, ct).ConfigureAwait(false);
+        var prompt = PicturePrompt(page, seen: jpeg is not null);
         SceneLine? line = null;
         int tokens = PictureTokens;
         foreach (var temperature in new[] { 0.3, 0.6 })
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, tokens), ct).ConfigureAwait(false);
+            var reply = await chat.AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, PictureTokens);
             if (ReadingParser.Picture(reply.Content) is not { } parsed) { Unreadable("장면 문장", reply); continue; }
             if (line is null || parsed.En.Length > 0) line = parsed;
@@ -417,13 +429,15 @@ public sealed class SentenceReading(ILlmChat chat)
         return string.IsNullOrEmpty(en) ? new SceneLine(true, "", "") : new SceneLine(true, en, LineFinish.Ko(line.Ko));
     }
 
+    /// <param name="oneAtATime">그림을 싣는 단계처럼 서버의 처리 칸이 하나일 때.</param>
     private static async Task EachAsync(IReadOnlyList<PageNote> pages, Func<PageNote, string> prompt, int tokens,
-        Func<PageNote, CancellationToken, Task<SceneLine?>> ask, LineAnswers into, IProgress<int>? done, CancellationToken ct)
+        Func<PageNote, CancellationToken, Task<SceneLine?>> ask, LineAnswers into, IProgress<int>? done, CancellationToken ct, bool oneAtATime = false)
     {
         // 가장 큰 쪽의 질문으로 동시 개수를 정한다(재시도는 그 요청 안에서 차례로).
-        int largest = pages.Select(p => ChatParallel.Cost(new ChatAsk(null, prompt(p), null, 0, tokens))).DefaultIfEmpty(0).Max();
+        int degree = oneAtATime ? 1
+            : ChatParallel.Degree(pages.Select(p => ChatParallel.Cost(new ChatAsk(null, prompt(p), null, 0, tokens))).DefaultIfEmpty(0).Max());
         int finished = 0;
-        await ChatParallel.MapAsync(pages, ChatParallel.Degree(largest), async (page, index, token) =>
+        await ChatParallel.MapAsync(pages, degree, async (page, index, token) =>
         {
             if (into.GaveUp) return 0;   // 서버가 멎었다 — 기다리던 것은 묻지 않는다
             try
@@ -461,10 +475,10 @@ public sealed class SentenceReading(ILlmChat chat)
     private const int FixTokens = 300;        // 영어만 60낱말 + 여유
 
     // 읽어 둔 설명에 생김새가 있으면 모델이 따라 쓴다 — 묻기 전에 덜어 낸다(이미 읽어 둔 그림에도 바로 듣는다).
-    private string LinePrompt(string premise, PageNote page) =>
-        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere);
+    private string LinePrompt(string premise, PageNote page, bool seen = false) =>
+        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen);
 
-    private string PicturePrompt(PageNote page) => ReadingPrompts.Picture(LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere);
+    private string PicturePrompt(PageNote page, bool seen = false) => ReadingPrompts.Picture(LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen);
 
     private string Tags(PageNote page) => TagsOf?.Invoke(page.ImageId) ?? "";
 

@@ -78,6 +78,18 @@ public sealed class LlmService : IDisposable
         }
     }
 
+    /// <summary>문장 쓸 때 그림도 보기(저장된다, <see cref="Settings.LinesSeePicture"/>).</summary>
+    public bool LinesSeePicture
+    {
+        get => _settings.LinesSeePicture;
+        set
+        {
+            if (_settings.LinesSeePicture == value) return;
+            _settings.LinesSeePicture = value;
+            SettingsStore.Save(_settings);
+        }
+    }
+
     /// <summary>문장 확인 창에서 다시 받을 때 고른 모델(저장된다, <see cref="Settings.ReviewRetryModel"/>).</summary>
     public string? RetryModel
     {

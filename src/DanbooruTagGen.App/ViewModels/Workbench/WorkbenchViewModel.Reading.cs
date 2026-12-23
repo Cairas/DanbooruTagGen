@@ -115,13 +115,14 @@ public sealed partial class WorkbenchViewModel
         }
         var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) { Direct = l.Text.Direct } : null;
         Func<Window, bool>? clear = Document.Meta.Images.Any(i => i.Reading is not null) || Document.Meta.LastAnalysis is not null ? AskClearReadings : null;
-        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear) is not { } start) return;
+        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear, _llm.LinesSeePicture) is not { } start) return;
         if (start.Reopen && last is { } reopen)
         {
             await ReopenAsync(reopen);
             return;
         }
         _llm.Direct = start.Mode.Direct;
+        _llm.LinesSeePicture = start.SeePicture;
         if (start.Mode.Direct)
         {
             await DirectCoreAsync();
@@ -158,7 +159,7 @@ public sealed partial class WorkbenchViewModel
                 else
                 {
                     var into = composing = new Composing(pages, LinkedPages(pages));
-                    stopped = await RunLlmAsync(LlmPhase.Text, chat => separate ? ComposePicturesAsync(chat, into, job, cts.Token) : ComposeAsync(chat, into, job, cts.Token), status, cts.Token);
+                    stopped = await ComposeRunAsync(into, separate, start.SeePicture, failures, job, status, cts.Token);
                 }
             }
         }
@@ -238,7 +239,7 @@ public sealed partial class WorkbenchViewModel
         var read = needs.Where(n => n.Needs.Qwen).Select(n => n.Image).ToList();
         var describe = needs.Where(n => n.Needs.Caption).Select(n => n.Image).ToList();
         var threshold = Document.Meta.Settings.Threshold;
-        Task<string?> Run(LlmPhase phase, Func<ILlmChat, Task> work) => RunOverride is { } run ? run(phase, work) : RunLlmAsync(phase, work, status, ct);
+        Task<string?> Run(LlmPhase phase, Func<ILlmChat, Task> work) => RunPhaseAsync(phase, work, status, ct);
 
         string? stopped = null;
         if (read.Count > 0)
@@ -246,6 +247,27 @@ public sealed partial class WorkbenchViewModel
         if (stopped is null && describe.Count > 0)
             stopped = await Run(LlmPhase.Caption, chat => DescribePagesAsync(chat, describe, readings, failures, job, ct, again));
         return stopped;
+    }
+
+    /// <summary>단계 하나를 돌린다 — 화면 점검이 끼운 것(<see cref="RunOverride"/>)이 있으면 그것으로.</summary>
+    private Task<string?> RunPhaseAsync(LlmPhase phase, Func<ILlmChat, Task> work, IProgress<string> status, CancellationToken ct) =>
+        RunOverride is { } run ? run(phase, work) : RunLlmAsync(phase, work, status, ct);
+
+    /// <summary>문장 쓸 때 그림도 보기: 줄 요청에 실을 그림의 긴 변(픽셀). 그림을 싣는 서버는 문맥이 작아(<see cref="LlmModel.PageContextSize"/>)
+    /// 그림 읽기(1600)보다 줄인다 — 긴 묘사 · 질문 · 답이 함께 들어가게.</summary>
+    private const int LinePictureSide = 1280;
+
+    /// <summary>2단계를 돌린다. 기본은 글 단계 하나(<see cref="ComposeAsync"/> · <see cref="ComposePicturesAsync"/>).
+    /// <paramref name="seePicture"/>(설계 2026-12-24): 이어지는 작품은 줄거리 · 전제를 글 단계에서 받고 장면 문장 · 다듬기는 그림을 싣는 단계에서
+    /// (모델을 한 번 더 켠다), 서로 다른 그림은 그림 단계 하나(<see cref="SeenLinesAsync"/>). 앞 단계가 멈추면 뒤 단계는 하지 않는다.
+    /// 멈춘 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 올린다.</summary>
+    internal async Task<string?> ComposeRunAsync(Composing into, bool separate, bool seePicture, List<string> failures, WorkJobViewModel job,
+        IProgress<string> status, CancellationToken ct)
+    {
+        if (!seePicture)
+            return await RunPhaseAsync(LlmPhase.Text, chat => separate ? ComposePicturesAsync(chat, into, job, ct) : ComposeAsync(chat, into, job, ct), status, ct);
+        if (!separate && await RunPhaseAsync(LlmPhase.Text, chat => StoryAsync(Reader(chat), into, job, ct), status, ct) is { } stopped) return stopped;
+        return await RunPhaseAsync(LlmPhase.Pages, chat => SeenLinesAsync(chat, into, separate, failures, job, ct), status, ct);
     }
 
     /// <summary>읽은 내용 지우기에서 지울 것: 원본이 있는 그림의 읽은 내용 수, 원본이 없어 남길 수, 지난 결과가 있는지.</summary>
@@ -363,23 +385,29 @@ public sealed partial class WorkbenchViewModel
     /// <summary>JoyCaption만의 문장 단계: 그림마다 원본을 줄여 JPEG로 → JoyCaption이 문장 하나. 원본이 없거나 열리지 않으면 그 그림만 <paramref name="failures"/>에.</summary>
     internal Task DirectLinesAsync(ILlmChat chat, Composing into, List<string> failures, WorkJobViewModel job, CancellationToken ct)
     {
+        var reader = new SentenceReading(chat) { Log = LogUnreadable };
+        return reader.CaptionLinesAsync(into.Linked, JpegOf(failures), into.Answers, LineProgress(into.Linked.Count, job), ct);
+    }
+
+    /// <summary>그림마다 원본을 줄여 JPEG로(긴 변 <paramref name="side"/>, 없으면 그림 읽기와 같게). 원본이 없거나 열리지 않으면 null —
+    /// 그 그림은 <paramref name="failures"/>에(뒤에 <paramref name="then"/>를 붙여).</summary>
+    private Func<PageNote, CancellationToken, Task<byte[]?>> JpegOf(List<string> failures, int? side = null, string then = "")
+    {
         var sources = Document.Meta.Images.ToDictionary(i => i.Id, i => i.SourcePath, StringComparer.Ordinal);
-        async Task<byte[]?> Jpeg(PageNote page, CancellationToken token)
+        return async (page, token) =>
         {
             if (sources.GetValueOrDefault(page.ImageId) is not { } path || !File.Exists(path))
             {
-                lock (failures) failures.Add($"{page.Name} — 원본 파일이 없습니다");
+                lock (failures) failures.Add($"{page.Name} — 원본 파일이 없습니다{then}");
                 return null;
             }
-            try { return await Task.Run(() => ImageLoader.EncodeJpeg(path), token); }
+            try { return await Task.Run(() => side is { } s ? ImageLoader.EncodeJpeg(path, s) : ImageLoader.EncodeJpeg(path), token); }
             catch (ImageLoadException ex)
             {
-                lock (failures) failures.Add($"{ex.FileName} — {ex.Reason}");
+                lock (failures) failures.Add($"{ex.FileName} — {ex.Reason}{then}");
                 return null;
             }
-        }
-        var reader = new SentenceReading(chat) { Log = LogUnreadable };
-        return reader.CaptionLinesAsync(into.Linked, Jpeg, into.Answers, LineProgress(into.Linked.Count, job), ct);
+        };
     }
 
     /// <summary>서버를 켜고 일을 시킨다. 메모리가 모자라면 [다시 확인]으로 되풀이할 수 있다.
@@ -525,6 +553,14 @@ public sealed partial class WorkbenchViewModel
     internal async Task ComposeAsync(ILlmChat chat, Composing into, WorkJobViewModel job, CancellationToken ct)
     {
         var reader = Reader(chat);
+        await StoryAsync(reader, into, job, ct);
+        await reader.LinesAsync(LinesContext(into), into.Linked, into.Answers, LineProgress(into.Linked.Count, job), ct);
+        await MendAsync(reader, into, story: true, job, ct);
+    }
+
+    /// <summary>줄거리 정리: 사실 → 전제 후보. 오류면 전제 없이 장면 문장만 받는다(<see cref="Composing.FactsError"/>).</summary>
+    private async Task StoryAsync(SentenceReading reader, Composing into, WorkJobViewModel job, CancellationToken ct)
+    {
         AnalysisText = "줄거리 정리 중";
         job.Phase("줄거리 정리");
         try
@@ -537,9 +573,21 @@ public sealed partial class WorkbenchViewModel
             AppLog.Exception("줄거리 정리 요청 실패", ex);
             into.FactsError = Why(ex);
         }
-        var context = into.Premises.FirstOrDefault()?.En ?? "";
-        await reader.LinesAsync(context, into.Linked, into.Answers, LineProgress(into.Linked.Count, job), ct);
-        await MendAsync(reader, into, story: true, job, ct);
+    }
+
+    /// <summary>장면 문장의 맥락: 첫 전제 후보(고르기 전이라).</summary>
+    private static string LinesContext(Composing into) => into.Premises.FirstOrDefault()?.En ?? "";
+
+    /// <summary>문장 쓸 때 그림도 보기(설계 2026-12-24): 그림을 싣는 서버에서 쪽마다 그 그림을 실어 장면 문장을 하나씩 쓰고, 같은 서버에서 하나씩 다듬는다
+    /// (다듬기는 글만 — 문제 낱말만 고친다). 원본이 없거나 열리지 않는 그림은 묘사만으로 쓰고 <paramref name="failures"/>에 적는다.</summary>
+    internal async Task SeenLinesAsync(ILlmChat chat, Composing into, bool separate, List<string> failures, WorkJobViewModel job, CancellationToken ct)
+    {
+        var reader = Reader(chat);
+        var pictureOf = JpegOf(failures, LinePictureSide, "(그림 없이 묘사만으로 썼습니다)");
+        var progress = LineProgress(into.Linked.Count, job);
+        if (separate) await reader.PictureLinesAsync(into.Linked, into.Answers, progress, ct, pictureOf);
+        else await reader.LinesAsync(LinesContext(into), into.Linked, into.Answers, progress, ct, pictureOf);
+        await MendAsync(reader, into, story: !separate, job, ct, oneAtATime: true);
     }
 
     /// <summary>2단계(서로 다른 그림): 줄거리와 전제를 묻지 않고 카드에 연결된 그림마다 한 문장. 답을 못 읽은 그림은 빈 문장으로 남겨 확인 창에서 알린다.</summary>
@@ -551,12 +599,12 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>자동 다듬기(설계 2026-12-24): 줄을 다 쓴 뒤 생김새 · 없는 것을 말하는 말 · 추측 말이 남은 줄만 같은 모델이 고친다(영어만).
-    /// 서버가 멎어 줄 쓰기를 그만두었으면 하지 않는다.</summary>
-    private async Task MendAsync(SentenceReading reader, Composing into, bool story, WorkJobViewModel job, CancellationToken ct)
+    /// 서버가 멎어 줄 쓰기를 그만두었으면 하지 않는다. <paramref name="oneAtATime"/>: 그림을 싣는 서버(처리 칸 하나)에서.</summary>
+    private async Task MendAsync(SentenceReading reader, Composing into, bool story, WorkJobViewModel job, CancellationToken ct, bool oneAtATime = false)
     {
         int total = SentenceReading.ToFix(into.Answers.Lines);
         if (total == 0 || into.Answers.GaveUp) return;
-        into.Mended = await reader.FixLinesAsync(into.Linked, into.Answers.Lines, story, LineProgress(total, job, "문장 다듬기", "문장 다듬기"), ct);
+        into.Mended = await reader.FixLinesAsync(into.Linked, into.Answers.Lines, story, LineProgress(total, job, "문장 다듬기", "문장 다듬기"), ct, oneAtATime);
     }
 
     /// <summary>장면 문장을 묻는 쪽(처음 · 다시 만들기 · [다시 받기] 모두). 켜진 축이 고르는 시각 칸(표정 · 시점 · 포즈 · 체위)은 묻지 않는다 —

@@ -8,12 +8,14 @@ using DanbooruTagGen.Llm;
 namespace DanbooruTagGen.App.Views.Workbench;
 
 /// <summary>문장 분석을 어떻게 시작할지. <see cref="Reread"/>면 이미 읽은 그림도 다시 읽는다. <see cref="Reopen"/>이면 모델을 돌리지 않고 지난 결과로 창만 연다.
-/// <see cref="Mode"/>: 고른 언어 모델과 JoyCaption 켜기. <see cref="RereadDifferent"/>: 다르게 읽은 그림(다른 모델 · 예전 방식)도 다시 읽는다.</summary>
+/// <see cref="Mode"/>: 고른 언어 모델과 JoyCaption 켜기. <see cref="RereadDifferent"/>: 다르게 읽은 그림(다른 모델 · 예전 방식)도 다시 읽는다.
+/// <see cref="SeePicture"/>: 장면 문장을 쓸 때 그 그림도 모델에 보인다(칸에 고른 그대로 — JoyCaption만이면 쓰지 않을 뿐 고른 것은 남긴다).</summary>
 public sealed record ReadStart(ImagesKind Kind, bool Reread)
 {
     public bool Reopen { get; init; }
     public ReadMode Mode { get; init; } = new(LlmModels.Qwen3Vl8B.Id, Caption: false);
     public bool RereadDifferent { get; init; }
+    public bool SeePicture { get; init; }
 }
 
 /// <summary>첫 창에 보일 수: 새로 읽을 그림, 이미 읽은 그림, 그 가운데 지금 고른 방식과 다르게 읽은 그림(원본이 있어 다시 읽을 수 있는 것).</summary>
@@ -32,7 +34,7 @@ public sealed class ReadKindDialog : Window
 {
     private readonly RadioButton _story, _separate;
     private readonly ComboBox _model;
-    private readonly CheckBox _caption;
+    private readonly CheckBox _caption, _seePicture;
     private readonly TextBlock _counts;
     private readonly StackPanel _buttons;
     private readonly Func<ImagesKind, ReadMode, ReadCounts> _count;
@@ -44,7 +46,9 @@ public sealed class ReadKindDialog : Window
     private ReadStart? _result;
 
     /// <param name="clear">[읽은 내용 지우기…]가 할 일(확인을 받아 지웠으면 참). 지울 것이 없으면 null — 버튼이 없다.</param>
-    internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last, Func<Window, bool>? clear = null)
+    /// <param name="seePicture">[문장 쓸 때 그림도 보기]에 골라 둘 것(지난번에 고른 것).</param>
+    internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last, Func<Window, bool>? clear = null,
+        bool seePicture = false)
     {
         _count = counts;
         _remembered = remembered;
@@ -81,6 +85,15 @@ public sealed class ReadKindDialog : Window
             },
         };
         panel.Children.Add(_caption);
+        _seePicture = new CheckBox
+        {
+            IsChecked = seePicture,
+            Margin = new Thickness(0, 0, 0, 4),
+            Content = new TextBlock { Text = SeePictureText, TextWrapping = TextWrapping.Wrap },
+            ToolTip = "장면 문장을 쓸 때 묘사와 함께 그 그림을 모델에 보여 줍니다. 묘사가 틀린 곳(그림에 없는 사람 · 다른 손 위치 등)을 그림대로 쓰기 쉽습니다.\n" +
+                      "문장을 하나씩 받아 느리고, 이어지는 작품은 줄거리 정리 뒤 모델을 한 번 더 켭니다.",
+        };
+        panel.Children.Add(_seePicture);
 
         _counts = Muted("");
         panel.Children.Add(_counts);
@@ -98,16 +111,21 @@ public sealed class ReadKindDialog : Window
 
     private const string DirectText = "JoyCaption만 — 그림을 보고 바로 문장(대사 · 줄거리 · 카드 태그는 쓰지 않음)";
 
+    internal const string SeePictureText = "문장 쓸 때 그림도 보기 — 그림대로 쓰기 쉽지만 문장마다 그림을 다시 봐서 느림";
+
     private static string ModelText(LlmModelSpec spec) => $"{spec.Name} — {LlmSetupDialog.About(spec)} ({spec.ApproxDownloadText})";
 
     /// <summary>고른 것, 취소면 null. <paramref name="counts"/>: 종류 · 방식으로 읽을 그림 수를 센다(고를 때마다 부른다).</summary>
     public static ReadStart? Ask(Window? owner, ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last = null,
-        Func<Window, bool>? clear = null)
+        Func<Window, bool>? clear = null, bool seePicture = false)
     {
-        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear) { Owner = owner ?? Application.Current.MainWindow };
+        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture) { Owner = owner ?? Application.Current.MainWindow };
         dialog.ShowDialog();
         return dialog._result;
     }
+
+    /// <summary>고른 것(화면 점검이 모달 없이 연 창에서 읽는다). 아직 고르지 않았거나 취소면 null.</summary>
+    internal ReadStart? Result => _result;
 
     private ImagesKind Kind => _separate.IsChecked == true ? ImagesKind.Separate : _story.IsChecked == true ? ImagesKind.Story : _remembered ?? ImagesKind.Story;
 
@@ -121,6 +139,7 @@ public sealed class ReadKindDialog : Window
         var mode = Mode;
         var c = _count(Kind, mode);
         _caption.IsEnabled = !mode.Direct;
+        _seePicture.IsEnabled = !mode.Direct;   // JoyCaption만은 그림을 보고 바로 쓴다
         _buttons.Children.Clear();
         _starts.Clear();
         if (_clear is not null) _buttons.Children.Add(ClearButton());
@@ -178,7 +197,7 @@ public sealed class ReadKindDialog : Window
         var b = new Button { Content = text, IsDefault = isDefault, Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(6, 0, 0, 0) };
         b.Click += (_, _) =>
         {
-            _result = shape(new ReadStart(Kind, Reread: false) { Mode = Mode });
+            _result = shape(new ReadStart(Kind, Reread: false) { Mode = Mode, SeePicture = _seePicture.IsChecked == true });
             Close();
         };
         _starts.Add(b);

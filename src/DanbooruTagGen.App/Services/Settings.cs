@@ -127,6 +127,9 @@ public sealed class Settings
     /// <summary>문장 확인 창에서 [다시 받기]에 쓸 모델("writer" · "caption" · "both"). null이면 받은 방식대로(JoyCaption만이면 JoyCaption).</summary>
     public string? ReviewRetryModel { get; set; }
 
+    /// <summary>문장 분석에서 장면 문장을 쓸 때 그 그림도 모델에 보인다(느림 — 문장을 하나씩, 이어지는 작품은 모델을 한 번 더 켠다). JoyCaption만이면 쓰지 않는다.</summary>
+    public bool LinesSeePicture { get; set; }
+
     /// <summary>문장 분석 전에 생성이 끝나길 기다리고 모델을 내리게 할 ComfyUI 주소.</summary>
     public string ComfyUiUrl { get; set; } = "http://127.0.0.1:8188";
 }

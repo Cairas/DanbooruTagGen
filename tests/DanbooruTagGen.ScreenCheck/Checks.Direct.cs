@@ -17,7 +17,7 @@ internal static partial class Checks
         string Texts() => string.Join(" | ", Find<TextBlock>(dialog).Select(t => t.Text));
         bool HasButton(string text) => Find<Button>(dialog).Any(b => b.Content as string == text && b.IsVisible && b.IsEnabled);
         var models = Find<ComboBox>(dialog).Single();
-        var joy = Find<CheckBox>(dialog).Single();
+        var joy = JoyBox(dialog);
         int directAt = LlmModels.Writers.Count;   // 글 모델들 다음 맨 끝
         Expect("모델 목록에 JoyCaption만", models.Items.Count == directAt + 1 && models.Items[directAt] is string direct && direct.StartsWith("JoyCaption만", StringComparison.Ordinal));
         await Do("JoyCaption만 고르기", () => models.SelectedIndex = directAt, dialog);

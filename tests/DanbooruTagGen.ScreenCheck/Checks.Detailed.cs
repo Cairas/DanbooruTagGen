@@ -83,6 +83,7 @@ internal static partial class Checks
 
         CardTagsCheck(workbench, job);
         await FirstDialogAsync();
+        await SeePictureAsync(workbench, job);
         await DirectAsync(workbench, job);
         await ClearReadingsAsync(workbench);
         await PictureStrengthAsync(workbench);
@@ -135,7 +136,7 @@ internal static partial class Checks
         Expect("다르게 읽은 그림 수", Texts().Contains("다르게(다른 모델이나 예전 방식으로) 읽은 그림 2장", StringComparison.Ordinal), Texts());
         Expect("그것만 다시 읽는 버튼 · 정리만 · 모두 다시", HasButton("다르게 읽은 것도 다시 읽기") && HasButton("읽은 것으로 정리만") && HasButton("모두 다시 읽기") && !HasButton("시작"));
         var models = Find<ComboBox>(dialog).Single();
-        var joy = Find<CheckBox>(dialog).Single();
+        var joy = JoyBox(dialog);
         Expect("모델 고르기 네 가지 · JoyCaption 칸", models.Items.Count == 4 && Texts().Contains("그림 묘사에 JoyCaption 쓰기", StringComparison.Ordinal));
         var labels = models.Items.OfType<string>().ToList();
         Expect("모델마다 무엇이 다른지(쓰던 순서로 말하지 않음)", labels.Count == 4 && labels[0] == "Qwen3-VL 8B — 기본: 자세함과 속도의 균형 (약 6.2 GB)"

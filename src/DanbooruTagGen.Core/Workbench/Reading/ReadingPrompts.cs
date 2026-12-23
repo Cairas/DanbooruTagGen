@@ -131,12 +131,12 @@ public static class ReadingPrompts
 
         One page of this story:
         dialogue/narration: @TEXT@
-        picture: @SCENE@@TAGS@
+        picture: @SCENE@@SEEN@@TAGS@
 
         Reply with JSON only:
         {
          "nude_or_sex": true only if the main picture shows the woman's bare breasts or genitals, or a sexual act; a kiss, a clothed touch, or a page that is mostly other people talking is false,
-         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment. First what she is doing@POSE@ and where everyone's bodies are; then exactly where each hand is and what it touches; then what she wears as it is seen (name what is bare rather than what is missing), notable props and where,@EXPRESSION@@CAMERA@ and anything she does toward the camera or the person watching. Use plain, concrete words. Mention only people, objects and actions that the picture description shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age. If false: empty string",
+         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment. First what she is doing@POSE@ and where everyone's bodies are; then exactly where each hand is and what it touches; then what she wears as it is seen (name what is bare rather than what is missing), notable props and where,@EXPRESSION@@CAMERA@ and anything she does toward the camera or the person watching. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age. If false: empty string",
          "line_ko": "the same sentence in Korean, or empty string"
         }
         """;
@@ -146,11 +146,11 @@ public static class ReadingPrompts
     // 혼자면 쓰지 말라고 하면 더 늘었다(15) — 보이는 사람 모두를 쓰라고만 한다(0).
     private const string PictureAsk = """
         The picture stands on its own; it has nothing to do with any other picture.
-        picture: @SCENE@@TAGS@
+        picture: @SCENE@@SEEN@@TAGS@
 
         Reply with JSON only:
         {
-         "line": "@LENGTH@ telling an image generator what to draw. First who she is and what she is doing@POSE@, with everyone in the picture and what they do; then exactly where each hand is and what it touches, and where the bodies are; then what she wears as it is seen (name what is bare rather than what is missing) and how undressed she is, notable props,@EXPRESSION@@CAMERA@ and where. Use plain, concrete words. Mention only people, objects and actions that the picture description shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age.",
+         "line": "@LENGTH@ telling an image generator what to draw. First who she is and what she is doing@POSE@, with everyone in the picture and what they do; then exactly where each hand is and what it touches, and where the bodies are; then what she wears as it is seen (name what is bare rather than what is missing) and how undressed she is, notable props,@EXPRESSION@@CAMERA@ and where. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age.",
          "line_ko": "the same sentence in Korean"
         }
         """;
@@ -170,6 +170,10 @@ public static class ReadingPrompts
     private const string TagsNote =
         "\nAlready in the prompt as tags: @TAGS@. Do not contradict them and do not just list them again; they do not add anyone or anything to this picture. " +
         "Spend the words on what tags cannot say: who does what to whom, where hands and bodies are,@POSEDETAIL@ how people and objects relate.";
+
+    // 문장 쓸 때 그림도 보기(설계 2026-12-24): 묘사는 다른 모델(JoyCaption 등)이 쓴 것이라 틀릴 수 있다 — 그림과 다르면 그림을 따른다.
+    private const string Seen =
+        "\nThe picture itself is attached. This description was written by another model and can be wrong: where the two disagree, follow the picture.";
 
     /// <summary>장면 문장 길이(사용자 결정 2026-12-24): 짧은 문장 2~3개, 한 문장 <see cref="SentenceWords"/>낱말 이하,
     /// 합쳐 이어지는 작품 <see cref="StoryWords"/> · 서로 다른 그림과 JoyCaption만 <see cref="PictureWords"/>낱말(전제가 따로 없어 더 담는다).</summary>
@@ -270,23 +274,27 @@ public static class ReadingPrompts
 
     /// <summary>서로 다른 그림 한 장의 문장. 다른 그림 · 전제 · 대사는 보이지 않는다.
     /// <paramref name="tags"/>: 그 그림의 카드 · 고정 태그 낱말(<see cref="TagHints.Words"/>) — 비면 넣지 않는다.
-    /// <paramref name="elsewhere"/>: 레시피의 켜진 축이 고르는 칸 — 문장에 쓰지 않는다(한 줄에서 부딪힌다).</summary>
-    public static string Picture(string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None) =>
-        Fill(PictureAsk.Replace("@LENGTH@", Length(PictureWords)), tags, elsewhere, " and their pose").Replace("@SCENE@", scene);
+    /// <paramref name="elsewhere"/>: 레시피의 켜진 축이 고르는 칸 — 문장에 쓰지 않는다(한 줄에서 부딪힌다).
+    /// <paramref name="seen"/>: 그 그림을 함께 싣는다 — 묘사와 다르면 그림을 따르라고 한다.</summary>
+    public static string Picture(string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false) =>
+        Fill(PictureAsk.Replace("@LENGTH@", Length(PictureWords)), tags, elsewhere, " and their pose", seen).Replace("@SCENE@", scene);
 
-    public static string Line(string premise, string text, string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None) =>
-        Fill(LineAsk.Replace("@LENGTH@", Length(StoryWords)), tags, elsewhere, " and her pose")
+    /// <summary>이어지는 작품 한 쪽의 문장. <paramref name="seen"/>은 <see cref="Picture"/>와 같다.</summary>
+    public static string Line(string premise, string text, string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false) =>
+        Fill(LineAsk.Replace("@LENGTH@", Length(StoryWords)), tags, elsewhere, " and her pose", seen)
             .Replace("@PREMISE@", premise)
             .Replace("@TEXT@", string.IsNullOrWhiteSpace(text) ? "(none)" : text)
             .Replace("@SCENE@", scene);
 
-    private static string Fill(string ask, string tags, Elsewhere elsewhere, string pose)
+    private static string Fill(string ask, string tags, Elsewhere elsewhere, string pose, bool seen)
     {
         bool expression = elsewhere.HasFlag(Elsewhere.Expression), camera = elsewhere.HasFlag(Elsewhere.Viewpoint);
         bool posed = elsewhere.HasFlag(Elsewhere.Pose), position = elsewhere.HasFlag(Elsewhere.Position);
         var note = string.IsNullOrWhiteSpace(tags) ? ""
             : TagsNote.Replace("@TAGS@", tags.Trim()).Replace("@POSEDETAIL@", posed ? "" : " details of the pose,");
         return ask
+            .Replace("@SEEN@", seen ? Seen : "")
+            .Replace("@SHOWN@", seen ? "the picture" : "the picture description")
             .Replace("@TAGS@", note)
             .Replace("@PLAIN@", Plain)
             .Replace("@NOLOOKS@", NoLooks)
