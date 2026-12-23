@@ -75,6 +75,14 @@ public sealed class LlmSetupDialog : Window
     internal static string Purpose(LlmModelSpec spec) =>
         spec.Id == LlmModels.JoyCaption.Id ? "그림을 자세히 묘사하는 모델" : "그림을 읽어 전제·장면 문장을 만드는 언어 모델";
 
+    /// <summary>모델마다 무엇이 다른지 한 줄(문장 분석 창의 모델 고르기 · 언어 모델 창). 쓰던 순서가 아니라 성격으로 말한다.</summary>
+    internal static string About(LlmModelSpec spec) =>
+        spec.Id == LlmModels.Qwen3Vl8B.Id ? "기본: 자세함과 속도의 균형"
+        : spec.Id == LlmModels.Qwen35_9B.Id ? "8B의 다음 세대: 조금 더 크고, 이 앱에서는 덜 써 봄"
+        : spec.Id == LlmModels.Qwen3Vl4B.Id ? "가볍고 빠름: 게임과 함께 써도 여유, 대신 덜 자세함"
+        : spec.Id == LlmModels.JoyCaption.Id ? "그림 묘사만: 길고 자세히 묘사, 대사는 잘 못 읽음"
+        : Purpose(spec);
+
     /// <summary>모델이 준비됐으면(이미 있었거나 받았거나 지정했으면) true. <paramref name="spec"/>이 없으면 글을 쓰는 모델(<see cref="LlmService.Writer"/>).</summary>
     public static bool EnsureReady(Window? owner, LlmService llm, LlmModelSpec? spec = null)
     {

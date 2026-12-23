@@ -55,8 +55,8 @@ public sealed class LlmModelsWindow : Window
         bool own = _llm.IsOwn(spec);
         long bytes = _llm.InstalledBytes(spec);
         string state = own ? "가진 파일을 씀 — 지우지 않습니다" : bytes > 0 ? $"받음 · {bytes / 1e9:0.0} GB" : "받지 않음";
-        if (spec.Id == _llm.Writer.Id) state += " · 글 모델로 쓰는 중";
-        else if (spec.Id == LlmModels.JoyCaption.Id && (_llm.Caption || _llm.Direct)) state += " · 문장 분석에서 쓰는 중";
+        if (spec.Id == _llm.Writer.Id) state += " · 지금 고른 글 모델(문장 분석 · 문장 만들기 · 고치기)";
+        else if (spec.Id == LlmModels.JoyCaption.Id && (_llm.Caption || _llm.Direct)) state += " · 문장 분석에 켜 둠";
 
         var dock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
         if (!own)
@@ -73,7 +73,8 @@ public sealed class LlmModelsWindow : Window
         }
         var about = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
         about.Children.Add(new TextBlock { Text = spec.Name, FontWeight = FontWeights.SemiBold });
-        about.Children.Add(Muted($"{LlmSetupDialog.Purpose(spec)} · {state}"));
+        about.Children.Add(Muted(LlmSetupDialog.About(spec)));
+        about.Children.Add(Muted(state));
         dock.Children.Add(about);
         return dock;
     }

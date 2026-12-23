@@ -92,7 +92,8 @@ internal static partial class Checks
             string Texts() => string.Join(" | ", Find<TextBlock>(window).Select(t => t.Text));
             Expect("모델 넷 · 상태 · 버튼", LlmModels.All.All(s => Texts().Contains(s.Name, StringComparison.Ordinal))
                 && Find<Button>(window).Count(b => b.Content as string == "받기…") == 2 && Find<Button>(window).Count(b => b.Content as string == "지우기") == 2
-                && Texts().Contains("글 모델로 쓰는 중", StringComparison.Ordinal) && Texts().Contains("서버 파일(약 0.6 GB)", StringComparison.Ordinal), Texts());
+                && Texts().Contains("지금 고른 글 모델(문장 분석 · 문장 만들기 · 고치기)", StringComparison.Ordinal) && Texts().Contains("가볍고 빠름", StringComparison.Ordinal)
+                && Texts().Contains("그림 묘사만", StringComparison.Ordinal) && Texts().Contains("서버 파일(약 0.6 GB)", StringComparison.Ordinal), Texts());
             window.Close();
         }
         finally

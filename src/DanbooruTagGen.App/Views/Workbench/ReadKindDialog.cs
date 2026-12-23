@@ -98,10 +98,7 @@ public sealed class ReadKindDialog : Window
 
     private const string DirectText = "JoyCaption만 — 그림을 보고 바로 문장(대사 · 줄거리 · 카드 태그는 쓰지 않음)";
 
-    private static string ModelText(LlmModelSpec spec) =>
-        spec.Id == LlmModels.Qwen3Vl8B.Id ? $"{spec.Name} (지금까지 쓰던 것)"
-        : spec.Id == LlmModels.Qwen3Vl4B.Id ? $"{spec.Name} (가볍고 빠름, 덜 자세함, {spec.ApproxDownloadText} 받음)"
-        : $"{spec.Name} (새 세대, {spec.ApproxDownloadText} 받음)";
+    private static string ModelText(LlmModelSpec spec) => $"{spec.Name} — {LlmSetupDialog.About(spec)} ({spec.ApproxDownloadText})";
 
     /// <summary>고른 것, 취소면 null. <paramref name="counts"/>: 종류 · 방식으로 읽을 그림 수를 센다(고를 때마다 부른다).</summary>
     public static ReadStart? Ask(Window? owner, ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last = null,

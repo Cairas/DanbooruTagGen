@@ -137,8 +137,10 @@ internal static partial class Checks
         var models = Find<ComboBox>(dialog).Single();
         var joy = Find<CheckBox>(dialog).Single();
         Expect("모델 고르기 네 가지 · JoyCaption 칸", models.Items.Count == 4 && Texts().Contains("그림 묘사에 JoyCaption 쓰기", StringComparison.Ordinal));
-        Expect("가벼운 4B는 덜 자세하다고", models.Items[2] is string light && light.StartsWith("Qwen3-VL 4B (가볍고 빠름, 덜 자세함, 약 3.3 GB 받음)", StringComparison.Ordinal),
-            models.Items[2] as string ?? "");
+        var labels = models.Items.OfType<string>().ToList();
+        Expect("모델마다 무엇이 다른지(쓰던 순서로 말하지 않음)", labels.Count == 4 && labels[0] == "Qwen3-VL 8B — 기본: 자세함과 속도의 균형 (약 6.2 GB)"
+            && labels[1].StartsWith("Qwen3.5 9B — 8B의 다음 세대", StringComparison.Ordinal) && labels[2].StartsWith("Qwen3-VL 4B — 가볍고 빠름", StringComparison.Ordinal)
+            && labels[2].Contains("덜 자세함", StringComparison.Ordinal) && !labels.Any(l => l.Contains("쓰던", StringComparison.Ordinal)), string.Join(" | ", labels));
         await Do("JoyCaption 켜기", () => joy.IsChecked = true, dialog);
         Expect("켜면 다시 셈", asked.LastOrDefault() is { Caption: true } && Texts().Contains("읽은 그림 5장 —", StringComparison.Ordinal), Texts());
         await Do("Qwen3.5 고르기", () => models.SelectedIndex = 1, dialog);
