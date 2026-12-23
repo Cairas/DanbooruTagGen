@@ -102,14 +102,14 @@ public class ReadingParserTests
             Assert.Contains("the woman's looks - hair colour or style, eye colour, skin colour, body type", p);
         Assert.Contains("In \"scene\" do not describe the woman's looks", ReadingPrompts.Page(null));
         Assert.Contains("where, her expression, the camera angle, and anything", ReadingPrompts.Line("pr", "", "sc"));
-        Assert.Contains("notable props, her expression, the camera angle, where.", ReadingPrompts.Picture("sc"));
+        Assert.Contains("notable props, her expression, the camera angle, and where.", ReadingPrompts.Picture("sc"));
         foreach (var p in new[] { ReadingPrompts.Line("pr", "", "sc", "", Elsewhere.Expression), ReadingPrompts.Picture("sc", "", Elsewhere.Expression) })
         {
             Assert.DoesNotContain("her expression", p);
             Assert.Contains("Do not describe her facial expression; it is chosen separately.", p);
         }
         Assert.Contains("where, the camera angle, and anything", ReadingPrompts.Line("pr", "", "sc", "", Elsewhere.Expression));
-        Assert.Contains("notable props, the camera angle, where.", ReadingPrompts.Picture("sc", "", Elsewhere.Expression));
+        Assert.Contains("notable props, the camera angle, and where.", ReadingPrompts.Picture("sc", "", Elsewhere.Expression));
     }
 
     [Fact]
