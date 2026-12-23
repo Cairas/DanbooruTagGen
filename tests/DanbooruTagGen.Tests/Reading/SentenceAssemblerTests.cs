@@ -8,6 +8,16 @@ namespace DanbooruTagGen.Tests.Reading;
 
 public class SentenceAssemblerTests
 {
+    // 장면 문장은 짧은 문장 2~3개다(2026-12-24) — 가중치 꼴 하나로 들어가고 끝 마침표만 떼인다(속 마침표는 남는다)
+    [Fact]
+    public void ManySentences_OneWeightedTag_OnlyLastPeriodDropped()
+    {
+        var en = LineFinish.En("A woman kneels on the bed. Her hands grip the sheets. A lamp stands by the window.");
+        Assert.Equal("A woman kneels on the bed. Her hands grip the sheets. A lamp stands by the window", en);
+        Assert.Equal("(A woman kneels on the bed. Her hands grip the sheets. A lamp stands by the window:1.7)",
+            SentenceAssembler.Weighted(en!, SentenceAssembler.SceneWeight));
+    }
+
     /// <summary>고정 슬롯 하나(태그 a), 장면 묶음 하나(카드 c1·c2), 이미지 i1→c1, i2→c2.</summary>
     private static (Recipe Recipe, WorkbenchMeta Meta, FixedSlot Fixed, AlternativeSlot Scenes) Setup(bool withFixed = true)
     {
