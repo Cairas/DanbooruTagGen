@@ -739,4 +739,144 @@ public class SentenceReadingTests
         Assert.DoesNotContain("their pose", every);
         Assert.DoesNotContain("her expression,", every);
     }
+
+    // ── 자동 다듬기(설계 2026-12-24): 남은 생김새 · 없는 것을 말하는 말 · 추측 말만 고치게 한다 ──
+
+    private const string Flawed = "A woman kneels on the bed and she is not wearing panties while she seems to smile at the camera";
+    private const string Mended = "A woman kneels on the bed in only a shirt, her hips bare, and smiles at the camera";
+
+    private static ChatReply MendedReply => ScriptedChat.Ok($$"""{"line":"{{Mended}}"}""");
+
+    [Fact]
+    public async Task FixLine_NothingToFix_DoesNotAsk()
+    {
+        var chat = new ScriptedChat(MendedReply);
+        Assert.Null(await new SentenceReading(chat).FixLineAsync(Note("1", "scene"), "A woman kneels on the bed and smiles at the camera", story: false, CancellationToken.None));
+        Assert.Empty(chat.Asks);
+    }
+
+    [Fact]
+    public async Task FixLine_NamesTheProblemWords_KeepsTheRest()
+    {
+        var chat = new ScriptedChat(MendedReply);
+        var en = await new SentenceReading(chat).FixLineAsync(Note("1", "A woman with long blonde hair kneels on a bed"), Flawed, story: true, CancellationToken.None);
+
+        Assert.Equal(Mended, en);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Equal(0.3, ask.Temperature);
+        Assert.Null(ask.Jpeg);
+        Assert.Contains(Flawed, ask.User);
+        Assert.Contains("\"not\"", ask.User);
+        Assert.Contains("\"seems\"", ask.User);
+        Assert.DoesNotContain("blonde", ask.User);   // 묘사의 생김새는 덜고 준다 — 따라 쓰지 않게
+        Assert.Contains("keep everything else as it is", ask.User);
+        Assert.Contains("Do not add any person, object or action", ask.User);
+        Assert.Contains("at most 50 words in total", ask.User);   // 이어지는 작품의 길이 규칙
+        Assert.DoesNotContain("the woman's looks", ask.User);   // 없는 문제는 말하지 않는다
+    }
+
+    [Fact]
+    public async Task FixLine_LeftoverLooks_AskedToTakeThemOut()
+    {
+        const string looks = "The woman's long blonde hair spills over the pillow as she kneels on the bed and smiles at the camera";
+        const string mended = "Her hair spills over the pillow as she kneels on the bed and smiles at the camera";
+        var chat = new ScriptedChat(ScriptedChat.Ok($$"""{"line":"{{mended}}"}"""));
+        Assert.Equal(mended, await new SentenceReading(chat).FixLineAsync(Note("1", "scene"), looks, story: false, CancellationToken.None));
+        var ask = Assert.Single(chat.Asks).User;
+        Assert.Contains("the woman's looks", ask);
+        Assert.Contains("\"long blonde hair\"", ask);
+        Assert.Contains("at most 60 words in total", ask);
+        Assert.DoesNotContain("what is absent", ask);
+    }
+
+    // 받지 않는 답: 그대로 · 처음 낱말 수의 60%보다 짧음 · 문제가 줄지 않음 · 못 읽음 — 더 뜨겁게(0.6) 한 번 더
+    [Theory]
+    [InlineData(Flawed)]
+    [InlineData("A woman kneels on the bed")]
+    [InlineData("A woman kneels on the bed and she is not wearing panties while she seems to grin at the camera")]
+    [InlineData("not json")]
+    public async Task FixLine_UnusableAnswer_TriesWarmer(string first)
+    {
+        var chat = new ScriptedChat(first == "not json" ? ScriptedChat.Ok(first) : ScriptedChat.Ok($$"""{"line":"{{first}}"}"""), MendedReply);
+        Assert.Equal(Mended, await new SentenceReading(chat).FixLineAsync(Note("1", "scene"), Flawed, story: false, CancellationToken.None));
+        Assert.Equal(new[] { 0.3, 0.6 }, chat.Asks.Select(a => a.Temperature));
+    }
+
+    [Fact]
+    public async Task FixLine_NoUsableAnswer_Null()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok($$"""{"line":"{{Flawed}}"}"""));
+        Assert.Null(await new SentenceReading(chat).FixLineAsync(Note("1", "scene"), Flawed, story: false, CancellationToken.None));
+        Assert.Equal(2, chat.Asks.Count);
+    }
+
+    [Fact]
+    public async Task FixLine_Truncated_AsksAgainWithMoreRoom()
+    {
+        var chat = new ScriptedChat(new ChatReply("""{"line":"A woman kneels on""", "length"), MendedReply);
+        Assert.Equal(Mended, await new SentenceReading(chat).FixLineAsync(Note("1", "scene"), Flawed, story: false, CancellationToken.None));
+        Assert.Equal(chat.Asks[0].MaxTokens * 2, chat.Asks[1].MaxTokens);
+    }
+
+    // 여러 줄: 이야기 쪽 · 못 받은 줄 · 빈 줄 · 고칠 것 없는 줄은 묻지 않는다. 오류가 난 줄은 비우고 나머지는 받는다
+    [Fact]
+    public async Task FixLines_OnlyFlaggedLines_AnErrorLeavesThatOneEmpty()
+    {
+        var pages = Enumerable.Range(1, 6).Select(i => Note($"{i}", $"scene-{i}")).ToList();
+        var lines = new SceneLine?[]
+        {
+            new(true, Flawed, "뜻"),
+            new(false, "", ""),
+            null,
+            new(true, "", ""),
+            new(true, "A woman kneels on the bed and smiles at the camera", "뜻"),
+            new(true, Flawed, "뜻"),
+        };
+        var chat = new AsyncChat((ask, _) => ask.User.Contains("scene-6")
+            ? throw new HttpRequestException("server error")
+            : Task.FromResult(MendedReply));
+        var done = new List<int>();
+        var mended = await new SentenceReading(chat).FixLinesAsync(pages, lines, story: false, new SyncProgress(done.Add), CancellationToken.None);
+
+        Assert.Equal(new[] { Mended, null, null, null, null, null }, mended);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.Equal(new[] { 1, 2 }, done.Order());
+        Assert.Equal(2, SentenceReading.ToFix(lines));   // 부르는 쪽이 진행 막대에 쓸 수
+    }
+
+    // 그림을 붙여 묻는 단계(문맥이 작다)에서는 하나씩
+    [Fact]
+    public async Task FixLines_OneAtATime_AsksOneByOne()
+    {
+        var pages = Enumerable.Range(1, 4).Select(i => Note($"{i}", $"scene-{i}")).ToList();
+        var lines = pages.Select(_ => (SceneLine?)new SceneLine(true, Flawed, "")).ToList();
+        AsyncChat Slow() => new(async (_, ct) => { await Task.Delay(20, ct); return MendedReply; });
+        var one = Slow();
+        await new SentenceReading(one).FixLinesAsync(pages, lines, story: false, null, CancellationToken.None, oneAtATime: true);
+        var together = Slow();
+        await new SentenceReading(together).FixLinesAsync(pages, lines, story: false, null, CancellationToken.None);
+        Assert.Equal(1, one.MaxInFlight);
+        Assert.True(together.MaxInFlight > 1, $"{together.MaxInFlight}");
+    }
+
+    // 서버가 멎으면 연달아 몇 번 뒤에는 묻지 않는다 — 고치지 못한 줄은 처음 문장 그대로
+    [Fact]
+    public async Task FixLines_ErrorsInARow_StopAsking()
+    {
+        var pages = Enumerable.Range(1, 30).Select(i => Note($"{i}", $"scene-{i}")).ToList();
+        var lines = pages.Select(_ => (SceneLine?)new SceneLine(true, Flawed, "")).ToList();
+        var chat = new AsyncChat(async (_, ct) => { await Task.Delay(5, ct); throw new HttpRequestException("refused"); });
+        var mended = await new SentenceReading(chat).FixLinesAsync(pages, lines, story: false, null, CancellationToken.None);
+        Assert.All(mended, Assert.Null);
+        Assert.True(chat.Asks.Count < 10, $"{chat.Asks.Count}번 물음");
+    }
+
+    [Fact]
+    public async Task FixLines_Cancelled_Throws()
+    {
+        using var cts = new CancellationTokenSource();
+        var chat = new AsyncChat(async (_, ct) => { cts.Cancel(); await Task.Delay(Timeout.Infinite, ct); return MendedReply; });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new SentenceReading(chat).FixLinesAsync(new[] { Note("1", "scene") }, new SceneLine?[] { new(true, Flawed, "") }, story: false, null, cts.Token));
+    }
 }

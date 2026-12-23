@@ -6,6 +6,32 @@ public class FixHistoryTests
 {
     private static FixVersion First => new("first", "처음", FixSource.First);
 
+    // 앱이 고친 판(설계 2026-12-24): 고친 문장으로 시작하고, 그것은 사람이 바꾼 것이 아니다. ↶로 처음 문장을 고르면 사람이 고른 것
+    [Fact]
+    public void Auto_StartsThere_UndoToFirstIsAChange()
+    {
+        var history = new FixHistory(First, new FixVersion("fixed", "", FixSource.Auto));
+        Assert.Equal(FixSource.Auto, history.Current.Source);
+        Assert.False(history.IsChanged);
+        Assert.True(history.CanUndo);
+
+        Assert.Equal("first", history.Undo().En);
+        Assert.True(history.IsChanged);
+        Assert.False(history.CanUndo);
+
+        Assert.True(history.Push(new FixVersion("FIXED", "", FixSource.Retry)));
+        Assert.False(history.IsChanged);   // 앱이 고친 문장과 같으면 바뀐 것이 아니다
+    }
+
+    [Fact]
+    public void Auto_SameAsFirst_IsNotAVersion()
+    {
+        var history = new FixHistory(First, new FixVersion(" FIRST ", "", FixSource.Auto));
+        Assert.Equal(FixSource.First, history.Current.Source);
+        Assert.False(history.CanUndo);
+        Assert.False(history.IsChanged);
+    }
+
     /// <summary>손으로 친 글자마다 판이 쌓이지 않는다 — 손 고침은 한 판을 덮어 쓴다.</summary>
     [Fact]
     public void HandThenRetryThenUndoTwice_IsFirst()

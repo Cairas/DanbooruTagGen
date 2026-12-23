@@ -44,6 +44,9 @@ public static class ReadingParser
 
     public static string? Summary(string json) => Read(json, o => Str(o, "summary"));
 
+    /// <summary>자동 다듬기의 답: 고친 영어 문장.</summary>
+    public static string? Fix(string json) => Read(json, o => Str(o, "line"));
+
     public static string? Korean(string json) => Read(json, o => Str(o, "korean"));
 
     /// <summary>한글이 한 글자라도 있는가.</summary>

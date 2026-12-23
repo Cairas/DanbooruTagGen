@@ -326,6 +326,81 @@ public sealed class SentenceReading(ILlmChat chat)
     private static readonly double[] AgainTemperatures = [0.7, 0.9];
     private static readonly double[] CaptionTemperatures = [0.6, 0.8];
 
+    /// <summary>자동 다듬기(설계 2026-12-24): 문장에 남은 문제 낱말(<see cref="LineIssues"/>)만 고치게 한다 — 영어만, 0.3 → 0.6.
+    /// 다듬기 거름(<see cref="LineFinish"/>)을 지나고, 처음과 다르고, 문제가 줄고, 처음 낱말 수의 <see cref="FixShare"/> 이상일 때만 받는다.
+    /// 고칠 것이 없으면 묻지 않는다. 받을 답이 없으면 null — 처음 문장 그대로 둔다(문제 표시는 남는다).</summary>
+    public async Task<string?> FixLineAsync(PageNote page, string en, bool story, CancellationToken ct)
+    {
+        var issues = LineIssues.Of(en);
+        if (!issues.Any) return null;
+        var prompt = FixPrompt(page, en, issues, story);
+        int tokens = FixTokens;
+        foreach (var temperature in FirstTemperatures)
+        {
+            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, tokens), ct).ConfigureAwait(false);
+            tokens = More(reply, FixTokens);
+            if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("문장 다듬기", reply); continue; }
+            if (LineFinish.En(raw) is { Length: > 0 } mended && Better(mended, en, issues)) return mended;
+        }
+        return null;
+    }
+
+    /// <summary>고칠 것이 있는 줄의 수(<see cref="FixLinesAsync"/>가 묻는 줄) — 부르는 쪽이 진행 막대에 쓴다.</summary>
+    public static int ToFix(IReadOnlyList<SceneLine?> lines) => lines.Count(NeedsFix);
+
+    /// <summary>여러 줄을 다듬는다(<see cref="FixLineAsync"/>). 결과는 <paramref name="lines"/> 순서로 받은 영어, 고치지 않았거나 못 고친 줄은 null.
+    /// 이야기 쪽 · 못 받은 줄 · 빈 줄 · 고칠 것 없는 줄은 묻지 않는다. 한 줄의 오류는 그 줄만 null로 두고, 연달아 <see cref="ErrorStreak"/>번이면
+    /// 나머지는 묻지 않는다(서버가 멎었다). 멈추면(취소) 예외를 올린다. <paramref name="done"/>에는 끝난 수를 알린다.
+    /// <paramref name="oneAtATime"/>: 그림을 실은 단계처럼 문맥이 작아 한꺼번에 묻지 못할 때.</summary>
+    public async Task<string?[]> FixLinesAsync(IReadOnlyList<PageNote> pages, IReadOnlyList<SceneLine?> lines, bool story, IProgress<int>? done,
+        CancellationToken ct, bool oneAtATime = false)
+    {
+        var result = new string?[lines.Count];
+        var todo = Enumerable.Range(0, Math.Min(pages.Count, lines.Count)).Where(i => NeedsFix(lines[i])).ToList();
+        if (todo.Count == 0) return result;
+        int degree = oneAtATime ? 1
+            : ChatParallel.Degree(todo.Select(i => new ChatAsk(null, FixPrompt(pages[i], lines[i]!.En, LineIssues.Of(lines[i]!.En), story), null, 0, FixTokens)));
+        var gate = new object();
+        int finished = 0, streak = 0;
+        await ChatParallel.MapAsync(todo, degree, async (i, _, token) =>
+        {
+            lock (gate)
+                if (streak >= ErrorStreak) return 0;   // 서버가 멎었다 — 기다리던 것은 묻지 않는다
+            try
+            {
+                var mended = await FixLineAsync(pages[i], lines[i]!.En, story, token).ConfigureAwait(false);
+                lock (gate)
+                {
+                    result[i] = mended;
+                    streak = 0;
+                    done?.Report(++finished);
+                }
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)   // 서버 오류 · 제한 시간 — 그 줄만. 멈춘 것(취소)은 그대로 올린다
+            {
+                Log?.Invoke($"문장 분석 · 문장 다듬기: 한 줄을 건너뜀 — {ex.GetType().Name}");
+                lock (gate)
+                {
+                    streak++;
+                    done?.Report(++finished);
+                }
+            }
+            return 0;
+        }, ct).ConfigureAwait(false);
+        return result;
+    }
+
+    private static bool NeedsFix(SceneLine? line) => line is { NudeOrSex: true, En.Length: > 0 } && LineIssues.Of(line.En).Any;
+
+    private static bool Better(string mended, string en, LineIssues before) =>
+        !Same(mended, en) && LineIssues.Of(mended).Count < before.Count && Words(mended) >= Math.Ceiling(Words(en) * FixShare);
+
+    /// <summary>고친 문장은 처음 낱말 수의 이만큼은 되어야 받는다 — 문제 낱말만 고치라고 했는데 많이 짧으면 자세한 것을 버린 것이다.</summary>
+    private const double FixShare = 0.6;
+
+    private static string FixPrompt(PageNote page, string en, LineIssues issues, bool story) =>
+        ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, issues, story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords);
+
     /// <summary>문장 하나의 한국어 뜻(손으로 고친 문장에 쓴다). 한글로 안 오면 빈 글.</summary>
     public async Task<string> KoreanAsync(string en, CancellationToken ct)
     {
@@ -383,6 +458,7 @@ public sealed class SentenceReading(ILlmChat chat)
     private const int CaptionLineTokens = 400;   // 60낱말 + 여유
     private const int LineTokens = 400;       // 한국어 뜻까지 담아 50낱말
     private const int PictureTokens = 520;    // 전제 몫까지 담아 길다(60낱말)
+    private const int FixTokens = 300;        // 영어만 60낱말 + 여유
 
     // 읽어 둔 설명에 생김새가 있으면 모델이 따라 쓴다 — 묻기 전에 덜어 낸다(이미 읽어 둔 그림에도 바로 듣는다).
     private string LinePrompt(string premise, PageNote page) =>

@@ -184,6 +184,47 @@ public static class ReadingPrompts
     public static string SceneRequest(bool story) =>
         $"this picture's scene, as 2 or 3 short sentences of at most {(story ? StoryWords : PictureWords)} words in total"; 
 
+    // 자동 다듬기(설계 2026-12-24): 문제 낱말을 짚어 주고 그것만 고치게 한다 — 통째로 다시 쓰면 처음 문장의 자세한 것을 잃는다.
+    private const string FixAsk = """
+        Below is the description of one picture and the English text written from it for an image generator. The text has a few problems.
+        Fix only those problems and keep everything else as it is: the same people, actions, clothing, places and details, in the same order.
+
+        picture: @SCENE@
+        text: @LINE@
+
+        Problems:
+        @PROBLEMS@
+        Do not add any person, object or action that the picture description does not show. Write @LENGTH@ in plain, concrete words.
+        Everyone is an adult: say woman and man, never girl or boy, and never mention age.
+        Reply with JSON only:
+        {"line": "the fixed text"}
+        """;
+
+    private const string FixLooks =
+        "- It describes the woman's looks (hair, eyes, skin, body type or non-human features), which are chosen separately: @WORDS@. Take these words out.";
+
+    private const string FixAbsent =
+        "- It says what is absent or missing: @WORDS@. Say what is visible instead (name what is bare rather than what is missing), or leave that part out.";
+
+    private const string FixVague = "- It guesses or uses vague or abstract words: @WORDS@. Say plainly what is seen, or leave that part out.";
+
+    /// <summary>자동 다듬기: <paramref name="line"/>의 문제 낱말(<paramref name="issues"/>)만 고치게 한다. 길이 규칙은 장면 문장과 같다(<paramref name="words"/>낱말).
+    /// <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것) — 묘사에 없는 것을 더하지 않게.</summary>
+    public static string Fix(string scene, string line, LineIssues issues, int words)
+    {
+        static string Quoted(IReadOnlyList<string> found) =>
+            string.Join(", ", found.Distinct(StringComparer.OrdinalIgnoreCase).Select(w => "\"" + w + "\""));
+        var problems = new List<string>();
+        if (issues.Looks.Count > 0) problems.Add(FixLooks.Replace("@WORDS@", Quoted(issues.Looks)));
+        if (issues.Absent.Count > 0) problems.Add(FixAbsent.Replace("@WORDS@", Quoted(issues.Absent)));
+        if (issues.Vague.Count > 0) problems.Add(FixVague.Replace("@WORDS@", Quoted(issues.Vague)));
+        return FixAsk
+            .Replace("@LENGTH@", Length(words))
+            .Replace("@PROBLEMS@", string.Join("\n", problems))
+            .Replace("@SCENE@", string.IsNullOrWhiteSpace(scene) ? "(none)" : scene.Trim())
+            .Replace("@LINE@", line.Trim());
+    }
+
     public const string CaptionSystem = "You are a helpful image captioner.";
 
     private const string NoteLine = "A note from the person checking this picture (it may be Korean; trust it over the tags): ";

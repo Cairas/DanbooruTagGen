@@ -1,17 +1,25 @@
 namespace DanbooruTagGen.Core.Fixing;
 
-/// <summary>한 판이 어디서 왔는지: 처음 받은 것, 다시 받은 것, 말로 고친 것, 손으로 고친 것.</summary>
-public enum FixSource { First, Retry, Refine, Hand }
+/// <summary>한 판이 어디서 왔는지: 처음 받은 것, 다시 받은 것, 말로 고친 것, 손으로 고친 것, 앱이 고친 것(자동 다듬기).</summary>
+public enum FixSource { First, Retry, Refine, Hand, Auto }
 
 /// <summary>고치기 도구의 한 판. <see cref="Ko"/>가 비면 뜻을 아직 받지 않았다(손으로 고친 판).
 /// <see cref="Payload"/>는 부르는 쪽이 판에 함께 둘 것(다시 읽은 그림 설명 등).</summary>
 public sealed record FixVersion(string En, string Ko, FixSource Source, object? Payload = null);
 
 /// <summary>고친 판을 차례로 쌓고 하나씩 되돌린다(설계 2026-12-22). 손으로 친 글자마다 쌓이지 않게 손 고침은 바로 앞 손 판을 덮는다.
-/// 같은 문장(대소문자 무시)은 새 판이 아니다.</summary>
-public sealed class FixHistory(FixVersion first)
+/// 같은 문장(대소문자 무시)은 새 판이 아니다. <c>auto</c>: 앱이 고친 판(설계 2026-12-24) — 있으면 그 판으로 시작하고, 바뀌었는지는 그 판과 견준다
+/// (앱이 고친 것은 사람이 고친 것이 아니다). ↶로 처음 판을 고르면 사람이 고른 것이다.</summary>
+public sealed class FixHistory
 {
-    private readonly List<FixVersion> _versions = [first];
+    private readonly List<FixVersion> _versions;
+    private readonly string _startEn;
+
+    public FixHistory(FixVersion first, FixVersion? auto = null)
+    {
+        _versions = auto is null || Same(auto.En, first.En) ? [first] : [first, auto];
+        _startEn = _versions[^1].En;
+    }
 
     public FixVersion Current => _versions[^1];
 
@@ -19,8 +27,8 @@ public sealed class FixHistory(FixVersion first)
 
     public bool CanUndo => _versions.Count > 1;
 
-    /// <summary>처음 받은 것과 문장이 다르다.</summary>
-    public bool IsChanged => !Same(Current.En, _versions[0].En);
+    /// <summary>시작한 판(앱이 고친 판이 있으면 그것)과 문장이 다르다 — 사람이 바꿨다.</summary>
+    public bool IsChanged => !Same(Current.En, _startEn);
 
     /// <summary>새 판을 쌓는다. 지금 판과 문장이 같으면 쌓지 않고 false.</summary>
     public bool Push(FixVersion version)

@@ -1,0 +1,52 @@
+using DanbooruTagGen.Core.Workbench.Reading;
+
+namespace DanbooruTagGen.Tests.Reading;
+
+public class LineIssuesTests
+{
+    // 고칠 것은 세 가지(설계 2026-12-24): 지우고 남은 생김새, 없는 것을 말하는 말, 추측 · 추상 말
+    [Fact]
+    public void Of_FindsLooksAbsentAndGuessWords()
+    {
+        var issues = LineIssues.Of("A woman with long blonde hair kneels on the bed. She is not wearing panties and seems eager in this taboo moment");
+        Assert.Equal(new[] { "long blonde hair" }, issues.Looks);
+        Assert.Equal(new[] { "not" }, issues.Absent);
+        Assert.Equal(new[] { "seems", "taboo" }, issues.Vague);
+        Assert.Equal(4, issues.Count);
+        Assert.True(issues.Any);
+    }
+
+    [Fact]
+    public void Of_ContractionsWithoutAndNothing_AreAbsent() =>
+        Assert.Equal(new[] { "doesn't", "without", "nothing" }, LineIssues.Of("She doesn't wear a bra, stands without shoes and holds nothing").Absent);
+
+    [Theory]
+    [InlineData("She appears to enjoy it, as if she wants more", new[] { "appears to", "as if" })]
+    [InlineData("Maybe she is probably waiting for something", new[] { "Maybe", "probably", "something" })]
+    [InlineData("A forbidden, secret affair in an intimate atmosphere", new[] { "forbidden", "secret", "intimate", "atmosphere" })]
+    public void Of_GuessAndAbstractWords_AreVague(string en, string[] vague) => Assert.Equal(vague, LineIssues.Of(en).Vague);
+
+    // 낱말 안에 든 no · not, 보이는 대로 쓴 appear, 남자의 생김새는 문제가 아니다
+    [Theory]
+    [InlineData("Her nose touches his knee and a knot of rope binds her wrists")]
+    [InlineData("She notices the camera now and takes a note from the table")]
+    [InlineData("A man appears in the doorway behind her")]
+    [InlineData("A man with short black hair holds her waist")]
+    [InlineData("A woman in a violet dress kneels on the bed")]
+    public void Of_LookAlikeWords_AreFine(string en) => Assert.False(LineIssues.Of(en).Any);
+
+    // 나온 만큼 센다 — 둘 중 하나만 고쳐도 줄어든 것이다
+    [Fact]
+    public void Of_CountsEachTime() => Assert.Equal(2, LineIssues.Of("She is not tied and not gagged").Count);
+
+    [Fact]
+    public void Of_Empty_NothingFound()
+    {
+        Assert.False(LineIssues.Of("").Any);
+        Assert.Equal(0, LineIssues.Of("   ").Count);
+    }
+
+    [Fact]
+    public void LookWords_Found_GivesHerLeftoverLooks_NotHis() =>
+        Assert.Equal(new[] { "green-eyed", "curvy" }, LookWords.Found("A green-eyed, curvy woman kisses a man with short black hair"));
+}

@@ -11,6 +11,8 @@ public static partial class PictureLineCheck
     public const string TooLong = "문장이 너무 김";
     public const string Looks = "생김새(머리 · 눈 · 몸 특징)가 남아 있음";
     public const string ManNotTagged = "문장에는 남자가 있는데 태그 분석에는 없음";
+    public const string Absent = "없는 것을 말하는 말이 있음(not · without 등)";
+    public const string Vague = "추측 · 추상적인 말이 있음(seems · maybe · taboo 등)";
 
     private const int FewestWords = 6;
 
@@ -55,7 +57,10 @@ public static partial class PictureLineCheck
         int words = en.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
         if (words < FewestWords) yield return TooShort;
         else if (words > MostWords) yield return TooLong;
-        if (LookWords.Has(en)) yield return Looks;
+        var issues = LineIssues.Of(en);
+        if (issues.Looks.Count > 0) yield return Looks;
+        if (issues.Absent.Count > 0) yield return Absent;
+        if (issues.Vague.Count > 0) yield return Vague;
         if (ManWords().IsMatch(en) && image.General.Count > 0
             && !image.General.Any(kv => kv.Value >= ManScore && ManTags().IsMatch(kv.Key.Replace('_', ' ')))) yield return ManNotTagged;
     }

@@ -179,9 +179,12 @@ public static partial class LookWords
     }
 
     /// <summary>지우고도 남은 여자의 생김새가 있는가 — 사람이 볼 문장으로 표시한다. 남자 쪽에 붙은 것은 치지 않는다.</summary>
-    public static bool Has(string en) =>
-        !string.IsNullOrWhiteSpace(en)
-        && AnyLook().Matches(en).Any(m => !AboutMan(en, m.Index) || FemaleRightAfter().IsMatch(en[(m.Index + m.Length)..]));
+    public static bool Has(string en) => Found(en).Count > 0;
+
+    /// <summary>지우고도 남은 여자의 생김새 낱말들(나온 차례, <see cref="Has"/>와 같은 판단) — 자동 다듬기가 모델에게 짚어 준다.</summary>
+    public static IReadOnlyList<string> Found(string en) =>
+        string.IsNullOrWhiteSpace(en) ? []
+        : AnyLook().Matches(en).Where(m => !AboutMan(en, m.Index) || FemaleRightAfter().IsMatch(en[(m.Index + m.Length)..])).Select(m => m.Value).ToList();
 
     private static string WithReplacement(Match m, string before)
     {
