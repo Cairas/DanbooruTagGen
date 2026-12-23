@@ -63,6 +63,16 @@ public sealed class BuilderSessionTests : IDisposable
         Assert.Equal(BuilderSession.UnlinkedRunId, BuilderSession.ForRun(Slots(), "deleted-id", Library()).Id);
     }
 
+    /// <summary>편집 탭에서 뽑아도 이어진 레시피의 막은 짝(같이 안 나오게)을 지킨다.</summary>
+    [Fact]
+    public void BuilderRunsKeepTheLinkedRecipesPairBlocks()
+    {
+        var library = Library();
+        library[0].PairBlocks = new() { new PairBlock("carda", "optx") };
+        Assert.Equal(library[0].PairBlocks, BuilderSession.ForRun(Slots(), "preset-r-n599", library).PairBlocks);
+        Assert.Null(BuilderSession.ForRun(Slots(), null, library).PairBlocks);
+    }
+
     private static string Key(Recipe recipe)
     {
         var result = new GenerationResult(new[] { "1girl, solo" }, Array.Empty<string>());

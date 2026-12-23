@@ -15,8 +15,7 @@ public static partial class WriterContexts
     private static partial Regex Male();
 
     /// <summary>원문 하나를 가중치 없는 글로. 판정 전용 조각(implies:)은 뺀다.</summary>
-    public static string TextOf(string raw) =>
-        string.Join(", ", TagKey.Split(raw).Where(f => !f.IsImplied).Select(f => f.Text).Where(t => t.Length > 0));
+    public static string TextOf(string raw) => PairText.Of(raw);
 
     /// <summary><paramref name="showConcept"/>가 false면 자리 내용을 비우고 자리 설명에서 컨셉을 뺀다(사용자 시험: 상태 하나만 원해도
     /// 컨셉 낱말이 섞였다). 전제는 컨셉 그 자체라 늘 보인다.</summary>

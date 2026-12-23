@@ -105,6 +105,37 @@ public sealed partial class WorkbenchViewModel
             Commit("어긋난 조합 하나를 괜찮음으로 표시");
     }
 
+    /// <summary>같이 안 나오게 한 짝의 열쇠(<see cref="CoherenceCheck.OkKey"/>와 같은 꼴) — 다음 점검에서 묻지 않는다.</summary>
+    internal IReadOnlySet<string> PairBlockKeys =>
+        (Document.Recipe.PairBlocks ?? []).Select(CoherenceCheck.KeyOf).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>[같이 안 나오게]: 이 짝들이 생성에서 한 줄에 같이 나오지 않게 한다(설계 2026-12-24). 편집 하나로 기록한다(되돌릴 수 있다).
+    /// 이미 막은 짝은 겹쳐 넣지 않는다. 돌려준 값: 새로 막은 수.</summary>
+    internal int BlockClashes(IEnumerable<Clash> clashes)
+    {
+        var blocks = Document.Recipe.PairBlocks?.ToList() ?? [];
+        int added = 0;
+        foreach (var clash in clashes)
+        {
+            var block = CoherenceCheck.BlockOf(clash.Scene, clash.Option);
+            if (blocks.Contains(block)) continue;
+            blocks.Add(block);
+            added++;
+        }
+        if (added == 0) return 0;
+        Document.Recipe.PairBlocks = blocks;
+        Commit(added == 1 ? "어긋난 조합 하나를 같이 안 나오게" : $"어긋난 조합 {added}개를 같이 안 나오게");
+        return added;
+    }
+
+    /// <summary>막은 짝을 모두 푼다. 저장할 칸도 비워(null) 막은 짝이 없던 레시피와 같은 파일이 된다.</summary>
+    internal void ClearPairBlocks()
+    {
+        if (Document.Recipe.PairBlocks is not { Count: > 0 }) return;
+        Document.Recipe.PairBlocks = null;
+        Commit("같이 안 나오게 한 짝 모두 풀기");
+    }
+
     /// <summary>거의 같은 장면에서 괜찮다고 해 둔 카드 짝.</summary>
     internal IReadOnlySet<string> SameSceneOk => Document.Meta.SameSceneOk;
 
@@ -134,6 +165,7 @@ public sealed partial class WorkbenchViewModel
         if (plan.Scenes.Count == 0) return new(null, "켜진 장면 카드가 없습니다.");
         if (plan.Axes.Count == 0) return new(null, "볼 축을 하나 이상 고르세요.");
         var ok = new HashSet<string>(Document.Meta.ClashOk, StringComparer.Ordinal);
+        ok.UnionWith(PairBlockKeys);   // 같이 안 나오게 한 짝도 다시 묻지 않는다
         var questions = CoherenceCheck.Questions(plan, ok);
         bool lookSame = plan.Scenes.Count >= 2;
         var meaning = _main.Meaning is { IsReady: true } m ? m : null;

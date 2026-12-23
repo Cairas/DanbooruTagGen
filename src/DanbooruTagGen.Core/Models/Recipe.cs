@@ -18,6 +18,11 @@ public sealed class Recipe
     public List<Slot> Slots { get; set; } = new();
     public int DefaultLineCount { get; set; } = 100;
 
+    /// <summary>한 줄에 같이 나오지 않게 한 장면 카드 × 축 후보([어긋난 조합 찾기]의 [같이 안 나오게], 설계 2026-12-24).
+    /// 없으면 null이고 파일에 쓰지 않는다 — 옛 파일과 막은 짝이 없는 레시피는 한 글자도 안 바뀐다. 생성기는 모순 회피 옵션과 무관하게 지킨다.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<PairBlock>? PairBlocks { get; set; }
+
     /// <summary>레시피 라이브러리 목록에 보여줄 모순 배지("‼"=고정 태그끼리 항상 충돌,
     /// "⚠"=풀 후보까지 포함하면 충돌 가능, ""=없음). 저장하지 않는 계산값 — 라이브러리
     /// 창이 목록을 채울 때마다 RecipeLibraryViewModel이 다시 계산해 넣는다.</summary>

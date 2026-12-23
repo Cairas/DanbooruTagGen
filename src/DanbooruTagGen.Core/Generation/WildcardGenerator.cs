@@ -134,6 +134,8 @@ public sealed class WildcardGenerator
         var rules = conflicts ?? ConflictRules.Empty;
         bool checkConflicts = options.AvoidConflicts && rules.Count > 0;
         var local = checkConflicts && options.LocalConflictFiltering ? new LocalFilter(rules) : null;
+        // 막은 짝(같이 안 나오게)은 모순 회피 옵션과 무관하게 늘 지킨다. 없으면 null이라 예전 경로 그대로.
+        var pairs = PairGuard.For(recipe);
         var trace = observer != null ? new List<PickRecord>() : null;
         // 줄 출처(앱 표시용). 재추첨으로 버린 시도는 trace처럼 매번 비운다.
         var slotOrigins = options.CaptureOrigins ? new List<SlotOrigin>() : null;
@@ -168,7 +170,7 @@ public sealed class WildcardGenerator
         {
             trace?.Clear();   // 재추첨으로 버린 시도의 기록은 남기지 않는다
             slotOrigins?.Clear();
-            return GenerateLineTags(recipe, poolsById, options, rnd, tagInfo, lastPickedByAlt, local, trace, lastPickedByPool, slotOrigins, forced, plan);
+            return GenerateLineTags(recipe, poolsById, options, rnd, tagInfo, lastPickedByAlt, local, trace, lastPickedByPool, slotOrigins, forced, plan, pairs);
         }
 
         // 정렬과 출력 문자열은 채택된 줄에만 만든다. 중복·모순 판정은 판정 키 집합으로 하므로 태그 순서와 무관하다 —
@@ -193,7 +195,7 @@ public sealed class WildcardGenerator
             {
                 ft = NextTags(fill[fillCursor++].Choices);
                 fk = LineKey(ft);
-                if (seen.Contains(fk) || (checkConflicts && rules.HasConflict(ft))) continue;
+                if (seen.Contains(fk) || pairs?.Hit == true || (checkConflicts && rules.HasConflict(ft))) continue;
                 return true;
             }
             ft = null!; fk = null!;
@@ -208,6 +210,7 @@ public sealed class WildcardGenerator
             dr = 0;
             while (dr < MaxDedupeRetries &&
                    ((options.AvoidDuplicateLines && seen.Contains(dk)) ||
+                    pairs?.Hit == true ||
                     (checkConflicts && rules.HasConflict(dt))))
             {
                 dt = NextTags();
@@ -333,7 +336,8 @@ public sealed class WildcardGenerator
         Dictionary<RandomPoolSlot, HashSet<string>>? lastPickedByPool = null,
         List<SlotOrigin>? origins = null,
         object?[]? forced = null,
-        LinePlan? plan = null)
+        LinePlan? plan = null,
+        PairGuard? pairs = null)
     {
         plan ??= new LinePlan(recipe, poolsById, options, tagInfo);
         // 블록리스트·줄 내 중복은 원문이 아니라 판정 키(TagKey)로 본다 — "(lowres:1.2)"나
@@ -345,6 +349,7 @@ public sealed class WildcardGenerator
         var seenImplied = options.DedupeWithinLine ? new HashSet<string>(StringComparer.Ordinal) : null;
         // 로컬 필터용: 지금까지 이 줄에 실제로 들어간 판정 키(implies: 포함)를 필터가 추적한다.
         local?.BeginLine();
+        pairs?.BeginLine();
         var emitted = new List<string>();
         // 출처 기록용(origins가 있을 때만). Add가 채운다.
         List<string>? slotEmitted = null, slotDropped = null, slotFiltered = null;
@@ -368,8 +373,9 @@ public sealed class WildcardGenerator
                     // forced: 바닥난 뒤 남은 조합 채우기(CombinationEnumerator) — 뽑지 않고 정해진 후보를 그대로 쓴다.
                     var picks = forced?[si] is IReadOnlyList<string> fixedPicks
                         ? fixedPicks
-                        : PickRandom(plan.PoolAt(si), r, rnd, local, avoidPicks, slotFiltered);
+                        : PickRandom(plan.PoolAt(si), r, rnd, local, avoidPicks, slotFiltered, pairs);
                     if (lastPickedByPool != null) lastPickedByPool[r] = new HashSet<string>(picks, StringComparer.Ordinal);
+                    if (pairs != null) foreach (var t in picks) pairs.Picked(t);
                     foreach (var t in picks)
                         if (Add(t)) trace?.Add(new PickRecord(si, null, t));
                     break;
@@ -379,8 +385,9 @@ public sealed class WildcardGenerator
                     {
                         AlternativeGroup? avoid = null;
                         lastPickedByAlt?.TryGetValue(alt, out avoid);
-                        var group = forced?[si] as AlternativeGroup ?? PickGroup(alt, rnd, avoid, local, slotFiltered);
+                        var group = forced?[si] as AlternativeGroup ?? PickGroup(alt, rnd, avoid, local, slotFiltered, pairs);
                         if (lastPickedByAlt != null) lastPickedByAlt[alt] = group;
+                        pairs?.Picked(group);
                         trace?.Add(new PickRecord(si, group, null));
                         if (origins != null) groupLabel = GroupDisplayName(alt, group);
                         foreach (var t in group.Tags) Add(t);
@@ -503,7 +510,8 @@ public sealed class WildcardGenerator
         PoolPlan plan, RandomPoolSlot slot, IRandomSource rnd,
         LocalFilter? local = null,
         HashSet<string>? avoid = null,
-        List<string>? filteredOut = null)
+        List<string>? filteredOut = null,
+        PairGuard? pairs = null)
     {
         // 발동 여부를 개수보다 먼저 굴린다. 100(기본값)이면 굴림 자체를 생략한다 — 난수를 한 번이라도
         // 더 소비하면 뒤따르는 모든 추첨이 밀려, chancePercent가 없는 기존 레시피가 같은 시드에서
@@ -513,15 +521,21 @@ public sealed class WildcardGenerator
 
         int rangeWidth = slot.MaxCount - slot.MinCount + 1;
         int count = slot.MinCount + (rangeWidth > 1 ? rnd.Next(rangeWidth) : 0);
-        count = Math.Min(count, plan.Pickable);
+        // 막은 짝: 앞에서 뽑힌 카드와 막힌 후보는 가중치 0(룰렛이 처음부터 뺀다). 막힌 게 없으면 null이라 예전 경로 그대로.
+        var masked = pairs?.Mask(plan.Candidates, () => plan.Weights);
+        int pickable = masked is null ? plan.Pickable : masked.Count(w => w > 0);
+        if (masked != null && filteredOut != null)
+            for (int i = 0; i < masked.Length; i++)
+                if (masked[i] == 0 && plan.Weights[i] > 0 && !filteredOut.Contains(plan.Candidates[i])) filteredOut.Add(plan.Candidates[i]);
+        count = Math.Min(count, pickable);
 
-        if (avoid is { Count: 0 } || count >= plan.Pickable) avoid = null;
+        if (avoid is { Count: 0 } || count >= pickable) avoid = null;
         // 균등 + 회피는 가중치 전부 1인 룰렛으로 탄다 — 그 룰렛의 난수 소비는 PickUniform과 정확히 같아서
         // (rnd.Next(남은 수) → 그 위치), 회피가 실제로 일어나는 회차 말고는 같은 시드에서 같은 결과가 나온다.
-        if (plan.IsPlainUniform && local is null && avoid is null)
+        if (masked is null && plan.IsPlainUniform && local is null && avoid is null)
             return PickUniform(plan.Candidates, count, rnd);
 
-        return PickRoulette(plan.Candidates, plan.Weights, count, slot.MinCount, rnd, local, avoid, filteredOut);
+        return PickRoulette(plan.Candidates, masked ?? plan.Weights, count, slot.MinCount, rnd, local, avoid, filteredOut);
     }
 
     /// <summary>풀 슬롯 하나에서 줄마다 변하지 않는 값: 합친 후보, 추첨 접두, 최종 가중치.
@@ -752,19 +766,27 @@ public sealed class WildcardGenerator
     /// 재추첨이 마무리한다). 하나도 안 걸러지면 원래 목록 그대로라 난수 소비도 필터가 없을 때와 같다.</param>
     private static AlternativeGroup PickGroup(
         AlternativeSlot alt, IRandomSource rnd, AlternativeGroup? avoid = null,
-        LocalFilter? local = null, List<string>? filteredOut = null)
+        LocalFilter? local = null, List<string>? filteredOut = null, PairGuard? pairs = null)
     {
         IReadOnlyList<AlternativeGroup> groups = alt.Groups;
+        // 막은 짝: 앞에서 뽑힌 후보와 막힌 카드를 뺀다. 전부 막혔으면 그대로 뽑고 줄 재추첨이 마무리한다(PairGuard.Hit).
+        if (pairs?.Narrow(alt.Groups) is { } allowed)
+        {
+            if (filteredOut != null)
+                foreach (var g in alt.Groups)
+                    if (g.Weight > 0 && !allowed.Contains(g)) filteredOut.Add(GroupDisplayName(alt, g));
+            groups = allowed;
+        }
         if (local != null)
         {
-            var ok = alt.Groups.Where(g => g.Weight > 0 && local.Allows(g)).ToList();
-            int viableCount = alt.Groups.Count(g => g.Weight > 0);
+            var ok = groups.Where(g => g.Weight > 0 && local.Allows(g)).ToList();
+            int viableCount = groups.Count(g => g.Weight > 0);
             if (ok.Count > 0 && ok.Count < viableCount)
             {
-                groups = ok;
                 if (filteredOut != null)
-                    foreach (var g in alt.Groups)
+                    foreach (var g in groups)
                         if (g.Weight > 0 && !ok.Contains(g)) filteredOut.Add(GroupDisplayName(alt, g));
+                groups = ok;
             }
         }
 

@@ -337,7 +337,9 @@ public sealed partial class RecipeLibraryViewModel : ObservableObject
         target.Category = version.Category;
         target.Labels = version.Labels.ToList();
         target.DefaultLineCount = version.DefaultLineCount;
-        target.Slots = RecipeMeasure.Clone(version).Slots;
+        var restored = RecipeMeasure.Clone(version);
+        target.Slots = restored.Slots;
+        target.PairBlocks = restored.PairBlocks;
         if (!ReferenceEquals(SelectedRecipe, target) && FilteredRecipes.Contains(target)) SelectedRecipe = target;
         RebuildPreview();
         RefreshBadges(target);

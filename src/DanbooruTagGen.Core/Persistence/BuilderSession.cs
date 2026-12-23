@@ -33,6 +33,8 @@ public static class BuilderSession
             Id = linked?.Id ?? UnlinkedRunId,
             Name = linked != null ? linked.Name + " (편집 탭)" : "레시피 빌더",
             Slots = slots.ToList(),
+            // 막은 짝은 글로 맞추므로 편집 탭에서 문장을 고쳤으면 그 짝만 저절로 풀린다.
+            PairBlocks = linked?.PairBlocks,
         };
     }
 }

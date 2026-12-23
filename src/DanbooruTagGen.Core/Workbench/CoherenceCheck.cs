@@ -138,7 +138,7 @@ public static class CoherenceCheck
             {
                 var card = bundle.Groups[g];
                 if (card.Weight <= 0) continue;
-                var text = string.Join("; ", card.Tags.Select(TextOf).Where(t => t.Length > 0));
+                var text = PairText.Card(card);
                 if (text.Length > 0) scenes.Add(new LinePart(CardWhere(bundle, card), text, s, g));
             }
         }
@@ -164,6 +164,12 @@ public static class CoherenceCheck
 
     /// <summary>"괜찮음"으로 기억할 짝의 열쇠: 두 글. 카드 이름을 바꿔도 남고, 문장을 고치면 다시 묻는다.</summary>
     public static string OkKey(LinePart scene, LinePart option) => scene.Text + "\u001e" + option.Text;
+
+    /// <summary>[같이 안 나오게]로 막을 짝. 글이 <see cref="OkKey"/>와 같다(<see cref="PairText"/>).</summary>
+    public static PairBlock BlockOf(LinePart scene, LinePart option) => new(scene.Text, option.Text);
+
+    /// <summary>막은 짝의 열쇠(<see cref="OkKey"/>와 같은 꼴) — 다음 점검에서 묻지 않을 짝을 고를 때 쓴다.</summary>
+    public static string KeyOf(PairBlock block) => block.Card + "\u001e" + block.Option;
 
     private const string DifferentPeople =
         "The picture may show more than one person: body size, hair, clothes or expressions that can belong to different people are not a contradiction.";
@@ -367,7 +373,7 @@ public static class CoherenceCheck
     {
         var where = AxisWhere(axis.Label);
         return AxisGroups.CandidatesOf(axis, pools)
-            .Select(raw => TextOf(TagKey.ParsePickWeight(raw).Body)).Where(t => t.Length > 0)
+            .Select(PairText.Option).Where(t => t.Length > 0)
             .Distinct(StringComparer.Ordinal).Select(t => new LinePart(where, t, slot)).ToList();
     }
 
