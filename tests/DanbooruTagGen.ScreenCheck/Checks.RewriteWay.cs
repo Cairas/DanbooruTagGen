@@ -83,6 +83,34 @@ internal static partial class Checks
             var plain = await RunAsync("글로(그림 안 봄)", Text, mean: false);
             Expect("글 차림 하나 · 그림 없음 · 전처럼 다듬음", plain.Phases.SequenceEqual([LlmPhase.Text]) && plain.Text.Asks.Count > 0 && plain.Text.Asks.All(a => a.Jpeg is null)
                 && plain.Lines.Values.All(l => l.En == LineFinish.En(SeenLine)) && plain.Before.Count == 2 && plain.Stopped is null, string.Join(", ", plain.Phases));
+
+            // 읽은 내용을 바꾼 뒤의 안내도 방식을 따른다: JoyCaption만이면 [문장 다시 만들기]는 읽은 내용을 쓰지 않는다(원본 그림을 다시 본다)
+            var llm = workbench.Llm;
+            bool wasDirect = llm.Direct;
+            try
+            {
+                string SavedNote(bool direct)
+                {
+                    llm.Direct = direct;
+                    workbench.SaveReading(images[0].Id, new ImageReading { Scene = CaptionText + " Edited." });
+                    var note = workbench.StatusText;
+                    workbench.UndoCommand.Execute(null);
+                    return note;
+                }
+                var plainNote = SavedNote(false);
+                var joyNote = SavedNote(true);
+                Expect("읽은 내용을 고친 뒤 보통은 [문장 다시 만들기]를 권함", plainNote.Contains("바꾸려면 [문장 다시 만들기]", StringComparison.Ordinal), plainNote);
+                Expect("JoyCaption만이면 [문장 다시 만들기]는 읽은 내용을 쓰지 않는다고 하고 읽은 내용 창의 버튼을 권함",
+                    !joyNote.Contains("바꾸려면 [문장 다시 만들기]", StringComparison.Ordinal) && joyNote.Contains("읽은 내용을 쓰지 않습니다", StringComparison.Ordinal)
+                    && joyNote.Contains("[저장하고 이 그림의 문장 다시 만들기]", StringComparison.Ordinal), joyNote);
+                llm.Direct = true;
+                var joyAsk = workbench.RemakeHint(afterReading: true);
+                llm.Direct = false;
+                var plainAsk = workbench.RemakeHint(afterReading: true);
+                Expect("[그림 다시 읽기] 전에 묻는 말도: 보통은 다 읽은 뒤 [문장 다시 만들기], JoyCaption만이면 읽은 내용을 쓰지 않는다고",
+                    plainAsk == "바꾸려면 다 읽은 뒤 [문장 다시 만들기]." && joyAsk.Contains("읽은 내용을 쓰지 않습니다", StringComparison.Ordinal), joyAsk);
+            }
+            finally { llm.Direct = wasDirect; }
         }
         finally
         {

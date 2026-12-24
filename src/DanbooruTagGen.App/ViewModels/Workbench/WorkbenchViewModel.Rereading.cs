@@ -153,8 +153,14 @@ public sealed partial class WorkbenchViewModel
         if (Document.Meta.Images.FirstOrDefault(i => i.Id == imageId) is not { } image) return;
         StoreReadings(new Dictionary<string, ImageReading> { [imageId] = reading }, undoable: true);
         Commit("읽은 내용 고치기");
-        StatusText = $"'{image.DisplayName}'의 읽은 내용을 고쳤습니다." + (HasCard(imageId) ? " 장면 문장은 그대로입니다 — 바꾸려면 [문장 다시 만들기]." : "");
+        StatusText = $"'{image.DisplayName}'의 읽은 내용을 고쳤습니다." + (HasCard(imageId) ? " 장면 문장은 그대로입니다 — " + RemakeHint(afterReading: false) : "");
     }
+
+    /// <summary>읽은 내용을 바꾼 뒤 장면 문장을 바꾸는 길(안내 끝에 붙인다). JoyCaption만이면 [문장 다시 만들기]는 읽은 내용을 쓰지 않고 원본 그림을 다시 보니
+    /// (<see cref="CurrentRewriteWay"/>) 읽은 내용 창의 버튼을 가리킨다. <paramref name="afterReading"/>: 다시 읽기 전에 묻는 말.</summary>
+    internal string RemakeHint(bool afterReading) => CurrentRewriteWay == RewriteWay.Direct
+        ? "JoyCaption만이라 [문장 다시 만들기]는 읽은 내용을 쓰지 않습니다(원본 그림을 다시 봅니다) — 읽은 내용으로 쓰려면 읽은 내용 창의 [저장하고 이 그림의 문장 다시 만들기]."
+        : afterReading ? "바꾸려면 다 읽은 뒤 [문장 다시 만들기]." : "바꾸려면 [문장 다시 만들기].";
 
     private bool HasCard(string imageId) =>
         Document.Meta.SceneLinks.Any(l => l.ImageId == imageId && SceneLinks.Resolve(Document.Recipe, l) is not null);
@@ -233,7 +239,7 @@ public sealed partial class WorkbenchViewModel
         if (!LlmSetupDialog.EnsureReadyForReading(OwnerWindow, _llm, _llm.Caption)) { StatusText = "언어 모델이 준비되지 않아 다시 읽지 않았습니다."; return; }
         int missing = images.Count - readable.Count;
         var question = $"그림 {readable.Count}장을 다시 읽습니다" + (missing > 0 ? $"(원본이 없는 {missing}장은 빼고)" : "") +
-                       ".\n\n지금 읽은 내용은 새로 읽은 것으로 바뀝니다(되돌리기 한 번으로 돌아옵니다). 장면 문장은 그대로 둡니다 — 바꾸려면 다 읽은 뒤 [문장 다시 만들기].";
+                       ".\n\n지금 읽은 내용은 새로 읽은 것으로 바뀝니다(되돌리기 한 번으로 돌아옵니다). 장면 문장은 그대로 둡니다 — " + RemakeHint(afterReading: true);
         if (ChoiceDialog.Ask(OwnerWindow, "그림 다시 읽기", question, cancelIndex: 1, "다시 읽기", "취소") != 0) return;
 
         var recipeId = Document.Recipe.Id;
@@ -263,7 +269,7 @@ public sealed partial class WorkbenchViewModel
         int stored = StoreReadings(readings, undoable: true);
         if (stored > 0) Commit("그림 다시 읽기");
         StatusText = (stopped is null ? $"그림 {stored}장을 다시 읽었습니다." : $"다시 읽기를 끝내지 못했습니다({stopped}) — 읽은 {stored}장만 바꿨습니다.") +
-                     (stored > 0 ? " 장면 문장은 그대로입니다 — 바꾸려면 [문장 다시 만들기]." : "");
+                     (stored > 0 ? " 장면 문장은 그대로입니다 — " + RemakeHint(afterReading: false) : "");
         ReportFailures(failures);
     }
 
