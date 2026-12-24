@@ -130,6 +130,10 @@ public sealed class Settings
     /// <summary>문장 분석에서 장면 문장을 쓸 때 그 그림도 모델에 보인다(느림 — 문장을 하나씩, 이어지는 작품은 모델을 한 번 더 켠다). JoyCaption만이면 쓰지 않는다.</summary>
     public bool LinesSeePicture { get; set; }
 
+    /// <summary>그림대로 보강(설계 2026-12-25): 문장 분석의 글 모델 요청에 그림을 글보다 먼저 보이고, 낱말 후보 폭을 Qwen 권장값으로 좁히고,
+    /// 그림 묘사 · 태그 힌트에 "확실히 보이는 것만"을 더한다. 끄면 예전 방식(견주기용). 처음 값은 참 — 예전 설정 파일에 없으면 참으로 읽힌다.</summary>
+    public bool FaithfulReading { get; set; } = true;
+
     /// <summary>문장 분석 전에 생성이 끝나길 기다리고 모델을 내리게 할 ComfyUI 주소.</summary>
     public string ComfyUiUrl { get; set; } = "http://127.0.0.1:8188";
 }

@@ -91,9 +91,9 @@ public sealed partial class WorkbenchViewModel
             return owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: true, premise ? PremiseMostWords : PictureLineCheck.MostWords, ct);
         }
 
-        public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => KoreanOf(session, row.En, ct);
+        public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => owner.KoreanOf(session, row.En, ct);
 
-        public Task<FixReply> KoreanOfAsync(string en, CancellationToken ct) => KoreanOf(session, en, ct);
+        public Task<FixReply> KoreanOfAsync(string en, CancellationToken ct) => owner.KoreanOf(session, en, ct);
     }
 
     /// <summary>점검용: 글 모델과 JoyCaption을 둘 다 받아 두었다고 볼지(null이면 실제로 본다).</summary>
@@ -169,7 +169,7 @@ public sealed partial class WorkbenchViewModel
         try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(path), ct); }
         catch (ImageLoadException ex) { return FixReply.Failed($"{ex.Reason} — 원래 문장을 둡니다."); }
         var call = await session.CaptionAsync(async (chat, token) =>
-            new Answer(await new SentenceReading(chat) { Log = LogUnreadable }.CaptionLineAsync(jpeg, again: true, token, previous)), ct);
+            new Answer(await NewReader(chat).CaptionLineAsync(jpeg, again: true, token, previous)), ct);
         return LineReply(call);
     }
 

@@ -90,6 +90,18 @@ public sealed class LlmService : IDisposable
         }
     }
 
+    /// <summary>그림대로 보강(저장된다, <see cref="Settings.FaithfulReading"/>).</summary>
+    public bool FaithfulReading
+    {
+        get => _settings.FaithfulReading;
+        set
+        {
+            if (_settings.FaithfulReading == value) return;
+            _settings.FaithfulReading = value;
+            SettingsStore.Save(_settings);
+        }
+    }
+
     /// <summary>문장 확인 창에서 다시 받을 때 고른 모델(저장된다, <see cref="Settings.ReviewRetryModel"/>).</summary>
     public string? RetryModel
     {

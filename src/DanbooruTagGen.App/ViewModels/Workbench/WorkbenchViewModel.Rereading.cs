@@ -54,7 +54,7 @@ public sealed partial class WorkbenchViewModel
 
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct) => ReadAsync(instruction, again: false, ct);
 
-        public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => KoreanOf(session, row.En, ct);
+        public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => owner.KoreanOf(session, row.En, ct);
 
         private async Task<FixReply> ReadAsync(string? note, bool again, CancellationToken ct)
         {
@@ -65,7 +65,7 @@ public sealed partial class WorkbenchViewModel
             if (note is null && owner._llm.Caption) return await DescribeAsync(jpeg, ct);
             var hints = owner.HintsOf(image);
             var model = owner._llm.Writer.Id;
-            var call = await session.PagesAsync(async (chat, token) => new PageAnswer(await new SentenceReading(chat).ReadPageAsync(jpeg, hints, token, note, again)), ct);
+            var call = await session.PagesAsync(async (chat, token) => new PageAnswer(await owner.NewReader(chat).ReadPageAsync(jpeg, hints, token, note, again)), ct);
             if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "읽지 못했습니다 — 지금 내용을 둡니다.");
             if (answer.Reading is not { } reading) return FixReply.Failed("모델의 답을 읽지 못했습니다 — 지금 내용을 둡니다.");
             if (reading.Scene.Trim().Length == 0) return FixReply.Failed("장면 설명 없이 답했습니다(표지 · 글만 있는 쪽 등) — 지금 내용을 둡니다.");
@@ -76,7 +76,7 @@ public sealed partial class WorkbenchViewModel
         /// <summary>JoyCaption이 장면만 다시 묘사한다. 대사 · 이야기 · 쪽 종류는 지금 기록 그대로.</summary>
         private async Task<FixReply> DescribeAsync(byte[] jpeg, CancellationToken ct)
         {
-            var call = await session.CaptionAsync(async (chat, token) => new CaptionAnswer(await new SentenceReading(chat) { Log = LogUnreadable }.DescribeAsync(jpeg, token)), ct);
+            var call = await session.CaptionAsync(async (chat, token) => new CaptionAnswer(await owner.NewReader(chat).DescribeAsync(jpeg, token)), ct);
             if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "묘사를 받지 못했습니다 — 지금 내용을 둡니다.");
             if (answer.Caption is not { } caption) return FixReply.Failed("그림 묘사 모델의 답을 받지 못했습니다 — 지금 내용을 둡니다.");
             var reading = image.Reading?.Copy() ?? new ImageReading();
@@ -89,9 +89,9 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>뜻 받기(고치기 줄 공통).</summary>
-    private static async Task<FixReply> KoreanOf(FixSession session, string en, CancellationToken ct)
+    private async Task<FixReply> KoreanOf(FixSession session, string en, CancellationToken ct)
     {
-        var call = await session.TextAsync((chat, token) => new SentenceReading(chat).KoreanAsync(en, token), ct);
+        var call = await session.TextAsync((chat, token) => NewReader(chat).KoreanAsync(en, token), ct);
         return call.Value is { Length: > 0 } ko ? new FixReply(null, ko, null) : FixReply.Failed(call.Error ?? "뜻을 받지 못했습니다.");
     }
 
@@ -381,7 +381,7 @@ public sealed partial class WorkbenchViewModel
                 RewriteWay.Direct => await session.CaptionAsync(async (chat, token) =>
                 {
                     var answers = new LineAnswers(chunk.Count);
-                    await new SentenceReading(chat) { Log = LogUnreadable }.CaptionLinesAsync(chunk, pictureOf, answers, done, token);
+                    await NewReader(chat).CaptionLinesAsync(chunk, pictureOf, answers, done, token);
                     // 서버가 멎어 그만 물었다 — 글 쪽(받은 것만 돌려받는 질문)과 같이 이 묶음은 못 받은 것으로 하고 까닭을 알린다
                     if (answers is { GaveUp: true, LastError: { } error }) ExceptionDispatchInfo.Throw(error);
                     return new LinesAnswer(answers.Lines, new SceneLine?[chunk.Count]);
@@ -418,7 +418,7 @@ public sealed partial class WorkbenchViewModel
         if (ids.Count == 0) return;
         var texts = ids.Select(id => lines[id].En).ToList();
         var progress = LineProgress(ids.Count, job, "문장 뜻", "문장 뜻 받기");
-        var call = await session.TextAsync((chat, token) => new SentenceReading(chat) { Log = LogUnreadable }.MeaningsAsync(texts, progress, token), ct);
+        var call = await session.TextAsync((chat, token) => NewReader(chat).MeaningsAsync(texts, progress, token), ct);
         if (call.Value is not { } got)
         {
             failures.Add($"문장 뜻 — {call.Error ?? "받지 못했습니다"}. 뜻 없이 보입니다(확인 창의 [뜻 받기]로 받습니다)");

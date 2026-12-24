@@ -122,7 +122,7 @@ public sealed partial class WorkbenchViewModel
         }
         var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) { Direct = l.Text.Direct } : null;
         Func<Window, bool>? clear = Document.Meta.Images.Any(i => i.Reading is not null) || Document.Meta.LastAnalysis is not null ? AskClearReadings : null;
-        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear, _llm.LinesSeePicture) is not { } start) return;
+        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear, _llm.LinesSeePicture, _llm.FaithfulReading) is not { } start) return;
         if (start.Reopen && last is { } reopen)
         {
             await ReopenAsync(reopen);
@@ -130,6 +130,7 @@ public sealed partial class WorkbenchViewModel
         }
         _llm.Direct = start.Mode.Direct;
         _llm.LinesSeePicture = start.SeePicture;
+        _llm.FaithfulReading = start.Faithful;
         if (start.Mode.Direct)
         {
             await DirectCoreAsync();
@@ -424,14 +425,14 @@ public sealed partial class WorkbenchViewModel
     /// <summary>JoyCaption만의 문장 단계: 그림마다 원본을 줄여 JPEG로 → JoyCaption이 문장 하나. 원본이 없거나 열리지 않으면 그 그림만 <paramref name="failures"/>에.</summary>
     internal Task DirectLinesAsync(ILlmChat chat, Composing into, List<string> failures, WorkJobViewModel job, CancellationToken ct)
     {
-        var reader = new SentenceReading(chat) { Log = LogUnreadable };
+        var reader = NewReader(chat);
         return reader.CaptionLinesAsync(into.Linked, JpegOf(failures), into.Answers, LineProgress(into.Linked.Count, job), ct);
     }
 
     /// <summary>JoyCaption만의 뜻 단계: JoyCaption이 쓴 줄(뜻이 빈 것)을 글 모델이 옮긴다. 못 받은 줄은 빈 뜻([뜻 받기]).</summary>
     internal async Task DirectMeaningsAsync(ILlmChat chat, Composing into, WorkJobViewModel job, CancellationToken ct)
     {
-        var reader = new SentenceReading(chat) { Log = LogUnreadable };
+        var reader = NewReader(chat);
         await reader.MeanLinesAsync(into.Answers, LineProgress(SentenceReading.Unmeant(into.Answers.Lines), job, "문장 뜻", "문장 뜻 받기"), ct);
     }
 
@@ -496,7 +497,7 @@ public sealed partial class WorkbenchViewModel
     internal async Task ReadPagesAsync(ILlmChat chat, IReadOnlyList<AnalyzedImage> images, float threshold,
         Dictionary<string, ImageReading> readings, List<string> failures, WorkJobViewModel job, CancellationToken ct, ReadMode mode, bool textOnly, bool again = false)
     {
-        var reader = new SentenceReading(chat) { Log = LogUnreadable };
+        var reader = NewReader(chat);
         var recipeId = Document.Recipe.Id;
         var ctx = Context;   // 생김새 판단에 쓴다 — 장마다 풀 목록을 다시 훑지 않게 한 번만
         bool IsLook(string tag) => TagJudge.IsCharacterLook(tag, ctx.Lookup, ctx.AppearanceKeys);
@@ -542,7 +543,7 @@ public sealed partial class WorkbenchViewModel
     internal async Task DescribePagesAsync(ILlmChat chat, IReadOnlyList<AnalyzedImage> images, Dictionary<string, ImageReading> readings, List<string> failures,
         WorkJobViewModel job, CancellationToken ct, bool again = false)
     {
-        var reader = new SentenceReading(chat) { Log = LogUnreadable };
+        var reader = NewReader(chat);
         var recipeId = Document.Recipe.Id;
         int streak = 0;
         job.Phase("그림 묘사", images.Count);
@@ -659,8 +660,13 @@ public sealed partial class WorkbenchViewModel
     private SentenceReading Reader(ILlmChat chat)
     {
         var tags = CardTags();
-        return new(chat) { Elsewhere = WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context), TagsOf = tags, Log = LogUnreadable };
+        return NewReader(chat, WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context), tags);
     }
+
+    /// <summary>앱에서 문장 분석(<see cref="SentenceReading"/>)을 만드는 유일한 곳: 읽지 못한 답을 남기고(<see cref="LogUnreadable"/>),
+    /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>)을 싣는다. 장면 문장을 묻는 쪽은 <see cref="Reader"/>로 켜진 축 · 카드 태그도 함께.</summary>
+    internal SentenceReading NewReader(ILlmChat chat, Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null) =>
+        new(chat) { Elsewhere = elsewhere, TagsOf = tagsOf, Log = LogUnreadable, Faithful = _llm.FaithfulReading };
 
     /// <summary>그 그림의 첫 장면 카드와 켜진 고정 슬롯의 태그를 낱말로(<see cref="TagHints.Words"/> — 장면 문장 · 생김새는 뺀다).</summary>
     internal string CardTagsOf(string imageId) => CardTags()(imageId);

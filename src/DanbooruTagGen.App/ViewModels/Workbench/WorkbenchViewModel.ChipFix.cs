@@ -35,7 +35,7 @@ public sealed partial class WorkbenchViewModel
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct) =>
             owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: linked, maxWords, ct);
 
-        public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => KoreanOf(session, row.En, ct);
+        public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => owner.KoreanOf(session, row.En, ct);
     }
 
     internal FixSession ChipSession() => new(_llm, () => System.Windows.Application.Current?.Windows.OfType<FixDialog>().FirstOrDefault() ?? OwnerWindow, "문장 고치기");
