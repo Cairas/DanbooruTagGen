@@ -67,8 +67,8 @@ public sealed class LlmClient(HttpClient http, Uri baseUri) : ILlmChat
                 ["type"] = "image_url",
                 ["image_url"] = new JsonObject { ["url"] = "data:image/jpeg;base64," + Convert.ToBase64String(ask.Jpeg) },
             };
-            // 그림 설명 모델은 그림 다음에 묻는 글로 배웠다
-            userContent = ask.Plain ? new JsonArray { image, text } : new JsonArray { text, image };
+            // 그림 설명 모델은 그림 다음에 묻는 글로 배웠다. 글 모델도 그림대로 보강이면 그림 먼저(Qwen 기본 예시의 순서)
+            userContent = ask.Plain || ask.ImageFirst ? new JsonArray { image, text } : new JsonArray { text, image };
         }
         messages.Add(new JsonObject { ["role"] = "user", ["content"] = userContent });
         var body = new JsonObject
@@ -80,6 +80,9 @@ public sealed class LlmClient(HttpClient http, Uri baseUri) : ILlmChat
             ["dry_base"] = DryBase,
             ["dry_allowed_length"] = DryAllowedLength,
         };
+        // 후보 폭은 실렸을 때만 — 비면 지금처럼 서버 기본값
+        if (ask.TopP is { } topP) body["top_p"] = topP;
+        if (ask.TopK is { } topK) body["top_k"] = topK;
         if (!ask.Plain)
             body["response_format"] = useSchema && ask.JsonSchema is { } schema
                 ? new JsonObject

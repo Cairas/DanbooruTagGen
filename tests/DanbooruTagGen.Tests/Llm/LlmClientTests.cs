@@ -69,6 +69,29 @@ public class LlmClientTests
         Assert.Equal("describe", content[1].GetProperty("text").GetString());
     }
 
+    // 그림대로 보강(설계 2026-12-25): 글 모델 질문도 그림을 앞에 둘 수 있다 — 답은 그대로 JSON
+    [Fact]
+    public void BuildBody_ImageFirst_PutsPictureBeforeText()
+    {
+        using var doc = JsonDocument.Parse(LlmClient.BuildBody(new ChatAsk(null, "look", new byte[] { 1 }, 0.3, 50) { ImageFirst = true }));
+        var content = doc.RootElement.GetProperty("messages")[0].GetProperty("content");
+        Assert.Equal("image_url", content[0].GetProperty("type").GetString());
+        Assert.Equal("look", content[1].GetProperty("text").GetString());
+        Assert.Equal("json_object", doc.RootElement.GetProperty("response_format").GetProperty("type").GetString());
+    }
+
+    // 후보 폭은 실렸을 때만 보낸다 — 비면 서버 기본값(지금과 같은 몸통)
+    [Fact]
+    public void BuildBody_TopPTopK_SentOnlyWhenSet()
+    {
+        using var set = JsonDocument.Parse(LlmClient.BuildBody(new ChatAsk(null, "q", null, 0.3, 10) { TopP = 0.8, TopK = 20 }));
+        Assert.Equal(0.8, set.RootElement.GetProperty("top_p").GetDouble());
+        Assert.Equal(20, set.RootElement.GetProperty("top_k").GetInt32());
+        using var unset = JsonDocument.Parse(LlmClient.BuildBody(new ChatAsk(null, "q", null, 0.3, 10)));
+        Assert.False(unset.RootElement.TryGetProperty("top_p", out _));
+        Assert.False(unset.RootElement.TryGetProperty("top_k", out _));
+    }
+
     [Fact]
     public async Task AskAsync_ReadsContentAndFinishReason()
     {
