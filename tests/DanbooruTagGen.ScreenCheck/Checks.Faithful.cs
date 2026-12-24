@@ -58,7 +58,8 @@ internal static partial class Checks
 
             var caption = new RecordingChat(_ => CaptionText);
             await Do("JoyCaption 묘사(켬)", () => workbench.NewReader(caption).DescribeAsync(new byte[] { 1 }, default), _window);
-            Expect("JoyCaption: 차례와 후보는 그대로", caption.Asks.Count > 0 && caption.Asks.All(a => a is { Plain: true, TopP: null, TopK: null, ImageFirst: false }), Asked(caption));
+            // 보강 값은 싣지 않는다 — JoyCaption은 제 권장값(top_p 0.9)으로(설계 2026-12-25)
+            Expect("JoyCaption: 차례는 그대로 · 제 권장 후보", caption.Asks.Count > 0 && caption.Asks.All(a => a is { Plain: true, TopP: SentenceReading.CaptionTopP, TopK: null, ImageFirst: false }), Asked(caption));
             Expect("JoyCaption: 확실히 보이는 것만", caption.Asks.Count > 0 && caption.Asks[0].User.Contains("Mention only what you can clearly see", StringComparison.Ordinal));
 
             var link = workbench.Document.Meta.SceneLinks.First(l => SceneLinks.Resolve(workbench.Document.Recipe, l) is not null);
