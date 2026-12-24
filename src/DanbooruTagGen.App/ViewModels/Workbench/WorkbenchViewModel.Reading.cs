@@ -59,6 +59,9 @@ public sealed partial class WorkbenchViewModel
         /// <summary>장면 문장을 하나라도 물었다.</summary>
         public bool AnyAsked => Answers.Asked.Any(a => a);
 
+        /// <summary>글 단계에서 뜻을 채울 장면 설명(<see cref="SentenceReading.UnmeantScenes"/> — JoyCaption이 쓴 것, 설계 2026-12-24). 보기용이라 문장에는 쓰지 않는다.</summary>
+        public IReadOnlyList<ImageReading> Scenes { get; init; } = [];
+
         /// <summary>자동 다듬기로 고친 줄(<see cref="Linked"/> 순서, 고친 영어와 그 뜻 — 고치지 않은 줄은 null). 다듬기 전이거나 멈췄으면 비어 있다.</summary>
         public SceneLine?[] Mended { get; set; } = [];
 
@@ -162,7 +165,8 @@ public sealed partial class WorkbenchViewModel
                 if (pages.Count == 0) stopped = "읽은 그림이 없습니다";
                 else
                 {
-                    var into = composing = new Composing(pages, LinkedPages(pages));
+                    var linked = LinkedPages(pages);
+                    var into = composing = new Composing(pages, linked) { Scenes = SentenceReading.UnmeantScenes(linked) };
                     stopped = await ComposeRunAsync(into, separate, start.SeePicture, failures, job, status, cts.Token);
                 }
             }
@@ -261,17 +265,41 @@ public sealed partial class WorkbenchViewModel
     /// 그림 읽기(1600)보다 줄인다 — 긴 묘사 · 질문 · 답이 함께 들어가게.</summary>
     private const int LinePictureSide = 1280;
 
-    /// <summary>2단계를 돌린다. 기본은 글 단계 하나(<see cref="ComposeAsync"/> · <see cref="ComposePicturesAsync"/>).
-    /// <paramref name="seePicture"/>(설계 2026-12-24): 이어지는 작품은 줄거리 · 전제를 글 단계에서 받고 장면 문장 · 다듬기는 그림을 싣는 단계에서
-    /// (모델을 한 번 더 켠다), 서로 다른 그림은 그림 단계 하나(<see cref="SeenLinesAsync"/>). 앞 단계가 멈추면 뒤 단계는 하지 않는다.
-    /// 멈춘 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 올린다.</summary>
+    /// <summary>2단계를 돌린다. 기본은 글 단계 하나(<see cref="ComposeAsync"/> · <see cref="ComposePicturesAsync"/>) — 끝에 장면 설명의 뜻(<see cref="ScenesMeaningAsync"/>).
+    /// <paramref name="seePicture"/>(설계 2026-12-24): 이어지는 작품은 줄거리 · 전제 · 장면 설명 뜻을 글 단계에서 받고 장면 문장 · 다듬기는 그림을 싣는 단계에서
+    /// (모델을 한 번 더 켠다), 서로 다른 그림은 그림 단계 하나(<see cref="SeenLinesAsync"/>) — 뜻을 채울 장면 설명이 있을 때만 그 앞에 글 단계를 하나 더
+    /// (그림 단계는 처리 칸이 하나라 여럿을 한꺼번에 못 옮긴다). 그 글 단계가 멈추면 뜻 없이 넘어간다(<paramref name="failures"/>에 한 줄).
+    /// 앞 단계가 멈추면 뒤 단계는 하지 않는다. 멈춘 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 올린다.</summary>
     internal async Task<string?> ComposeRunAsync(Composing into, bool separate, bool seePicture, List<string> failures, WorkJobViewModel job,
         IProgress<string> status, CancellationToken ct)
     {
         if (!seePicture)
-            return await RunPhaseAsync(LlmPhase.Text, chat => separate ? ComposePicturesAsync(chat, into, job, ct) : ComposeAsync(chat, into, job, ct), status, ct);
-        if (!separate && await RunPhaseAsync(LlmPhase.Text, chat => StoryAsync(Reader(chat), into, job, ct), status, ct) is { } stopped) return stopped;
+            return await RunPhaseAsync(LlmPhase.Text, async chat =>
+            {
+                if (separate) await ComposePicturesAsync(chat, into, job, ct);
+                else await ComposeAsync(chat, into, job, ct);
+                await ScenesMeaningAsync(Reader(chat), into, job, ct);
+            }, status, ct);
+        if (!separate)
+        {
+            if (await RunPhaseAsync(LlmPhase.Text, async chat =>
+                {
+                    var reader = Reader(chat);
+                    await StoryAsync(reader, into, job, ct);
+                    await ScenesMeaningAsync(reader, into, job, ct);
+                }, status, ct) is { } stopped) return stopped;
+        }
+        else if (into.Scenes.Count > 0 && await RunPhaseAsync(LlmPhase.Text, chat => ScenesMeaningAsync(Reader(chat), into, job, ct), status, ct) is { } missed)
+            failures.Add($"장면 설명 뜻 — {missed}. 뜻 없이 둡니다(읽은 내용 창의 [뜻 받기]로 받습니다)");
         return await RunPhaseAsync(LlmPhase.Pages, chat => SeenLinesAsync(chat, into, separate, failures, job, ct), status, ct);
+    }
+
+    /// <summary>JoyCaption이 쓴 장면 설명(<see cref="Composing.Scenes"/>)의 뜻을 글 모델이 옮긴다(설계 2026-12-24) — 읽은 내용 창에 보인다.
+    /// 못 받은 것은 빈 뜻으로 둔다. 서버가 멎어 줄 쓰기를 그만두었으면 하지 않는다.</summary>
+    internal async Task ScenesMeaningAsync(SentenceReading reader, Composing into, WorkJobViewModel job, CancellationToken ct)
+    {
+        if (into.Scenes.Count == 0 || into.Answers.GaveUp) return;
+        await reader.MeanScenesAsync(into.Scenes, LineProgress(into.Scenes.Count, job, "장면 설명 뜻", "장면 설명 뜻 받기"), ct);
     }
 
     /// <summary>읽은 내용 지우기에서 지울 것: 원본이 있는 그림의 읽은 내용 수, 원본이 없어 남길 수, 지난 결과가 있는지.</summary>
@@ -344,7 +372,14 @@ public sealed partial class WorkbenchViewModel
         IsAnalyzing = true;
         using var job = _main.Progress.Begin(WorkKind.SentenceReading, "문장 분석 준비", CancelAnalysisCommand);
         var status = new Progress<string>(s => { AnalysisText = s; job.Phase(s); });
-        try { stopped = await RunLlmAsync(LlmPhase.Caption, chat => DirectLinesAsync(chat, into, failures, job, cts.Token), status, cts.Token); }
+        try
+        {
+            stopped = await RunLlmAsync(LlmPhase.Caption, chat => DirectLinesAsync(chat, into, failures, job, cts.Token), status, cts.Token);
+            // 뜻(설계 2026-12-24): 글 모델을 받아 두었으면 한 번 올려 한꺼번에 — 못 하면 뜻 없이 넣는다
+            if (stopped is null && SentenceReading.Unmeant(into.Answers.Lines) > 0 && _llm.IsReady(_llm.Writer)
+                && await RunLlmAsync(LlmPhase.Text, chat => DirectMeaningsAsync(chat, into, job, cts.Token), status, cts.Token) is { } missed)
+                failures.Add($"문장 뜻 — {missed}. 뜻 없이 넣습니다(확인 창의 [뜻 받기]로 받습니다)");
+        }
         catch (OperationCanceledException) { stopped = "멈췄습니다"; }
         catch (ObjectDisposedException) when (_closed) { stopped = "창을 닫았습니다"; }
         finally
@@ -391,6 +426,13 @@ public sealed partial class WorkbenchViewModel
     {
         var reader = new SentenceReading(chat) { Log = LogUnreadable };
         return reader.CaptionLinesAsync(into.Linked, JpegOf(failures), into.Answers, LineProgress(into.Linked.Count, job), ct);
+    }
+
+    /// <summary>JoyCaption만의 뜻 단계: JoyCaption이 쓴 줄(뜻이 빈 것)을 글 모델이 옮긴다. 못 받은 줄은 빈 뜻([뜻 받기]).</summary>
+    internal async Task DirectMeaningsAsync(ILlmChat chat, Composing into, WorkJobViewModel job, CancellationToken ct)
+    {
+        var reader = new SentenceReading(chat) { Log = LogUnreadable };
+        await reader.MeanLinesAsync(into.Answers, LineProgress(SentenceReading.Unmeant(into.Answers.Lines), job, "문장 뜻", "문장 뜻 받기"), ct);
     }
 
     /// <summary>그림마다 원본을 줄여 JPEG로(긴 변 <paramref name="side"/>, 없으면 그림 읽기와 같게). 원본이 없거나 열리지 않으면 null —

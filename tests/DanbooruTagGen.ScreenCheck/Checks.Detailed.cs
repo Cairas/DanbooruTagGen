@@ -85,6 +85,7 @@ internal static partial class Checks
         await FirstDialogAsync();
         await SeePictureAsync(workbench, job);
         await DirectAsync(workbench, job);
+        await JoyMeaningAsync(workbench, job);
         await ClearReadingsAsync(workbench);
         await PictureStrengthAsync(workbench);
     }
