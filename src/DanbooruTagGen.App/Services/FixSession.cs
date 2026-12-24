@@ -35,6 +35,9 @@ public sealed partial class FixSession : ObservableObject, IAsyncDisposable
 
     [ObservableProperty] private string _statusText = OffText;
 
+    /// <summary>화면 점검이 모델 대신 끼우는 것: 차림마다 가짜 모델(서버를 켜지 않는다).</summary>
+    internal Func<LlmPhase, ILlmChat>? ChatOverride { get; set; }
+
     public Task<WriterCall<T>> TextAsync<T>(Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class =>
         RunAsync(LlmPhase.Text, work, ct);
 
@@ -55,6 +58,7 @@ public sealed partial class FixSession : ObservableObject, IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (ChatOverride is { } fake) return new WriterCall<T>(await work(fake(phase), ct), null);
             var model = LlmService.SpecFor(phase, _llm.Writer).Id;
             if (_session is null || !Serves(_phase, phase) || _model != model)
             {

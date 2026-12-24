@@ -291,23 +291,24 @@ public sealed class SentenceReading(ILlmChat chat)
 
     /// <summary>고치기 도구의 "다시 받기": 그 그림의 문장을 같은 질문으로 더 뜨겁게(0.8) 받는다. 앞 문장(<paramref name="previousEn"/>)은
     /// 질문에 넣지 않는다 — 넣으면 따라 쓴다. 같은 문장이거나 쓸 수 없거나 앞 문장보다 많이 짧으면(<see cref="FullShare"/>) 한 번 더(1.0).
-    /// 두 번 다 짧으면 더 긴 쪽, 쓸 것이 없으면 첫 답을 돌려준다(부르는 쪽이 알린다). 두 번 다 못 읽으면 null.</summary>
-    public Task<SceneLine?> RetryPictureLineAsync(PageNote page, string previousEn, CancellationToken ct) =>
+    /// 두 번 다 짧으면 더 긴 쪽, 쓸 것이 없으면 첫 답을 돌려준다(부르는 쪽이 알린다). 두 번 다 못 읽으면 null.
+    /// <paramref name="jpeg"/>: 그 그림 — 문장 쓸 때 그림도 보고 쓴 분석이면 처음처럼 싣고 그림을 따르라고 한다.</summary>
+    public Task<SceneLine?> RetryPictureLineAsync(PageNote page, string previousEn, CancellationToken ct, byte[]? jpeg = null) =>
         string.IsNullOrWhiteSpace(page.Reading.Scene)
             ? Task.FromResult<SceneLine?>(new SceneLine(true, "", ""))
-            : RetryAsync(PicturePrompt(page), PictureTokens, ReadingParser.Picture, previousEn, ct);
+            : RetryAsync(PicturePrompt(page, seen: jpeg is not null), jpeg, PictureTokens, ReadingParser.Picture, previousEn, ct);
 
     /// <summary>이어지는 작품의 장면 문장을 다시 받는다. 규칙은 <see cref="RetryPictureLineAsync"/>와 같다 — 이야기 쪽이라는 답도 쓸 수 없는 답이다.</summary>
-    public Task<SceneLine?> RetryLineAsync(string premise, PageNote page, string previousEn, CancellationToken ct) =>
-        RetryAsync(LinePrompt(premise, page), LineTokens, ReadingParser.Line, previousEn, ct);
+    public Task<SceneLine?> RetryLineAsync(string premise, PageNote page, string previousEn, CancellationToken ct, byte[]? jpeg = null) =>
+        RetryAsync(LinePrompt(premise, page, seen: jpeg is not null), jpeg, LineTokens, ReadingParser.Line, previousEn, ct);
 
-    private async Task<SceneLine?> RetryAsync(string prompt, int tokens, Func<string, SceneLine?> parse, string previousEn, CancellationToken ct)
+    private async Task<SceneLine?> RetryAsync(string prompt, byte[]? jpeg, int tokens, Func<string, SceneLine?> parse, string previousEn, CancellationToken ct)
     {
         SceneLine? first = null, fuller = null;
         int room = tokens;
         foreach (var temperature in RetryTemperatures)
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, room), ct).ConfigureAwait(false);
+            var reply = await chat.AskAsync(new ChatAsk(null, prompt, jpeg, temperature, room), ct).ConfigureAwait(false);
             room = More(reply, tokens);
             if (parse(reply.Content) is not { } parsed) { Unreadable("장면 문장 다시 받기", reply); continue; }
             var line = Finished(parsed);
@@ -360,14 +361,16 @@ public sealed class SentenceReading(ILlmChat chat)
     /// <summary>고칠 것이 있는 줄의 수(<see cref="FixLinesAsync"/>가 묻는 줄) — 부르는 쪽이 진행 막대에 쓴다.</summary>
     public static int ToFix(IReadOnlyList<SceneLine?> lines) => lines.Count(NeedsFix);
 
-    /// <summary>여러 줄을 다듬는다(<see cref="FixLineAsync"/>). 결과는 <paramref name="lines"/> 순서로 받은 영어, 고치지 않았거나 못 고친 줄은 null.
+    /// <summary>여러 줄을 다듬는다(<see cref="FixLineAsync"/>). 결과는 <paramref name="lines"/> 순서로 고친 줄, 고치지 않았거나 못 고친 줄은 null.
+    /// 고친 줄은 같은 모델에게 고친 영어의 한국어 뜻을 새로 받는다(<see cref="KoreanAsync"/> — 고치기는 영어만 묻고, 처음 뜻은 고친 문장과 어긋난다).
+    /// 뜻을 못 받으면(한글이 아님 · 오류) 뜻만 비운다 — 고친 영어는 그대로.
     /// 이야기 쪽 · 못 받은 줄 · 빈 줄 · 고칠 것 없는 줄은 묻지 않는다. 한 줄의 오류는 그 줄만 null로 두고, 연달아 <see cref="ErrorStreak"/>번이면
     /// 나머지는 묻지 않는다(서버가 멎었다). 멈추면(취소) 예외를 올린다. <paramref name="done"/>에는 끝난 수를 알린다.
     /// <paramref name="oneAtATime"/>: 그림을 실은 단계처럼 문맥이 작아 한꺼번에 묻지 못할 때.</summary>
-    public async Task<string?[]> FixLinesAsync(IReadOnlyList<PageNote> pages, IReadOnlyList<SceneLine?> lines, bool story, IProgress<int>? done,
+    public async Task<SceneLine?[]> FixLinesAsync(IReadOnlyList<PageNote> pages, IReadOnlyList<SceneLine?> lines, bool story, IProgress<int>? done,
         CancellationToken ct, bool oneAtATime = false)
     {
-        var result = new string?[lines.Count];
+        var result = new SceneLine?[lines.Count];
         var todo = Enumerable.Range(0, Math.Min(pages.Count, lines.Count)).Where(i => NeedsFix(lines[i])).ToList();
         if (todo.Count == 0) return result;
         int degree = oneAtATime ? 1
@@ -381,9 +384,10 @@ public sealed class SentenceReading(ILlmChat chat)
             try
             {
                 var mended = await FixLineAsync(pages[i], lines[i]!.En, story, token).ConfigureAwait(false);
+                var ko = mended is null ? "" : await MeaningAsync(mended, token).ConfigureAwait(false);
                 lock (gate)
                 {
-                    result[i] = mended;
+                    result[i] = mended is null ? null : lines[i]! with { En = mended, Ko = ko };
                     streak = 0;
                     done?.Report(++finished);
                 }
@@ -402,6 +406,17 @@ public sealed class SentenceReading(ILlmChat chat)
         return result;
     }
 
+    /// <summary>고친 줄의 뜻. 오류면 빈 글(고친 영어는 받는다 — 서버가 멎었으면 다음 줄의 고치기가 알린다). 멈춘 것(취소)은 그대로 올린다.</summary>
+    private async Task<string> MeaningAsync(string en, CancellationToken ct)
+    {
+        try { return await KoreanAsync(en, ct).ConfigureAwait(false); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            Log?.Invoke($"문장 분석 · 고친 문장의 뜻: 받지 못함 — {ex.GetType().Name}");
+            return "";
+        }
+    }
+
     private static bool NeedsFix(SceneLine? line) => line is { NudeOrSex: true, En.Length: > 0 } && LineIssues.Of(line.En).Any;
 
     private static bool Better(string mended, string en, LineIssues before) =>
@@ -413,7 +428,7 @@ public sealed class SentenceReading(ILlmChat chat)
     private static string FixPrompt(PageNote page, string en, LineIssues issues, bool story) =>
         ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, issues, story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords);
 
-    /// <summary>문장 하나의 한국어 뜻(손으로 고친 문장에 쓴다). 한글로 안 오면 빈 글.</summary>
+    /// <summary>문장 하나의 한국어 뜻(손으로 고친 문장 · 앱이 고친 문장에 쓴다). 한글로 안 오면 빈 글.</summary>
     public async Task<string> KoreanAsync(string en, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(en)) return "";

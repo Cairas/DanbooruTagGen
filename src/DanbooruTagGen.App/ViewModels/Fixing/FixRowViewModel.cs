@@ -290,7 +290,7 @@ public sealed partial class FixRowViewModel : ObservableObject
 
     private void ShowMeaning(FixVersion version)
     {
-        bool edited = version.Source is FixSource.Hand or FixSource.Auto && version.Ko.Length == 0;   // 앱이 고친 판도 뜻을 비워 둔다
+        bool edited = version.Source is FixSource.Hand or FixSource.Auto && version.Ko.Length == 0;   // 앱이 고친 판이 뜻을 못 받았을 때도
         Ko = version.Ko.Length > 0 ? version.Ko : edited ? EditedKo : "";
         KoStale = version.Ko.Length == 0 && version.En.Trim().Length > 0;
     }

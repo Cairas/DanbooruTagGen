@@ -91,7 +91,7 @@ public sealed class ReadKindDialog : Window
             Margin = new Thickness(0, 0, 0, 4),
             Content = new TextBlock { Text = SeePictureText, TextWrapping = TextWrapping.Wrap },
             ToolTip = "장면 문장을 쓸 때 묘사와 함께 그 그림을 모델에 보여 줍니다. 묘사가 틀린 곳(그림에 없는 사람 · 다른 손 위치 등)을 그림대로 쓰기 쉽습니다.\n" +
-                      "문장을 하나씩 받아 느리고, 이어지는 작품은 줄거리 정리 뒤 모델을 한 번 더 켭니다.",
+                      "문장을 하나씩 받아 느리고, 이어지는 작품은 줄거리 정리 뒤 모델을 한 번 더 켭니다. 확인 창의 [다시 받기](글 모델)도 그 그림을 함께 봅니다.",
         };
         panel.Children.Add(_seePicture);
 

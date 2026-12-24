@@ -179,7 +179,7 @@ public sealed class SentenceReviewWindow : Window
     private readonly Button _allIn = Plain("보이는 것 모두 넣기"), _allOut = Plain("보이는 것 모두 빼기"), _browse = Plain("크게 보며 넘기기");
     private readonly Button _retryPicked = Plain("고른 줄 다시 받기"), _refinePicked = Plain("고치기"), _stopBulk = Plain("멈추기");
     private readonly ComboBox _retryPicker = new() { MinWidth = 210, VerticalContentAlignment = VerticalAlignment.Center,
-        ToolTip = "줄마다 [다시 받기]와 [고른 줄 다시 받기]가 쓸 모델입니다. 글 모델은 읽은 내용으로, JoyCaption은 원본 그림을 다시 봅니다(이야기 · 전제는 모릅니다). " +
+        ToolTip = "줄마다 [다시 받기]와 [고른 줄 다시 받기]가 쓸 모델입니다. 글 모델은 읽은 내용으로(문장 쓸 때 그림도 보고 받았으면 그 그림도 함께), JoyCaption은 원본 그림을 다시 봅니다(이야기 · 전제는 모릅니다). " +
                   "둘 다면 두 문장을 나란히 받아 [이걸로]로 고릅니다. 고른 값은 기억합니다." };
     private RetryModel _retryModel;
     private readonly TextBox _bulkInstruction = new() { MinWidth = 200, VerticalContentAlignment = VerticalAlignment.Center,

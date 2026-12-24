@@ -29,13 +29,14 @@ public sealed class WorkbenchStoreTests : IDisposable
         Assert.Null(WorkbenchStore.LoadAnalysis(_root, "r1"));
         var saved = new DanbooruTagGen.Core.Workbench.Reading.SavedAnalysis(ImagesKind.Separate, new DateTime(2026, 12, 22, 9, 30, 0), null, [],
             new Dictionary<string, DanbooruTagGen.Core.Workbench.Reading.SceneLine> { ["i1"] = new(true, "A baker sets bread on a counter", "빵을 놓는다") }, "")
-            { Edited = ["i1"], Direct = true };
+            { Edited = ["i1"], Direct = true, Seen = true };
         WorkbenchStore.SaveAnalysis(_root, "r1", saved);
         var back = WorkbenchStore.LoadAnalysis(_root, "r1")!;
         Assert.Equal((saved.Kind, saved.At), (back.Kind, back.At));
         Assert.Equal(saved.Lines["i1"], back.Lines["i1"]);
         Assert.Equal(["i1"], back.Edited);
         Assert.True(back.Direct);   // JoyCaption만으로 받은 결과
+        Assert.True(back.Seen);     // 문장 쓸 때 그림도 보았다 — 다시 열어도 [다시 받기]가 그림을 본다
     }
 
     /// <summary>읽은 내용 지우기: 지난 결과 파일도 지운다(다시 열어도 돌아오지 않게). 없어도 오류가 아니다.</summary>

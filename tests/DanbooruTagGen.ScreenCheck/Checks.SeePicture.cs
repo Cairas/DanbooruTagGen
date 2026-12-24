@@ -1,3 +1,5 @@
+using System.IO;
+using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Llm;
 using static DanbooruTagGen.ScreenCheck.Probe;
@@ -11,6 +13,7 @@ internal static partial class Checks
 {
     private const string SeenLine = "A woman kneels on the bakery floor beside the counter and holds a tray of bread.";
     private const string GuessedLine = "She seems to kneel on the bakery floor beside the counter and holds a tray of bread.";
+    private const string SeenKo = "빵집 바닥에 무릎을 꿇고 빵 쟁반을 든다";
 
     private static CheckBox JoyBox(Window dialog) => BoxStarting(dialog, "그림 묘사에 JoyCaption");
 
@@ -44,7 +47,8 @@ internal static partial class Checks
         Expect("카드에 이어지고 원본이 있는 그림 2장", pages.Count == 2, $"{pages.Count}장");
         var phases = new List<LlmPhase>();
         var text = new RecordingChat(_ => """{"woman":"a baker","story_ko":"빵집 이야기"}""");
-        var picture = new RecordingChat(a => a.User.Contains("Fix only those problems", StringComparison.Ordinal) ? $$"""{"line":"{{SeenLine}}"}"""
+        var picture = new RecordingChat(a => a.User.Contains(KoreanMark, StringComparison.Ordinal) ? $$"""{"korean":"{{SeenKo}}"}"""
+            : a.User.Contains("Fix only those problems", StringComparison.Ordinal) ? $$"""{"line":"{{SeenLine}}"}"""
             : a.User.Contains("nude_or_sex", StringComparison.Ordinal) ? $$"""{"nude_or_sex":true,"line":"{{GuessedLine}}","line_ko":"빵"}"""
             : $$"""{"line":"{{GuessedLine}}","line_ko":"빵"}""");
         workbench.RunOverride = async (phase, work) =>
@@ -64,8 +68,11 @@ internal static partial class Checks
             var fixAsks = picture.Asks.Where(a => a.User.Contains("Fix only those problems", StringComparison.Ordinal)).ToList();
             Expect("장면 문장마다 그 그림이 붙음", lineAsks.Count == 2 && lineAsks.All(a => a.Jpeg is { Length: > 0 } && a.User.Contains("The picture itself is attached", StringComparison.Ordinal)),
                 $"{lineAsks.Count}번");
-            Expect("다듬기도 그 단계에서 · 글만", fixAsks.Count == 2 && fixAsks.All(a => a.Jpeg is null) && story.Mended.All(m => m == LineFinish.En(SeenLine)),
-                $"{fixAsks.Count}번 · " + string.Join(" / ", story.Mended));
+            Expect("다듬기도 그 단계에서 · 글만", fixAsks.Count == 2 && fixAsks.All(a => a.Jpeg is null) && story.Mended.All(m => m?.En == LineFinish.En(SeenLine)),
+                $"{fixAsks.Count}번 · " + string.Join(" / ", story.Mended.Select(m => m?.En)));
+            var meaningAsks = picture.Asks.Where(a => a.User.Contains(KoreanMark, StringComparison.Ordinal)).ToList();
+            Expect("고친 줄의 뜻도 그 단계에서 · 글만", meaningAsks.Count == 2 && meaningAsks.All(a => a.Jpeg is null) && story.Mended.All(m => m?.Ko == SeenKo),
+                $"{meaningAsks.Count}번");
             Expect("모자란 것 없음", failures.Count == 0, string.Join(", ", failures));
 
             phases.Clear();
@@ -92,5 +99,57 @@ internal static partial class Checks
                 string.Join(", ", phases));
         }
         finally { workbench.RunOverride = null; }
+
+        await SeenRetryAsync(workbench, pages);
+    }
+
+    private const string RetriedLine = "A woman kneels on the bakery floor and lifts a tray of warm bread toward the counter";
+
+    /// <summary>그림도 보고 받은 분석의 확인 창: 글 모델의 [다시 받기]도 그 그림을 싣고 그림을 싣는 차림에서. 보지 않은 분석은 전처럼 글 차림.
+    /// 원본이 없으면 묘사만으로 받고 알린다. 모델 고르기 칸의 글 모델 설명도 그에 맞춘다.</summary>
+    private static async Task SeenRetryAsync(WorkbenchViewModel workbench, List<PageNote> pages)
+    {
+        Section("문장 쓸 때 그림도 보기: 확인 창의 [다시 받기]");
+        var phases = new List<LlmPhase>();
+        var chat = new RecordingChat(_ => $$"""{"line":"{{RetriedLine}}","line_ko":"빵 쟁반을 든다"}""");
+        await using var session = workbench.ChipSession();
+        session.ChatOverride = phase => { lock (phases) phases.Add(phase); return chat; };
+        var lines = pages.ToDictionary(p => p.ImageId, _ => new SceneLine(true, GuessedLine, "빵"), StringComparer.Ordinal);
+        var image = workbench.Document.Meta.Images.First(i => i.Id == pages[0].ImageId);
+        var source = image.SourcePath;
+        workbench.RetryModelsReadyOverride = true;
+        try
+        {
+            async Task<(FixRowViewModel Row, string Note, IReadOnlyList<ChatAsk> Asks)> RetryAsync(bool seen)
+            {
+                phases.Clear();
+                int before = chat.Asks.Count;
+                var setup = workbench.PicturesReviewOf(new WorkbenchViewModel.TextResult(null, [], lines) { Seen = seen }, pages, session);
+                var row = setup.Rows.First(r => r.ImageId == pages[0].ImageId).Fix;
+                await Do("[다시 받기](글 모델)", () => row.RetryWithAsync(RetryModel.Writer), _window);
+                return (row, setup.RetryOptions.FirstOrDefault(o => o.Model == RetryModel.Writer)?.Note ?? "", chat.Asks.Skip(before).ToList());
+            }
+
+            var seen = await RetryAsync(seen: true);
+            Expect("그림을 싣는 차림에서 그 그림과 함께", phases.SequenceEqual([LlmPhase.Pages]) && seen.Asks.Count == 1 && seen.Asks[0].Jpeg is { Length: > 0 }
+                && seen.Asks[0].User.Contains("The picture itself is attached", StringComparison.Ordinal) && seen.Row.En == LineFinish.En(RetriedLine),
+                $"{string.Join(", ", phases)} · {seen.Row.Message}");
+            Expect("모델 고르기의 글 모델: 읽은 내용과 그림으로", seen.Note == "읽은 내용과 그림으로", seen.Note);
+
+            var plain = await RetryAsync(seen: false);
+            Expect("그림을 보지 않은 분석은 전처럼 글 차림 · 그림 없음", phases.SequenceEqual([LlmPhase.Text]) && plain.Asks.All(a => a.Jpeg is null)
+                && plain.Row.En == LineFinish.En(RetriedLine), string.Join(", ", phases));
+            Expect("모델 고르기의 글 모델: 읽은 내용으로", plain.Note == "읽은 내용으로", plain.Note);
+
+            image.SourcePath = Path.Combine(Path.GetTempPath(), "dtg-없는-원본.png");
+            var missed = await RetryAsync(seen: true);
+            Expect("원본이 없으면 묘사만으로 받고 알림", phases.SequenceEqual([LlmPhase.Text]) && missed.Asks.All(a => a.Jpeg is null)
+                && missed.Row.En == LineFinish.En(RetriedLine) && missed.Row.Message.Contains("묘사만으로", StringComparison.Ordinal), missed.Row.Message);
+        }
+        finally
+        {
+            image.SourcePath = source;
+            workbench.RetryModelsReadyOverride = null;
+        }
     }
 }

@@ -26,7 +26,7 @@ public sealed partial class WorkbenchViewModel
 
     private sealed record CaptionAnswer(CaptionResult? Caption);
 
-    private sealed record LinesAnswer(IReadOnlyList<SceneLine?> Lines, string?[] Mended);
+    private sealed record LinesAnswer(IReadOnlyList<SceneLine?> Lines, SceneLine?[] Mended);
 
     /// <summary>읽은 내용 창의 장면 설명 줄이 맡기는 일: [다시 읽기]는 그 그림을 다시(더 뜨겁게), 메모 붙여 다시 읽기는 메모를 태그보다 믿게 해서.
     /// JoyCaption을 켜 두었으면 [다시 읽기]는 JoyCaption이 장면만 다시 묘사한다(메모는 그 모델이 따르지 못해 고른 모델이 전체를 읽는다).
@@ -296,7 +296,7 @@ public sealed partial class WorkbenchViewModel
                     for (int i = 0; i < chunk.Count; i++)
                     {
                         var line = answer.Lines[i] ?? new SceneLine(true, "", "");
-                        lines[chunk[i].ImageId] = answer.Mended[i] is { } en ? Mend(chunk[i].ImageId, line, en, before) : line;
+                        lines[chunk[i].ImageId] = answer.Mended[i] is { } mended ? Mend(chunk[i].ImageId, line, mended, before) : line;
                     }
                 }
             }

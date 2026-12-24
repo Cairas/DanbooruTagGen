@@ -16,6 +16,8 @@ internal static partial class Checks
     private const string CleanLine = "A woman kneels on the bed by the window and smiles at the camera";
     private const string NoManLine = "A woman kneels on the bed by the window and grips the sheets";
     private const string FixMark = "The text has a few problems";
+    private const string KoreanMark = "Translate the text below into natural Korean";
+    private const string LooksMendedKo = "베개 위로 머리를 흩뜨린 채 침대에 무릎을 꿇고 카메라를 보며 웃는다";
 
     private static async Task LineFixAsync(WorkbenchViewModel workbench)
     {
@@ -28,7 +30,8 @@ internal static partial class Checks
         var pages = new[] { (looks, "scene-0"), (man, "scene-1"), (clean, "scene-2") }
             .Select(x => new PageNote(x.Item1.Id, x.Item1.DisplayName, new ImageReading { Scene = $"{x.Item2}: a woman on a bed" })).ToList();
         var chat = new RecordingChat(ask =>
-            ask.User.Contains(FixMark, StringComparison.Ordinal) ? $$"""{"line":"{{LooksMended}}"}"""
+            ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? $$"""{"korean":"{{LooksMendedKo}}"}"""
+            : ask.User.Contains(FixMark, StringComparison.Ordinal) ? $$"""{"line":"{{LooksMended}}"}"""
             : ask.User.Contains("scene-0", StringComparison.Ordinal) ? $$"""{"line":"{{LooksLine}}","line_ko":"{{LooksKo}}"}"""
             : ask.User.Contains("scene-1", StringComparison.Ordinal) ? $$"""{"line":"{{ManLine}}","line_ko":"남자가 뒤에서 허리를 잡는다"}"""
             : $$"""{"line":"{{CleanLine}}","line_ko":"창가 침대에 무릎을 꿇고 웃는다"}""");
@@ -37,7 +40,9 @@ internal static partial class Checks
         await Do("서로 다른 그림 3장 분석(가짜 모델)", () => workbench.ComposePicturesAsync(chat, composing, job, default), _window);
         var text = composing.Result();
         int fixes = chat.Asks.Count(a => a.User.Contains(FixMark, StringComparison.Ordinal));
-        Expect("생김새가 남은 줄만 고침 · 고친 줄의 뜻은 비움 · 처음 줄은 따로", fixes == 1 && text.Lines[looks.Id] is { En: LooksMended, Ko: "" }
+        var meanings = chat.Asks.Where(a => a.User.Contains(KoreanMark, StringComparison.Ordinal)).ToList();
+        Expect("고친 줄만 고친 영어의 뜻을 새로 받음", meanings.Count == 1 && meanings[0].User.Contains(LooksMended, StringComparison.Ordinal), $"{meanings.Count}번");
+        Expect("생김새가 남은 줄만 고침 · 고친 줄은 새 뜻 · 처음 줄은 따로", fixes == 1 && text.Lines[looks.Id] is { En: LooksMended, Ko: LooksMendedKo }
             && text.Before.Count == 1 && text.Before[looks.Id].En == LooksLine && text.Lines[man.Id].En == ManLine && text.Lines[clean.Id].En == CleanLine,
             $"다듬기 {fixes}번 · {text.Lines[looks.Id].En}");
 
@@ -52,8 +57,8 @@ internal static partial class Checks
             var manRow = setup.Rows.First(r => r.ImageId == man.Id);
             Expect("고친 문장으로 보임 · 사람이 고친 것은 아님 · ↶ 할 수 있음", fixedRow.Fix is { En: LooksMended, IsChanged: false } && fixedRow.Fix.Current.Source == FixSource.Auto
                 && fixedRow.Fix.UndoCommand.CanExecute(null) && !fixedRow.IsChanged, fixedRow.Fix.En);
-            Expect("알림 · [뜻 받기]", fixedRow.Fix.Message.Contains("앱이 고쳤습니다", StringComparison.Ordinal) && fixedRow.Fix.Message.Contains('↶') && fixedRow.Fix.KoStale,
-                fixedRow.Fix.Message);
+            Expect("알림 · 새 뜻이 보임([뜻 받기] 없음)", fixedRow.Fix.Message.Contains("앱이 고쳤습니다", StringComparison.Ordinal) && fixedRow.Fix.Message.Contains('↶')
+                && !fixedRow.Fix.Message.Contains("뜻 받기", StringComparison.Ordinal) && fixedRow.Fix.Ko == LooksMendedKo && !fixedRow.Fix.KoStale, fixedRow.Fix.Message);
             Expect("확인할 것에 '앱이 고친 문장'", fixedRow.Doubts.Contains(WorkbenchViewModel.AutoFixedDoubt), string.Join(" · ", fixedRow.Doubts));
             Expect("고친 것이 없어 닫을 때 묻지 않음", !setup.Rows.Any(r => r.IsChanged));
             bool DropManShown(ReviewRow r) => Find<Button>(window).Any(b => Equals(b.Content, DropManText) && b.IsVisible && ReferenceEquals(b.DataContext, r));
@@ -82,7 +87,27 @@ internal static partial class Checks
             }
         }
 
+        await NoMeaningAsync(workbench, pages, looks.Id);
         await DropManAsync();
+    }
+
+    /// <summary>고친 줄의 뜻을 못 받으면(한글이 아님) 고친 영어는 그대로 두고 뜻만 비운다 — 확인 창은 전처럼 [뜻 받기].</summary>
+    private static async Task NoMeaningAsync(WorkbenchViewModel workbench, IReadOnlyList<PageNote> pages, string looksId)
+    {
+        Section("자동 다듬기: 뜻을 못 받은 줄");
+        var chat = new RecordingChat(ask =>
+            ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"her hair spills"}"""
+            : ask.User.Contains(FixMark, StringComparison.Ordinal) ? $$"""{"line":"{{LooksMended}}"}"""
+            : ask.User.Contains("scene-0", StringComparison.Ordinal) ? $$"""{"line":"{{LooksLine}}","line_ko":"{{LooksKo}}"}"""
+            : $$"""{"line":"{{CleanLine}}","line_ko":"창가 침대에 무릎을 꿇고 웃는다"}""");
+        using var job = _main.Progress.Begin(WorkKind.SentenceReading, "자동 다듬기");
+        var composing = new WorkbenchViewModel.Composing(pages, pages);
+        await Do("분석(가짜 모델 · 뜻은 영어로 답함)", () => workbench.ComposePicturesAsync(chat, composing, job, default), _window);
+        var text = composing.Result();
+        Expect("고친 영어는 받고 뜻만 비움", text.Lines[looksId] is { En: LooksMended, Ko: "" } && text.Before[looksId].Ko == LooksKo, text.Lines[looksId].Ko);
+        await using var session = workbench.ChipSession();
+        var row = workbench.PicturesReviewOf(text, pages, session).Rows.First(r => r.ImageId == looksId).Fix;
+        Expect("확인 창은 [뜻 받기]", row.KoStale && row.Message.Contains("뜻 받기", StringComparison.Ordinal), row.Message);
     }
 
     private const string DropManText = "남자 빼고 고치기";

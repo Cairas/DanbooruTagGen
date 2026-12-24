@@ -577,6 +577,30 @@ public class SentenceReadingTests
         Assert.Equal(0.8, ask.Temperature);
     }
 
+    // 그림을 보고 쓴 분석의 [다시 받기]: 처음과 같이 그 그림을 싣고 그림을 따르라고 한다. 그림이 없으면 전과 같다
+    [Fact]
+    public async Task Retry_WithPicture_AttachesItAndSaysToFollowIt()
+    {
+        var jpeg = new byte[] { 7 };
+        var picture = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman reads a letter by the window","line_ko":"편지"}"""));
+        await new SentenceReading(picture).RetryPictureLineAsync(Note("1", "A woman reads"), "old", CancellationToken.None, jpeg);
+        var ask = Assert.Single(picture.Asks);
+        Assert.Same(jpeg, ask.Jpeg);
+        Assert.All(SeenNote, s => Assert.Contains(s, ask.User));
+        Assert.Contains("Mention only people, objects and actions that the picture shows", ask.User);
+
+        var story = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"A woman kneels on the bed by the window","line_ko":"장면"}"""));
+        await new SentenceReading(story).RetryLineAsync("premise", Note("1", "s"), "old", CancellationToken.None, jpeg);
+        var storyAsk = Assert.Single(story.Asks);
+        Assert.Same(jpeg, storyAsk.Jpeg);
+        Assert.All(SeenNote, s => Assert.Contains(s, storyAsk.User));
+
+        var plain = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman reads a letter by the window","line_ko":"편지"}"""));
+        await new SentenceReading(plain).RetryPictureLineAsync(Note("1", "A woman reads"), "old", CancellationToken.None);
+        Assert.Null(Assert.Single(plain.Asks).Jpeg);
+        Assert.All(SeenNote, s => Assert.DoesNotContain(s, plain.Asks[0].User));
+    }
+
     [Fact]
     public async Task RetryLine_NotNude_AsksAgain_ThenGivesItBack()
     {
@@ -835,6 +859,9 @@ public class SentenceReadingTests
     private const string Mended = "A woman kneels on the bed in only a shirt, her hips bare, and smiles at the camera";
 
     private static ChatReply MendedReply => ScriptedChat.Ok($$"""{"line":"{{Mended}}"}""");
+    private const string MendedKo = "셔츠만 입고 엉덩이를 드러낸 채 침대에 무릎을 꿇고 카메라를 보며 웃는다";
+    private static ChatReply MendedKoReply => ScriptedChat.Ok($$"""{"korean":"{{MendedKo}}"}""");
+    private const string KoreanMark = "Translate the text below into natural Korean";
 
     [Fact]
     public async Task FixLine_NothingToFix_DoesNotAsk()
@@ -921,16 +948,31 @@ public class SentenceReadingTests
             new(true, "A woman kneels on the bed and smiles at the camera", "뜻"),
             new(true, Flawed, "뜻"),
         };
-        var chat = new AsyncChat((ask, _) => ask.User.Contains("scene-6")
-            ? throw new HttpRequestException("server error")
+        var chat = new AsyncChat((ask, _) => ask.User.Contains(KoreanMark) ? Task.FromResult(MendedKoReply)
+            : ask.User.Contains("scene-6") ? throw new HttpRequestException("server error")
             : Task.FromResult(MendedReply));
         var done = new List<int>();
         var mended = await new SentenceReading(chat).FixLinesAsync(pages, lines, story: false, new SyncProgress(done.Add), CancellationToken.None);
 
-        Assert.Equal(new[] { Mended, null, null, null, null, null }, mended);
-        Assert.Equal(2, chat.Asks.Count);
+        Assert.Equal(new SceneLine?[] { new(true, Mended, MendedKo), null, null, null, null, null }, mended);   // 고친 줄은 고친 영어의 뜻을 새로 받는다
+        Assert.Equal(3, chat.Asks.Count);
+        Assert.Contains(Mended, chat.Asks.Single(a => a.User.Contains(KoreanMark)).User);
         Assert.Equal(new[] { 1, 2 }, done.Order());
         Assert.Equal(2, SentenceReading.ToFix(lines));   // 부르는 쪽이 진행 막대에 쓸 수
+    }
+
+    // 뜻을 못 받으면(한글이 아님 · 오류) 고친 영어는 그대로 받고 뜻만 비운다([뜻 받기]) — 고친 것을 버리지 않는다
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FixLines_NoMeaning_KeepsTheFixWithEmptyMeaning(bool error)
+    {
+        var chat = new AsyncChat((ask, _) => !ask.User.Contains(KoreanMark) ? Task.FromResult(MendedReply)
+            : error ? throw new HttpRequestException("server error")
+            : Task.FromResult(ScriptedChat.Ok("""{"korean":"a woman kneels"}""")));
+        var mended = await new SentenceReading(chat).FixLinesAsync(new[] { Note("1", "scene") }, new SceneLine?[] { new(true, Flawed, "처음 뜻") }, story: false, null,
+            CancellationToken.None);
+        Assert.Equal(new SceneLine(true, Mended, ""), Assert.Single(mended));
     }
 
     // 그림을 붙여 묻는 단계(문맥이 작다)에서는 하나씩

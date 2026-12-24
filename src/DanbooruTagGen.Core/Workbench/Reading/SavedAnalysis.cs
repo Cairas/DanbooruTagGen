@@ -12,4 +12,7 @@ public sealed record SavedAnalysis(ImagesKind Kind, DateTime At, StoryFacts? Fac
 
     /// <summary>JoyCaption만으로 받은 결과(다시 열어도 [다시 받기]는 JoyCaption이, 읽은 내용 없는 그림도 줄을 남긴다). 예전 파일은 거짓.</summary>
     public bool Direct { get; init; }
+
+    /// <summary>문장 쓸 때 그림도 보고 받은 결과(다시 열어도 글 모델의 [다시 받기]가 그 그림을 함께 본다). 예전 파일은 거짓.</summary>
+    public bool Seen { get; init; }
 }
