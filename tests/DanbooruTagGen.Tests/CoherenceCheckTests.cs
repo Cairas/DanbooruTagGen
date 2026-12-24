@@ -206,6 +206,7 @@ public class CoherenceCheckTests
         Assert.Equal(new LinePart("장면 › 제단", $"{Altar}; lying", 1, 0), clash.Scene);
         Assert.Equal(new LinePart("체위 축", Behind, 2), clash.Option);
         Assert.Equal("자세가 다릅니다 — 장면: 등을 대고 누움 · 후보: 네 발로 엎드림", clash.Why);
+        Assert.All(result.Clashes, c => Assert.Equal(ClashKind.Posture, c.Kind));   // 창이 [카드 문장에서 자세 빼기…]를 보일 짝
     }
 
     // 실측: 모델이 후보 자세를 바로 적고도 "함께 된다"고 판정했다 — 둘 다 정해진 자세이고 다르면 건다
@@ -231,6 +232,7 @@ public class CoherenceCheckTests
 
         Assert.Empty(result.Clashes);
         Assert.All(chat.Asks.Where(a => a.JsonSchema == CoherenceCheck.Schema), a => Assert.Contains("The scene's body posture: none.", a.User));
+        Assert.Empty(result.PoseWords);   // 지어낸 근거 문구는 고칠 곳을 고르는 데 쓰지 않는다
     }
 
     // 자세 말고 다른 까닭(장소 · 상태)으로 함께 될 수 없다는 판정도 건다
@@ -244,6 +246,7 @@ public class CoherenceCheckTests
 
         Assert.Equal(new[] { "장소가 다릅니다 — 장면: stone altar · 후보: forest", "함께 그릴 수 없다고 판단했습니다(상태 · 표정 · 장소 등)" },
             result.Clashes.Select(c => c.Why));
+        Assert.Equal(new[] { ClashKind.Place, ClashKind.Other }, result.Clashes.Select(c => c.Kind));
     }
 
     // 못 읽은 답: 장면 읽기는 그 장면을 자세 없이 묻고, 후보 질문은 그 질문의 후보를 확인 못 한 것으로 센다
@@ -294,6 +297,49 @@ public class CoherenceCheckTests
 
         Assert.Equal(new SceneLabel("lying on back", "stone altar"), result.Labels[plan.Scenes[0]]);
         Assert.Equal(new SceneLabel("kneeling", "dark cave"), result.Labels[plan.Scenes[1]]);
+    }
+
+    // [카드 문장에서 자세 빼기…](설계 2026-12-25)가 카드의 어느 조각을 고칠지 고르는 근거: 모델이 옮겨 적은 자세 문구(장면 글에 있는 것)
+    [Fact]
+    public async Task CheckAsync_keeps_the_copied_posture_words()
+    {
+        var plan = CoherenceCheck.Plan(Build(), NoPools, new[] { 2, 3 });
+        var result = await CoherenceCheck.CheckAsync(Chat(Scenes, AllFit), plan, NoneOk, null, CancellationToken.None);
+
+        Assert.Equal("lies on her back", result.PoseWords[plan.Scenes[0]]);
+        Assert.Equal("kneels", result.PoseWords[plan.Scenes[1]]);
+    }
+
+    private static AlternativeGroup CardAt(int group) => ((AlternativeSlot)Build().Slots[1]).Groups[group];
+
+    // 근거 문구가 든 조각(대소문자 무시) — 문장이든 태그든 그 조각을 고른다(태그면 창이 고치지 않고 알린다)
+    [Fact]
+    public void PoseEntry_PicksThePieceWithTheWords()
+    {
+        Assert.Equal(0, CoherenceCheck.PoseEntry(CardAt(0), "LIES ON HER BACK"));
+        Assert.Equal(1, CoherenceCheck.PoseEntry(CardAt(0), "lying"));
+    }
+
+    // 근거 문구가 없거나 카드에 없으면 고칠 수 있는 문장이 하나뿐일 때 그것
+    [Fact]
+    public void PoseEntry_FallsBackToTheOnlySentence()
+    {
+        Assert.Equal(0, CoherenceCheck.PoseEntry(CardAt(1), ""));
+        Assert.Equal(0, CoherenceCheck.PoseEntry(CardAt(1), null));
+        Assert.Equal(0, CoherenceCheck.PoseEntry(CardAt(1), "not in the card"));
+    }
+
+    // 문장이 둘 이상인데 근거 문구로 못 고르면 고르지 않는다(엉뚱한 문장을 고치지 않게)
+    [Fact]
+    public void PoseEntry_GivesUpWhenSeveralSentencesAndNoWords()
+    {
+        var card = new AlternativeGroup { Label = "둘", Weight = 1 };
+        card.Tags.Add("(The woman kneels in a cave:1.7)");
+        card.Tags.Add("(The woman holds a lantern up high:1.3)");
+
+        Assert.Equal(-1, CoherenceCheck.PoseEntry(card, ""));
+        Assert.Equal(-1, CoherenceCheck.PoseEntry(card, "stands"));
+        Assert.Equal(1, CoherenceCheck.PoseEntry(card, "holds a lantern"));
     }
 
     // 괜찮다고 해 둔 짝은 묻지도 띄우지도 않고, 뺀 수를 센다

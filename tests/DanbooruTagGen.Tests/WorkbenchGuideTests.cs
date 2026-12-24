@@ -61,6 +61,14 @@ public class WorkbenchGuideTests
     public void Step7_PointsToClashCheck() =>
         Assert.Contains("어긋난 조합 찾기", WorkbenchGuide.Steps[6].Body);
 
+    // 찾은 짝을 다루는 두 길(설계 2026-12-24 · 12-25)도 안내한다
+    [Fact]
+    public void ConfirmStep_MentionsBlockingAndPoseFix()
+    {
+        Assert.Contains("[같이 안 나오게]", WorkbenchGuide.Steps[6].Body);
+        Assert.Contains("[카드 문장에서 자세 빼기…]", WorkbenchGuide.Steps[6].Body);
+    }
+
     [Fact]
     public void NoTagNamesOrWeights()
     {

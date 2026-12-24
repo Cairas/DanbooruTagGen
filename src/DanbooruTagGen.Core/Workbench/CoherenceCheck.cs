@@ -26,8 +26,12 @@ public sealed record CoherencePlan(IReadOnlyList<string> Background, IReadOnlyLi
 /// <summary>질문 하나: 장면 하나와 한 축의 후보 몇 개(<see cref="CoherenceCheck.OptionsPerQuestion"/>까지).</summary>
 public sealed record CoherenceQuestion(LinePart Scene, IReadOnlyList<LinePart> Options);
 
-/// <summary>한 그림에 함께 있을 수 없는 장면과 후보.</summary>
-public sealed record Clash(LinePart Scene, LinePart Option, string Why);
+/// <summary>걸린 까닭의 갈래: <see cref="Posture"/> = 앱이 견준 두 큰 자세가 다름(<see cref="CoherenceCheck.PosturesDiffer"/>),
+/// <see cref="Place"/> = 두 장소가 다름, <see cref="Other"/> = 그 밖(모델 판정 — 상태 · 표정 등).</summary>
+public enum ClashKind { Other, Posture, Place }
+
+/// <summary>한 그림에 함께 있을 수 없는 장면과 후보. <paramref name="Kind"/>: 까닭의 갈래 — 자세가 다르면 창이 [카드 문장에서 자세 빼기…]를 보인다.</summary>
+public sealed record Clash(LinePart Scene, LinePart Option, string Why, ClashKind Kind = ClashKind.Other);
 
 /// <summary>모델이 읽은 장면의 큰 자세(<see cref="CoherenceCheck.Postures"/> 중 하나 또는 none)와 장소(또는 none).</summary>
 public sealed record SceneLabel(string Posture, string Place);
@@ -37,6 +41,10 @@ public sealed record SceneLabel(string Posture, string Place);
 public sealed record CoherenceResult(IReadOnlyList<Clash> Clashes, int Checked, int Unread, int Skipped)
 {
     public IReadOnlyDictionary<LinePart, SceneLabel> Labels { get; init; } = new Dictionary<LinePart, SceneLabel>();
+
+    /// <summary>장면마다 모델이 옮겨 적은 자세 근거 문구 — 장면 글에 있고 자세가 정해진(none 아님) 장면만.
+    /// [카드 문장에서 자세 빼기…]가 카드의 어느 조각을 고칠지 고른다(<see cref="CoherenceCheck.PoseEntry"/>).</summary>
+    public IReadOnlyDictionary<LinePart, string> PoseWords { get; init; } = new Dictionary<LinePart, string>();
 }
 
 /// <summary>어긋난 조합 찾기: 모순 규칙은 태그 이름으로만 맞춰서 문장끼리 부딪히는 것(누운 장면 카드 + 뒤에서 받는 체위 축)은 못 잡는다.
@@ -234,9 +242,14 @@ public static class CoherenceCheck
         var sceneAsks = scenes.Select(sc => new ChatAsk(null, ScenePrompt(sc), null, 0, SceneTokens, SceneSchema)).ToList();
         var sceneReplies = await AskAllAsync(chat, sceneAsks, "장면 읽는 중", "scene", status, log, ct).ConfigureAwait(false);
         var labels = new Dictionary<LinePart, SceneLabel>();
+        var poseWords = new Dictionary<LinePart, string>();
         for (int i = 0; i < scenes.Count; i++)
         {
-            if (Label(scenes[i], sceneReplies[i].Content) is { } label) labels[scenes[i]] = label;
+            if (Label(scenes[i], sceneReplies[i].Content, out var words) is { } label)
+            {
+                labels[scenes[i]] = label;
+                if (words.Length > 0 && Stated(label.Posture)) poseWords[scenes[i]] = words;
+            }
             else unread++;
         }
 
@@ -258,10 +271,12 @@ public static class CoherenceCheck
                 bool differ = label is not null && PosturesDiffer(label.Posture, j.Posture);
                 if (j.Fits && !differ) continue;
                 var option = q.Options[j.Option - 1];
-                if (seen.Add(OkKey(q.Scene, option))) clashes.Add(new Clash(q.Scene, option, Why(label, j, differ)));
+                if (!seen.Add(OkKey(q.Scene, option))) continue;
+                var (why, kind) = Reason(label, j, differ);
+                clashes.Add(new Clash(q.Scene, option, why, kind));
             }
         }
-        return new CoherenceResult(clashes, checkedPairs, unread, skipped) { Labels = labels };
+        return new CoherenceResult(clashes, checkedPairs, unread, skipped) { Labels = labels, PoseWords = poseWords };
     }
 
     /// <summary>둘 다 정해진 큰 자세(<see cref="Postures"/>)이고 서로 다른가. 모델이 적은 두 낱말을 견줄 뿐이다 —
@@ -269,14 +284,33 @@ public static class CoherenceCheck
     public static bool PosturesDiffer(string scene, string option) =>
         PostureSet.Contains(scene) && PostureSet.Contains(option) && scene != option;
 
-    /// <summary>걸린 까닭(앱이 쓴다 — 모델이 쓰는 이유는 영어가 섞이고 길어서 뺐다).</summary>
-    private static string Why(SceneLabel? label, Judgment j, bool differ)
+    /// <summary>걸린 까닭과 그 갈래(글은 앱이 쓴다 — 모델이 쓰는 이유는 영어가 섞이고 길어서 뺐다).</summary>
+    private static (string Why, ClashKind Kind) Reason(SceneLabel? label, Judgment j, bool differ)
     {
-        if (differ) return $"자세가 다릅니다 — 장면: {PostureKo[label!.Posture]} · 후보: {PostureKo[j.Posture]}";
+        if (differ) return ($"자세가 다릅니다 — 장면: {PostureKo[label!.Posture]} · 후보: {PostureKo[j.Posture]}", ClashKind.Posture);
         if (label is { Place: var scenePlace } && Stated(scenePlace) && Stated(j.Place) && !SamePlace(scenePlace, j.Place))
-            return $"장소가 다릅니다 — 장면: {scenePlace} · 후보: {j.Place}";
-        return "함께 그릴 수 없다고 판단했습니다(상태 · 표정 · 장소 등)";
+            return ($"장소가 다릅니다 — 장면: {scenePlace} · 후보: {j.Place}", ClashKind.Place);
+        return ("함께 그릴 수 없다고 판단했습니다(상태 · 표정 · 장소 등)", ClashKind.Other);
     }
+
+    /// <summary>[카드 문장에서 자세 빼기…](설계 2026-12-25)가 고칠 카드 조각의 순번: 근거 문구(<paramref name="words"/>)가 든 첫 조각(대소문자 무시 —
+    /// 문장이든 태그든; 태그면 창이 고치지 않고 알린다), 없거나 카드에서 못 찾으면 고칠 수 있는 문장(<see cref="SentenceStrength.TextOf"/>)이
+    /// 하나뿐일 때 그것. 못 고르면 -1(엉뚱한 문장을 고치지 않게).</summary>
+    public static int PoseEntry(AlternativeGroup card, string? words)
+    {
+        if (!string.IsNullOrWhiteSpace(words))
+            for (int i = 0; i < card.Tags.Count; i++)
+                if (PairText.Of(card.Tags[i]).Contains(words.Trim(), StringComparison.OrdinalIgnoreCase)) return i;
+        var sentences = Enumerable.Range(0, card.Tags.Count).Where(i => SentenceStrength.TextOf(card.Tags[i]) is not null).Take(2).ToList();
+        return sentences.Count == 1 ? sentences[0] : -1;
+    }
+
+    /// <summary>[카드 문장에서 자세 빼기…]가 고치기 창에서 바로 시작하는 말로 고치기의 지시(문장이 영어라 영어로).
+    /// 자세 · 체위는 축이 정하니 그것만 덜고 나머지는 두게 한다.</summary>
+    public const string DropPoseInstruction =
+        "The body pose and the sex position are chosen separately, by another part of the prompt. Take out the words that say how the woman's body is positioned " +
+        "(lying, kneeling, on all fours, standing, sitting, squatting, riding on top, held up) and any named sex position; " +
+        "keep every action, where the hands are, the clothing, props and the place as they are.";
 
     internal static bool Stated(string value) => value.Length > 0 && value != NoPosture;
 
@@ -285,18 +319,20 @@ public static class CoherenceCheck
 
     private sealed record Judgment(int Option, string Posture, string Place, bool Fits);
 
-    /// <summary>장면 읽기 답. 옮겨 적은 근거 문구가 장면 글에 없으면(지어냈으면) 자세는 none. 못 읽으면 null.</summary>
-    private static SceneLabel? Label(LinePart scene, string content)
+    /// <summary>장면 읽기 답. 옮겨 적은 근거 문구가 장면 글에 없으면(지어냈으면) 자세는 none. 못 읽으면 null.
+    /// <paramref name="grounded"/>: 장면 글에 있는 근거 문구(없거나 지어냈으면 "").</summary>
+    private static SceneLabel? Label(LinePart scene, string content, out string grounded)
     {
+        grounded = "";
         if (Json(content) is not { } doc) return null;
         using (doc)
         {
             if (!doc.RootElement.TryGetProperty("pose", out var pose) || pose.ValueKind != JsonValueKind.String) return null;
             var words = Str(doc.RootElement, "words").Trim('"', '\'', '.', ' ');
-            bool grounded = words.Length > 0 && scene.Text.Contains(words, StringComparison.OrdinalIgnoreCase);
+            if (words.Length > 0 && scene.Text.Contains(words, StringComparison.OrdinalIgnoreCase)) grounded = words;
             var posture = Normalize(pose.GetString());
             var place = Normalize(Str(doc.RootElement, "place"));
-            return new SceneLabel(grounded && posture.Length > 0 ? posture : NoPosture, place.Length > 0 ? place : NoPosture);
+            return new SceneLabel(grounded.Length > 0 && posture.Length > 0 ? posture : NoPosture, place.Length > 0 ? place : NoPosture);
         }
     }
 
