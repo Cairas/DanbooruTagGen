@@ -8,6 +8,9 @@ namespace DanbooruTagGen.Core.Workbench.Writing;
 public sealed record WriterCandidate(string En, string Ko, string? Direction = null)
 {
     public WriterClose? Close { get; init; }
+
+    /// <summary>거름이 여자의 생김새를 덜어 냈다(<see cref="WriterFilter.Check(WriterCandidate, IReadOnlyCollection{string}, int, bool)"/>) — 창이 알린다.</summary>
+    public bool LooksTrimmed { get; init; }
 }
 
 /// <summary>모델 답에서 후보를 읽는다. 스키마가 먹으면 깔끔하지만, 서버가 스키마를 못 받거나 다른 모델을 쓰면 군더더기가 붙는다:

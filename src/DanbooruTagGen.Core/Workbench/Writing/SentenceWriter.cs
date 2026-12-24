@@ -196,6 +196,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
         bool formatRetried = false, refusalRetried = false, repeated = false;
         RefineResult? unchanged = null;
         var originalEn = SentenceGuard.Clean(original.En);
+        bool keepLooks = LookWords.Has(originalEn);   // 원문의 생김새는 사람이 쓴 것 — 모델이 새로 넣은 것만 덜어 낸다
         var against = ctx.Existing.Where(e => !string.Equals(SentenceGuard.Clean(e), originalEn, StringComparison.OrdinalIgnoreCase)).ToList();
 
         for (int calls = 0; calls < MaxCalls; calls++)
@@ -219,7 +220,7 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
                 temp = RefineRefusalRetryTemp;
                 continue;
             }
-            var (ok, reason) = WriterFilter.Check(candidate, against, maxWords);
+            var (ok, reason) = WriterFilter.Check(candidate, against, maxWords, keepLooks);
             if (ok is null)
             {
                 Log($"drop {reason}: {candidate.En}");

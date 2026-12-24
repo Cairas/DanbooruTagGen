@@ -212,6 +212,33 @@ public class SentenceWriterTests
 
     private static readonly WriterCandidate Original = new("A woman smiles at the camera", "여자가 카메라를 보며 웃는다");
 
+    // 다듬기: 모델이 새로 넣은 생김새는 덜고, 원문에 이미 있던 것(사람이 쓴 것)은 둔다
+    [Fact]
+    public async Task Refine_AddedLooks_Trimmed()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Item("A woman with long silver hair laughs at the camera")));
+        var result = await Refine(chat);
+        Assert.Equal("A woman laughs at the camera", result.Candidate!.En);
+        Assert.True(result.Candidate.LooksTrimmed);
+    }
+
+    [Fact]
+    public async Task Refine_OriginalLooks_Kept()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Item("A blonde woman laughs at the camera")));
+        var result = await new SentenceWriter(chat).RefineAsync(new WriterCandidate("A blonde woman smiles at the camera", "뜻"), "더 크게 웃게", "웃는 장면", Ctx(), CancellationToken.None);
+        Assert.Equal("A blonde woman laughs at the camera", result.Candidate!.En);
+    }
+
+    [Fact]
+    public async Task Batch_LooksTrimmed()
+    {
+        var chat = new ScriptedChat(Reply("A woman with short pink hair kneels on a bed and smiles at the camera", Five[1], Five[2], Five[3], Five[4]));
+        var batch = await Run(chat);
+        Assert.Equal("A woman kneels on a bed and smiles at the camera", batch.Candidates[0].En);
+        Assert.Equal(1, batch.Candidates.Count(c => c.LooksTrimmed));
+    }
+
     private static Task<RefineResult> Refine(ScriptedChat chat, Action<string>? log = null) =>
         new SentenceWriter(chat, log).RefineAsync(Original, "더 크게 웃게", "웃는 장면", Ctx(), CancellationToken.None);
 

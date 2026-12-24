@@ -74,4 +74,31 @@ public class WriterFilterTests
 
     [Fact]
     public void Blank_Empty() => Assert.Equal(DropReason.Empty, Check("  ").Reason);
+
+    // 우선순위 1(사용자 2026-12-25): 컨셉 제작이지 캐릭터 제작이 아니다 — 문장 만들기 후보에도 여자의 생김새가 남지 않는다
+    [Fact]
+    public void WomansLooks_AreTrimmedAndMarked()
+    {
+        var (kept, reason) = Check("A blonde woman with long hair kneels on the bed", "금발의 여자가 침대에 무릎을 꿇는다");
+        Assert.Null(reason);
+        Assert.Equal("A woman kneels on the bed", kept!.En);
+        Assert.Equal("여자가 침대에 무릎을 꿇는다", kept.Ko);
+        Assert.True(kept.LooksTrimmed);
+    }
+
+    [Fact]
+    public void MansLooks_StayUntouched()
+    {
+        var (kept, _) = Check("A man with short black hair stands behind the woman");
+        Assert.Equal("A man with short black hair stands behind the woman", kept!.En);
+        Assert.False(kept.LooksTrimmed);
+    }
+
+    [Fact]
+    public void KeepLooks_LeavesTheSentence()
+    {
+        var (kept, _) = WriterFilter.Check(new WriterCandidate("A blonde woman kneels on the bed", "여자"), None, WriterFilter.MaxWords, keepLooks: true);
+        Assert.Equal("A blonde woman kneels on the bed", kept!.En);
+        Assert.False(kept.LooksTrimmed);
+    }
 }

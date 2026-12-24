@@ -202,8 +202,9 @@ public sealed partial class WorkbenchViewModel
         if (result is not { Outcome: RefineOutcome.Changed, Candidate: { } changed }) return FixReply.Failed(WriterReport.Refine(result));
         var en = stripLooks ? LineFinish.En(changed.En) : SentenceGuard.Repair(SentenceGuard.Clean(changed.En));
         var ko = stripLooks ? LineFinish.Ko(changed.Ko) : SentenceGuard.Repair(SentenceGuard.Clean(changed.Ko)) ?? "";
+        // 문장 만들기의 다듬기가 모델이 새로 넣은 생김새를 덜었다(원문에 있던 것은 둔다) — 조용히 바꾸지 않게 알린다
         return en is { Length: > 0 }
-            ? new FixReply(en, ko, null)
+            ? new FixReply(en, ko, changed.LooksTrimmed ? "고쳤습니다 — 모델이 넣은 여자의 생김새는 덜어 냈습니다(캐릭터 쪽에서 정함)." : null)
             : FixReply.Failed("고친 문장에 못 쓰는 낱말이 있어 버렸습니다 — 원래 문장을 둡니다.");
     }
 

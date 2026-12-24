@@ -12,8 +12,12 @@ public static class WriterReport
         }
         var drops = Drops(batch);
         if (batch.Candidates.Count == 0) return "쓸 만한 후보가 없습니다" + (drops.Length > 0 ? " — " + drops : ".");
-        return $"후보 {batch.Candidates.Count}개를 받았습니다." + (drops.Length > 0 ? " " + drops : "");
+        return $"후보 {batch.Candidates.Count}개를 받았습니다." + (drops.Length > 0 ? " " + drops : "") + Trimmed(batch);
     }
+
+    /// <summary>" 2개는 여자의 생김새를 덜어 냈습니다(캐릭터 쪽에서 정함)." — 덜어 낸 것이 없으면 빈 문자열(조용히 바꾸지 않기).</summary>
+    private static string Trimmed(WriterBatch batch) =>
+        batch.Candidates.Count(c => c.LooksTrimmed) is > 0 and var n ? $" {n}개는 여자의 생김새를 덜어 냈습니다(캐릭터 쪽에서 정함)." : "";
 
     /// <summary>나눠 받은 결과. 부탁한 만큼 못 받았으면 몇 개 중 몇 개인지와 까닭을 먼저 밝힌다.</summary>
     public static string Bulk(WriterBulkResult result, int asked)
@@ -23,13 +27,13 @@ public static class WriterReport
             return (got > 0 ? $"{asked}개 중 {got}개까지 받고 멈췄습니다 — " : "") + (result.Error ?? "모델을 쓸 수 없습니다.");
         if (result.Stop == WriterBulkStop.Done || got == 0) return Batch(result.Batch);
         var drops = Drops(result.Batch);
-        if (result.Stop == WriterBulkStop.Stopped) return $"{asked}개 중 {got}개까지 받고 멈췄습니다. 받은 후보는 그대로 있습니다." + (drops.Length > 0 ? " " + drops : "");
-        return $"{asked}개 중 {got}개 — 이 요청으로는 새 후보가 더 나오지 않습니다(요청을 넓히거나 나눠 보세요)." + (drops.Length > 0 ? " " + drops : "");
+        if (result.Stop == WriterBulkStop.Stopped) return $"{asked}개 중 {got}개까지 받고 멈췄습니다. 받은 후보는 그대로 있습니다." + (drops.Length > 0 ? " " + drops : "") + Trimmed(result.Batch);
+        return $"{asked}개 중 {got}개 — 이 요청으로는 새 후보가 더 나오지 않습니다(요청을 넓히거나 나눠 보세요)." + (drops.Length > 0 ? " " + drops : "") + Trimmed(result.Batch);
     }
 
     public static string Refine(RefineResult result) => result.Outcome switch
     {
-        RefineOutcome.Changed => "다듬었습니다. ↶로 이전 문장으로 돌릴 수 있습니다.",
+        RefineOutcome.Changed => "다듬었습니다. ↶로 이전 문장으로 돌릴 수 있습니다." + (result.Candidate is { LooksTrimmed: true } ? " 모델이 넣은 여자의 생김새는 덜어 냈습니다." : ""),
         RefineOutcome.Unchanged => "바뀐 것이 없습니다 — 지시를 바꿔 보세요.",
         RefineOutcome.Refused => "모델이 이 지시를 거절했습니다 — 원문을 그대로 둡니다. 표현을 바꿔 보세요.",
         RefineOutcome.Unreadable => "답을 읽지 못했습니다(형식) — 원문을 그대로 둡니다.",
