@@ -1,3 +1,5 @@
+using DanbooruTagGen.Core.Workbench.Reading;
+
 namespace DanbooruTagGen.Core.Workbench.Writing;
 
 /// <summary>문장 만들기 창의 상태 줄 문구. 원칙은 조용히 넘기지 않기 — 무엇을 몇 개 왜 뺐는지 한국어로 보인다.</summary>
@@ -13,6 +15,19 @@ public static class WriterReport
         var drops = Drops(batch);
         if (batch.Candidates.Count == 0) return "쓸 만한 후보가 없습니다" + (drops.Length > 0 ? " — " + drops : ".");
         return $"후보 {batch.Candidates.Count}개를 받았습니다." + (drops.Length > 0 ? " " + drops : "") + Trimmed(batch);
+    }
+
+    /// <summary>후보 줄 아래 표시(설계 2026-12-25): 덜어 낸 생김새와 살펴볼 말(<see cref="LineIssues"/>) — 거르지 않고 보여 준다. 할 말이 없으면 빈 문자열.</summary>
+    public static string Note(bool looksTrimmed, string en)
+    {
+        var issues = LineIssues.Of(en);
+        static string Words(string kind, IReadOnlyList<string> found) =>
+            found.Count == 0 ? "" : kind + " " + string.Join(", ", found.Distinct(StringComparer.OrdinalIgnoreCase).Select(w => "'" + w + "'"));
+        var parts = new[] { Words("애매한 말", issues.Vague), Words("몸속 보기", issues.Inside), Words("없는 것", issues.Absent), Words("생김새", issues.Looks) }
+            .Where(p => p.Length > 0).ToList();
+        var check = parts.Count == 0 ? "" : "살펴볼 말: " + string.Join(" · ", parts) + " — 그대로 넣어도 되고, 다듬기로 고칠 수 있습니다.";
+        var trimmed = looksTrimmed ? "여자의 생김새를 덜어 냈습니다(캐릭터 쪽에서 정함)." : "";
+        return string.Join(" ", new[] { trimmed, check }.Where(s => s.Length > 0));
     }
 
     /// <summary>" 2개는 여자의 생김새를 덜어 냈습니다(캐릭터 쪽에서 정함)." — 덜어 낸 것이 없으면 빈 문자열(조용히 바꾸지 않기).</summary>

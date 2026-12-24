@@ -235,7 +235,10 @@ public static class ReadingPrompts
     private const string FixAbsent =
         "- It says what is absent or missing: @WORDS@. Say what is visible instead (name what is bare rather than what is missing), or leave that part out.";
 
-    private const string FixVague = "- It guesses or uses vague or abstract words: @WORDS@. Say plainly what is seen, or leave that part out.";
+    private const string FixVague = "- It guesses or uses vague, abstract or euphemistic words: @WORDS@. Say plainly what is seen, naming body parts and acts directly, or leave that part out.";
+
+    private const string FixInside =
+        "- It describes the inside of a body (an x-ray, cross-section or cutaway view): @WORDS@. Take that view out and describe only what is seen from the outside.";
 
     /// <summary>자동 다듬기: <paramref name="line"/>의 문제 낱말(<paramref name="issues"/>)만 고치게 한다. 길이 규칙은 장면 문장과 같다(<paramref name="words"/>낱말).
     /// <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것) — 묘사에 없는 것을 더하지 않게.</summary>
@@ -247,6 +250,7 @@ public static class ReadingPrompts
         if (issues.Looks.Count > 0) problems.Add(FixLooks.Replace("@WORDS@", Quoted(issues.Looks)));
         if (issues.Absent.Count > 0) problems.Add(FixAbsent.Replace("@WORDS@", Quoted(issues.Absent)));
         if (issues.Vague.Count > 0) problems.Add(FixVague.Replace("@WORDS@", Quoted(issues.Vague)));
+        if (issues.Inside.Count > 0) problems.Add(FixInside.Replace("@WORDS@", Quoted(issues.Inside)));
         return FixAsk
             .Replace("@LENGTH@", Length(words))
             .Replace("@PROBLEMS@", string.Join("\n", problems))

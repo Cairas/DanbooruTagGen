@@ -120,6 +120,9 @@ public sealed class SentenceWriterWindow : Window
         /// <summary>뜻이 거의 같은 문장이 있다는 표시(<see cref="WriterCandidate.Close"/>). 없으면 접는다.</summary>
         public TextBlock CloseNote { get; } = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SaddleBrown, FontSize = 11,
             Margin = new Thickness(0, 3, 0, 0), Visibility = Visibility.Collapsed };
+        /// <summary>덜어 낸 생김새 · 살펴볼 말(<see cref="WriterReport.Note"/>) — 거르지 않고 보여 준다. 없으면 접는다.</summary>
+        public TextBlock IssueNote { get; } = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SaddleBrown, FontSize = 11,
+            Margin = new Thickness(0, 3, 0, 0), Visibility = Visibility.Collapsed };
         public TextBox Instruction { get; } = new() { MinWidth = 200, ToolTip = "예: 카메라를 보게 / 더 노골적으로 / 배경을 숲으로 (한국어로)" };
         public DockPanel RefineBox { get; } = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0) };
         public Button Refine { get; } = MakeButton("다듬기");
@@ -759,6 +762,7 @@ public sealed class SentenceWriterWindow : Window
         body.Children.Add(row.En);
         body.Children.Add(row.Ko);
         body.Children.Add(row.CloseNote);
+        body.Children.Add(row.IssueNote);
         body.Children.Add(row.RefineBox);
         var side = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
         side.Children.Add(row.Refine);
@@ -882,6 +886,10 @@ public sealed class SentenceWriterWindow : Window
         var close = asGiven ? row.Model.Close : null;
         row.CloseNote.Text = close is null ? "" : CloseText(close);
         row.CloseNote.Visibility = close is null ? Visibility.Collapsed : Visibility.Visible;
+        // 덜어 낸 사실은 모델이 준 그대로일 때만(손으로 고쳤으면 맞지 않을 수 있다), 살펴볼 말은 지금 글에서
+        var note = WriterReport.Note(asGiven && row.Model.LooksTrimmed, row.En.Text);
+        row.IssueNote.Text = note;
+        row.IssueNote.Visibility = note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static string CloseText(WriterClose close) =>

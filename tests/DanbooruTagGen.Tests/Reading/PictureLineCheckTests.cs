@@ -43,6 +43,7 @@ public class PictureLineCheckTests
     [InlineData("A woman with cat ears and a tail reads a book in a library", PictureLineCheck.Looks)]
     [InlineData("A woman kneels on the bed by the window, not wearing any panties", PictureLineCheck.Absent)]
     [InlineData("A woman seems to kneel on the bed by the window in a quiet room", PictureLineCheck.Vague)]
+    [InlineData("A woman kneels on the bed while an x-ray inset shows the inside", PictureLineCheck.Inside)]
     public void Doubts_Found(string en, string reason) => Assert.Equal(new[] { reason }, One(en));
 
     [Theory]

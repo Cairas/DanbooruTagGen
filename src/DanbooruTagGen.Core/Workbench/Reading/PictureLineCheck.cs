@@ -13,6 +13,7 @@ public static partial class PictureLineCheck
     public const string ManNotTagged = "문장에는 남자가 있는데 태그 분석에는 없음";
     public const string Absent = "없는 것을 말하는 말이 있음(not · without 등)";
     public const string Vague = "추측 · 추상적인 말이 있음(seems · maybe · taboo 등)";
+    public const string Inside = "몸속 보기(x-ray · 단면 등)가 있음";
 
     private const int FewestWords = 6;
 
@@ -61,6 +62,7 @@ public static partial class PictureLineCheck
         if (issues.Looks.Count > 0) yield return Looks;
         if (issues.Absent.Count > 0) yield return Absent;
         if (issues.Vague.Count > 0) yield return Vague;
+        if (issues.Inside.Count > 0) yield return Inside;
         if (ManWords().IsMatch(en) && image.General.Count > 0
             && !image.General.Any(kv => kv.Value >= ManScore && ManTags().IsMatch(kv.Key.Replace('_', ' ')))) yield return ManNotTagged;
     }

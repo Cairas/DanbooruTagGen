@@ -14,6 +14,20 @@ public class WriterReportTests
         Assert.Equal("후보 3개를 받았습니다. 2개는 여자의 생김새를 덜어 냈습니다(캐릭터 쪽에서 정함).",
             WriterReport.Batch(new WriterBatch([A, A with { LooksTrimmed = true }, A with { LooksTrimmed = true }], new Dictionary<DropReason, int>(), WriterFailure.None)));
 
+    // 후보 줄 표시(설계 2026-12-25): 거르지 않고 보여 준다 — 덜어 낸 생김새, 살펴볼 말
+    [Fact]
+    public void Note_TrimmedAndWordsToCheck() =>
+        Assert.Equal("여자의 생김새를 덜어 냈습니다(캐릭터 쪽에서 정함). 살펴볼 말: 애매한 말 'making love' · 몸속 보기 'x-ray' — 그대로 넣어도 되고, 다듬기로 고칠 수 있습니다.",
+            WriterReport.Note(true, "They are making love while an x-ray inset shows it"));
+
+    [Fact]
+    public void Note_NothingToSay_Empty() => Assert.Equal("", WriterReport.Note(false, "A woman kneels on the bed"));
+
+    [Fact]
+    public void Note_AbsentAndLooks() =>
+        Assert.Equal("살펴볼 말: 없는 것 'without' · 생김새 'blonde' — 그대로 넣어도 되고, 다듬기로 고칠 수 있습니다.",
+            WriterReport.Note(false, "A blonde stands without shoes"));
+
     [Fact]
     public void Batch_AvoidedWords_SaysSo() =>
         Assert.Contains("2개는 피할 낱말을 써서", WriterReport.Batch(Batch(3, WriterFailure.None, (DropReason.Avoided, 2))));

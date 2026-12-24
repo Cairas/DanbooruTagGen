@@ -3,17 +3,19 @@ using System.Text.RegularExpressions;
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
 /// <summary>장면 문장에 남은 고칠 것(설계 2026-12-24): 지우고도 남은 여자의 생김새, 없는 것을 말하는 말(그림 모델은 말한 것을 그려 넣는다 —
-/// docs/tagqna-tips.md), 추측 · 추상 말(그릴 것이 없다). 모델 없이 글로만 찾는다. 나온 만큼 담는다 — 고친 답이 나아졌는지 <see cref="Count"/>로 본다.</summary>
-public sealed partial record LineIssues(IReadOnlyList<string> Looks, IReadOnlyList<string> Absent, IReadOnlyList<string> Vague)
+/// docs/tagqna-tips.md), 추측 · 추상 · 돌려 말하기(그릴 것이 없다), 몸속 보기(x-ray · 단면 — 몸에 구멍처럼 그려진다, 설계 2026-12-25).
+/// 모델 없이 글로만 찾는다. 나온 만큼 담는다 — 고친 답이 나아졌는지 <see cref="Count"/>로 본다.</summary>
+public sealed partial record LineIssues(IReadOnlyList<string> Looks, IReadOnlyList<string> Absent, IReadOnlyList<string> Vague, IReadOnlyList<string> Inside)
 {
-    public int Count => Looks.Count + Absent.Count + Vague.Count;
+    public int Count => Looks.Count + Absent.Count + Vague.Count + Inside.Count;
 
     public bool Any => Count > 0;
 
-    private static readonly LineIssues None = new([], [], []);
+    private static readonly LineIssues None = new([], [], [], []);
 
     public static LineIssues Of(string en) =>
-        string.IsNullOrWhiteSpace(en) ? None : new(LookWords.Found(en), Found(AbsentWords(), en), Found(VagueWords(), en));
+        string.IsNullOrWhiteSpace(en) ? None
+        : new(LookWords.Found(en), Found(AbsentWords(), en), Found(VagueWords(), en), Found(InsideWords(), en));
 
     // 낱말 전체만 — nose · knot · notice는 아니다.
     [GeneratedRegex(@"\b(?:not|no|without|never|nothing|none|neither|nor|nobody|nowhere|cannot|missing|absent|lacks?|lacking)\b|\b[a-z]+n['’]t\b",
@@ -24,9 +26,20 @@ public sealed partial record LineIssues(IReadOnlyList<string> Looks, IReadOnlyLi
     [GeneratedRegex(
         @"\b(?:seem(?:s|ed|ingly)?|appear(?:s|ed|ing)?\s+to|apparently|possibly|perhaps|maybe|might|could\s+be|may\s+be|likely|probably|presumably|" +
         @"suggest\w*|impl(?:y|ies|ied|ying)|as\s+if|as\s+though|somehow|something|sort\s+of|kind\s+of|" +
-        @"taboo|betray\w*|violat\w*|illicit|forbidden|secret(?:ly)?|intima\w*|sensual\w*|passion\w*|atmosphere|mood|sense\s+of|conve(?:y|ys|ying)|evok(?:e|es|ing))\b",
+        @"taboo|betray\w*|violat\w*|illicit|forbidden|secret(?:ly)?|intima\w*|sensual\w*|passion\w*|atmosphere|mood|sense\s+of|conve(?:y|ys|ying)|evok(?:e|es|ing)|" +
+        // 돌려 말하기(설계 2026-12-25) — 몸과 행위는 바로 이름으로. member · core처럼 다른 뜻이 흔한 말은 넣지 않는다.
+        @"mak(?:e|es|ing)\s+love|lovemaking|love-making|private\s+(?:parts?|areas?|regions?)|nether\s+regions?|nethers|womanhood|manhood|" +
+        @"(?:most\s+)?sensitive\s+(?:spots?|areas?|places?)|down\s+there|lower\s+regions?)\b",
         RegexOptions.IgnoreCase)]
     private static partial Regex VagueWords();
+
+    // 몸속 보기. 자궁 문신(womb tattoo · womb mark)은 겉에 있는 것이고, "inside her"만으로는 흔한 삽입 묘사라 넣지 않는다.
+    [GeneratedRegex(
+        @"\b(?:x-?rays?|cross-?sections?|cutaways?|internal\s+views?|inside\s+(?:her|his|the)\s+(?:womb|uterus|stomach|belly|abdomen)|" +
+        @"womb(?![\s-]+(?:tattoo|mark|crest|pattern))|uterus|ovar(?:y|ies)|cervix|sperm\s+cells?|ovum|egg\s+cells?|" +
+        @"see-through\s+(?:body|belly|stomach|skin)|transparent\s+(?:body|belly|stomach|skin))\b",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex InsideWords();
 
     private static List<string> Found(Regex words, string en) => words.Matches(en).Select(m => m.Value).ToList();
 }

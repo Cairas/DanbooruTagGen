@@ -35,6 +35,32 @@ public class LineIssuesTests
     [InlineData("A woman in a violet dress kneels on the bed")]
     public void Of_LookAlikeWords_AreFine(string en) => Assert.False(LineIssues.Of(en).Any);
 
+    // 돌려 말하기(설계 2026-12-25): 그림 모델은 돌려 말한 것을 그리지 못한다 — 바로 이름으로 쓰게 짚어 준다
+    [Theory]
+    [InlineData("They are making love on the sofa", new[] { "making love" })]
+    [InlineData("His hand moves to her private parts", new[] { "private parts" })]
+    [InlineData("He touches her nether regions and her most sensitive spot", new[] { "nether regions", "most sensitive spot" })]
+    [InlineData("She strokes his manhood", new[] { "manhood" })]
+    public void Of_Euphemisms_AreVague(string en, string[] vague) => Assert.Equal(vague, LineIssues.Of(en).Vague);
+
+    // 몸속 보기(x-ray · 단면): 그림 모델이 몸에 뚫린 구멍처럼 그린다 — 겉에서 본 것만 남기게
+    [Theory]
+    [InlineData("An x-ray inset shows his penis inside her womb", new[] { "x-ray", "inside her womb" })]
+    [InlineData("A cross-section view of her belly", new[] { "cross-section" })]
+    [InlineData("A cutaway reveals sperm cells reaching an egg cell", new[] { "cutaway", "sperm cells", "egg cell" })]
+    [InlineData("The tip presses against her cervix", new[] { "cervix" })]
+    public void Of_InsideViews_AreInside(string en, string[] inside) => Assert.Equal(inside, LineIssues.Of(en).Inside);
+
+    // 겉에 있는 것 · 흔한 삽입 묘사는 몸속 보기가 아니다
+    [Theory]
+    [InlineData("A womb tattoo glows on her lower belly")]
+    [InlineData("His penis is deep inside her and cum drips down her thigh")]
+    [InlineData("She wears a see-through blouse")]
+    public void Of_OutsideThings_AreNotInside(string en) => Assert.Empty(LineIssues.Of(en).Inside);
+
+    [Fact]
+    public void Of_InsideCounts() => Assert.Equal(2, LineIssues.Of("An x-ray view of her uterus").Count);
+
     // 나온 만큼 센다 — 둘 중 하나만 고쳐도 줄어든 것이다
     [Fact]
     public void Of_CountsEachTime() => Assert.Equal(2, LineIssues.Of("She is not tied and not gagged").Count);
