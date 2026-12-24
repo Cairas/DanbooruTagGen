@@ -1,3 +1,4 @@
+using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 using static DanbooruTagGen.ScreenCheck.Probe;
@@ -31,6 +32,27 @@ internal static partial class Checks
         ReviewRow Row(int g) => rows.First(r => r.ImageId == ImageOf(g));
         Expect("문장을 찾은 2장만 · 못 찾은 1장은 셈", rows.Count == 2 && review.Missing == 1 && review.Setup.LinesOnly, $"{rows.Count}줄 · 뺀 {review.Missing}");
         Expect("지금 문장(세기를 뺀 본문)과 뜻에서 시작", Row(20).Fix.En == read && Row(20).Fix.Ko == "창가에서 책을 읽는다" && Row(21).Fix.En == bench, Row(20).Fix.En);
+
+        // 첫 창의 읽기 방식(설계 2026-12-25): JoyCaption만이면 처음 고른 모델이 JoyCaption, 그림도 보기면 글 모델이 읽은 내용과 그림으로
+        var llm = workbench.Llm;
+        var (direct, seeing, remembered) = (llm.Direct, llm.LinesSeePicture, llm.RetryModel);
+        workbench.RetryModelsReadyOverride = true;
+        llm.RetryModel = null;
+        try
+        {
+            llm.Direct = true;
+            var joy = workbench.PlacedReviewOf(bundle.SlotIndex, [20, 21, 22], session)!.Setup;
+            Expect("JoyCaption만이면 처음 고른 모델이 JoyCaption", joy.RetryModel == RetryModel.Caption, $"{joy.RetryModel}");
+            (llm.Direct, llm.LinesSeePicture) = (false, true);
+            var seen = workbench.PlacedReviewOf(bundle.SlotIndex, [20, 21, 22], session)!.Setup;
+            var note = seen.RetryOptions.FirstOrDefault(o => o.Model == RetryModel.Writer)?.Note;
+            Expect("그림도 보기면 글 모델이 읽은 내용과 그림으로", seen.RetryModel == RetryModel.Writer && note == "읽은 내용과 그림으로", note ?? "(없음)");
+        }
+        finally
+        {
+            (llm.Direct, llm.LinesSeePicture, llm.RetryModel) = (direct, seeing, remembered);
+            workbench.RetryModelsReadyOverride = null;
+        }
 
         var window = OffScreen(new SentenceReviewWindow(review.Setup), 920, 760);
         await Do("창 열기", window.Show, window);

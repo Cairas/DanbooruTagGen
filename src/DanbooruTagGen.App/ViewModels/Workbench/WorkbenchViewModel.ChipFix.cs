@@ -13,18 +13,24 @@ namespace DanbooruTagGen.App.ViewModels.Workbench;
 /// 되돌리기 한 번. 사람이 고친 문장으로 표시해 다시 분석해도 덮지 않는다.</summary>
 public sealed partial class WorkbenchViewModel
 {
-    /// <summary>칩 문장의 고치기 줄이 맡기는 일: 다시 받기는 그림이 이어진 카드이고 읽은 내용이 있을 때만, 말로 고치기는 그 자리의 맥락으로.
+    /// <summary>칩 문장의 고치기 줄이 맡기는 일: 다시 받기는 그림이 이어진 카드일 때 첫 창의 방식대로(설계 2026-12-25) — JoyCaption만이면 원본이 있을 때
+    /// JoyCaption이 다시 보고, 아니면 읽은 내용이 있을 때 글 모델이(그림도 보기면 그 그림도 함께). 말로 고치기는 그 자리의 맥락으로.
     /// 생김새는 그림이 이어진 카드의 문장에서만 뺀다(사람이 쓴 전제 · 축 문장은 일부러 쓴 것일 수 있다).</summary>
     private sealed class ChipFixHost(WorkbenchViewModel owner, FixSession session, WriterTarget target, string request, int maxWords,
-        PageNote? page, bool linked, bool story, string premise) : IFixHost
+        PageNote? page, bool linked, bool story, string premise, RewriteWay way, string? imageId, bool hasFile) : IFixHost
     {
-        public bool CanRetry(FixRowViewModel row) => page is not null;
+        public bool CanRetry(FixRowViewModel row) => way == RewriteWay.Direct ? linked && hasFile : page is not null;
 
         public bool CanRefine(FixRowViewModel row) => true;
 
-        public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct) => page is null
-            ? Task.FromResult(FixReply.Failed("이 문장은 읽은 그림이 없어 다시 받을 수 없습니다 — 말로 고치거나 손으로 고치세요."))
-            : RetryLineAsync(session, owner.Reader, page, story, premise, row.En, ct);
+        public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct)
+        {
+            if (way == RewriteWay.Direct)
+                return linked && hasFile && imageId is not null ? owner.DirectRetryAsync(session, imageId, row.En, ct)
+                    : Task.FromResult(FixReply.Failed("이 문장은 이어진 원본 그림이 없어 다시 받을 수 없습니다 — 말로 고치거나 손으로 고치세요."));
+            if (page is null) return Task.FromResult(FixReply.Failed("이 문장은 읽은 그림이 없어 다시 받을 수 없습니다 — 말로 고치거나 손으로 고치세요."));
+            return way == RewriteWay.Seen ? owner.SeenRetryAsync(session, page, story, premise, row.En, ct) : RetryLineAsync(session, owner.Reader, page, story, premise, row.En, ct);
+        }
 
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct) =>
             owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: linked, maxWords, ct);
@@ -45,7 +51,8 @@ public sealed partial class WorkbenchViewModel
             return;
         }
         var where = WhereOf(chip.Location!.Value);
-        var note = $"{where} · 세기 {chip.StrengthText}는 그대로 둡니다." + (row.CanRetry ? "" : " 이어진 그림의 읽은 내용이 없어 [다시 받기]는 없습니다.");
+        var note = $"{where} · 세기 {chip.StrengthText}는 그대로 둡니다." + (row.CanRetry ? ""
+            : CurrentRewriteWay == RewriteWay.Direct ? " 이어진 원본 그림이 없어 [다시 받기]는 없습니다." : " 이어진 그림의 읽은 내용이 없어 [다시 받기]는 없습니다.");
         if (FixDialog.Ask(OwnerWindow, "문장 고치기", row, "넣기", session, note) is not { } picked || _closed) return;
         ApplyChipFix(chip, picked);
     }
@@ -80,7 +87,8 @@ public sealed partial class WorkbenchViewModel
         };
         var image = link is null ? null : Document.Meta.Images.FirstOrDefault(i => i.Id == link.ImageId);
         PageNote? page = image?.Reading is { Scene.Length: > 0 } reading ? new PageNote(image.Id, image.DisplayName, reading) : null;
-        var host = new ChipFixHost(this, session, target, request, maxWords, page, link is not null, story, CurrentPremise());
+        bool hasFile = image?.SourcePath is { } path && System.IO.File.Exists(path);
+        var host = new ChipFixHost(this, session, target, request, maxWords, page, link is not null, story, CurrentPremise(), CurrentRewriteWay, image?.Id, hasFile);
         var ko = Document.Meta.AutoSentences.FirstOrDefault(a => a.Text == raw)?.Ko ?? "";
         return new FixRowViewModel(new FixVersion(text, ko, FixSource.First), host, _main.FixInstructions, raw);
     }

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Windows;
 using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
@@ -27,6 +28,18 @@ public sealed partial class WorkbenchViewModel
     private sealed record CaptionAnswer(CaptionResult? Caption);
 
     private sealed record LinesAnswer(IReadOnlyList<SceneLine?> Lines, SceneLine?[] Mended);
+
+    /// <summary>다시 쓰기(문장 다시 만들기 · 칩 [고치기…]의 다시 받기 · 문장 확인 창)가 따르는 읽기 방식 — 첫 창에서 고른 것(설계 2026-12-25).
+    /// 글 = 읽은 내용으로, 그림도 보기 = 글 모델이 그 그림도 함께, JoyCaption만 = JoyCaption이 원본을 보고.</summary>
+    internal enum RewriteWay { Text, Seen, Direct }
+
+    internal RewriteWay CurrentRewriteWay => _llm.Direct ? RewriteWay.Direct : _llm.LinesSeePicture ? RewriteWay.Seen : RewriteWay.Text;
+
+    /// <summary>묶음 안에서 센 수에 묶음 시작 수를 더해 알린다.</summary>
+    private sealed class Offset(IProgress<int> inner, int start) : IProgress<int>
+    {
+        public void Report(int value) => inner.Report(start + value);
+    }
 
     /// <summary>읽은 내용 창의 장면 설명 줄이 맡기는 일: [다시 읽기]는 그 그림을 다시(더 뜨겁게), 메모 붙여 다시 읽기는 메모를 태그보다 믿게 해서.
     /// JoyCaption을 켜 두었으면 [다시 읽기]는 JoyCaption이 장면만 다시 묘사한다(메모는 그 모델이 따르지 못해 고른 모델이 전체를 읽는다).
@@ -155,8 +168,9 @@ public sealed partial class WorkbenchViewModel
     {
         if (Document.Meta.Images.FirstOrDefault(i => i.Id == imageId) is not { Reading: { } reading } image) return;
         bool story = Document.Meta.ImagesKind == ImagesKind.Story;
+        // 읽은 내용으로 받는 일이라 글 모델로 — 그림도 보기면 그 그림도 함께
         var host = new ReviewFixHost(this, session, new Dictionary<string, PageNote>(StringComparer.Ordinal) { [imageId] = new(imageId, image.DisplayName, reading) },
-            story);
+            story, seen: CurrentRewriteWay == RewriteWay.Seen);
         var premise = CurrentPremise();
         host.Premise = () => premise;
         var old = Document.Meta.AutoSentences.FirstOrDefault(a => a.ImageId == imageId);
@@ -257,48 +271,42 @@ public sealed partial class WorkbenchViewModel
     internal Task RemakePickedAsync(int slotIndex, IReadOnlyList<int> groupIndexes) =>
         StartAnalysisWork(() => RemakeCoreAsync(ImagesOfCards(slotIndex, groupIndexes)));
 
-    /// <summary>고른 카드의 그림마다 지금 읽은 내용으로 문장을 새로 받아 문장 확인 창에 보이고, 넣는 것만 그 카드에(되돌리기 한 번).
-    /// 이어지는 작품이면 지금 들어 있는 첫 전제를 맥락으로. 카드는 켜고 끄지 않는다.</summary>
+    /// <summary>고른 카드의 그림마다 문장을 새로 받아 문장 확인 창에 보이고, 넣는 것만 그 카드에(되돌리기 한 번). 받는 방식은 첫 창에서 고른 것
+    /// (<see cref="CurrentRewriteWay"/>). 이어지는 작품이면 지금 들어 있는 첫 전제를 맥락으로(JoyCaption만은 그림마다 따로). 카드는 켜고 끄지 않는다.</summary>
     private async Task RemakeCoreAsync(List<AnalyzedImage> images)
     {
         if (images.Count == 0) { StatusText = "고른 카드에 이어진 그림이 없습니다."; return; }
-        var pages = images.Where(i => i.Reading is { Scene.Length: > 0 }).Select(i => new PageNote(i.Id, i.DisplayName, i.Reading!)).ToList();
-        if (pages.Count == 0) { StatusText = "고른 카드의 그림을 아직 읽지 않았습니다 — 먼저 [그림 다시 읽기]나 [문장 분석]을 하세요."; return; }
-        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) { StatusText = "언어 모델이 준비되지 않아 문장을 만들지 않았습니다."; return; }
+        var way = CurrentRewriteWay;
+        var pages = RemakePages(images, way);
+        if (pages.Count == 0)
+        {
+            StatusText = way == RewriteWay.Direct ? "고른 카드의 원본 파일을 찾지 못해 JoyCaption으로 다시 만들 수 없습니다."
+                : "고른 카드의 그림을 아직 읽지 않았습니다 — 먼저 [그림 다시 읽기]나 [문장 분석]을 하세요.";
+            return;
+        }
+        if (way == RewriteWay.Direct ? !LlmSetupDialog.EnsureReady(OwnerWindow, _llm, LlmModels.JoyCaption) : !LlmSetupDialog.EnsureReady(OwnerWindow, _llm))
+        {
+            StatusText = way == RewriteWay.Direct ? "JoyCaption이 준비되지 않아 문장을 만들지 않았습니다." : "언어 모델이 준비되지 않아 문장을 만들지 않았습니다.";
+            return;
+        }
 
         var recipeId = Document.Recipe.Id;
-        bool story = Document.Meta.ImagesKind == ImagesKind.Story;
+        bool story = way != RewriteWay.Direct && Document.Meta.ImagesKind == ImagesKind.Story;
+        bool mean = way == RewriteWay.Direct && _llm.IsReady(_llm.Writer);   // JoyCaption 줄의 뜻 — 글 모델을 받아 두었을 때만
         var premise = CurrentPremise();
         var lines = new Dictionary<string, SceneLine>(StringComparer.Ordinal);
         var before = new Dictionary<string, SceneLine>(StringComparer.Ordinal);   // 앱이 고친 줄의 처음 문장
-        string? stopped = null;
+        var failures = new List<string>();
+        string? stopped;
         await using var session = ReviewSession();
         using (var cts = new CancellationTokenSource())
         {
             _analysisCts = cts;
             IsAnalyzing = true;
             using var job = _main.Progress.Begin(WorkKind.SentenceReading, "문장 다시 만들기", CancelAnalysisCommand);
-            job.Phase("장면 문장 쓰기", pages.Count);
             try
             {
-                for (int at = 0; at < pages.Count && stopped is null; at += RemakeChunk)
-                {
-                    var chunk = pages.Skip(at).Take(RemakeChunk).ToList();
-                    AnalysisText = $"장면 문장 {at}/{pages.Count}";
-                    job.Report(at);
-                    var call = await session.TextAsync(async (chat, token) =>
-                    {
-                        var reader = Reader(chat);
-                        var got = story ? await reader.LinesAsync(premise, chunk, null, token) : await reader.PictureLinesAsync(chunk, null, token);
-                        return new LinesAnswer(got, await reader.FixLinesAsync(chunk, got, story, null, token));   // 처음 분석과 같이 자동 다듬기
-                    }, cts.Token);
-                    if (call.Value is not { } answer) { stopped = call.Error ?? "받지 못했습니다"; break; }
-                    for (int i = 0; i < chunk.Count; i++)
-                    {
-                        var line = answer.Lines[i] ?? new SceneLine(true, "", "");
-                        lines[chunk[i].ImageId] = answer.Mended[i] is { } mended ? Mend(chunk[i].ImageId, line, mended, before) : line;
-                    }
-                }
+                stopped = await RemakeLinesAsync(session, pages, way, story, premise, mean, lines, before, failures, job, cts.Token);
             }
             catch (OperationCanceledException) { stopped = "멈췄습니다"; }
             finally
@@ -309,19 +317,25 @@ public sealed partial class WorkbenchViewModel
             }
         }
         if (_closed || Document.Recipe.Id != recipeId) return;
-        if (lines.Count == 0) { StatusText = $"문장을 만들지 못했습니다({stopped ?? "결과 없음"})."; return; }
+        if (lines.Count == 0)
+        {
+            StatusText = $"문장을 만들지 못했습니다({stopped ?? "결과 없음"}).";
+            ReportFailures(failures);
+            return;
+        }
 
-        var host = ReviewHost(session, pages, story);
+        var host = ReviewHost(session, pages, story, direct: way == RewriteWay.Direct, seen: way == RewriteWay.Seen);
         host.Premise = () => premise;
         var setup = WithRetryChoice(new ReviewSetup(ReviewRows(lines, host, before), ImageFileOf, Doubts)
         {
             Session = session,
             LinesOnly = true,
-            Title = $"문장 다시 만들기 — 고른 카드 {lines.Count}장",
+            Title = $"문장 다시 만들기 — 고른 카드 {lines.Count}장" + way switch { RewriteWay.Direct => " · JoyCaption", RewriteWay.Seen => " · 그림도 보며", _ => "" },
         }, host);
         if (SentenceReviewWindow.Ask(OwnerWindow, setup) is not { } choice || _closed || Document.Recipe.Id != recipeId)
         {
             StatusText = "문장을 바꾸지 않았습니다.";
+            if (!_closed) ReportFailures(failures);
             return;
         }
         int changed = 0;
@@ -333,6 +347,79 @@ public sealed partial class WorkbenchViewModel
         if (changed > 0) Commit("문장 다시 만들기");
         StatusText = $"그림 {changed}장의 문장을 바꿨습니다(다시 분석해도 덮지 않습니다)." +
                      (stopped is null ? "" : $" 다 받지 못했습니다({stopped}) — 받은 {lines.Count}장만 보였습니다.");
+        ReportFailures(failures);
+    }
+
+    /// <summary>[문장 다시 만들기]로 받을 그림(받은 순서 그대로): JoyCaption만이면 원본 파일이 있는 그림(읽은 내용이 없으면 빈 읽기 — 확인 창 줄에 쓴다),
+    /// 그 밖에는 장면 설명을 읽은 그림.</summary>
+    internal List<PageNote> RemakePages(IReadOnlyList<AnalyzedImage> images, RewriteWay way) => way == RewriteWay.Direct
+        ? images.Where(i => i.SourcePath is { } p && File.Exists(p)).Select(i => new PageNote(i.Id, i.DisplayName, i.Reading ?? new ImageReading())).ToList()
+        : images.Where(i => i.Reading is { Scene.Length: > 0 }).Select(i => new PageNote(i.Id, i.DisplayName, i.Reading!)).ToList();
+
+    /// <summary>[문장 다시 만들기]의 받기: <see cref="RemakeChunk"/>장씩(요청 하나의 제한 시간 안에) <paramref name="way"/>대로.
+    /// 글 = 읽은 내용으로 쓰고 다듬는다(처음 분석과 같이). 그림도 보기 = 그 그림을 실어 쓰고 하나씩 다듬는다(그림을 싣는 서버는 처리 칸이 하나 —
+    /// 원본이 없으면 묘사만으로 쓰고 <paramref name="failures"/>에). JoyCaption만 = 원본을 보고 바로 쓴다(다듬지 않는다) — <paramref name="mean"/>이면
+    /// 다 받은 뒤 글 모델이 뜻을 옮긴다(못 하면 뜻 없이, <paramref name="failures"/>에 한 줄).
+    /// 받은 줄은 <paramref name="lines"/>에(못 받은 줄은 빈 문장), 앱이 고친 줄의 처음 문장은 <paramref name="before"/>에. 멈춘 까닭(끝까지면 null), 취소는 예외로.</summary>
+    internal async Task<string?> RemakeLinesAsync(FixSession session, IReadOnlyList<PageNote> pages, RewriteWay way, bool story, string premise, bool mean,
+        Dictionary<string, SceneLine> lines, Dictionary<string, SceneLine> before, List<string> failures, WorkJobViewModel job, CancellationToken ct)
+    {
+        var progress = LineProgress(pages.Count, job);
+        var pictureOf = way == RewriteWay.Direct ? JpegOf(failures) : JpegOf(failures, LinePictureSide, "(그림 없이 묘사만으로 썼습니다)");
+        for (int at = 0; at < pages.Count; at += RemakeChunk)
+        {
+            var chunk = pages.Skip(at).Take(RemakeChunk).ToList();
+            var done = new Offset(progress, at);
+            var call = way switch
+            {
+                RewriteWay.Direct => await session.CaptionAsync(async (chat, token) =>
+                {
+                    var answers = new LineAnswers(chunk.Count);
+                    await new SentenceReading(chat) { Log = LogUnreadable }.CaptionLinesAsync(chunk, pictureOf, answers, done, token);
+                    // 서버가 멎어 그만 물었다 — 글 쪽(받은 것만 돌려받는 질문)과 같이 이 묶음은 못 받은 것으로 하고 까닭을 알린다
+                    if (answers is { GaveUp: true, LastError: { } error }) ExceptionDispatchInfo.Throw(error);
+                    return new LinesAnswer(answers.Lines, new SceneLine?[chunk.Count]);
+                }, ct),
+                RewriteWay.Seen => await session.PagesAsync(async (chat, token) =>
+                {
+                    var reader = Reader(chat);
+                    var got = story ? await reader.LinesAsync(premise, chunk, done, token, pictureOf) : await reader.PictureLinesAsync(chunk, done, token, pictureOf);
+                    return new LinesAnswer(got, await reader.FixLinesAsync(chunk, got, story, null, token, oneAtATime: true));
+                }, ct),
+                _ => await session.TextAsync(async (chat, token) =>
+                {
+                    var reader = Reader(chat);
+                    var got = story ? await reader.LinesAsync(premise, chunk, done, token) : await reader.PictureLinesAsync(chunk, done, token);
+                    return new LinesAnswer(got, await reader.FixLinesAsync(chunk, got, story, null, token));   // 처음 분석과 같이 자동 다듬기
+                }, ct),
+            };
+            if (call.Value is not { } answer) return call.Error ?? "받지 못했습니다";
+            for (int i = 0; i < chunk.Count; i++)
+            {
+                var line = answer.Lines[i] ?? new SceneLine(true, "", "");
+                lines[chunk[i].ImageId] = answer.Mended[i] is { } mended ? Mend(chunk[i].ImageId, line, mended, before) : line;
+            }
+        }
+        if (way == RewriteWay.Direct && mean) await MeanRemadeAsync(session, lines, failures, job, ct);
+        return null;
+    }
+
+    /// <summary>JoyCaption만으로 다시 만든 줄(영어만)의 뜻을 글 모델이 한꺼번에 옮긴다(설계 2026-12-24). 못 받은 줄은 빈 뜻([뜻 받기]),
+    /// 글 모델을 못 켜면 뜻 없이 두고 <paramref name="failures"/>에 한 줄.</summary>
+    private async Task MeanRemadeAsync(FixSession session, Dictionary<string, SceneLine> lines, List<string> failures, WorkJobViewModel job, CancellationToken ct)
+    {
+        var ids = lines.Where(l => l.Value is { NudeOrSex: true, En.Length: > 0, Ko.Length: 0 }).Select(l => l.Key).ToList();
+        if (ids.Count == 0) return;
+        var texts = ids.Select(id => lines[id].En).ToList();
+        var progress = LineProgress(ids.Count, job, "문장 뜻", "문장 뜻 받기");
+        var call = await session.TextAsync((chat, token) => new SentenceReading(chat) { Log = LogUnreadable }.MeaningsAsync(texts, progress, token), ct);
+        if (call.Value is not { } got)
+        {
+            failures.Add($"문장 뜻 — {call.Error ?? "받지 못했습니다"}. 뜻 없이 보입니다(확인 창의 [뜻 받기]로 받습니다)");
+            return;
+        }
+        for (int k = 0; k < ids.Count; k++)
+            if (got[k].Length > 0) lines[ids[k]] = lines[ids[k]] with { Ko = got[k] };
     }
 
     /// <summary>확인 창 줄의 [읽은 내용] 버튼.</summary>

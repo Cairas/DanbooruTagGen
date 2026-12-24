@@ -43,7 +43,8 @@ public sealed partial class WorkbenchViewModel
             return null;
         }
         var pages = images.Where(i => lines.ContainsKey(i.Id) && i.Reading is { Scene.Length: > 0 }).Select(i => new PageNote(i.Id, i.DisplayName, i.Reading!)).ToList();
-        var host = ReviewHost(session, pages, Document.Meta.ImagesKind == ImagesKind.Story);
+        var way = CurrentRewriteWay;   // 다시 받을 모델의 처음 값 · 글 모델이 그림도 볼지는 첫 창의 방식대로
+        var host = ReviewHost(session, pages, Document.Meta.ImagesKind == ImagesKind.Story, direct: way == RewriteWay.Direct, seen: way == RewriteWay.Seen);
         var premise = CurrentPremise();
         host.Premise = () => premise;
         var setup = WithRetryChoice(new ReviewSetup(ReviewRows(lines, host), ImageFileOf, Doubts)

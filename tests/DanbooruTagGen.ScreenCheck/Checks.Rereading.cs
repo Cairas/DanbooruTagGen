@@ -1,6 +1,7 @@
 using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.Core.Fixing;
 using DanbooruTagGen.Core.Workbench.Reading;
+using DanbooruTagGen.Llm;
 using static DanbooruTagGen.ScreenCheck.Probe;
 
 namespace DanbooruTagGen.ScreenCheck;
@@ -95,6 +96,7 @@ internal static partial class Checks
         var row = workbench.ChipFixRow(chip, session)!;
         Expect("세기를 뺀 문장 · 뜻에서 시작, 읽은 그림이 없으면 다시 받기 없음", row.Current.En == "A woman reads by the window" && row.Ko == "창가에서 읽는다" && !row.CanRetry && row.CanRefine,
             row.Current.En);
+        await ChipRewriteWayAsync(workbench, chip, link.ImageId, session);
 
         int steps = workbench.Document.ChangeCount;
         await Do("고친 문장 넣기", () => workbench.ApplyChipFix(chip, new FixVersion("A woman reads on the sofa", "", FixSource.Hand)), _window);
@@ -115,5 +117,50 @@ internal static partial class Checks
         var back = ((AlternativeSlot)workbench.Document.Recipe.Slots[bundle.SlotIndex]).Groups[10];
         Expect("되돌리기 한 번에 원래 문장", back.Tags[0] == old && workbench.Document.Meta.AutoSentences.First(a => a.ImageId == link.ImageId) is { ByUser: false }, back.Tags[0]);
         workbench.UndoCommand.Execute(null);   // 점검 문장도 뺀다
+    }
+
+    /// <summary>칩 [고치기…]의 [다시 받기]가 첫 창의 읽기 방식을 따른다(설계 2026-12-25): JoyCaption만이면 원본을 JoyCaption이 다시 보고(읽은 내용이 없어도),
+    /// 그림도 보기면 글 모델이 그 그림과 함께. 설정 · 읽은 내용 · 원본 경로는 끝에 되돌린다.</summary>
+    private static async Task ChipRewriteWayAsync(WorkbenchViewModel workbench, ChipViewModel chip, string imageId, FixSession session)
+    {
+        var image = Image(workbench, imageId);
+        var (reading, path) = (image.Reading, image.SourcePath);
+        var llm = workbench.Llm;
+        var (direct, seeing) = (llm.Direct, llm.LinesSeePicture);
+        var file = Path.Combine(Path.GetTempPath(), "다시쓰기-" + Guid.NewGuid().ToString("N") + ".jpg");
+        File.WriteAllBytes(file, FakeData.Picture(1, 256, 340));
+        var phases = new List<LlmPhase>();
+        var chat = new RecordingChat(a => a.Plain ? CaptionText : $$"""{"line":"{{RetriedLine}}","line_ko":"빵 쟁반을 든다"}""");
+        session.ChatOverride = phase => { lock (phases) phases.Add(phase); return chat; };
+        try
+        {
+            (image.Reading, image.SourcePath) = (null, file);
+            llm.Direct = true;
+            var joy = workbench.ChipFixRow(chip, session)!;
+            Expect("JoyCaption만이면 읽은 내용이 없어도 [다시 받기]", joy.CanRetry);
+            await Do("[다시 받기](JoyCaption만)", () => joy.RetryCommand.ExecuteAsync(null), _window);
+            Expect("원본을 JoyCaption이 다시 봄", phases.SequenceEqual([LlmPhase.Caption]) && chat.Asks.Count == 1 && chat.Asks[0] is { Plain: true, Jpeg.Length: > 0 }
+                && joy.En == LineFinish.En(CaptionText), $"{string.Join(", ", phases)} · {joy.En} · {joy.Message}");
+            image.SourcePath = Path.Combine(Path.GetTempPath(), "없는-" + Guid.NewGuid().ToString("N") + ".png");
+            Expect("원본이 없으면 [다시 받기] 없음", !workbench.ChipFixRow(chip, session)!.CanRetry);
+
+            (image.Reading, image.SourcePath) = (new ImageReading { Scene = CaptionText }, file);
+            (llm.Direct, llm.LinesSeePicture) = (false, true);
+            phases.Clear();
+            int asked = chat.Asks.Count;
+            var seen = workbench.ChipFixRow(chip, session)!;
+            await Do("[다시 받기](그림도 보기)", () => seen.RetryCommand.ExecuteAsync(null), _window);
+            var ask = chat.Asks.Skip(asked).SingleOrDefault();
+            Expect("글 모델이 그 그림과 함께(그림을 싣는 차림)", phases.SequenceEqual([LlmPhase.Pages]) && ask is { Jpeg.Length: > 0 }
+                && ask.User.Contains("The picture itself is attached", StringComparison.Ordinal) && seen.En == LineFinish.En(RetriedLine),
+                $"{string.Join(", ", phases)} · {seen.En} · {seen.Message}");
+        }
+        finally
+        {
+            (image.Reading, image.SourcePath) = (reading, path);
+            (llm.Direct, llm.LinesSeePicture) = (direct, seeing);
+            session.ChatOverride = null;
+            File.Delete(file);
+        }
     }
 }
