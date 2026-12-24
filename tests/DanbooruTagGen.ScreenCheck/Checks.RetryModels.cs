@@ -9,8 +9,8 @@ namespace DanbooruTagGen.ScreenCheck;
 /// <summary>다시 받을 모델 고르기(설계 2026-12-23): 글 모델 · JoyCaption · 둘 다(나란히 받아 [이걸로]). 모델은 켜지 않는다 — 가짜 호스트로.</summary>
 internal static partial class Checks
 {
-    /// <summary>가짜: 글 모델은 "Qwen line for 키 n", JoyCaption은 "JoyCaption line for 키 n". 부른 차례를 남긴다.
-    /// <see cref="NoReading"/>의 줄은 글 모델로 받을 수 없다. <see cref="Hold"/>가 있으면 JoyCaption 답을 그때까지 붙든다.</summary>
+    /// <summary>가짜: 글 모델은 "Qwen line for 키 n"(뜻 있음), JoyCaption은 "JoyCaption line for 키 n"(영어만 — 뜻이 빈다). 부른 차례를 남긴다.
+    /// <see cref="NoReading"/>의 줄은 글 모델로 받을 수 없다. <see cref="Hold"/>가 있으면 글 모델 답을, <see cref="MeaningHold"/>가 있으면 뜻을 그때까지 붙든다.</summary>
     private sealed class FakeModelHost : IRetryModelHost
     {
         private int _count;
@@ -18,6 +18,9 @@ internal static partial class Checks
         public List<(object? Key, RetryModel Model)> Calls { get; } = new();
         public HashSet<object> NoReading { get; } = new();
         public TaskCompletionSource? Hold { get; set; }
+        public TaskCompletionSource? MeaningHold { get; set; }
+        public bool MeaningFails { get; set; }
+        public List<string> Meanings { get; } = new();
         public int Delay { get; init; } = 5;
 
         public string NameOf(RetryModel model) => model == RetryModel.Writer ? "Qwen" : "JoyCaption";
@@ -36,9 +39,17 @@ internal static partial class Checks
         {
             Calls.Add((row.Key, model));
             await Task.Delay(Delay, CancellationToken.None);
-            if (model == RetryModel.Caption && Hold is { } hold) await hold.Task;
+            if (model == RetryModel.Writer && Hold is { } hold) await hold.Task;
             if (!CanRetryWith(row, model)) return FixReply.Failed("읽은 내용이 없습니다.");
-            return new FixReply($"{NameOf(model)} line for {row.Key} {++_count}", $"{NameOf(model)} 뜻", null);
+            return new FixReply($"{NameOf(model)} line for {row.Key} {++_count}", model == RetryModel.Writer ? "Qwen 뜻" : "", null);
+        }
+
+        public async Task<FixReply> KoreanOfAsync(string en, CancellationToken ct)
+        {
+            Meanings.Add(en);
+            await Task.Delay(Delay, CancellationToken.None);
+            if (MeaningHold is { } hold) await hold.Task;
+            return MeaningFails ? FixReply.Failed("뜻을 받지 못했습니다.") : new FixReply(null, MovedKo, null);
         }
 
         public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct) =>
@@ -49,6 +60,7 @@ internal static partial class Checks
     }
 
     private const string RetryStart = "A woman reads a book by the window";
+    private const string MovedKo = "옮긴 뜻";
 
     private static FixRowViewModel ModelRow(IFixHost host, string key) => new(new FixVersion(RetryStart, "창가에서 책을 읽는다", FixSource.First), host, _main.FixInstructions, key);
 
@@ -59,32 +71,37 @@ internal static partial class Checks
         var a = ModelRow(host, "a");
         var b = ModelRow(host, "b");
         var c = ModelRow(host, "c");
+        var d = ModelRow(host, "d");
         var panel = new StackPanel();
-        foreach (var row in new[] { a, b, c }) panel.Children.Add(new FixRowView { DataContext = row, Margin = new Thickness(0, 0, 0, 12) });
+        foreach (var row in new[] { a, b, c, d }) panel.Children.Add(new FixRowView { DataContext = row, Margin = new Thickness(0, 0, 0, 12) });
         var window = Host(panel, 900, 700);
         await Do("창 열기", window.Show, window);
 
         await Do("둘 다 받기", () => a.RetryCommand.ExecuteAsync(null), window);
-        Expect("두 모델 문장이 고를 것으로 · 지금 문장은 그대로", a.Choices.Count == 2 && a.Choices[0] is { Label: "Qwen", CanPick: true } && a.Choices[1] is { Label: "JoyCaption", CanPick: true }
-            && a.En == RetryStart && !a.IsChanged && host.Calls.Select(x => x.Model).SequenceEqual([RetryModel.Writer, RetryModel.Caption]),
+        Expect("JoyCaption 먼저 · 두 모델 문장이 고를 것으로 · 지금 문장은 그대로", a.Choices.Count == 2 && a.Choices[0] is { Label: "JoyCaption", CanPick: true } && a.Choices[1] is { Label: "Qwen", CanPick: true }
+            && a.En == RetryStart && !a.IsChanged && host.Calls.Select(x => x.Model).SequenceEqual([RetryModel.Caption, RetryModel.Writer]),
             $"{a.Choices.Count}개 · {a.En} · {string.Join(",", host.Calls.Select(x => x.Model))}");
+        Expect("JoyCaption 문장에 글 모델이 옮긴 뜻(글 모델 문장의 뜻은 그대로)", a.Choices[0].Ko == MovedKo && a.Choices[1].Ko == "Qwen 뜻"
+            && host.Meanings.SequenceEqual([a.Choices[0].En!]) && !a.IsBusy && a.Message.StartsWith("고를 문장입니다", StringComparison.Ordinal), $"{a.Choices[0].Ko} · {a.Message}");
         var view = Find<FixRowView>(window).First(v => ReferenceEquals(v.DataContext, a));
         var picks = Find<Button>(view).Where(x => x.Content as string == "이걸로" && x.IsVisible).ToList();
-        Expect("[이걸로] 둘이 나란히(같은 높이, 왼쪽이 글 모델)", picks.Count == 2
+        Expect("[이걸로] 둘이 나란히(같은 높이, 왼쪽이 JoyCaption)", picks.Count == 2
             && Math.Abs(picks[0].TranslatePoint(new Point(), view).Y - picks[1].TranslatePoint(new Point(), view).Y) < 1
             && picks[0].TranslatePoint(new Point(), view).X < picks[1].TranslatePoint(new Point(), view).X, $"{picks.Count}개");
         Expect("두 문장과 뜻이 보임", Find<TextBlock>(view).Count(t => t.IsVisible && t.Text.StartsWith("Qwen line for a", StringComparison.Ordinal)) == 1
-            && Find<TextBlock>(view).Any(t => t.IsVisible && t.Text == "JoyCaption 뜻"));
-        await Do("JoyCaption 것 고르기", () => picks[1].Command.Execute(picks[1].CommandParameter), window);
-        Expect("고른 문장이 새 판 · 고를 것은 사라짐", a.En.StartsWith("JoyCaption line for a", StringComparison.Ordinal) && a.Ko == "JoyCaption 뜻" && a.Choices.Count == 0
+            && Find<TextBlock>(view).Any(t => t.IsVisible && t.Text == MovedKo));
+        await Do("JoyCaption 것 고르기", () => picks[0].Command.Execute(picks[0].CommandParameter), window);
+        Expect("고른 문장이 새 판(옮긴 뜻과 함께) · 고를 것은 사라짐", a.En.StartsWith("JoyCaption line for a", StringComparison.Ordinal) && a.Ko == MovedKo && !a.KoStale && a.Choices.Count == 0
             && a.Current.Source == FixSource.Retry && a.History.Versions.Count == 2 && !Find<Button>(view).Any(x => x.Content as string == "이걸로" && x.IsVisible), a.En);
         await Do("↶", () => a.UndoCommand.Execute(null), window);
         Expect("↶로 처음 문장", a.En == RetryStart && !a.IsChanged, a.En);
 
         host.NoReading.Add("b");
+        int meanings = host.Meanings.Count;
         await Do("읽은 내용 없는 줄 둘 다 받기", () => b.RetryCommand.ExecuteAsync(null), window);
-        Expect("글 모델 쪽은 까닭 · JoyCaption 쪽은 고를 수 있음", b.Choices.Count == 2 && b.Choices[0] is { CanPick: false, Failure: "읽은 내용이 없습니다." } && b.Choices[1].CanPick,
+        Expect("글 모델 쪽은 까닭 · JoyCaption 쪽은 고를 수 있음", b.Choices.Count == 2 && b.Choices[1] is { CanPick: false, Failure: "읽은 내용이 없습니다." } && b.Choices[0].CanPick,
             string.Join(" / ", b.Choices.Select(x => x.Failure ?? x.En)));
+        Expect("글 모델이 못 받았으면 뜻은 묻지 않음(모델을 바꿔 끼우지 않는다)", host.Meanings.Count == meanings && b.Choices[0].Ko.Length == 0, $"{host.Meanings.Count - meanings}번");
         var bView = Find<FixRowView>(window).First(v => ReferenceEquals(v.DataContext, b));
         Expect("까닭이 보이고 그쪽 [이걸로]는 누를 수 없음", Find<TextBlock>(bView).Any(t => t.IsVisible && t.Text == "읽은 내용이 없습니다.")
             && Find<Button>(bView).Count(x => x.Content as string == "이걸로" && x.IsVisible && x.IsEnabled) == 1);
@@ -93,11 +110,13 @@ internal static partial class Checks
 
         host.Hold = new TaskCompletionSource();
         Task running = Task.CompletedTask;
-        await Do("JoyCaption 답을 붙든 채 둘 다 받기", () => { running = c.RetryCommand.ExecuteAsync(null); return Task.CompletedTask; }, window, until: () => c.Choices.Count == 1 && c.IsBusy);
-        await Do("받는 중에 글 모델 것 고르기", () => c.PickCommand.Execute(c.Choices[0]), window);
+        meanings = host.Meanings.Count;
+        await Do("글 모델 답을 붙든 채 둘 다 받기", () => { running = c.RetryCommand.ExecuteAsync(null); return Task.CompletedTask; }, window, until: () => c.Choices.Count == 1 && c.IsBusy);
+        await Do("받는 중에 JoyCaption 것 고르기", () => c.PickCommand.Execute(c.Choices[0]), window);
         host.Hold.SetResult();
         await Do("늦은 답 기다리기", () => running, window);
-        Expect("늦게 온 JoyCaption 답은 붙지 않음", c.Choices.Count == 0 && c.En.StartsWith("Qwen line for c", StringComparison.Ordinal) && !c.IsBusy, $"{c.Choices.Count} · {c.En}");
+        Expect("늦게 온 글 모델 답은 붙지 않고 뜻도 묻지 않음", c.Choices.Count == 0 && c.En.StartsWith("JoyCaption line for c", StringComparison.Ordinal) && !c.IsBusy
+            && host.Meanings.Count == meanings && c.KoStale, $"{c.Choices.Count} · {c.En}");
         host.Hold = null;
 
         host.Model = RetryModel.Writer;
@@ -105,7 +124,26 @@ internal static partial class Checks
         Expect("모델 하나면 예전처럼 바로 바꿈", c.Choices.Count == 0 && c.En.StartsWith("Qwen line for c", StringComparison.Ordinal) && c.History.Versions.Count == 3, c.En);
         host.Model = RetryModel.Caption;
         await Do("JoyCaption 하나로 받기", () => c.RetryCommand.ExecuteAsync(null), window);
-        Expect("JoyCaption으로 바로 바꿈", c.Choices.Count == 0 && c.En.StartsWith("JoyCaption line for c", StringComparison.Ordinal), c.En);
+        Expect("JoyCaption으로 바로 바꿈 · 뜻은 [뜻 받기]로(모델을 바꿔 끼우지 않는다)", c.Choices.Count == 0 && c.En.StartsWith("JoyCaption line for c", StringComparison.Ordinal)
+            && c.KoStale && host.Meanings.Count == meanings, c.En);
+
+        host.Model = RetryModel.Both;
+        host.MeaningHold = new TaskCompletionSource();
+        Task meaning = Task.CompletedTask;
+        await Do("뜻을 붙든 채 둘 다 받기", () => { meaning = d.RetryCommand.ExecuteAsync(null); return Task.CompletedTask; }, window,
+            until: () => host.Meanings.Count > meanings && d.IsBusy);
+        Expect("뜻 받는 중임을 알림", d.Choices.Count == 2 && d.Message == "JoyCaption 문장의 뜻 받는 중…", d.Message);
+        await Do("뜻 받는 중에 JoyCaption 것 고르기", () => d.PickCommand.Execute(d.Choices[0]), window);
+        host.MeaningHold.SetResult();
+        await Do("늦은 뜻 기다리기", () => meaning, window);
+        Expect("늦게 온 뜻은 붙지 않음 · [뜻 받기]로", d.Choices.Count == 0 && d.En.StartsWith("JoyCaption line for d", StringComparison.Ordinal) && d.KoStale && !d.IsBusy,
+            $"{d.Choices.Count} · {d.Ko}");
+        host.MeaningHold = null;
+        host.MeaningFails = true;
+        await Do("뜻을 못 받는 둘 다 받기", () => d.RetryCommand.ExecuteAsync(null), window);
+        Expect("JoyCaption 것은 뜻 없이 고를 수 있음 · 알림", d.Choices.Count == 2 && d.Choices[0] is { CanPick: true, Ko.Length: 0 }
+            && d.Message.EndsWith("JoyCaption 문장의 뜻은 받지 못했습니다([이걸로] 뒤 [뜻 받기]).", StringComparison.Ordinal), d.Message);
+        host.MeaningFails = false;
         window.Close();
 
         await RetryWindowAsync();
@@ -139,23 +177,28 @@ internal static partial class Checks
         window.BulkProgress += progress.Add;
         host.Calls.Clear();
         await Do("고른 줄 넷 둘 다 받기", () => window.RetryRows(rows.Take(4).ToList()), window);
-        Expect("모든 줄을 글 모델로 받은 뒤 JoyCaption으로(모델 바꾸기 한 번)", host.Calls.Select(x => x.Model).SequenceEqual([W, W, W, W, C, C, C, C])
+        Expect("모든 줄을 JoyCaption으로 받은 뒤 글 모델로(모델 바꾸기 한 번)", host.Calls.Select(x => x.Model).SequenceEqual([C, C, C, C, W, W, W, W])
             && host.Calls.Take(4).Select(x => x.Key as string).SequenceEqual(["r0", "r1", "r2", "r3"]), string.Join(",", host.Calls.Select(x => $"{x.Key}:{x.Model}")));
-        Expect("줄마다 고를 문장 둘 · 지금 문장 그대로", rows.Take(4).All(r => r.Fix.Choices.Count == 2 && r.Fix.En == RetryStart && !r.Fix.IsChanged));
-        Expect("진행 글은 모델 이름과 n/m · 끝 글", progress.Contains("다시 받는 중(Qwen) 1/4") && progress.Contains("다시 받는 중(JoyCaption) 4/4")
+        Expect("줄마다 고를 문장 둘 · 지금 문장 그대로 · JoyCaption 문장에 뜻", rows.Take(4).All(r => r.Fix.Choices.Count == 2 && r.Fix.En == RetryStart && !r.Fix.IsChanged
+            && r.Fix.Choices[0] is { Label: "JoyCaption", Ko: MovedKo }) && host.Meanings.Count == 4);
+        Expect("진행 글은 모델 이름과 n/m · 뜻 · 끝 글", progress.Contains("다시 받는 중(JoyCaption) 1/4") && progress.Contains("다시 받는 중(Qwen) 4/4")
+            && progress.Contains("뜻 받는 중(JoyCaption 문장) 4/4")
+            && progress.IndexOf("다시 받는 중(Qwen) 4/4") < progress.IndexOf("뜻 받는 중(JoyCaption 문장) 1/4")
             && progress.Last().StartsWith("4줄에 두 모델의 문장을 받았습니다", StringComparison.Ordinal), string.Join(" · ", progress));
 
         host.Calls.Clear();
         host.Hold = new TaskCompletionSource();
         Task bulk = Task.CompletedTask;
-        await Do("JoyCaption 차례에서 붙든 채 넷 둘 다 받기", () => { bulk = window.RetryRows(rows.Take(4).ToList()); return Task.CompletedTask; }, window,
-            until: () => host.Calls.Count(x => x.Model == C) == 1);
-        await Do("셋째 줄은 글 모델 것을 미리 고름", () => rows[2].Fix.PickCommand.Execute(rows[2].Fix.Choices[0]), window);
+        int bulkMeanings = host.Meanings.Count;
+        await Do("글 모델 차례에서 붙든 채 넷 둘 다 받기", () => { bulk = window.RetryRows(rows.Take(4).ToList()); return Task.CompletedTask; }, window,
+            until: () => host.Calls.Count(x => x.Model == W) == 1);
+        await Do("셋째 줄은 JoyCaption 것을 미리 고름", () => rows[2].Fix.PickCommand.Execute(rows[2].Fix.Choices[0]), window);
         host.Hold.SetResult();
         await Do("나머지 기다리기", () => bulk, window);
         host.Hold = null;
-        Expect("고른 줄은 JoyCaption 차례를 건너뜀", host.Calls.Where(x => x.Model == C).Select(x => x.Key as string).SequenceEqual(["r0", "r1", "r3"])
-            && rows[2].Fix.Choices.Count == 0 && rows[2].Fix.En.StartsWith("Qwen line for r2", StringComparison.Ordinal), string.Join(",", host.Calls.Select(x => $"{x.Key}:{x.Model}")));
+        Expect("고른 줄은 글 모델 차례와 뜻을 건너뜀", host.Calls.Where(x => x.Model == W).Select(x => x.Key as string).SequenceEqual(["r0", "r1", "r3"])
+            && rows[2].Fix.Choices.Count == 0 && rows[2].Fix.En.StartsWith("JoyCaption line for r2", StringComparison.Ordinal) && host.Meanings.Count == bulkMeanings + 3,
+            string.Join(",", host.Calls.Select(x => $"{x.Key}:{x.Model}")));
 
         host.Calls.Clear();
         await Do("보이는 줄 다시 받기", window.RetryShown, window);

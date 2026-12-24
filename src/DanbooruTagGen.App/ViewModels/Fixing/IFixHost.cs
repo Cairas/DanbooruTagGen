@@ -42,7 +42,8 @@ public sealed record FixChoice(RetryModel Model, string Label, string? En, strin
         reply.En?.Trim() is { Length: > 0 } en ? new(model, label, en, reply.Ko, null) : new(model, label, null, "", reply.Message ?? "받지 못했습니다.");
 }
 
-/// <summary>다시 받을 모델을 고를 수 있는 쪽(문장 확인 창). 둘 다면 줄이 모델 하나씩 두 번 받아 나란히 보인다 — 여기서는 모델 하나씩만 받는다.</summary>
+/// <summary>다시 받을 모델을 고를 수 있는 쪽(문장 확인 창). 둘 다면 줄이 모델 하나씩 두 번 받아 나란히 보인다 — 여기서는 모델 하나씩만 받는다.
+/// JoyCaption 문장은 영어만 오므로 둘 다 받기 끝에 글 모델이 뜻을 옮긴다(<see cref="KoreanOfAsync"/>, 설계 2026-12-24).</summary>
 public interface IRetryModelHost : IFixHost
 {
     /// <summary>지금 고른 모델.</summary>
@@ -56,4 +57,7 @@ public interface IRetryModelHost : IFixHost
 
     /// <summary>그 모델 하나(<see cref="RetryModel.Writer"/> · <see cref="RetryModel.Caption"/>)로 다시 받는다.</summary>
     Task<FixReply> RetryWithAsync(FixRowViewModel row, RetryModel model, CancellationToken ct);
+
+    /// <summary>글 하나의 한국어 뜻(<see cref="FixReply.Ko"/>) — 고를 문장(지금 문장이 아닌 것)에 쓴다. 글 모델이 옮긴다.</summary>
+    Task<FixReply> KoreanOfAsync(string en, CancellationToken ct);
 }

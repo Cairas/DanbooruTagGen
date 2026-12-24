@@ -89,8 +89,10 @@ public sealed partial class FixRowViewModel : ObservableObject
         Choices.Clear();
         if (_host is IRetryModelHost { Model: RetryModel.Both } host)
         {
-            if (await AddChoiceAsync(RetryModel.Writer, fresh: true, next: host.NameOf(RetryModel.Caption)) && HasChoices)
-                await AddChoiceAsync(RetryModel.Caption, fresh: false, next: null);
+            // JoyCaption 먼저(설계 2026-12-24) — 글 모델이 마지막에 올라와 있어 JoyCaption 문장의 뜻을 모델을 바꿔 끼우지 않고 옮긴다
+            if (await AddChoiceAsync(RetryModel.Caption, fresh: true, next: host.NameOf(RetryModel.Writer)) && HasChoices
+                && await AddChoiceAsync(RetryModel.Writer, fresh: false, next: null) && HasChoices)
+                await MeanChoiceAsync();
             return;
         }
         await RunAsync(ct => _host.RetryAsync(this, ct), FixSource.Retry, "다시 받는 중…");
@@ -121,6 +123,24 @@ public sealed partial class FixRowViewModel : ObservableObject
             Message = next is not null ? (choice.CanPick ? $"{label}의 문장을 받았습니다" : $"{label}: 받지 못했습니다") + $" — {next} 차례를 기다립니다."
                 : Choices.Any(c => c.CanPick) ? "고를 문장입니다 — [이걸로]를 누른 것이 들어갑니다(고르지 않으면 지금 문장 그대로)."
                 : "받지 못했습니다 — 지금 문장 그대로입니다.";
+            return true;
+        });
+    }
+
+    /// <summary>둘 다 받기의 JoyCaption 고를 문장에 뜻을 채운다(설계 2026-12-24) — 글 모델 고를 문장이 문장을 받았을 때만(그때 글 모델이 올라와 있어
+    /// 모델을 바꿔 끼우지 않는다). 받는 동안 고르거나 닫으면 늦은 뜻은 붙지 않는다. 못 받으면 뜻 없이 두고 알린다. 물어서 답을 받았으면 true.</summary>
+    internal async Task<bool> MeanChoiceAsync()
+    {
+        if (_host is not IRetryModelHost host
+            || Choices.FirstOrDefault(c => c.Model == RetryModel.Writer) is not { CanPick: true }
+            || Choices.FirstOrDefault(c => c.Model == RetryModel.Caption) is not { CanPick: true, Ko.Length: 0, En: { } en } choice) return false;
+        var after = Message;
+        return await RunAsync(ct => host.KoreanOfAsync(en, ct), FixSource.Retry, $"{choice.Label} 문장의 뜻 받는 중…", reply =>
+        {
+            int at = Choices.IndexOf(choice);
+            bool got = reply.Ko.Length > 0 && at >= 0;
+            if (got) Choices[at] = choice with { Ko = reply.Ko };
+            Message = got ? after : $"{after} {choice.Label} 문장의 뜻은 받지 못했습니다([이걸로] 뒤 [뜻 받기]).";
             return true;
         });
     }

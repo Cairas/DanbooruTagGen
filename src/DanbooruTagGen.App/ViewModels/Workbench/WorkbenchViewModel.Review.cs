@@ -12,7 +12,8 @@ namespace DanbooruTagGen.App.ViewModels.Workbench;
 
 /// <summary>문장 확인 창의 고치기 줄이 맡기는 일(설계 2026-12-22): 다시 받기는 그 그림을 같은 질문으로(이어지는 작품은 지금 고른 첫 전제를 맥락으로),
 /// 말로 고치기는 문장 만들기의 다듬기 뒤 분석과 같은 거름(<see cref="LineFinish"/>). 전제 줄은 다시 받기 대신 창의 [후보 더 받기].
-/// 다시 받을 모델은 창에서 고른다(설계 2026-12-23): 글 모델은 읽은 내용으로, JoyCaption은 원본 그림을 다시 보고, 둘 다면 나란히.
+/// 다시 받을 모델은 창에서 고른다(설계 2026-12-23): 글 모델은 읽은 내용으로, JoyCaption은 원본 그림을 다시 보고, 둘 다면 나란히
+/// (JoyCaption 먼저, 끝에 글 모델이 JoyCaption 문장의 뜻을 옮긴다 — 설계 2026-12-24).
 /// 문장 쓸 때 그림도 보고 받은 줄이면 글 모델도 처음처럼 그 그림을 함께 본다.</summary>
 public sealed partial class WorkbenchViewModel
 {
@@ -91,6 +92,8 @@ public sealed partial class WorkbenchViewModel
         }
 
         public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => KoreanOf(session, row.En, ct);
+
+        public Task<FixReply> KoreanOfAsync(string en, CancellationToken ct) => KoreanOf(session, en, ct);
     }
 
     /// <summary>점검용: 글 모델과 JoyCaption을 둘 다 받아 두었다고 볼지(null이면 실제로 본다).</summary>

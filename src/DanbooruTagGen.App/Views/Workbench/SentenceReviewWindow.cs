@@ -180,7 +180,7 @@ public sealed class SentenceReviewWindow : Window
     private readonly Button _retryPicked = Plain("고른 줄 다시 받기"), _refinePicked = Plain("고치기"), _stopBulk = Plain("멈추기");
     private readonly ComboBox _retryPicker = new() { MinWidth = 210, VerticalContentAlignment = VerticalAlignment.Center,
         ToolTip = "줄마다 [다시 받기]와 [고른 줄 다시 받기]가 쓸 모델입니다. 글 모델은 읽은 내용으로(문장 쓸 때 그림도 보고 받았으면 그 그림도 함께), JoyCaption은 원본 그림을 다시 봅니다(이야기 · 전제는 모릅니다). " +
-                  "둘 다면 두 문장을 나란히 받아 [이걸로]로 고릅니다. 고른 값은 기억합니다." };
+                  "둘 다면 JoyCaption 다음 글 모델 순서로 두 문장을 나란히 받고, 글 모델이 JoyCaption 문장의 뜻도 옮깁니다. [이걸로]로 고릅니다. 고른 값은 기억합니다." };
     private RetryModel _retryModel;
     private readonly TextBox _bulkInstruction = new() { MinWidth = 200, VerticalContentAlignment = VerticalAlignment.Center,
         ToolTip = "고른 줄마다 같은 말로 고칩니다(차례로)." };
@@ -680,8 +680,8 @@ public sealed class SentenceReviewWindow : Window
         _retryModel == RetryModel.Both && RetryModelShown ? RetryBothAsync(rows.Where(r => r.Fix.CanRetry).ToList())
         : RunRowsAsync(rows.Where(r => r.Fix.CanRetry).ToList(), "다시 받는 중", fix => fix.RetryCommand.ExecuteAsync(null));
 
-    /// <summary>둘 다: 모든 줄을 글 모델로 받은 뒤 모든 줄을 JoyCaption으로(모델 바꾸기를 두 번으로). 지금 문장은 그대로 두고 줄마다 고를 문장으로 쌓는다.
-    /// 그사이 고르거나 닫은 줄은 두 번째에서 건너뛴다.</summary>
+    /// <summary>둘 다: 모든 줄을 JoyCaption으로 받은 뒤 모든 줄을 글 모델로, 끝에 올라와 있는 글 모델이 JoyCaption 문장의 뜻을 옮긴다(설계 2026-12-24 —
+    /// 모델 바꾸기는 두 번 그대로). 지금 문장은 그대로 두고 줄마다 고를 문장으로 쌓는다. 그사이 고르거나 닫은 줄은 뒤 차례에서 건너뛴다.</summary>
     private Task RetryBothAsync(IReadOnlyList<ReviewRow> rows)
     {
         var (writer, caption) = (NameOf(RetryModel.Writer), NameOf(RetryModel.Caption));
@@ -689,14 +689,20 @@ public sealed class SentenceReviewWindow : Window
         {
             for (int i = 0; i < rows.Count && !stop.IsCancellationRequested; i++)
             {
-                Report($"다시 받는 중({writer}) {i + 1}/{rows.Count}");
-                await rows[i].Fix.AddChoiceAsync(RetryModel.Writer, fresh: true, next: caption);
+                Report($"다시 받는 중({caption}) {i + 1}/{rows.Count}");
+                await rows[i].Fix.AddChoiceAsync(RetryModel.Caption, fresh: true, next: writer);
             }
             for (int i = 0; i < rows.Count && !stop.IsCancellationRequested; i++)
             {
                 if (!rows[i].Fix.HasChoices) continue;
-                Report($"다시 받는 중({caption}) {i + 1}/{rows.Count}");
-                await rows[i].Fix.AddChoiceAsync(RetryModel.Caption, fresh: false, next: null);
+                Report($"다시 받는 중({writer}) {i + 1}/{rows.Count}");
+                await rows[i].Fix.AddChoiceAsync(RetryModel.Writer, fresh: false, next: null);
+            }
+            for (int i = 0; i < rows.Count && !stop.IsCancellationRequested; i++)
+            {
+                if (!rows[i].Fix.HasChoices) continue;
+                Report($"뜻 받는 중({caption} 문장) {i + 1}/{rows.Count}");
+                await rows[i].Fix.MeanChoiceAsync();
             }
         }, stopped => stopped ? "멈췄습니다 — 받은 문장은 줄마다 [이걸로]로 고릅니다."
             : $"{rows.Count}줄에 두 모델의 문장을 받았습니다 — 줄마다 [이걸로]로 고릅니다(고르지 않은 줄은 지금 문장 그대로).");
