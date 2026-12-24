@@ -1002,6 +1002,97 @@ public class SentenceReadingTests
         Assert.True(chat.Asks.Count < 10, $"{chat.Asks.Count}번 물음");
     }
 
+    // ── 뜻 받기(설계 2026-12-24 JoyCaption 뜻): 답 길이는 글 길이에 맞춘다 — 긴 장면 설명은 400토큰이면 잘렸다 ──
+    [Fact]
+    public async Task Korean_LongText_GetsRoomForIt()
+    {
+        var chat = new ScriptedChat(MendedKoReply);
+        var reader = new SentenceReading(chat);
+        await reader.KoreanAsync(string.Join(' ', Enumerable.Repeat("word", 300)), CancellationToken.None);
+        await reader.KoreanAsync("A woman kneels.", CancellationToken.None);
+        await reader.KoreanAsync(string.Join(' ', Enumerable.Repeat("word", 2000)), CancellationToken.None);
+        Assert.Equal(new[] { 964, SentenceReading.KoreanTokensMin, SentenceReading.KoreanTokensMax }, chat.Asks.Select(a => a.MaxTokens));
+    }
+
+    // 여러 글의 뜻: 넣은 순서로, 빈 글은 묻지 않고, 오류 · 한글이 아닌 답은 그것만 빈 뜻
+    [Fact]
+    public async Task Meanings_InOrder_ErrorOrEnglishLeavesThatOneEmpty()
+    {
+        var chat = new AsyncChat((ask, _) => ask.User.Contains("text-2") ? throw new HttpRequestException("server error")
+            : ask.User.Contains("text-3") ? Task.FromResult(ScriptedChat.Ok("""{"korean":"a woman"}"""))
+            : Task.FromResult(ScriptedChat.Ok($$"""{"korean":"뜻 {{(ask.User.Contains("text-1") ? 1 : 4)}}"}""")));
+        var done = new List<int>();
+        var log = new List<string>();
+        var got = await new SentenceReading(chat) { Log = log.Add }.MeaningsAsync(["text-1", "text-2", "  ", "text-3", "text-4"], new SyncProgress(done.Add), CancellationToken.None);
+        Assert.Equal(new[] { "뜻 1", "", "", "", "뜻 4" }, got);
+        Assert.Equal(4, chat.Asks.Count);
+        Assert.Equal(new[] { 1, 2, 3, 4 }, done.Order());
+        Assert.Contains(log, l => l.Contains("HttpRequestException", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Meanings_ErrorsInARow_StopAsking()
+    {
+        var chat = new AsyncChat(async (_, ct) => { await Task.Delay(5, ct); throw new HttpRequestException("refused"); });
+        var got = await new SentenceReading(chat).MeaningsAsync(Enumerable.Range(1, 30).Select(i => $"text-{i}").ToList(), null, CancellationToken.None);
+        Assert.All(got, ko => Assert.Equal("", ko));
+        Assert.True(chat.Asks.Count < 10, $"{chat.Asks.Count}번 물음");
+    }
+
+    [Fact]
+    public async Task Meanings_Cancelled_Throws()
+    {
+        using var cts = new CancellationTokenSource();
+        var chat = new AsyncChat(async (_, ct) => { cts.Cancel(); await Task.Delay(Timeout.Infinite, ct); return MendedKoReply; });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new SentenceReading(chat).MeaningsAsync(["text"], null, cts.Token));
+    }
+
+    // 장면 설명: JoyCaption이 쓰고 뜻이 빈 것만(글 모델이 쓴 것 · 이미 뜻이 있는 것 · 빈 설명은 두고), 같은 읽기는 한 번. 영어는 그대로
+    [Fact]
+    public async Task MeanScenes_OnlyJoyCaptionScenesWithoutMeaning()
+    {
+        ImageReading Joy(string scene, string ko = "") => new() { Scene = scene, SceneKo = ko, DescribedBy = ReadMode.CaptionId };
+        var shared = Joy("scene-shared");
+        var pages = new[]
+        {
+            new PageNote("a", "a", Joy("scene-a")),
+            new PageNote("b", "b", new ImageReading { Scene = "scene-b", DescribedBy = "qwen" }),
+            new PageNote("c", "c", Joy("scene-c", "있는 뜻")),
+            new PageNote("d", "d", Joy("  ")),
+            new PageNote("e", "e", shared),
+            new PageNote("f", "f", shared),
+        };
+        var todo = SentenceReading.UnmeantScenes(pages);
+        Assert.Equal(new[] { pages[0].Reading, shared }, todo);
+
+        var chat = new AsyncChat((ask, _) => Task.FromResult(ScriptedChat.Ok($$"""{"korean":"뜻 {{(ask.User.Contains("scene-a") ? "a" : "s")}}"}""")));
+        Assert.Equal(2, await new SentenceReading(chat).MeanScenesAsync(todo, null, CancellationToken.None));
+        Assert.Equal(("scene-a", "뜻 a"), (pages[0].Reading.Scene, pages[0].Reading.SceneKo));
+        Assert.Equal("뜻 s", shared.SceneKo);
+        Assert.Equal("", pages[1].Reading.SceneKo);
+        Assert.Equal("있는 뜻", pages[2].Reading.SceneKo);
+    }
+
+    // JoyCaption만으로 받은 줄: 장면 줄 · 영어 있음 · 뜻 빔만 채운다
+    [Fact]
+    public async Task MeanLines_FillsOnlyLinesWithoutMeaning()
+    {
+        var into = new LineAnswers(5);
+        into.Answer(0, new SceneLine(true, "line-0", ""));
+        into.Answer(1, new SceneLine(true, "line-1", "있는 뜻"));
+        into.Answer(2, new SceneLine(false, "", ""));
+        into.Answer(3, new SceneLine(true, "", ""));
+        Assert.Equal(1, SentenceReading.Unmeant(into.Lines));
+        var chat = new ScriptedChat(MendedKoReply);
+        var done = new List<int>();
+        Assert.Equal(1, await new SentenceReading(chat).MeanLinesAsync(into, new SyncProgress(done.Add), CancellationToken.None));
+        Assert.Equal(new SceneLine(true, "line-0", MendedKo), into.Lines[0]);
+        Assert.Equal(new SceneLine(true, "line-1", "있는 뜻"), into.Lines[1]);
+        Assert.Null(into.Lines[4]);
+        Assert.Contains("line-0", Assert.Single(chat.Asks).User);
+        Assert.Equal(new[] { 1 }, done);
+    }
+
     [Fact]
     public async Task FixLines_Cancelled_Throws()
     {

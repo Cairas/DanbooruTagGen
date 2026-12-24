@@ -428,12 +428,104 @@ public sealed class SentenceReading(ILlmChat chat)
     private static string FixPrompt(PageNote page, string en, LineIssues issues, bool story) =>
         ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, issues, story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords);
 
-    /// <summary>문장 하나의 한국어 뜻(손으로 고친 문장 · 앱이 고친 문장에 쓴다). 한글로 안 오면 빈 글.</summary>
+    /// <summary>문장 하나의 한국어 뜻(손으로 고친 문장 · 앱이 고친 문장 · JoyCaption이 쓴 글에 쓴다). 한글로 안 오면 빈 글.
+    /// 답 길이는 글 길이에 맞춘다(<see cref="KoreanTokens"/> — 긴 장면 설명은 짧은 한도면 잘려 못 받았다).</summary>
     public async Task<string> KoreanAsync(string en, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(en)) return "";
-        var reply = await chat.AskAsync(new ChatAsk(null, ReadingPrompts.ToKorean(en.Trim()), null, 0.2, 400), ct).ConfigureAwait(false);
+        var reply = await chat.AskAsync(KoreanAsk(en), ct).ConfigureAwait(false);
         return ReadingParser.Korean(reply.Content) is { } ko && ReadingParser.HasHangul(ko) ? LineFinish.Ko(ko) : "";
+    }
+
+    private static ChatAsk KoreanAsk(string en) => new(null, ReadingPrompts.ToKorean(en.Trim()), null, 0.2, KoreanTokens(en));
+
+    /// <summary>뜻 답의 길이: 영어 낱말마다 3토큰(한국어는 토큰을 더 쓴다) + JSON 틀, <see cref="KoreanTokensMin"/>~<see cref="KoreanTokensMax"/>.
+    /// 그림을 싣는 서버(문맥 4,096)에서도 긴 묘사 질문과 함께 들어간다.</summary>
+    private static int KoreanTokens(string en) => Math.Clamp(Words(en) * 3 + 64, KoreanTokensMin, KoreanTokensMax);
+
+    public const int KoreanTokensMin = 400;
+    public const int KoreanTokensMax = 2000;
+
+    /// <summary>글 여러 개의 한국어 뜻(<see cref="KoreanAsync"/>) — JoyCaption이 쓴 장면 설명 · 문장처럼 영어만 받은 것(설계 2026-12-24).
+    /// 결과는 넣은 순서, 빈 글 · 한글이 아닌 답 · 오류는 빈 뜻(그것만 — [뜻 받기]로 받는다). 빈 글은 묻지 않고 진행에도 세지 않는다.
+    /// 연달아 <see cref="ErrorStreak"/>번 오류면 나머지는 묻지 않는다(서버가 멎었다). 멈추면(취소) 예외를 올린다.
+    /// <paramref name="oneAtATime"/>: 그림을 싣는 서버처럼 처리 칸이 하나일 때.</summary>
+    public async Task<string[]> MeaningsAsync(IReadOnlyList<string> texts, IProgress<int>? done, CancellationToken ct, bool oneAtATime = false)
+    {
+        var result = texts.Select(_ => "").ToArray();
+        var todo = Enumerable.Range(0, texts.Count).Where(i => !string.IsNullOrWhiteSpace(texts[i])).ToList();
+        if (todo.Count == 0) return result;
+        int degree = oneAtATime ? 1 : ChatParallel.Degree(todo.Select(i => KoreanAsk(texts[i])));
+        var gate = new object();
+        int finished = 0, streak = 0;
+        await ChatParallel.MapAsync(todo, degree, async (i, _, token) =>
+        {
+            lock (gate)
+                if (streak >= ErrorStreak) return 0;   // 서버가 멎었다 — 기다리던 것은 묻지 않는다
+            try
+            {
+                var ko = await KoreanAsync(texts[i], token).ConfigureAwait(false);
+                lock (gate)
+                {
+                    result[i] = ko;
+                    streak = 0;
+                    done?.Report(++finished);
+                }
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)   // 서버 오류 · 제한 시간 — 그것만. 멈춘 것(취소)은 그대로 올린다
+            {
+                Log?.Invoke($"문장 분석 · 뜻 받기: 하나를 건너뜀 — {ex.GetType().Name}");
+                lock (gate)
+                {
+                    streak++;
+                    done?.Report(++finished);
+                }
+            }
+            return 0;
+        }, ct).ConfigureAwait(false);
+        return result;
+    }
+
+    /// <summary>뜻을 채울 장면 설명: JoyCaption이 쓰고(<see cref="ImageReading.DescribedBy"/>) 설명이 있고 뜻이 빈 읽기. 같은 읽기는 한 번.</summary>
+    public static List<ImageReading> UnmeantScenes(IEnumerable<PageNote> pages) =>
+        pages.Select(p => p.Reading)
+            .Where(r => r.DescribedBy == ReadMode.CaptionId && !string.IsNullOrWhiteSpace(r.Scene) && r.SceneKo.Length == 0)
+            .Distinct(ReferenceEqualityComparer.Instance).Cast<ImageReading>().ToList();
+
+    /// <summary>장면 설명의 뜻(<see cref="MeaningsAsync"/>)을 그 읽기에 제자리로 채운다 — 보기용이라 영어 · 문장에는 손대지 않는다
+    /// (설명이 바뀌면 늘 새 읽기라 뜻이 어긋나지 않는다). 받은 수.</summary>
+    public async Task<int> MeanScenesAsync(IReadOnlyList<ImageReading> readings, IProgress<int>? done, CancellationToken ct, bool oneAtATime = false)
+    {
+        var got = await MeaningsAsync(readings.Select(r => r.Scene).ToList(), done, ct, oneAtATime).ConfigureAwait(false);
+        int meant = 0;
+        for (int i = 0; i < readings.Count; i++)
+            if (got[i].Length > 0)
+            {
+                readings[i].SceneKo = got[i];
+                meant++;
+            }
+        return meant;
+    }
+
+    /// <summary>뜻이 빈 장면 줄(영어가 있는 것)의 수 — JoyCaption만으로 받은 줄.</summary>
+    public static int Unmeant(IReadOnlyList<SceneLine?> lines) => lines.Count(Unmeant);
+
+    private static bool Unmeant(SceneLine? line) => line is { NudeOrSex: true, En.Length: > 0, Ko.Length: 0 };
+
+    /// <summary>뜻이 빈 장면 줄(<see cref="Unmeant(IReadOnlyList{SceneLine?})"/>)의 뜻을 채운다(<see cref="MeaningsAsync"/>). 받은 수.</summary>
+    public async Task<int> MeanLinesAsync(LineAnswers into, IProgress<int>? done, CancellationToken ct)
+    {
+        var todo = Enumerable.Range(0, into.Lines.Length).Where(i => Unmeant(into.Lines[i])).ToList();
+        var got = await MeaningsAsync(todo.Select(i => into.Lines[i]!.En).ToList(), done, ct).ConfigureAwait(false);
+        int meant = 0;
+        lock (into.Gate)
+            for (int k = 0; k < todo.Count; k++)
+                if (got[k].Length > 0)
+                {
+                    into.Lines[todo[k]] = into.Lines[todo[k]]! with { Ko = got[k] };
+                    meant++;
+                }
+        return meant;
     }
 
     /// <summary>받은 답을 넣을 꼴로: 이야기 쪽이면 빈 문장, 금지어를 못 고치면 참 + 빈 문장.</summary>
