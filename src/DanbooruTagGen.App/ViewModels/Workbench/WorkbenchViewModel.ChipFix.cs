@@ -51,10 +51,14 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>칩 문장의 고치기 줄(세기를 뺀 본문에서 시작). 고칠 수 없는 칩이면 null.</summary>
-    internal FixRowViewModel? ChipFixRow(ChipViewModel chip, FixSession session)
+    internal FixRowViewModel? ChipFixRow(ChipViewModel chip, FixSession session) =>
+        chip.CanFix && chip.Location is { } at ? FixRowAt(chip.Raw, at, session) : null;
+
+    /// <summary>그 자리 문장 <paramref name="raw"/>의 고치기 줄(세기를 뺀 본문에서 시작). 문장이 아니거나 자리가 없으면 null.</summary>
+    internal FixRowViewModel? FixRowAt(string raw, TagLocation at, FixSession session)
     {
-        if (!chip.CanFix || chip.Location is not { } at || SentenceStrength.TextOf(chip.Raw) is not { } text) return null;
-        if (at.SlotIndex >= Document.Recipe.Slots.Count) return null;
+        if (SentenceStrength.TextOf(raw) is not { } text) return null;
+        if (at.SlotIndex < 0 || at.SlotIndex >= Document.Recipe.Slots.Count) return null;
         var slot = Document.Recipe.Slots[at.SlotIndex];
         var card = slot is AlternativeSlot alt && at.GroupIndex >= 0 && at.GroupIndex < alt.Groups.Count ? alt.Groups[at.GroupIndex] : null;
         WriterTarget target = card is not null ? new WriteToCard(card)
@@ -77,17 +81,21 @@ public sealed partial class WorkbenchViewModel
         var image = link is null ? null : Document.Meta.Images.FirstOrDefault(i => i.Id == link.ImageId);
         PageNote? page = image?.Reading is { Scene.Length: > 0 } reading ? new PageNote(image.Id, image.DisplayName, reading) : null;
         var host = new ChipFixHost(this, session, target, request, maxWords, page, link is not null, story, CurrentPremise());
-        var ko = Document.Meta.AutoSentences.FirstOrDefault(a => a.Text == chip.Raw)?.Ko ?? "";
-        return new FixRowViewModel(new FixVersion(text, ko, FixSource.First), host, _main.FixInstructions, chip.Raw);
+        var ko = Document.Meta.AutoSentences.FirstOrDefault(a => a.Text == raw)?.Ko ?? "";
+        return new FixRowViewModel(new FixVersion(text, ko, FixSource.First), host, _main.FixInstructions, raw);
     }
 
     /// <summary>고친 문장을 그 칩 자리에 넣는다: 본문만 바꾸고 세기 · 자주도는 그대로, 사람이 고친 것으로 표시, 되돌리기 한 번. 넣었으면 true.</summary>
-    internal bool ApplyChipFix(ChipViewModel chip, FixVersion picked)
+    internal bool ApplyChipFix(ChipViewModel chip, FixVersion picked) =>
+        chip.Location is { } at && ApplyFixAt(chip.Raw, at, picked, chip.Column, "문장 고치기");
+
+    /// <summary>고친 문장을 그 자리 문장 <paramref name="raw"/>에 넣는다(<see cref="ApplyChipFix"/>와 같다). <paramref name="column"/>이 있으면 넣은 칩을 고른다.
+    /// <paramref name="what"/>은 되돌리기 기록의 이름. 넣지 않았으면 false — 까닭은 <see cref="StatusText"/>에.</summary>
+    internal bool ApplyFixAt(string raw, TagLocation at, FixVersion picked, WorkbenchColumn? column, string what)
     {
-        if (chip.Location is not { } at || SentenceStrength.TextOf(chip.Raw) is not { } text) return false;
+        if (_closed || SentenceStrength.TextOf(raw) is not { } text) return false;
         var en = SentenceGuard.Clean(picked.En);
         if (en.Length == 0 || string.Equals(en, text, StringComparison.Ordinal)) { StatusText = "문장을 그대로 두었습니다."; return false; }
-        var raw = chip.Raw;
         var tags = RecipeEdits.TagsAt(Document.Recipe, at);
         int i = tags?.IndexOf(raw) ?? -1;
         if (tags is null || i < 0)
@@ -108,11 +116,15 @@ public sealed partial class WorkbenchViewModel
         }
         Document.Meta.Pin(edited);
         Document.Meta.AutoPlaced.RemoveAll(a => a.Tag == raw);
-        _selected = (chip.Column, chip.Location, edited);
-        Commit("문장 고치기");
-        StatusText = $"문장을 고쳤습니다(세기 {chip.StrengthText} 그대로 · 다시 분석해도 덮지 않습니다).";
+        if (column is { } shown) _selected = (shown, at, edited);
+        Commit(what);
+        StatusText = $"문장을 고쳤습니다(세기 {StrengthTextOf(raw)} 그대로 · 다시 분석해도 덮지 않습니다).";
         return true;
     }
+
+    /// <summary>문장 세기를 칩과 같은 꼴로(<see cref="ChipViewModel.StrengthText"/>).</summary>
+    private static string StrengthTextOf(string raw) =>
+        SentenceStrength.Of(raw) is { } w ? w.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) : "";
 
     /// <summary>안내에 쓰는 자리 이름.</summary>
     private string WhereOf(TagLocation at)

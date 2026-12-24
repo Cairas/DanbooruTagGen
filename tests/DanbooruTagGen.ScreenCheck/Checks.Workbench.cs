@@ -44,6 +44,7 @@ internal static partial class Checks
         await PlacedReviewAsync(workbench, Bundle());
         await RetryWorkbenchAsync(workbench, Bundle());
         await PairBlocksAsync(workbench);
+        await PoseFixAsync(workbench);
         await LineFixAsync(workbench);
 
         await Do("후보 300개 축 표 펼치기", () => workbench.Axes[^1].IsExpanded = true, _window);

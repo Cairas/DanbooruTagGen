@@ -2,7 +2,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using DanbooruTagGen.App.Services;
+using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.ViewModels.Workbench;
+using DanbooruTagGen.App.Views.Fixing;
+using DanbooruTagGen.Core.Fixing;
 using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Workbench;
 
@@ -33,6 +36,10 @@ public sealed class VarietyWindow : Window
     private readonly Button _clearOk = new() { Content = "모두 다시 묻기", Padding = new Thickness(8, 1, 8, 1), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _clearBlocks = new() { Content = "막은 짝 모두 풀기", Padding = new Thickness(8, 1, 8, 1), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly WrapPanel _okRow = new() { Margin = new Thickness(0, 2, 0, 2) };
+    private const string PoseFixText = "카드 문장에서 자세 빼기…";
+
+    /// <summary>점검용: [카드 문장에서 자세 빼기…]의 고치기 창 대신 부른다(고른 판, 취소면 null).</summary>
+    internal Func<FixRowViewModel, FixSession, Task<FixVersion?>>? AskPoseFixOverride { get; set; }
 
     public VarietyWindow(WorkbenchViewModel vm, Window? owner)
     {
@@ -232,11 +239,16 @@ public sealed class VarietyWindow : Window
         {
             _clashBox.Children.Add(Line($"⚠ {scene.Key.Where} — {scene.Count()}가지", bold: true));
             _clashBox.Children.Add(Line("   " + scene.Key.Text, muted: true));
+            int poses = scene.Count(c => c.Kind == ClashKind.Posture);
+            if (poses >= 2)
+                _clashBox.Children.Add(Line($"   자세가 달라 걸린 것이 {poses}가지입니다 — 카드 문장에서 자세를 빼면 함께 풀릴 수 있습니다(모델 판단).", muted: true));
             var goScene = new WrapPanel { Margin = new Thickness(12, 2, 0, 4) };
             goScene.Children.Add(GoButton(scene.Key));
             _clashBox.Children.Add(goScene);
             var rows = scene.Select(clash => (Clash: clash, Row: ClashRow(clash))).ToList();
-            if (rows.Count >= 2) goScene.Children.Add(BlockAllButton(rows));
+            var blockAll = rows.Count >= 2 ? BlockAllButton(rows) : null;
+            if (poses > 0) goScene.Children.Add(PoseFixButton(scene.Key, result.PoseWords.GetValueOrDefault(scene.Key), rows, goScene, blockAll));
+            if (blockAll is not null) goScene.Children.Add(blockAll);
             foreach (var (_, row) in rows) _clashBox.Children.Add(row);
         }
         _clashBox.Children.Add(Line("고칠 때: 한쪽 문장을 바꾸거나, 체위처럼 겹치는 내용은 장면 카드와 변주 축 중 한곳에만 둡니다. " +
@@ -317,6 +329,58 @@ public sealed class VarietyWindow : Window
             RefreshClashScope();
         };
         return button;
+    }
+
+    /// <summary>장면 머리의 [카드 문장에서 자세 빼기…](자세가 달라 걸린 짝이 있을 때): 고치기 창에서 카드 문장의 몸 자세를 빼고,
+    /// [넣기]면 그 카드의 줄을 모두 접는다(고친 문장으로는 다시 찾아야 안다). 머리의 막기 버튼도 끈다 — 고친 뒤의 카드 글에는 맞지 않는다.</summary>
+    private Button PoseFixButton(LinePart scene, string? words, IReadOnlyList<(Clash Clash, StackPanel Row)> rows, WrapPanel header, Button? blockAll)
+    {
+        var button = new Button
+        {
+            Content = PoseFixText,
+            Padding = new Thickness(8, 1, 8, 1),
+            Margin = new Thickness(0, 0, 6, 0),
+            ToolTip = "체위 같은 자세는 축이 정합니다. 이 카드 문장에서 몸 자세를 빼도록 고치기 창을 엽니다 — 결과를 보고 [넣기]를 누릅니다. 작업대에서 되돌릴 수 있습니다.",
+        };
+        button.Click += async (_, _) =>
+        {
+            try
+            {
+                if (!await FixPoseAsync(scene, words)) return;
+                foreach (var (_, row) in rows) row.Visibility = Visibility.Collapsed;
+                button.IsEnabled = false;
+                if (blockAll is not null) blockAll.IsEnabled = false;
+                RefreshClashScope();
+            }
+            catch (Exception ex)
+            {
+                // 클릭 처리기(async void) 밖으로 새면 앱이 죽는다 — 까닭만 보이고 기록한다
+                AppLog.Exception("카드 문장에서 자세 빼기 오류", ex);
+                _clashStatus.Text = "알 수 없는 오류로 멈췄습니다 — " + ex.Message;
+            }
+        };
+        return button;
+
+        async Task<bool> FixPoseAsync(LinePart part, string? said)
+        {
+            var target = _vm.PoseFixOf(part, said);
+            if (target.Raw is not { } raw) { _clashStatus.Text = target.Note ?? ""; return false; }
+            int blocks = _vm.BlocksOn(part);   // 고치면 카드 글이 바뀌어 풀린다 — 넣기 전에 센다
+            await using var session = _vm.ChipSession();
+            if (_vm.FixRowAt(raw, target.At, session) is not { } fix)
+            {
+                _clashStatus.Text = "이 문장은 고치기 도구로 고칠 수 없습니다 — [→ 카드]로 가서 고치세요.";
+                return false;
+            }
+            var picked = AskPoseFixOverride is { } ask ? await ask(fix, session)
+                : FixDialog.Ask(this, "카드 문장에서 자세 빼기", fix, "넣기", session, _vm.PoseFixNote(raw, target.At), startRefine: CoherenceCheck.DropPoseInstruction);
+            if (picked is null) { _clashStatus.Text = "카드 문장을 그대로 두었습니다."; return false; }
+            if (!_vm.ApplyFixAt(raw, target.At, picked, null, "카드 문장에서 자세 빼기")) { _clashStatus.Text = _vm.StatusText; return false; }
+            var done = "   고쳤습니다 — [어긋난 조합 찾기]를 다시 누르면 고친 문장으로 다시 봅니다."
+                       + (blocks > 0 ? $" 이 카드에 같이 안 나오게 해 둔 짝 {blocks}개는 문장이 바뀌어 풀렸습니다(다시 찾으면 다시 묻습니다)." : "");
+            _clashBox.Children.Insert(_clashBox.Children.IndexOf(header) + 1, Line(done, muted: true));
+            return true;
+        }
     }
 
     /// <summary>걸린 후보 하나: 축 · 글 · 이유와 [→ 축] [같이 안 나오게] [괜찮음]. 둘 다 누르면 기억하고 이 줄을 접는다.</summary>

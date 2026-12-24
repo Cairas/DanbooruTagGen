@@ -15,7 +15,7 @@ public sealed class FixDialog : Window
 {
     private readonly FixRowViewModel _row;
 
-    internal FixDialog(string title, FixRowViewModel row, string okText, FixSession? session, string? note, bool startRetry = false)
+    internal FixDialog(string title, FixRowViewModel row, string okText, FixSession? session, string? note, bool startRetry = false, string? startRefine = null)
     {
         _row = row;
         Title = title;
@@ -53,6 +53,9 @@ public sealed class FixDialog : Window
         Closing += (_, _) => _row.Stop();
         if (startRetry)
             Loaded += (_, _) => { if (_row.RetryCommand.CanExecute(null)) _row.RetryCommand.Execute(null); };
+        // 정해 둔 지시로 열자마자 고친다(카드 문장에서 자세 빼기) — 지시 칸은 비워 둬 사람이 덧붙여 다시 고칠 수 있다
+        if (!string.IsNullOrWhiteSpace(startRefine))
+            Loaded += (_, _) => { if (!_row.IsBusy && _row.CanRefine) _ = _row.RefineWithAsync(startRefine); };
     }
 
     /// <summary>[넣기]로 닫았으면 그때의 판.</summary>
@@ -74,9 +77,11 @@ public sealed class FixDialog : Window
     /// <param name="session">있으면 모델 상태를 한 줄로 보인다.</param>
     /// <param name="note">맨 위 안내(이 문장이 어디에 들어가는지 등).</param>
     /// <param name="startRetry">열자마자 [다시 받기]를 누른다(문장 다시 만들기).</param>
-    public static FixVersion? Ask(Window? owner, string title, FixRowViewModel row, string okText = "넣기", FixSession? session = null, string? note = null, bool startRetry = false)
+    /// <param name="startRefine">열자마자 이 지시로 말로 고친다(지시 칸과 최근 말에는 남기지 않는다).</param>
+    public static FixVersion? Ask(Window? owner, string title, FixRowViewModel row, string okText = "넣기", FixSession? session = null, string? note = null,
+        bool startRetry = false, string? startRefine = null)
     {
-        var dialog = new FixDialog(title, row, okText, session, note, startRetry) { Owner = owner ?? Application.Current.MainWindow };
+        var dialog = new FixDialog(title, row, okText, session, note, startRetry, startRefine) { Owner = owner ?? Application.Current.MainWindow };
         dialog.ShowDialog();
         return dialog.Result;
     }
