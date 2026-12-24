@@ -22,7 +22,7 @@ public static class ReadingPrompts
           "story_ko": "1-2 Korean sentences: what happens in the story here, judged mainly from the dialogue and narration"
         }
         If the image has no text, "text" is an empty list. In "scene" use no names and do not quote the dialogue.
-        @NOLOOKS@@CLEAR@
+        @NOLOOKS@ @INSIDE@@CLEAR@
         """;
 
     // 그림을 다시 읽지 않고 대사만 — 그림 묘사는 그림 묘사 모델이 따로 한다.
@@ -43,26 +43,34 @@ public static class ReadingPrompts
         "On a manga page describe the largest panel in detail and the other panels in a few words";
 
     // 그림 묘사 모델(JoyCaption)은 JSON 틀을 배우지 않았다 — 글 그대로 받는다. "adult"는 묘사에 옮겨 적으면 버려지는 낱말이라 쓰지 않는다.
+    // 돌려 말하기 · 애매한 말 · 분위기 · 군말 줄은 JoyCaption Beta One이 배운 추가 옵션 글 그대로다(모델 카드, 설계 2026-12-25) — 고쳐 쓰면 배운 대로 따르지 않는다.
     private const string CaptionAsk = """
         Write a long detailed description for this image, in English, as one paragraph with no lists or headings.
         Describe what each visible person is doing, their body positions and where their hands are, each piece of clothing and how undressed they are, accessories, objects, the place and the background, and the camera angle and framing.
         If it is a manga page, describe the largest panel in detail and the other panels in a few words.@CLEAR@
-        Describe sexual content plainly, without euphemism.
+        Do NOT use polite euphemisms—lean into blunt, casual phrasing. Do NOT use any ambiguous language.
         Refer to the people as the woman and the man (the women, the men); never call anyone a girl or a boy, and do not mention anyone's age.
         @NOLOOKS@
+        @INSIDE@
+        Do not mention the mood/feeling/etc of the image.
         Do not quote or mention any text in the image. Do not mention the art style or the image resolution.
+        Your response will be used by a text-to-image model, so avoid useless meta phrases like "This image shows…", "You are looking at...", etc.
         """;
 
     // "within N words"는 JoyCaption이 배운 꼴이라 그대로 둔다. 문장 수와 순서는 Qwen 장면 문장과 같게(설계 2026-12-24).
+    // 배운 추가 옵션 중 "blunt, casual phrasing"은 "formal tone" 틀과 어긋나 넣지 않는다(설계 2026-12-25).
     private const string CaptionLineAsk = """
         Write a descriptive caption for this image in a formal tone within @WORDS@ words, in English, as 2 or 3 short sentences in one paragraph with no lists or headings.
         First describe what each visible person is doing and where their bodies are, then where their hands are and what they touch, then their clothing as it is seen and how undressed they are, the main objects, the place, and the camera angle.
         Describe only what is visible: do not mention anything that is absent or missing, and do not guess.
         If it is a manga page, describe only the largest panel.
-        Describe sexual content plainly, without euphemism.
+        Describe sexual content plainly, without euphemism. Do NOT use any ambiguous language.
         Refer to the people as the woman and the man (the women, the men); never call anyone a girl or a boy, and do not mention anyone's age.
         @NOLOOKS@
+        @INSIDE@
+        Do not mention the mood/feeling/etc of the image.
         Do not quote or mention any text in the image. Do not mention the art style or the image resolution.
+        Your response will be used by a text-to-image model, so avoid useless meta phrases like "This image shows…", "You are looking at...", etc.
         """;
 
     private const string HintNote = """
@@ -168,6 +176,15 @@ public static class ReadingPrompts
         "Do not describe the woman's looks - hair colour or style, eye colour, skin colour, body type, or non-human features " +
         "such as animal ears, a tail, horns, wings or elf ears; they are chosen separately.";
 
+    // 몸속 보기(설계 2026-12-25): x-ray · cross-section은 프로젝트에서 쓰지 않기로 했다(concept-creation-workflow 2026-08-02).
+    // 묘사가 몸속을 말하면 그림 모델이 몸에 뚫린 구멍처럼 그린다(사용자가 본 "가슴에 구멍") — 겉에서 본 몸만.
+    private const string NoInside =
+        "Describe the bodies from the outside: if the picture has an x-ray, cross-section or cutaway view of the inside of a body, leave that view out, " +
+        "and do not describe any hole or opening in the body that belongs to it.";
+
+    // 여럿이면 옷 · 특징이 사람 사이로 번진다(Anima 안내, docs/picture-expression-research.md) — 누구의 것인지 밝히게.
+    private const string Whose = "When there are several people, make clear whose body part, clothing or action each detail is (the woman's, the man's).";
+
     private const string NoExpression = " Do not describe her facial expression; it is chosen separately.";
     private const string NoCamera = " Do not describe the camera angle or framing; it is chosen separately.";
     private const string NoPose = " Do not describe her body pose; it is chosen separately.";
@@ -255,7 +272,7 @@ public static class ReadingPrompts
     {
         var ask = textOnly ? PageTextAsk
             : PageAsk.Replace("@DETAIL@", Detail).Replace("@NOLOOKS@", NoLooks.Replace("Do not describe", "In \"scene\" do not describe"))
-                .Replace("@CLEAR@", faithful ? "\n" + FaithfulScene : "");
+                .Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulScene : "");
         if (!string.IsNullOrWhiteSpace(note)) ask += "\n" + NoteLine + note.Trim();
         if (hints is null || textOnly) return ask;
         static string Join(IReadOnlyList<string> tags) => tags.Count == 0 ? "-" : string.Join(", ", tags);
@@ -268,10 +285,11 @@ public static class ReadingPrompts
     /// <summary>그림 묘사 모델(JoyCaption)에게: 길고 자세한 묘사 한 단락. 생김새 빼기와 나이 지시는 다른 질문과 같다.
     /// <paramref name="faithful"/>: 그림대로 보강 — 만화 쪽 줄 다음에 "확실히 보이는 것만"을 더한다.</summary>
     public static string Caption(bool faithful = false) =>
-        CaptionAsk.Replace("@NOLOOKS@", NoLooks).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "");
+        CaptionAsk.Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "");
 
     /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen의 서로 다른 그림 문장과 같은 <see cref="PictureWords"/>낱말 이하(같은 조건으로 비교 — 설계 2026-12-22 · 12-24).</summary>
-    public static string CaptionLine() => CaptionLineAsk.Replace("@WORDS@", PictureWords.ToString(global::System.Globalization.CultureInfo.InvariantCulture)).Replace("@NOLOOKS@", NoLooks);
+    public static string CaptionLine() => CaptionLineAsk.Replace("@WORDS@", PictureWords.ToString(global::System.Globalization.CultureInfo.InvariantCulture))
+        .Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside);
 
     public static string Facts(string notes, bool pictureMode) => FactsAsk
         .Replace("@INTRO@", pictureMode ? PictureIntro : DialogueIntro)
@@ -310,7 +328,7 @@ public static class ReadingPrompts
             .Replace("@SHOWN@", seen ? "the picture" : "the picture description")
             .Replace("@TAGS@", note)
             .Replace("@PLAIN@", Plain)
-            .Replace("@NOLOOKS@", NoLooks)
+            .Replace("@NOLOOKS@", NoLooks + " " + NoInside + " " + Whose)
             .Replace("@POSE@", posed ? "" : pose)
             .Replace("@EXPRESSION@", expression ? "" : " her expression,")
             .Replace("@CAMERA@", camera ? "" : " the camera angle,")

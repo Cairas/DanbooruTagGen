@@ -683,6 +683,7 @@ public class SentenceReadingTests
             Assert.Same(jpeg, a.Jpeg);
             Assert.Equal(ReadingPrompts.CaptionSystem, a.System);
             Assert.Equal(700, a.MaxTokens);
+            Assert.Equal(0.9, a.TopP);
         });
 
         var clean = new ScriptedChat(new ChatReply("The woman sits on a bench.\n\nShe holds a cup.", "stop"));
@@ -708,6 +709,7 @@ public class SentenceReadingTests
         Assert.Same(jpeg, ask.Jpeg);
         Assert.Equal(ReadingPrompts.CaptionSystem, ask.System);
         Assert.Equal(0.6, ask.Temperature);
+        Assert.Equal(0.9, ask.TopP);   // JoyCaption 권장값(모델 카드: temperature 0.6, top_p 0.9)
         Assert.Contains("within 60 words", ask.User, StringComparison.Ordinal);
         Assert.Contains("as 2 or 3 short sentences", ask.User, StringComparison.Ordinal);
         Assert.Contains("the woman", ask.User, StringComparison.Ordinal);
@@ -1131,7 +1133,8 @@ public class SentenceReadingTests
         Assert.NotNull(await reader.DescribeAsync(new byte[] { 1 }, CancellationToken.None));
         Assert.NotNull(await reader.CaptionLineAsync(new byte[] { 1 }, again: false, CancellationToken.None));
         Assert.Equal(2, chat.Asks.Count);
-        Assert.All(chat.Asks, a => Assert.True(a is { Plain: true, TopP: null, TopK: null, ImageFirst: false }));
+        // 보강 값(0.8 · 20)은 싣지 않는다 — JoyCaption은 늘 제 권장값(top_p 0.9)으로 묻는다(설계 2026-12-25)
+        Assert.All(chat.Asks, a => Assert.True(a is { Plain: true, TopP: SentenceReading.CaptionTopP, TopK: null, ImageFirst: false }));
         Assert.Equal(ReadingPrompts.Caption(faithful: true), chat.Asks[0].User);
         Assert.Equal(ReadingPrompts.CaptionLine(), chat.Asks[1].User);
     }

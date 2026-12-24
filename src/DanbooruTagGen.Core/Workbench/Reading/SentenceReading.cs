@@ -107,7 +107,7 @@ public sealed class SentenceReading(ILlmChat chat)
         string? banned = null;
         foreach (var temperature in CaptionTemperatures)
         {
-            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.Caption(Faithful), jpeg, temperature, CaptionTokens, Plain: true), ct)
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.Caption(Faithful), jpeg, temperature, CaptionTokens, Plain: true) { TopP = CaptionTopP }, ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("그림 묘사", reply); continue; }
@@ -129,7 +129,7 @@ public sealed class SentenceReading(ILlmChat chat)
         SceneLine? first = null, fuller = null;
         foreach (var temperature in again ? RetryTemperatures : CaptionTemperatures)
         {
-            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.CaptionLine(), jpeg, temperature, CaptionLineTokens, Plain: true), ct)
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.CaptionLine(), jpeg, temperature, CaptionLineTokens, Plain: true) { TopP = CaptionTopP }, ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("JoyCaption 문장", reply); continue; }
@@ -352,6 +352,9 @@ public sealed class SentenceReading(ILlmChat chat)
     private static readonly double[] FirstTemperatures = [0.3, 0.6];
     private static readonly double[] AgainTemperatures = [0.7, 0.9];
     private static readonly double[] CaptionTemperatures = [0.6, 0.8];
+
+    /// <summary>JoyCaption 권장 샘플링(모델 카드: temperature 0.6, top_p 0.9) — 묘사 질문에만(설계 2026-12-25).</summary>
+    public const double CaptionTopP = 0.9;
 
     /// <summary>자동 다듬기(설계 2026-12-24): 문장에 남은 문제 낱말(<see cref="LineIssues"/>)만 고치게 한다 — 영어만, 0.3 → 0.6.
     /// 다듬기 거름(<see cref="LineFinish"/>)을 지나고, 처음과 다르고, 문제가 줄고, 처음 낱말 수의 <see cref="FixShare"/> 이상일 때만 받는다.

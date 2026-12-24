@@ -142,4 +142,41 @@ public class ReadingParserTests
         Assert.Equal(ReadingPrompts.Caption(), caption.Replace("\n" + CaptionClear, ""));
         Assert.DoesNotContain("clearly see", ReadingPrompts.Page(hints) + ReadingPrompts.Caption());
     }
+
+    // JoyCaption Beta One이 배운 추가 옵션(설계 2026-12-25, 모델 카드) — 글자 그대로 넣어야 배운 대로 따른다
+    private const string Blunt = "Do NOT use polite euphemisms—lean into blunt, casual phrasing.";
+    private const string Unambiguous = "Do NOT use any ambiguous language.";
+    private const string NoMood = "Do not mention the mood/feeling/etc of the image.";
+    private const string NoMeta = "Your response will be used by a text-to-image model, so avoid useless meta phrases like \"This image shows…\", \"You are looking at...\", etc.";
+
+    [Fact]
+    public void CaptionPrompts_UseJoyCaptionsTrainedOptions()
+    {
+        var caption = ReadingPrompts.Caption();
+        foreach (var line in new[] { Blunt, Unambiguous, NoMood, NoMeta }) Assert.Contains(line, caption);
+        Assert.DoesNotContain("without euphemism", caption);
+        var line60 = ReadingPrompts.CaptionLine();
+        foreach (var line in new[] { Unambiguous, NoMood, NoMeta }) Assert.Contains(line, line60);
+        Assert.DoesNotContain("casual phrasing", line60);   // 카드 문장은 "formal tone" 틀이다
+        Assert.Contains("in a formal tone", line60);
+    }
+
+    private const string Inside = "Describe the bodies from the outside: if the picture has an x-ray, cross-section or cutaway view of the inside of a body, leave that view out";
+
+    /// <summary>몸속 보기(x-ray · 단면)는 프로젝트에서 쓰지 않기로 했다(2026-08-02) — 묘사가 몸속을 말하면 그림 모델이 몸에 구멍을 그린다.</summary>
+    [Fact]
+    public void DescribePrompts_KeepInsideViewsOut()
+    {
+        foreach (var p in new[] { ReadingPrompts.Page(null), ReadingPrompts.Caption(), ReadingPrompts.CaptionLine(), ReadingPrompts.Line("pr", "", "sc"), ReadingPrompts.Picture("sc") })
+            Assert.Contains(Inside, p);
+        Assert.DoesNotContain("x-ray", ReadingPrompts.Page(null, textOnly: true));
+    }
+
+    /// <summary>여럿이면 특징이 사람 사이로 번진다(Anima 안내) — 누구의 것인지 밝히게.</summary>
+    [Fact]
+    public void LinePrompts_SayWhoseDetailItIs()
+    {
+        foreach (var p in new[] { ReadingPrompts.Line("pr", "", "sc"), ReadingPrompts.Picture("sc") })
+            Assert.Contains("make clear whose body part, clothing or action each detail is", p);
+    }
 }
