@@ -57,17 +57,31 @@ public sealed class SentenceReading(ILlmChat chat)
     /// <summary>그림 Id → 그 그림의 카드 · 고정 태그 낱말(<see cref="TagHints.Words"/>). 장면 문장은 이 태그에 맞춰 쓰게 한다. 없거나 비면 넣지 않는다.</summary>
     public Func<string, string>? TagsOf { get; init; }
 
+    /// <summary>그림대로 보강(설계 2026-12-25): 켜면 Qwen 질문(JoyCaption 글 질문은 빼고)에 그림 먼저 · 후보 폭(<see cref="FaithfulTopP"/> · <see cref="FaithfulTopK"/>)을 싣고,
+    /// 쪽 읽기 · JoyCaption 긴 묘사 요청 글에 "확실히 보이는 것만" 문장을 더한다. 끄면(처음 값) 질문은 지금과 같다.</summary>
+    public bool Faithful { get; init; }
+
+    /// <summary>그림대로 보강의 후보 폭 — Qwen3-VL 설명서의 그림 작업 권장값(top_p 0.8 · top_k 20). 온도는 질문마다 정한 그대로, 반복 벌점은 넣지 않는다.</summary>
+    public const double FaithfulTopP = 0.8;
+
+    /// <inheritdoc cref="FaithfulTopP"/>
+    public const int FaithfulTopK = 20;
+
+    /// <summary>모든 질문이 지나는 통로. 그림대로 보강이면 Qwen 질문에만 그림 먼저 · 후보 폭을 싣는다(JoyCaption은 그림 순서 · 후보 폭 그대로).</summary>
+    private Task<ChatReply> AskAsync(ChatAsk ask, CancellationToken ct) =>
+        chat.AskAsync(Faithful && !ask.Plain ? ask with { TopP = FaithfulTopP, TopK = FaithfulTopK, ImageFirst = true } : ask, ct);
+
     /// <summary>그림 한 장을 읽는다. 잘리거나 JSON이 아니거나 금지어가 있으면 조금 더 따뜻하게 한 번 다시 묻는다.
     /// 두 번 다 못 읽으면 null. <paramref name="note"/>: 다시 읽을 때 사람이 적은 메모(한국어일 수 있다) — 태그보다 믿으라고 한다.
     /// <paramref name="again"/>: [다시 읽기] — 처음 온도로 물으면 같은 답이 나오니 더 뜨겁게 묻는다.
     /// <paramref name="textOnly"/>: 대사 · 쪽 종류 · 줄거리만 묻는다(그림 묘사는 <see cref="DescribeAsync"/>가 한다) — 돌려주는 <see cref="ImageReading.Scene"/>은 비어 있다.</summary>
     public async Task<ImageReading?> ReadPageAsync(byte[] jpeg, TagHintGroups? hints, CancellationToken ct, string? note = null, bool again = false, bool textOnly = false)
     {
-        var prompt = ReadingPrompts.Page(hints, note, textOnly);
+        var prompt = ReadingPrompts.Page(hints, note, textOnly, Faithful);
         ImageReading? best = null;
         foreach (var temperature in again ? AgainTemperatures : FirstTemperatures)
         {
-            var reply = await chat.AskAsync(new ChatAsk(ReadingPrompts.System, prompt, jpeg, temperature, PageTokens), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.System, prompt, jpeg, temperature, PageTokens), ct).ConfigureAwait(false);
             var page = ReadingParser.Page(reply.Content);
             if (page is null) { Unreadable("그림 읽기", reply); continue; }
             bool complete = reply.FinishReason != LengthFinish;
@@ -93,7 +107,7 @@ public sealed class SentenceReading(ILlmChat chat)
         string? banned = null;
         foreach (var temperature in CaptionTemperatures)
         {
-            var reply = await chat.AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.Caption(), jpeg, temperature, CaptionTokens, Plain: true), ct)
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.Caption(Faithful), jpeg, temperature, CaptionTokens, Plain: true), ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("그림 묘사", reply); continue; }
@@ -115,7 +129,7 @@ public sealed class SentenceReading(ILlmChat chat)
         SceneLine? first = null, fuller = null;
         foreach (var temperature in again ? RetryTemperatures : CaptionTemperatures)
         {
-            var reply = await chat.AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.CaptionLine(), jpeg, temperature, CaptionLineTokens, Plain: true), ct)
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.CaptionLine(), jpeg, temperature, CaptionLineTokens, Plain: true), ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("JoyCaption 문장", reply); continue; }
@@ -169,7 +183,7 @@ public sealed class SentenceReading(ILlmChat chat)
         {
             // 덩어리끼리는 기대지 않아 문맥이 허락하는 만큼 한꺼번에 묻는다(덩어리가 크면 하나씩). 잇는 것은 순서대로.
             var asks = chunks.Select(c => new ChatAsk(null, ReadingPrompts.ChunkSummary(c), null, 0.2, 600)).ToList();
-            var replies = await ChatParallel.MapAsync(asks, ChatParallel.Degree(asks), (ask, _, token) => chat.AskAsync(ask, token), ct)
+            var replies = await ChatParallel.MapAsync(asks, ChatParallel.Degree(asks), (ask, _, token) => AskAsync(ask, token), ct)
                 .ConfigureAwait(false);
             var parts = new List<string>();
             for (int i = 0; i < replies.Length; i++)
@@ -182,7 +196,7 @@ public sealed class SentenceReading(ILlmChat chat)
         StoryFacts? best = null;
         foreach (var temperature in new[] { 0.2, 0.5 })   // 목록을 되풀이하다 잘리는 일이 있어 한 번 더
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, 1500), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt, null, temperature, 1500), ct).ConfigureAwait(false);
             var facts = ReadingParser.Facts(reply.Content);
             if (facts is not null && reply.FinishReason != LengthFinish) { best = facts; break; }
             best ??= facts;
@@ -194,7 +208,7 @@ public sealed class SentenceReading(ILlmChat chat)
     private async Task<StoryFacts> KoreanStoryAsync(StoryFacts facts, CancellationToken ct)
     {
         if (facts.StoryKo.Length == 0 || ReadingParser.HasHangul(facts.StoryKo)) return facts;
-        var reply = await chat.AskAsync(new ChatAsk(null, ReadingPrompts.ToKorean(facts.StoryKo), null, 0.2, 800), ct).ConfigureAwait(false);
+        var reply = await AskAsync(new ChatAsk(null, ReadingPrompts.ToKorean(facts.StoryKo), null, 0.2, 800), ct).ConfigureAwait(false);
         return ReadingParser.Korean(reply.Content) is { } ko && ReadingParser.HasHangul(ko) ? facts with { StoryKo = ko } : facts;
     }
 
@@ -205,7 +219,7 @@ public sealed class SentenceReading(ILlmChat chat)
         var result = new List<PremiseCandidate>();
         foreach (var temperature in new[] { 0.3, 0.6, 0.9 })
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, 400), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt, null, temperature, 400), ct).ConfigureAwait(false);
             if (ReadingParser.Premise(reply.Content) is not { } raw) continue;
             var en = LineFinish.En(raw.En);
             if (string.IsNullOrEmpty(en) || result.Any(c => c.En.Equals(en, StringComparison.OrdinalIgnoreCase))) continue;
@@ -226,7 +240,7 @@ public sealed class SentenceReading(ILlmChat chat)
         int tokens = LineTokens;
         foreach (var temperature in new[] { 0.3, 0.6 })
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, LineTokens);
             if (ReadingParser.Line(reply.Content) is not { } parsed) { Unreadable("장면 문장", reply); continue; }
             line = parsed;
@@ -280,7 +294,7 @@ public sealed class SentenceReading(ILlmChat chat)
         int tokens = PictureTokens;
         foreach (var temperature in new[] { 0.3, 0.6 })
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, PictureTokens);
             if (ReadingParser.Picture(reply.Content) is not { } parsed) { Unreadable("장면 문장", reply); continue; }
             if (line is null || parsed.En.Length > 0) line = parsed;
@@ -308,7 +322,7 @@ public sealed class SentenceReading(ILlmChat chat)
         int room = tokens;
         foreach (var temperature in RetryTemperatures)
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, jpeg, temperature, room), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, room), ct).ConfigureAwait(false);
             room = More(reply, tokens);
             if (parse(reply.Content) is not { } parsed) { Unreadable("장면 문장 다시 받기", reply); continue; }
             var line = Finished(parsed);
@@ -350,7 +364,7 @@ public sealed class SentenceReading(ILlmChat chat)
         int tokens = FixTokens;
         foreach (var temperature in FirstTemperatures)
         {
-            var reply = await chat.AskAsync(new ChatAsk(null, prompt, null, temperature, tokens), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt, null, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, FixTokens);
             if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("문장 다듬기", reply); continue; }
             if (LineFinish.En(raw) is { Length: > 0 } mended && Better(mended, en, issues)) return mended;
@@ -433,7 +447,7 @@ public sealed class SentenceReading(ILlmChat chat)
     public async Task<string> KoreanAsync(string en, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(en)) return "";
-        var reply = await chat.AskAsync(KoreanAsk(en), ct).ConfigureAwait(false);
+        var reply = await AskAsync(KoreanAsk(en), ct).ConfigureAwait(false);
         return ReadingParser.Korean(reply.Content) is { } ko && ReadingParser.HasHangul(ko) ? LineFinish.Ko(ko) : "";
     }
 

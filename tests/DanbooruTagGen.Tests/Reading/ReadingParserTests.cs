@@ -85,6 +85,7 @@ public class ReadingParserTests
                      ReadingPrompts.ChunkSummary("[1] a"), ReadingPrompts.Premise("{}"), ReadingPrompts.Line("pr", "", "sc"),
                      ReadingPrompts.Picture("sc"), ReadingPrompts.Picture("sc", "", Elsewhere.Expression), ReadingPrompts.Line("pr", "", "sc", "", Elsewhere.Expression),
                      ReadingPrompts.Page(hints, textOnly: true), ReadingPrompts.Caption(),
+                     ReadingPrompts.Page(hints, faithful: true), ReadingPrompts.Caption(faithful: true),
                      ReadingPrompts.Line("pr", "", "sc", "office", (Elsewhere)15), ReadingPrompts.Picture("sc", "office", (Elsewhere)15),
                  })
             Assert.DoesNotContain("@", p);
@@ -118,5 +119,27 @@ public class ReadingParserTests
         var prompt = ReadingPrompts.Premise("{}");
         Assert.DoesNotContain("the setting", prompt);
         Assert.Contains("do not describe a pose", prompt);
+    }
+
+    private const string SceneClear = "In \"scene\" mention only what you can clearly see: leave out anything too small, hidden or unclear to be sure of, instead of guessing.";
+    private const string TagClear = "If a tag does not match what you see in the image, leave it out.";
+    private const string CaptionClear = "Mention only what you can clearly see: leave out anything too small, hidden or unclear to be sure of, instead of guessing.";
+
+    /// <summary>그림대로 보강(설계 2026-12-25): 켜면 묘사 요청에 "확실히 보이는 것만" 문장만 더해지고, 끄면 글자 하나 다르지 않다. 대사만 읽기는 그대로.</summary>
+    [Fact]
+    public void Prompts_Faithful_AddOnlyTheClearlySeenLines()
+    {
+        var hints = new TagHintGroups(new[] { "one woman" }, new[] { "large breasts" }, Array.Empty<string>(), new[] { "bed" });
+        var page = ReadingPrompts.Page(hints, faithful: true);
+        Assert.Contains(SceneClear, page);
+        Assert.Contains(TagClear, page);
+        Assert.Equal(ReadingPrompts.Page(hints), page.Replace("\n" + SceneClear, "").Replace("\n" + TagClear, ""));
+        Assert.Contains(SceneClear, ReadingPrompts.Page(null, faithful: true));
+        Assert.DoesNotContain(TagClear, ReadingPrompts.Page(null, faithful: true));
+        Assert.Equal(ReadingPrompts.Page(hints, textOnly: true), ReadingPrompts.Page(hints, textOnly: true, faithful: true));
+        var caption = ReadingPrompts.Caption(faithful: true);
+        Assert.Contains(CaptionClear, caption);
+        Assert.Equal(ReadingPrompts.Caption(), caption.Replace("\n" + CaptionClear, ""));
+        Assert.DoesNotContain("clearly see", ReadingPrompts.Page(hints) + ReadingPrompts.Caption());
     }
 }

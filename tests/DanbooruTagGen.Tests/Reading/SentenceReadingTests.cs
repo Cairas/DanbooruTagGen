@@ -1101,4 +1101,52 @@ public class SentenceReadingTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             new SentenceReading(chat).FixLinesAsync(new[] { Note("1", "scene") }, new SceneLine?[] { new(true, Flawed, "") }, story: false, null, cts.Token));
     }
+
+    // 그림대로 보강(설계 2026-12-25): 켜면 Qwen 질문은 모두 한 통로를 지나 그림 먼저 · 후보 폭 0.8 · 20 — 한꺼번에 묻는 덩어리 요약도
+    [Fact]
+    public async Task Faithful_QwenAsks_PictureFirstAndNarrowCandidates()
+    {
+        var chat = new ScriptedChat((ask, _) => ScriptedChat.Ok(
+            ask.User.Contains("\"summary\"", StringComparison.Ordinal) ? """{"summary":"part happens"}"""
+            : ask.User.Contains("nude_or_sex", StringComparison.Ordinal) ? """{"nude_or_sex":true,"line":"A woman kneels by the bed","line_ko":"여자가 무릎을 꿇는다"}"""
+            : ask.User.Contains("\"woman\"", StringComparison.Ordinal) ? """{"woman":"a nurse","story_ko":"요약"}"""
+            : PageJson("A woman kneels.")));
+        var reader = new SentenceReading(chat) { Faithful = true };
+        await reader.ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None);
+        await reader.LineAsync("premise", Note("1", "s"), CancellationToken.None);
+        var pages = Enumerable.Range(1, 40).Select(i => Note(i.ToString("000"), "s", new string('가', 600))).ToList();
+        Assert.True(ReadingNotes.ForFacts(pages, out _).Count > 1);
+        Assert.NotNull(await reader.FactsAsync(pages, CancellationToken.None));
+        Assert.True(chat.Asks.Count >= 5, $"{chat.Asks.Count}");
+        Assert.All(chat.Asks, a => Assert.True(a is { TopP: 0.8, TopK: 20, ImageFirst: true }, a.User[..Math.Min(60, a.User.Length)]));
+        Assert.Contains("mention only what you can clearly see", chat.Asks[0].User);
+    }
+
+    // JoyCaption 질문은 후보 폭 · 그림 순서를 그대로 두고, 긴 묘사에만 문장을 더한다(JoyCaption만 문장은 그대로)
+    [Fact]
+    public async Task Faithful_JoyCaptionAsks_KeepOrderAndCandidates()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("The woman kneels on the bed."));
+        var reader = new SentenceReading(chat) { Faithful = true };
+        Assert.NotNull(await reader.DescribeAsync(new byte[] { 1 }, CancellationToken.None));
+        Assert.NotNull(await reader.CaptionLineAsync(new byte[] { 1 }, again: false, CancellationToken.None));
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.All(chat.Asks, a => Assert.True(a is { Plain: true, TopP: null, TopK: null, ImageFirst: false }));
+        Assert.Equal(ReadingPrompts.Caption(faithful: true), chat.Asks[0].User);
+        Assert.Equal(ReadingPrompts.CaptionLine(), chat.Asks[1].User);
+    }
+
+    // 끄면(처음 값) 질문은 지금과 같다
+    [Fact]
+    public async Task NotFaithful_AsksAsBefore()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(PageJson("A woman kneels.")));
+        await new SentenceReading(chat).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None);
+        var ask = Assert.Single(chat.Asks);
+        Assert.True(ask is { TopP: null, TopK: null, ImageFirst: false });
+        Assert.Equal(ReadingPrompts.Page(null), ask.User);
+        var joy = new ScriptedChat(ScriptedChat.Ok("The woman kneels on the bed."));
+        await new SentenceReading(joy).DescribeAsync(new byte[] { 1 }, CancellationToken.None);
+        Assert.Equal(ReadingPrompts.Caption(), Assert.Single(joy.Asks).User);
+    }
 }

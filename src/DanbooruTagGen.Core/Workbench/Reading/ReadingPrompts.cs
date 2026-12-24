@@ -22,7 +22,7 @@ public static class ReadingPrompts
           "story_ko": "1-2 Korean sentences: what happens in the story here, judged mainly from the dialogue and narration"
         }
         If the image has no text, "text" is an empty list. In "scene" use no names and do not quote the dialogue.
-        @NOLOOKS@
+        @NOLOOKS@@CLEAR@
         """;
 
     // 그림을 다시 읽지 않고 대사만 — 그림 묘사는 그림 묘사 모델이 따로 한다.
@@ -46,7 +46,7 @@ public static class ReadingPrompts
     private const string CaptionAsk = """
         Write a long detailed description for this image, in English, as one paragraph with no lists or headings.
         Describe what each visible person is doing, their body positions and where their hands are, each piece of clothing and how undressed they are, accessories, objects, the place and the background, and the camera angle and framing.
-        If it is a manga page, describe the largest panel in detail and the other panels in a few words.
+        If it is a manga page, describe the largest panel in detail and the other panels in a few words.@CLEAR@
         Describe sexual content plainly, without euphemism.
         Refer to the people as the woman and the man (the women, the men); never call anyone a girl or a boy, and do not mention anyone's age.
         @NOLOOKS@
@@ -74,6 +74,14 @@ public static class ReadingPrompts
         other (anyone, or the setting): @OTHER@
         The tags are usually right about what is visible (clothing, accessories, body marks, setting) but cannot tell what is happening. Use them to get those details right in "scene", and keep each feature on the person it belongs to.
         """;
+
+    // 그림대로 보강(설계 2026-12-25): 담을 것을 하나하나 들면 흔히 같이 나오는 것 · 확신 없는 것을 지어낸다(묘사 연구) — 확실히 보이는 것만, 애매하면 빼게.
+    // 태거가 틀린 태그도 사실처럼 옮기지 않게. 끄면 이 문장들은 들어가지 않는다(요청은 글자 하나 다르지 않다).
+    private const string FaithfulScene =
+        "In \"scene\" mention only what you can clearly see: leave out anything too small, hidden or unclear to be sure of, instead of guessing.";
+    private const string FaithfulTags = "If a tag does not match what you see in the image, leave it out.";
+    private const string FaithfulCaption =
+        "Mention only what you can clearly see: leave out anything too small, hidden or unclear to be sure of, instead of guessing.";
 
     private const string FactsAsk = """
         @INTRO@
@@ -242,20 +250,25 @@ public static class ReadingPrompts
 
     /// <param name="note">다시 읽을 때 사람이 적은 메모. 비면 넣지 않는다.</param>
     /// <param name="textOnly">대사 · 쪽 종류 · 줄거리만 묻는다(그림 묘사는 그림 묘사 모델이 한다). 태그 힌트는 묘사에만 쓰여 넣지 않는다.</param>
-    public static string Page(TagHintGroups? hints, string? note = null, bool textOnly = false)
+    /// <param name="faithful">그림대로 보강: 장면 묘사에 "확실히 보이는 것만", 태그 힌트에 "안 맞는 태그는 빼라"를 더한다. 대사만 읽기는 그대로.</param>
+    public static string Page(TagHintGroups? hints, string? note = null, bool textOnly = false, bool faithful = false)
     {
         var ask = textOnly ? PageTextAsk
-            : PageAsk.Replace("@DETAIL@", Detail).Replace("@NOLOOKS@", NoLooks.Replace("Do not describe", "In \"scene\" do not describe"));
+            : PageAsk.Replace("@DETAIL@", Detail).Replace("@NOLOOKS@", NoLooks.Replace("Do not describe", "In \"scene\" do not describe"))
+                .Replace("@CLEAR@", faithful ? "\n" + FaithfulScene : "");
         if (!string.IsNullOrWhiteSpace(note)) ask += "\n" + NoteLine + note.Trim();
         if (hints is null || textOnly) return ask;
         static string Join(IReadOnlyList<string> tags) => tags.Count == 0 ? "-" : string.Join(", ", tags);
         return ask + HintNote
             .Replace("@PEOPLE@", Join(hints.People)).Replace("@WOMEN@", Join(hints.Women))
-            .Replace("@MEN@", Join(hints.Men)).Replace("@OTHER@", Join(hints.Other));
+            .Replace("@MEN@", Join(hints.Men)).Replace("@OTHER@", Join(hints.Other))
+            + (faithful ? "\n" + FaithfulTags : "");
     }
 
-    /// <summary>그림 묘사 모델(JoyCaption)에게: 길고 자세한 묘사 한 단락. 생김새 빼기와 나이 지시는 다른 질문과 같다.</summary>
-    public static string Caption() => CaptionAsk.Replace("@NOLOOKS@", NoLooks);
+    /// <summary>그림 묘사 모델(JoyCaption)에게: 길고 자세한 묘사 한 단락. 생김새 빼기와 나이 지시는 다른 질문과 같다.
+    /// <paramref name="faithful"/>: 그림대로 보강 — 만화 쪽 줄 다음에 "확실히 보이는 것만"을 더한다.</summary>
+    public static string Caption(bool faithful = false) =>
+        CaptionAsk.Replace("@NOLOOKS@", NoLooks).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "");
 
     /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen의 서로 다른 그림 문장과 같은 <see cref="PictureWords"/>낱말 이하(같은 조건으로 비교 — 설계 2026-12-22 · 12-24).</summary>
     public static string CaptionLine() => CaptionLineAsk.Replace("@WORDS@", PictureWords.ToString(global::System.Globalization.CultureInfo.InvariantCulture)).Replace("@NOLOOKS@", NoLooks);
