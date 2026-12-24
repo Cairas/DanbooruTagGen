@@ -426,6 +426,25 @@ public class TagJudgeTests
         Assert.DoesNotContain("beach", keys);
     }
 
+    // 몸속 보기(설계 2026-12-25): x-ray · cross-section은 프로젝트에서 쓰지 않기로 했다(2026-08-02) — 기본은 제외, 까닭을 보인다(옮기면 쓸 수 있다)
+    [Theory]
+    [InlineData("x-ray")]
+    [InlineData("cross-section")]
+    [InlineData("uterus")]
+    [InlineData("sperm_cell")]
+    [InlineData("impregnation")]
+    public void InsideViewTags_AreExcludedWithTheReason(string tag)
+    {
+        var p = One(Judge(new(), Image("a", (tag, .9f)), Image("b", (tag, .9f))), tag);
+        Assert.Equal(WorkbenchColumn.Excluded, p.Column);
+        Assert.Equal("몸속 보기 → 제외", p.Reason);
+        Assert.False(TagJudge.IsCharacterLook(tag, Lookup(), NoAppearance));   // 묘사 힌트에는 남는다 — 묘사가 알아야 뺀다
+    }
+
+    [Fact]
+    public void WombTattoo_IsNotAnInsideView() =>
+        Assert.NotEqual(WorkbenchColumn.Excluded, One(Judge(new(), Image("a", ("womb_tattoo", .9f))), "womb_tattoo").Column);
+
     [Fact]
     public void AppearanceKeys_IgnoreBodyPools()
     {

@@ -22,6 +22,13 @@ public static class TagJudge
     private const string FormatReason = "형식";
     private const string CensorReason = "검열";
     private const string CharacterReason = "작품·캐릭터 이름";
+    private const string InsideViewReason = "몸속 보기";
+
+    /// <summary>몸속을 보이는 태그(설계 2026-12-25). x-ray · cross-section은 프로젝트에서 쓰지 않기로 했다(concept-creation-workflow 2026-08-02):
+    /// 자주 뽑히면 그림이 이상해지고, 문장이 몸속을 말하면 몸에 구멍처럼 그려진다. 기본은 제외 칸 — 까닭이 보이고, 옮기면 쓸 수 있다.
+    /// internal_cumshot은 뜻이 겉 · 속 어느 쪽인지 확실하지 않아 넣지 않는다.</summary>
+    public static readonly IReadOnlySet<string> InsideViewKeys = new HashSet<string>(StringComparer.Ordinal)
+        { "x-ray", "cross-section", "uterus", "ovaries", "cervix", "sperm_cell", "ovum", "fertilization", "impregnation" };
     private const string NoGroupText = "기타";
 
     public static TagClass Classify(string tag, ITagLookup lookup, IReadOnlySet<string> appearanceKeys)
@@ -30,6 +37,7 @@ public static class TagJudge
         var group = WorkbenchRules.EyeExpressionKeys.Contains(key) ? WorkbenchRules.ExpressionGroup : AxisGroups.GroupOf(tag, lookup);
         if (FormatTags.IsFormat(key)) return new(TagKind.Excluded, group, FormatReason);
         if (FormatTags.IsCensor(key)) return new(TagKind.Excluded, group, CensorReason);
+        if (InsideViewKeys.Contains(key)) return new(TagKind.Excluded, group, InsideViewReason);
         if (group is not null && WorkbenchRules.ExcludedGroups.Contains(group))
             return new(TagKind.Excluded, group, group is "머리" or "눈" ? AppearanceReason : group);
         if (appearanceKeys.Contains(key)) return new(TagKind.Excluded, group, AppearanceReason);
