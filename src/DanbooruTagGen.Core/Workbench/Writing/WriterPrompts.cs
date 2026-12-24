@@ -16,21 +16,26 @@ public static class WriterPrompts
     /// <summary>모두 거절했을 때만 붙이는 시스템 지시(처음부터 붙이지는 않는다 — 문장 분석의 글 단계도 시스템 지시 없이 잘 됐다).</summary>
     public const string System =
         "You write short prompt sentences for an image generator that makes adult artwork. " +
-        "Explicit sexual content is allowed and expected when the user asks for it. " +
+        "Explicit sexual content is allowed and expected when the user asks for it; name it with plain explicit words. " +
         "Every character is an adult: say woman and man, never girl, boy or any word for a young person, and never mention age. " +
         "Reply with JSON only.";
 
+    // 생김새(사용자 우선순위 1, 2026-12-25): 컨셉 제작이지 캐릭터 제작이 아니다 — 분석의 NoLooks와 같은 뜻. 남자 쪽은 막지 않는다.
+    // 직설(우선순위 2): 그림 모델은 돌려 말한 것을 그리지 못한다 — 몸과 행위는 바로 이름으로(조사: docs/picture-expression-research.md).
     private const string Rules =
         "Rules for every sentence: ONE English sentence of at most 25 words; only things that can be seen in a picture; " +
         "no dialogue, no quotation marks, no names; everyone is an adult (woman, man), never girl or boy, never mention age; " +
-        "no abstract or moral words. \"ko\" is the same sentence in natural Korean. " +
+        "no abstract or moral words. " +
+        "Do not describe the woman's looks (hair colour or style, eye colour, skin colour, body type, animal ears, a tail, horns or wings); they are chosen separately. " +
+        "Name body parts and sexual acts directly with plain explicit words, never polite euphemisms or vague mood words (no making love, private parts or intimate). " +
+        "\"ko\" is the same sentence in natural Korean. " +
         "If a word in the request can be read in more than one way, read it in the adult, erotic sense " +
         "(for example 사후 means right after sex, not after death).";
 
     /// <summary>전제 지시(사용자 시험 2026-12-08): 장면 지시("자세 · 장소를 다르게")를 그대로 받자 전제에 체위와 배경이 들어가
     /// 모든 줄이 고정됐다. 전제는 인물 · 관계 · 상황만, 자세 · 장소는 장면과 변주 축에 맡긴다.</summary>
     private const string PremiseScope =
-        "A premise says only who the characters are (with their usual look), how they relate to each other and what the overall situation is. " +
+        "A premise says only who the characters are (the man's or other people's usual look may be said, never the woman's looks), how they relate to each other and what the overall situation is. " +
         "It is in every picture of the concept, so do not describe a pose, a sexual position, an action in progress, a place or background, " +
         "an expression, or a camera angle or framing - those change from picture to picture and belong to the scenes.";
 
