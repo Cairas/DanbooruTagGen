@@ -61,6 +61,17 @@ public class LineIssuesTests
     [Fact]
     public void Of_InsideCounts() => Assert.Equal(2, LineIssues.Of("An x-ray view of her uterus").Count);
 
+    [Fact]
+    public void Only_KeepsTheChosenKinds()
+    {
+        var issues = LineIssues.Of("A woman with long blonde hair is not shy in this taboo x-ray view").Only(IssueKinds.Absent | IssueKinds.Inside);
+        Assert.Empty(issues.Looks);
+        Assert.Empty(issues.Vague);
+        Assert.Equal(new[] { "not" }, issues.Absent);
+        Assert.Equal(new[] { "x-ray" }, issues.Inside);
+        Assert.Equal(IssueKinds.Looks | IssueKinds.Absent | IssueKinds.Vague | IssueKinds.Inside, IssueKinds.All);
+    }
+
     // 나온 만큼 센다 — 둘 중 하나만 고쳐도 줄어든 것이다
     [Fact]
     public void Of_CountsEachTime() => Assert.Equal(2, LineIssues.Of("She is not tied and not gagged").Count);

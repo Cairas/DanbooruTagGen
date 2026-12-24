@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using DanbooruTagGen.Core.Output;
+using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.App.Services;
 
@@ -133,6 +134,10 @@ public sealed class Settings
     /// <summary>그림대로 보강(설계 2026-12-25): 문장 분석의 글 모델 요청에 그림을 글보다 먼저 보이고, 낱말 후보 폭을 Qwen 권장값으로 좁히고,
     /// 그림 묘사 · 태그 힌트에 "확실히 보이는 것만"을 더한다. 끄면 예전 방식(견주기용). 처음 값은 참 — 예전 설정 파일에 없으면 참으로 읽힌다.</summary>
     public bool FaithfulReading { get; set; } = true;
+
+    /// <summary>문장 분석의 자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25 — 생김새 · 없는 것 · 애매한 말 · 몸속 보기). 처음 값은 모두 —
+    /// 예전 설정 파일에 없으면 모두로 읽힌다(이전 동작 + 몸속 보기).</summary>
+    public IssueKinds AutoMendKinds { get; set; } = IssueKinds.All;
 
     /// <summary>문장 분석 전에 생성이 끝나길 기다리고 모델을 내리게 할 ComfyUI 주소.</summary>
     public string ComfyUiUrl { get; set; } = "http://127.0.0.1:8188";

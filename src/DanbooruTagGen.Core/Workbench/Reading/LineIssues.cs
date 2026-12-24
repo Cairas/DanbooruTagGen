@@ -2,6 +2,10 @@ using System.Text.RegularExpressions;
 
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
+/// <summary>자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25): 고른 것만 앱이 고치고, 나머지는 확인 창의 문제 표시로만 남는다.</summary>
+[Flags]
+public enum IssueKinds { None = 0, Looks = 1, Absent = 2, Vague = 4, Inside = 8, All = Looks | Absent | Vague | Inside }
+
 /// <summary>장면 문장에 남은 고칠 것(설계 2026-12-24): 지우고도 남은 여자의 생김새, 없는 것을 말하는 말(그림 모델은 말한 것을 그려 넣는다 —
 /// docs/tagqna-tips.md), 추측 · 추상 · 돌려 말하기(그릴 것이 없다), 몸속 보기(x-ray · 단면 — 몸에 구멍처럼 그려진다, 설계 2026-12-25).
 /// 모델 없이 글로만 찾는다. 나온 만큼 담는다 — 고친 답이 나아졌는지 <see cref="Count"/>로 본다.</summary>
@@ -10,6 +14,11 @@ public sealed partial record LineIssues(IReadOnlyList<string> Looks, IReadOnlyLi
     public int Count => Looks.Count + Absent.Count + Vague.Count + Inside.Count;
 
     public bool Any => Count > 0;
+
+    /// <summary>고른 종류만 남긴 것 — 자동 다듬기가 짚어 줄 것.</summary>
+    public LineIssues Only(IssueKinds kinds) => new(
+        kinds.HasFlag(IssueKinds.Looks) ? Looks : [], kinds.HasFlag(IssueKinds.Absent) ? Absent : [],
+        kinds.HasFlag(IssueKinds.Vague) ? Vague : [], kinds.HasFlag(IssueKinds.Inside) ? Inside : []);
 
     private static readonly LineIssues None = new([], [], [], []);
 

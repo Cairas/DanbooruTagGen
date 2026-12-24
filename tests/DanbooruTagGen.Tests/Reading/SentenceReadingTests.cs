@@ -893,6 +893,38 @@ public class SentenceReadingTests
         Assert.DoesNotContain("the woman's looks", ask.User);   // 없는 문제는 말하지 않는다
     }
 
+    // 자율 정책 C(설계 2026-12-25): 사용자가 고른 종류만 앱이 고친다 — 나머지는 문제 표시만 남는다
+    [Fact]
+    public async Task FixLine_OnlyChosenKinds_AreNamed()
+    {
+        var chat = new ScriptedChat(MendedReply);
+        var en = await new SentenceReading(chat) { Mend = IssueKinds.Vague }.FixLineAsync(Note("1", "scene"), Flawed, story: false, CancellationToken.None);
+        Assert.Equal(Mended, en);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Contains("\"seems\"", ask.User);
+        Assert.DoesNotContain("\"not\"", ask.User);
+    }
+
+    [Fact]
+    public async Task FixLine_ChosenKindAbsent_DoesNotAsk()
+    {
+        var chat = new ScriptedChat(MendedReply);
+        Assert.Null(await new SentenceReading(chat) { Mend = IssueKinds.Inside | IssueKinds.Looks }.FixLineAsync(Note("1", "scene"), Flawed, story: false, CancellationToken.None));
+        Assert.Empty(chat.Asks);
+    }
+
+    [Fact]
+    public async Task FixLines_NoKinds_AsksNothing()
+    {
+        var chat = new ScriptedChat(MendedReply);
+        var lines = new SceneLine?[] { new(true, Flawed, "뜻") };
+        var mended = await new SentenceReading(chat) { Mend = IssueKinds.None }.FixLinesAsync(new[] { Note("1", "scene") }, lines, story: false, null, CancellationToken.None);
+        Assert.Equal(new SceneLine?[] { null }, mended);
+        Assert.Empty(chat.Asks);
+        Assert.Equal(0, SentenceReading.ToFix(lines, IssueKinds.None));
+        Assert.Equal(1, SentenceReading.ToFix(lines, IssueKinds.Absent));
+    }
+
     [Fact]
     public async Task FixLine_LeftoverLooks_AskedToTakeThemOut()
     {

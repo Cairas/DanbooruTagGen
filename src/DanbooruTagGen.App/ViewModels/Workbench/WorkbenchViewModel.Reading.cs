@@ -122,7 +122,7 @@ public sealed partial class WorkbenchViewModel
         }
         var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) { Direct = l.Text.Direct } : null;
         Func<Window, bool>? clear = Document.Meta.Images.Any(i => i.Reading is not null) || Document.Meta.LastAnalysis is not null ? AskClearReadings : null;
-        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear, _llm.LinesSeePicture, _llm.FaithfulReading) is not { } start) return;
+        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear, _llm.LinesSeePicture, _llm.FaithfulReading, _llm.AutoMend) is not { } start) return;
         if (start.Reopen && last is { } reopen)
         {
             await ReopenAsync(reopen);
@@ -131,6 +131,7 @@ public sealed partial class WorkbenchViewModel
         _llm.Direct = start.Mode.Direct;
         _llm.LinesSeePicture = start.SeePicture;
         _llm.FaithfulReading = start.Faithful;
+        _llm.AutoMend = start.Mend;
         if (start.Mode.Direct)
         {
             await DirectCoreAsync();
@@ -649,7 +650,7 @@ public sealed partial class WorkbenchViewModel
     /// 서버가 멎어 줄 쓰기를 그만두었으면 하지 않는다. <paramref name="oneAtATime"/>: 그림을 싣는 서버(처리 칸 하나)에서.</summary>
     private async Task MendAsync(SentenceReading reader, Composing into, bool story, WorkJobViewModel job, CancellationToken ct, bool oneAtATime = false)
     {
-        int total = SentenceReading.ToFix(into.Answers.Lines);
+        int total = SentenceReading.ToFix(into.Answers.Lines, reader.Mend);
         if (total == 0 || into.Answers.GaveUp) return;
         into.Mended = await reader.FixLinesAsync(into.Linked, into.Answers.Lines, story, LineProgress(total, job, "문장 다듬기", "문장 다듬기"), ct, oneAtATime);
     }
@@ -666,7 +667,7 @@ public sealed partial class WorkbenchViewModel
     /// <summary>앱에서 문장 분석(<see cref="SentenceReading"/>)을 만드는 유일한 곳: 읽지 못한 답을 남기고(<see cref="LogUnreadable"/>),
     /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>)을 싣는다. 장면 문장을 묻는 쪽은 <see cref="Reader"/>로 켜진 축 · 카드 태그도 함께.</summary>
     internal SentenceReading NewReader(ILlmChat chat, Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null) =>
-        new(chat) { Elsewhere = elsewhere, TagsOf = tagsOf, Log = LogUnreadable, Faithful = _llm.FaithfulReading };
+        new(chat) { Elsewhere = elsewhere, TagsOf = tagsOf, Log = LogUnreadable, Faithful = _llm.FaithfulReading, Mend = _llm.AutoMend };
 
     /// <summary>그 그림의 첫 장면 카드와 켜진 고정 슬롯의 태그를 낱말로(<see cref="TagHints.Words"/> — 장면 문장 · 생김새는 뺀다).</summary>
     internal string CardTagsOf(string imageId) => CardTags()(imageId);

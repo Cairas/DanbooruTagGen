@@ -61,6 +61,9 @@ public sealed class SentenceReading(ILlmChat chat)
     /// 쪽 읽기 · JoyCaption 긴 묘사 요청 글에 "확실히 보이는 것만" 문장을 더한다. 끄면(처음 값) 질문은 지금과 같다.</summary>
     public bool Faithful { get; init; }
 
+    /// <summary>자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25). 고르지 않은 종류는 묻지 않는다 — 확인 창의 문제 표시로만 남는다.</summary>
+    public IssueKinds Mend { get; init; } = IssueKinds.All;
+
     /// <summary>그림대로 보강의 후보 폭 — Qwen3-VL 설명서의 그림 작업 권장값(top_p 0.8 · top_k 20). 온도는 질문마다 정한 그대로, 반복 벌점은 넣지 않는다.</summary>
     public const double FaithfulTopP = 0.8;
 
@@ -361,7 +364,7 @@ public sealed class SentenceReading(ILlmChat chat)
     /// 고칠 것이 없으면 묻지 않는다. 받을 답이 없으면 null — 처음 문장 그대로 둔다(문제 표시는 남는다).</summary>
     public async Task<string?> FixLineAsync(PageNote page, string en, bool story, CancellationToken ct)
     {
-        var issues = LineIssues.Of(en);
+        var issues = LineIssues.Of(en).Only(Mend);
         if (!issues.Any) return null;
         var prompt = FixPrompt(page, en, issues, story);
         int tokens = FixTokens;
@@ -370,13 +373,13 @@ public sealed class SentenceReading(ILlmChat chat)
             var reply = await AskAsync(new ChatAsk(null, prompt, null, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, FixTokens);
             if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("문장 다듬기", reply); continue; }
-            if (LineFinish.En(raw) is { Length: > 0 } mended && Better(mended, en, issues)) return mended;
+            if (LineFinish.En(raw) is { Length: > 0 } mended && Better(mended, en, issues, Mend)) return mended;
         }
         return null;
     }
 
     /// <summary>고칠 것이 있는 줄의 수(<see cref="FixLinesAsync"/>가 묻는 줄) — 부르는 쪽이 진행 막대에 쓴다.</summary>
-    public static int ToFix(IReadOnlyList<SceneLine?> lines) => lines.Count(NeedsFix);
+    public static int ToFix(IReadOnlyList<SceneLine?> lines, IssueKinds kinds = IssueKinds.All) => lines.Count(l => NeedsFix(l, kinds));
 
     /// <summary>여러 줄을 다듬는다(<see cref="FixLineAsync"/>). 결과는 <paramref name="lines"/> 순서로 고친 줄, 고치지 않았거나 못 고친 줄은 null.
     /// 고친 줄은 같은 모델에게 고친 영어의 한국어 뜻을 새로 받는다(<see cref="KoreanAsync"/> — 고치기는 영어만 묻고, 처음 뜻은 고친 문장과 어긋난다).
@@ -388,10 +391,10 @@ public sealed class SentenceReading(ILlmChat chat)
         CancellationToken ct, bool oneAtATime = false)
     {
         var result = new SceneLine?[lines.Count];
-        var todo = Enumerable.Range(0, Math.Min(pages.Count, lines.Count)).Where(i => NeedsFix(lines[i])).ToList();
+        var todo = Enumerable.Range(0, Math.Min(pages.Count, lines.Count)).Where(i => NeedsFix(lines[i], Mend)).ToList();
         if (todo.Count == 0) return result;
         int degree = oneAtATime ? 1
-            : ChatParallel.Degree(todo.Select(i => new ChatAsk(null, FixPrompt(pages[i], lines[i]!.En, LineIssues.Of(lines[i]!.En), story), null, 0, FixTokens)));
+            : ChatParallel.Degree(todo.Select(i => new ChatAsk(null, FixPrompt(pages[i], lines[i]!.En, LineIssues.Of(lines[i]!.En).Only(Mend), story), null, 0, FixTokens)));
         var gate = new object();
         int finished = 0, streak = 0;
         await ChatParallel.MapAsync(todo, degree, async (i, _, token) =>
@@ -434,10 +437,10 @@ public sealed class SentenceReading(ILlmChat chat)
         }
     }
 
-    private static bool NeedsFix(SceneLine? line) => line is { NudeOrSex: true, En.Length: > 0 } && LineIssues.Of(line.En).Any;
+    private static bool NeedsFix(SceneLine? line, IssueKinds kinds) => line is { NudeOrSex: true, En.Length: > 0 } && LineIssues.Of(line.En).Only(kinds).Any;
 
-    private static bool Better(string mended, string en, LineIssues before) =>
-        !Same(mended, en) && LineIssues.Of(mended).Count < before.Count && Words(mended) >= Math.Ceiling(Words(en) * FixShare);
+    private static bool Better(string mended, string en, LineIssues before, IssueKinds kinds) =>
+        !Same(mended, en) && LineIssues.Of(mended).Only(kinds).Count < before.Count && Words(mended) >= Math.Ceiling(Words(en) * FixShare);
 
     /// <summary>고친 문장은 처음 낱말 수의 이만큼은 되어야 받는다 — 문제 낱말만 고치라고 했는데 많이 짧으면 자세한 것을 버린 것이다.</summary>
     private const double FixShare = 0.6;

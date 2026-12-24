@@ -102,6 +102,18 @@ public sealed class LlmService : IDisposable
         }
     }
 
+    /// <summary>자동 다듬기가 고칠 문제 종류(저장된다, <see cref="Settings.AutoMendKinds"/>).</summary>
+    public IssueKinds AutoMend
+    {
+        get => _settings.AutoMendKinds;
+        set
+        {
+            if (_settings.AutoMendKinds == value) return;
+            _settings.AutoMendKinds = value;
+            SettingsStore.Save(_settings);
+        }
+    }
+
     /// <summary>문장 확인 창에서 다시 받을 때 고른 모델(저장된다, <see cref="Settings.ReviewRetryModel"/>).</summary>
     public string? RetryModel
     {

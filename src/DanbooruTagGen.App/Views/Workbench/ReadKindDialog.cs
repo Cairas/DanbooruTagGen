@@ -18,6 +18,8 @@ public sealed record ReadStart(ImagesKind Kind, bool Reread)
     public bool RereadDifferent { get; init; }
     public bool SeePicture { get; init; }
     public bool Faithful { get; init; } = true;
+    /// <summary>자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25).</summary>
+    public IssueKinds Mend { get; init; } = IssueKinds.All;
 }
 
 /// <summary>첫 창에 보일 수: 새로 읽을 그림, 이미 읽은 그림, 그 가운데 지금 고른 방식과 다르게 읽은 그림(원본이 있어 다시 읽을 수 있는 것).</summary>
@@ -37,6 +39,8 @@ public sealed class ReadKindDialog : Window
     private readonly RadioButton _story, _separate;
     private readonly ComboBox _model;
     private readonly CheckBox _caption, _seePicture, _faithful;
+    /// <summary>앱이 바로 고칠 문제 종류(<see cref="MendKinds"/> 차례).</summary>
+    private readonly List<(CheckBox Box, IssueKinds Kind)> _mend = new();
     private readonly TextBlock _counts;
     private readonly StackPanel _buttons;
     private readonly Func<ImagesKind, ReadMode, ReadCounts> _count;
@@ -50,8 +54,9 @@ public sealed class ReadKindDialog : Window
     /// <param name="clear">[읽은 내용 지우기…]가 할 일(확인을 받아 지웠으면 참). 지울 것이 없으면 null — 버튼이 없다.</param>
     /// <param name="seePicture">[문장 쓸 때 그림도 보기]에 골라 둘 것(지난번에 고른 것).</param>
     /// <param name="faithful">[그림대로 보강]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
+    /// <param name="mend">[앱이 바로 고칠 것]에 골라 둘 종류(지난번에 고른 것, 처음에는 모두).</param>
     internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last, Func<Window, bool>? clear = null,
-        bool seePicture = false, bool faithful = true)
+        bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All)
     {
         _count = counts;
         _remembered = remembered;
@@ -108,6 +113,7 @@ public sealed class ReadKindDialog : Window
                       "이미 읽은 그림의 묘사는 그대로라, 견주려면 [모두 다시 읽기]로 다시 읽으세요.",
         };
         panel.Children.Add(_faithful);
+        panel.Children.Add(MendRow(mend));
 
         _counts = Muted("");
         panel.Children.Add(_counts);
@@ -129,13 +135,40 @@ public sealed class ReadKindDialog : Window
 
     internal const string FaithfulText = "그림대로 보강 — 확실히 보이는 것만 쓰게 묻기(끄면 예전 방식, 비교용)";
 
+    internal const string MendText = "앱이 바로 고칠 것:";
+
+    /// <summary>[앱이 바로 고칠 것]의 칸: 종류와 이름(자율 정책 C, 설계 2026-12-25).</summary>
+    internal static readonly IReadOnlyList<(IssueKinds Kind, string Name)> MendKinds =
+    [
+        (IssueKinds.Looks, "남은 생김새"), (IssueKinds.Absent, "없는 것(not · without)"), (IssueKinds.Vague, "애매한 말 · 돌려 말하기"), (IssueKinds.Inside, "몸속 보기(x-ray 등)"),
+    ];
+
+    /// <summary>문장을 다 쓴 뒤 앱이 같은 모델로 고칠 문제 종류. 끈 종류는 고치지 않고 확인 창의 "확인할 것"으로만 보인다.</summary>
+    private WrapPanel MendRow(IssueKinds chosen)
+    {
+        var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 4),
+            ToolTip = "문장을 다 쓴 뒤 이 문제가 남은 줄만 같은 모델이 그 낱말을 고칩니다(고친 줄은 확인 창에 '앱이 고친 문장'으로 보이고 ↶로 돌아갑니다).\n" +
+                      "끈 것은 고치지 않고 확인 창에 '확인할 것'으로만 보입니다 — 직접 보고 [다시 받기] · 말로 고치기를 쓰세요." };
+        row.Children.Add(new TextBlock { Text = MendText, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
+        foreach (var (kind, name) in MendKinds)
+        {
+            var box = new CheckBox { Content = name, IsChecked = chosen.HasFlag(kind), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+            _mend.Add((box, kind));
+            row.Children.Add(box);
+        }
+        return row;
+    }
+
+    /// <summary>지금 고른 종류.</summary>
+    private IssueKinds Mend => _mend.Where(m => m.Box.IsChecked == true).Aggregate(IssueKinds.None, (all, m) => all | m.Kind);
+
     private static string ModelText(LlmModelSpec spec) => $"{spec.Name} — {LlmSetupDialog.About(spec)} ({spec.ApproxDownloadText})";
 
     /// <summary>고른 것, 취소면 null. <paramref name="counts"/>: 종류 · 방식으로 읽을 그림 수를 센다(고를 때마다 부른다).</summary>
     public static ReadStart? Ask(Window? owner, ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last = null,
-        Func<Window, bool>? clear = null, bool seePicture = false, bool faithful = true)
+        Func<Window, bool>? clear = null, bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All)
     {
-        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture, faithful) { Owner = owner ?? Application.Current.MainWindow };
+        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture, faithful, mend) { Owner = owner ?? Application.Current.MainWindow };
         dialog.ShowDialog();
         return dialog._result;
     }
@@ -157,6 +190,7 @@ public sealed class ReadKindDialog : Window
         _caption.IsEnabled = !mode.Direct;
         _seePicture.IsEnabled = !mode.Direct;   // JoyCaption만은 그림을 보고 바로 쓴다
         _faithful.IsEnabled = !mode.Direct;     // JoyCaption만은 고른 것을 남길 뿐(뜻 옮기기의 후보 폭만 바뀐다)
+        foreach (var (box, _) in _mend) box.IsEnabled = !mode.Direct;   // JoyCaption만은 다듬기 단계가 없다(고른 것은 남는다)
         _buttons.Children.Clear();
         _starts.Clear();
         if (_clear is not null) _buttons.Children.Add(ClearButton());
@@ -214,7 +248,7 @@ public sealed class ReadKindDialog : Window
         var b = new Button { Content = text, IsDefault = isDefault, Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(6, 0, 0, 0) };
         b.Click += (_, _) =>
         {
-            _result = shape(new ReadStart(Kind, Reread: false) { Mode = Mode, SeePicture = _seePicture.IsChecked == true, Faithful = _faithful.IsChecked == true });
+            _result = shape(new ReadStart(Kind, Reread: false) { Mode = Mode, SeePicture = _seePicture.IsChecked == true, Faithful = _faithful.IsChecked == true, Mend = Mend });
             Close();
         };
         _starts.Add(b);

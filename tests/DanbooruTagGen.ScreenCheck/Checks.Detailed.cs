@@ -88,6 +88,7 @@ internal static partial class Checks
         await JoyMeaningAsync(workbench, job);
         await RewriteWayAsync(workbench, job);
         await FaithfulAsync(workbench, job);
+        await MendKindsAsync(workbench);
         await ClearReadingsAsync(workbench);
         await PictureStrengthAsync(workbench);
     }
