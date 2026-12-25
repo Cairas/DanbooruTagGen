@@ -14,23 +14,24 @@ namespace DanbooruTagGen.ScreenCheck;
 internal static partial class Checks
 {
     /// <summary>답이 <paramref name="delayMs"/> 뒤에 오는 가짜 채팅. 받은 원문 뒤에 말을 붙여 돌려주고, 동시에 든 요청 수의 최댓값을 잰다.
-    /// <see cref="FailWith"/>가 있으면 기다린 뒤 그 예외를 낸다.</summary>
+    /// <see cref="FailWith"/>가 있으면 기다린 뒤 그 예외를 낸다. 처음 <see cref="FastFirst"/>개 요청은 30ms 만에 답한다.</summary>
     private sealed class SlowChat(int delayMs) : ILlmChat
     {
         private int _inFlight, _max, _count;
         public int MaxInFlight => Volatile.Read(ref _max);
         public int Count => Volatile.Read(ref _count);
         public Exception? FailWith { get; init; }
+        public int FastFirst { get; init; }
 
         public async Task<ChatReply> AskAsync(ChatAsk ask, CancellationToken ct)
         {
             int now = Interlocked.Increment(ref _inFlight);
-            Interlocked.Increment(ref _count);
+            int number = Interlocked.Increment(ref _count);
             for (int seen = Volatile.Read(ref _max); now > seen; seen = Volatile.Read(ref _max))
                 if (Interlocked.CompareExchange(ref _max, now, seen) == seen) break;
             try
             {
-                await Task.Delay(delayMs, ct);
+                await Task.Delay(number <= FastFirst ? 30 : delayMs, ct);
                 if (FailWith is { } fail) throw fail;
                 var original = ask.User.Split('\n').FirstOrDefault(l => l.StartsWith("Original sentence: ", StringComparison.Ordinal))?["Original sentence: ".Length..].Trim() ?? "";
                 return new ChatReply(JsonSerializer.Serialize(new { change = "wet with sweat", en = original + ", her skin wet with sweat", ko = "땀에 젖은" }), "stop");
@@ -83,6 +84,19 @@ internal static partial class Checks
             Expect("멈추면 답 안 온 줄은 그대로 · 멈췄다고 알림", mine.All(r => !r.Changed && !r.Fix.IsBusy)
                 && Find<TextBlock>(window).Any(t => t.Text.StartsWith("멈췄습니다 — 6줄 중 0줄의 답을 받았고", StringComparison.Ordinal)),
                 string.Join(" / ", Find<TextBlock>(window).Select(t => t.Text).Where(t => t.Contains("줄", StringComparison.Ordinal)).Take(3)));
+            window.Close();
+        }
+
+        var partly = new SlowChat(5000) { FastFirst = 2 };
+        await using (var session = new FixSession(workbench.Llm, () => _window, "점검") { ChatOverride = _ => partly })
+        {
+            var (window, mine) = await OpenFasterAsync(workbench, session, slot);
+            await Do("보내기(두 줄만 빨리 옴)", () => Click(Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.SendText))), window,
+                () => mine.Count(r => r.Changed) >= 2);
+            await Do("멈추기(두 줄 받은 뒤)", () => Click(Find<Button>(window).First(b => Equals(b.Content, "멈추기"))), window, () => window.Pending.IsCompleted);
+            Expect("멈추면 받은 줄 수를 바로 셈", mine.Count(r => r.Changed) == 2 && mine.All(r => !r.Fix.IsBusy)
+                && Find<TextBlock>(window).Any(t => t.Text.StartsWith("멈췄습니다 — 6줄 중 2줄의 답을 받았고 2줄이 바뀌었습니다.", StringComparison.Ordinal)),
+                string.Join(" / ", Find<TextBlock>(window).Select(t => t.Text).Where(t => t.StartsWith("멈췄", StringComparison.Ordinal)).Take(1)));
             window.Close();
         }
 

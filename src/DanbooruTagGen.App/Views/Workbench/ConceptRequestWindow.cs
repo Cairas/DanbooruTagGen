@@ -15,7 +15,7 @@ using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.App.Views.Workbench;
 
-/// <summary>[모두에 요청…](설계 2026-12-25): 컨셉의 문장을 자리별로 보이고, 위의 말 하나를 체크한 줄에 차례로 보낸다(모델은 하나씩 받는다).
+/// <summary>[모두에 요청…](설계 2026-12-25): 컨셉의 문장을 자리별로 보이고, 위의 말 하나를 체크한 줄에 보낸다.
 /// 줄마다 손으로 고치기 · [다시 받기] · 말로 고치기 · ↶는 칩의 [고치기…]와 같다. [넣기]면 바뀌고 체크한 줄만, 닫거나 [취소]면 아무것도 넣지 않는다.
 /// 보내기는 세션 한 번 사용 안에서 여러 줄을 동시에(설계 2026-12-25 B — 많아야 <see cref="ChatParallel.MaxParallel"/>줄). 묶을 수 없는 줄이 섞이면 하나씩.</summary>
 public sealed class ConceptRequestWindow : Window
@@ -159,7 +159,7 @@ public sealed class ConceptRequestWindow : Window
         _scope.IsEnabled = !busy;
     }
 
-    /// <summary>보이고 체크한 줄에 위의 말을 차례로 보낸다. [멈추기] · [넣기] · 닫기면 그 줄에서 멈춘다.</summary>
+    /// <summary>보이고 체크한 줄에 위의 말을 보낸다(묶을 수 있으면 여러 줄 함께). [멈추기] · [넣기] · 닫기면 답이 안 온 줄은 그대로 멈춘다.</summary>
     internal Task SendAsync()
     {
         var text = _request.Text.Trim();
@@ -230,6 +230,10 @@ public sealed class ConceptRequestWindow : Window
                 int n = Interlocked.Increment(ref answered);
                 Dispatcher.BeginInvoke(() => { if (_bulk == cts) _progress.Text = $"보내는 중 {n}/{rows.Count} — {degree}줄씩 함께"; });
             }, cts.Token);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // 멈췄다 — 그때까지 받은 줄 수를 그대로 돌려준다(남은 줄은 아래에서 멈춘다)
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
