@@ -1,5 +1,6 @@
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
+using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Llm;
@@ -47,6 +48,28 @@ public sealed partial class FixSession : ObservableObject, IAsyncDisposable
     /// <summary>그림 묘사 모델(JoyCaption)에게.</summary>
     public Task<WriterCall<T>> CaptionAsync<T>(Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class =>
         RunAsync(LlmPhase.Caption, work, ct);
+
+    /// <summary>여러 요청을 세션 한 번 사용 안에서 동시에 보낸다(많아야 <paramref name="degree"/>개 — <see cref="ChatParallel.MapAsync"/>, 설계 2026-12-25 B).
+    /// 답마다 <paramref name="onEach"/>(번호, 답)를 부른다 — 화면 스레드가 아닐 수 있다. 모델을 못 쓰면 그 한국어 한 줄, 다 보냈으면 null.
+    /// 멈추면 취소 예외가 그대로 나간다.</summary>
+    public async Task<string?> ManyAsync(IReadOnlyList<Func<ILlmChat, CancellationToken, Task<FixReply>>> runs, int degree,
+        Action<int, FixReply> onEach, CancellationToken ct)
+    {
+        if (runs.Count == 0) return null;
+        var call = await TextAsync<object>(async (chat, token) =>
+        {
+            await ChatParallel.MapAsync(runs, degree, async (run, i, t) =>
+            {
+                var reply = await run(chat, t).ConfigureAwait(false);
+                onEach(i, reply);
+                return 0;
+            }, token).ConfigureAwait(false);
+            return Sent;
+        }, ct);
+        return call.Value is null ? call.Error ?? "모델을 쓰지 못했습니다." : null;
+    }
+
+    private static readonly object Sent = new();
 
     /// <summary>켜 둔 차림(<paramref name="have"/>)이 이 요청(<paramref name="want"/>)을 받는가: 글 요청은 글 · 그림 읽기 차림이(같은 모델),
     /// 그림 읽기는 그림 읽기 차림만, 그림 묘사는 묘사 차림만(다른 모델).</summary>

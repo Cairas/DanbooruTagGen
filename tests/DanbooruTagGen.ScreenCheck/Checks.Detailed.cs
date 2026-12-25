@@ -91,6 +91,7 @@ internal static partial class Checks
         await MendKindsAsync(workbench);
         await ConceptRequestAsync(workbench);
         await IdeasAsync(workbench);
+        await FasterRequestAsync(workbench);
         await ClearReadingsAsync(workbench);
         await PictureStrengthAsync(workbench);
     }

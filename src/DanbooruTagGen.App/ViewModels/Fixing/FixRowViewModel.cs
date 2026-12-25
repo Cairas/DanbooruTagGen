@@ -182,6 +182,12 @@ public sealed partial class FixRowViewModel : ObservableObject
     /// <summary>정해진 지시로 말로 고치기([남자 빼고 고치기] 등): 지시 칸은 그대로 두고 최근 말에 남기지 않는다. 앞 문장은 ↶로. 답을 받았으면 true.</summary>
     public Task<bool> RefineWithAsync(string instruction) => RunAsync(ct => _host.RefineAsync(this, instruction, ct), FixSource.Refine, "고치는 중…");
 
+    /// <summary>바깥에서 받는 답을 말로 고치기처럼 받는다([모두에 요청]의 동시 보내기): 바쁨 표시 · ↶ · 메시지 · <see cref="Stop"/>은 그대로. 답을 받았으면 true.</summary>
+    internal Task<bool> RefineFromAsync(Func<CancellationToken, Task<FixReply>> ask) => RunAsync(ask, FixSource.Refine, "고치는 중…");
+
+    /// <summary>이 줄의 일을 맡은 쪽(<see cref="IBatchFixHost"/>인지 보려고).</summary>
+    internal IFixHost Host => _host;
+
     [RelayCommand(CanExecute = nameof(CanUndoNow))]
     private void Undo()
     {

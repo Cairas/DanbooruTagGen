@@ -482,4 +482,22 @@ public class SentenceWriterTests
         await Run(chat, Plain(), "후배위 체위");
         Assert.Contains("from behind", chat.Asks[0].User);
     }
+
+    [Fact]
+    public async Task RefineCost_IsTheFirstAsksSize()
+    {
+        var original = new WriterCandidate(Five[0], "뜻");
+        var chat = new ScriptedChat(ScriptedChat.Ok(Item(Two[0])));
+        await new SentenceWriter(chat).RefineAsync(original, "카메라를 보게", "웃는 장면", Ctx(), CancellationToken.None);
+        Assert.Equal(ChatParallel.Cost(chat.Asks[0]), SentenceWriter.RefineCost(original, "카메라를 보게", "웃는 장면", Ctx()));
+    }
+
+    [Fact]
+    public void RefineCost_GrowsWithWhatIsThere()
+    {
+        var original = new WriterCandidate(Five[0], "뜻");
+        var small = SentenceWriter.RefineCost(original, "더 크게", "웃는 장면", Ctx());
+        var crowded = new WriterContext("용의 신부", new[] { "A woman who married a dragon" }, "a scene card", Five.Concat(Two).ToList(), Array.Empty<string>());
+        Assert.True(SentenceWriter.RefineCost(original, "더 크게", "웃는 장면", crowded) > small);
+    }
 }

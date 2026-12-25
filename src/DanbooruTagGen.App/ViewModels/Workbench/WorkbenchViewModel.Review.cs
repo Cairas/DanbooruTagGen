@@ -195,10 +195,22 @@ public sealed partial class WorkbenchViewModel
     private async Task<FixReply> RefineLineAsync(FixSession session, WriterTarget target, FixRowViewModel row, string instruction, string request, bool stripLooks,
         int maxWords, CancellationToken ct)
     {
+        var prepared = PrepareRefineLine(target, row, instruction, request, stripLooks, maxWords);
+        var call = await session.TextAsync(prepared.Run, ct);
+        return call.Value ?? FixReply.Failed(call.Error ?? "고치지 못했습니다 — 원래 문장을 둡니다.");
+    }
+
+    /// <summary>말로 고치기 하나를 준비한다(화면 스레드): 맥락 · 원문을 지금 모아 두고, 보내기와 답 다듬기는 받은 대화 통로로(다른 스레드에서도).</summary>
+    private PreparedFix PrepareRefineLine(WriterTarget target, FixRowViewModel row, string instruction, string request, bool stripLooks, int maxWords)
+    {
         var ctx = WriterContexts.For(Document.Recipe, target, showConcept: true);
         var original = new WriterCandidate(row.En.Trim(), row.Current.Ko);
-        var call = await session.TextAsync((chat, token) => new SentenceWriter(chat, WriterLog.Append, null).RefineAsync(original, instruction, request, ctx, maxWords, token), ct);
-        if (call.Value is not { } result) return FixReply.Failed(call.Error ?? "고치지 못했습니다 — 원래 문장을 둡니다.");
+        return new PreparedFix(SentenceWriter.RefineCost(original, instruction, request, ctx), async (chat, token) =>
+            RefineReply(await new SentenceWriter(chat, WriterLog.Append, null).RefineAsync(original, instruction, request, ctx, maxWords, token).ConfigureAwait(false), stripLooks));
+    }
+
+    private static FixReply RefineReply(RefineResult result, bool stripLooks)
+    {
         if (result is not { Outcome: RefineOutcome.Changed, Candidate: { } changed }) return FixReply.Failed(WriterReport.Refine(result));
         var en = stripLooks ? LineFinish.En(changed.En) : SentenceGuard.Repair(SentenceGuard.Clean(changed.En));
         var ko = stripLooks ? LineFinish.Ko(changed.Ko) : SentenceGuard.Repair(SentenceGuard.Clean(changed.Ko)) ?? "";

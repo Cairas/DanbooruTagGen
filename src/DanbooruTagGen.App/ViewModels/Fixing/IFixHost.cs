@@ -1,4 +1,17 @@
+using DanbooruTagGen.Core.Workbench.Reading;
+
 namespace DanbooruTagGen.App.ViewModels.Fixing;
+
+/// <summary>여러 줄을 동시에 보낼 때 줄 하나의 말로 고치기(설계 2026-12-25 B): <see cref="Cost"/>는 문맥에서 차지할 어림 토큰(동시 개수를 정한다),
+/// <see cref="Run"/>은 받은 대화 통로로 고친다 — 화면 스레드가 아닌 곳에서 돌아도 되게 맥락은 미리 모아 두었다.</summary>
+public sealed record PreparedFix(int Cost, Func<ILlmChat, CancellationToken, Task<FixReply>> Run);
+
+/// <summary>말로 고치기를 묶어 보낼 수 있는 쪽([모두에 요청]이 세션 한 번 사용 안에서 여러 줄을 동시에 보낸다).</summary>
+public interface IBatchFixHost : IFixHost
+{
+    /// <summary>화면 스레드에서 부른다. 묶을 수 없는 줄이면 null(그때는 하나씩 보낸다).</summary>
+    PreparedFix? PrepareRefine(FixRowViewModel row, string instruction);
+}
 
 /// <summary>모델이 준 답 하나. <see cref="En"/>이 null이거나 비면 실패 — <see cref="Message"/>(한국어 한 줄)를 보이고 원래 문장을 둔다.
 /// 성공이어도 <see cref="Message"/>가 있으면 그것을 보인다(덜어 낸 것 등). <see cref="Payload"/>는 판에 함께 둘 것.</summary>

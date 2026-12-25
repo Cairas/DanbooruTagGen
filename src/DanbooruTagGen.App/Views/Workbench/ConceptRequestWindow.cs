@@ -6,14 +6,17 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using DanbooruTagGen.App.Services;
+using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.ViewModels.Workbench;
 using DanbooruTagGen.App.Views.Fixing;
+using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.App.Views.Workbench;
 
 /// <summary>[모두에 요청…](설계 2026-12-25): 컨셉의 문장을 자리별로 보이고, 위의 말 하나를 체크한 줄에 차례로 보낸다(모델은 하나씩 받는다).
-/// 줄마다 손으로 고치기 · [다시 받기] · 말로 고치기 · ↶는 칩의 [고치기…]와 같다. [넣기]면 바뀌고 체크한 줄만, 닫거나 [취소]면 아무것도 넣지 않는다.</summary>
+/// 줄마다 손으로 고치기 · [다시 받기] · 말로 고치기 · ↶는 칩의 [고치기…]와 같다. [넣기]면 바뀌고 체크한 줄만, 닫거나 [취소]면 아무것도 넣지 않는다.
+/// 보내기는 세션 한 번 사용 안에서 여러 줄을 동시에(설계 2026-12-25 B — 많아야 <see cref="ChatParallel.MaxParallel"/>줄). 묶을 수 없는 줄이 섞이면 하나씩.</summary>
 public sealed class ConceptRequestWindow : Window
 {
     /// <summary>범위 고르기 한 줄. <see cref="Places"/>가 null이면 모든 문장.</summary>
@@ -30,6 +33,7 @@ public sealed class ConceptRequestWindow : Window
     internal const string SendText = "체크한 줄에 보내기";
 
     private readonly IReadOnlyList<ConceptRequestRow> _rows;
+    private readonly FixSession? _session;
     private readonly ICollectionView _view;
     private readonly ComboBox _scope = new() { ItemsSource = Scopes, SelectedIndex = 0, MinWidth = 140, Margin = new Thickness(0, 0, 8, 0) };
     private readonly TextBox _request = new() { MaxLength = WriterPrompts.MaxRequest, MinWidth = 320, TextWrapping = TextWrapping.Wrap,
@@ -43,6 +47,7 @@ public sealed class ConceptRequestWindow : Window
     internal ConceptRequestWindow(IReadOnlyList<ConceptRequestRow> rows, FixSession? session)
     {
         _rows = rows;
+        _session = session;
         Title = $"모두에 요청 — 컨셉의 문장 {rows.Count}개";
         Width = 940;
         Height = 760;
@@ -163,27 +168,90 @@ public sealed class ConceptRequestWindow : Window
         var cts = new CancellationTokenSource();
         _bulk = cts;
         Update();
-        int changed = 0, i = 0;
+        var befores = rows.Select(r => r.Fix.Current).ToList();
+        int sent = 0;
+        string? error = null;
         try
         {
-            for (; i < rows.Count && !cts.IsCancellationRequested; i++)
-            {
-                _progress.Text = $"보내는 중 {i + 1}/{rows.Count} — {rows[i].Where}";
-                var before = rows[i].Fix.Current;
-                await rows[i].Fix.RefineWithAsync(text);
-                if (!ReferenceEquals(before, rows[i].Fix.Current)) changed++;
-            }
+            if (_session is { } session && Prepare(rows, text) is { } prepared) (sent, error) = await TogetherAsync(session, rows, prepared, cts);
+            else sent = await OneByOneAsync(rows, text, cts);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // [멈추기] · [넣기] · 닫기
         }
         finally
         {
             bool stopped = cts.IsCancellationRequested;
             if (_bulk == cts) _bulk = null;
             cts.Dispose();
-            _progress.Text = stopped
-                ? $"멈췄습니다 — {rows.Count}줄 중 {i}줄을 보냈고 {changed}줄이 바뀌었습니다."
+            int changed = rows.Where((r, i) => !ReferenceEquals(befores[i], r.Fix.Current)).Count();
+            _progress.Text = stopped ? $"멈췄습니다 — {rows.Count}줄 중 {sent}줄의 답을 받았고 {changed}줄이 바뀌었습니다."
+                : error is not null ? $"{error} — {rows.Count}줄 중 {changed}줄이 바뀌었습니다. 답을 못 받은 줄은 그대로입니다."
                 : $"{rows.Count}줄 중 {changed}줄이 바뀌었습니다. 줄마다 ↶로 앞 문장으로 돌아갑니다. 넣을 줄만 체크하고 [넣기]를 누르세요.";
             Update();
         }
+    }
+
+    /// <summary>줄마다 말로 고치기를 준비한다. 하나라도 묶을 수 없으면 null.</summary>
+    private static List<PreparedFix>? Prepare(IReadOnlyList<ConceptRequestRow> rows, string text)
+    {
+        var prepared = new List<PreparedFix>(rows.Count);
+        foreach (var row in rows)
+        {
+            if (row.Fix.Host is not IBatchFixHost host || host.PrepareRefine(row.Fix, text) is not { } one) return null;
+            prepared.Add(one);
+        }
+        return prepared;
+    }
+
+    /// <summary>동시에: 줄마다 기다릴 답을 하나씩 두고 줄은 평소처럼 그것을 받는다(바쁨 · ↶ · 줄의 멈추기 그대로). 묶음이 답마다 채운다.
+    /// 모델을 못 쓰면 답이 오지 않은 줄에 그 문구를, 멈추면 그 줄들을 멈춘다. (답 받은 줄 수, 실패 문구).</summary>
+    private async Task<(int Sent, string? Error)> TogetherAsync(FixSession session, IReadOnlyList<ConceptRequestRow> rows, IReadOnlyList<PreparedFix> prepared,
+        CancellationTokenSource cts)
+    {
+        var replies = rows.Select(_ => new TaskCompletionSource<FixReply>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        var waits = rows.Select((r, i) => r.Fix.RefineFromAsync(ct => replies[i].Task.WaitAsync(ct))).ToArray();
+        int degree = ChatParallel.Degree(prepared.Max(p => p.Cost), ChatParallel.MaxParallel), answered = 0;
+        _progress.Text = $"보내는 중 — {rows.Count}줄을 {degree}줄씩 함께";
+        string? error = null;
+        try
+        {
+            error = await session.ManyAsync(prepared.Select(p => p.Run).ToList(), degree, (i, reply) =>
+            {
+                replies[i].TrySetResult(reply);
+                int n = Interlocked.Increment(ref answered);
+                Dispatcher.BeginInvoke(() => { if (_bulk == cts) _progress.Text = $"보내는 중 {n}/{rows.Count} — {degree}줄씩 함께"; });
+            }, cts.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Exception("모두에 요청 실패", ex);
+            error = "요청이 실패했습니다 — " + ex.Message;
+        }
+        finally
+        {
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (replies[i].Task.IsCompleted) continue;
+                if (error is not null) replies[i].TrySetResult(FixReply.Failed(error));
+                else rows[i].Fix.Stop();   // 멈췄다 — 기다리던 줄도
+            }
+        }
+        await Task.WhenAll(waits);
+        return (answered, error);
+    }
+
+    /// <summary>하나씩(묶을 수 없는 줄이 섞였을 때). 답 받은 줄 수.</summary>
+    private async Task<int> OneByOneAsync(IReadOnlyList<ConceptRequestRow> rows, string text, CancellationTokenSource cts)
+    {
+        int answered = 0;
+        for (int i = 0; i < rows.Count && !cts.IsCancellationRequested; i++)
+        {
+            _progress.Text = $"보내는 중 {i + 1}/{rows.Count} — {rows[i].Where}";
+            if (await rows[i].Fix.RefineWithAsync(text)) answered++;
+        }
+        return answered;
     }
 
     private void StopBulk()

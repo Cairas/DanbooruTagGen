@@ -17,7 +17,7 @@ public sealed partial class WorkbenchViewModel
     /// JoyCaption이 다시 보고, 아니면 읽은 내용이 있을 때 글 모델이(그림도 보기면 그 그림도 함께). 말로 고치기는 그 자리의 맥락으로.
     /// 생김새는 그림이 이어진 카드의 문장에서만 뺀다(사람이 쓴 전제 · 축 문장은 일부러 쓴 것일 수 있다).</summary>
     private sealed class ChipFixHost(WorkbenchViewModel owner, FixSession session, WriterTarget target, string request, int maxWords,
-        PageNote? page, bool linked, bool story, string premise, RewriteWay way, string? imageId, bool hasFile) : IFixHost
+        PageNote? page, bool linked, bool story, string premise, RewriteWay way, string? imageId, bool hasFile) : IBatchFixHost
     {
         public bool CanRetry(FixRowViewModel row) => way == RewriteWay.Direct ? linked && hasFile : page is not null;
 
@@ -34,6 +34,9 @@ public sealed partial class WorkbenchViewModel
 
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct) =>
             owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: linked, maxWords, ct);
+
+        public PreparedFix PrepareRefine(FixRowViewModel row, string instruction) =>
+            owner.PrepareRefineLine(target, row, instruction, request, stripLooks: linked, maxWords);
 
         public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => owner.KoreanOf(session, row.En, ct);
     }

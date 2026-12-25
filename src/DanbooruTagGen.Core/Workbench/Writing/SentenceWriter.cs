@@ -183,6 +183,11 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
         return new WriterBatch(Array.Empty<WriterCandidate>(), dropped, failure, understood, Array.Empty<DroppedDirection>());
     }
 
+    /// <summary>다듬기 첫 질문이 문맥에서 차지할 어림 토큰(<see cref="ChatParallel.Cost"/>) — 여러 줄을 동시에 보낼 때 개수를 정한다.
+    /// 다시 묻는 질문도 길이가 거의 같다(한 줄이 더 붙을 뿐).</summary>
+    public static int RefineCost(WriterCandidate original, string instruction, string request, WriterContext ctx) =>
+        ChatParallel.Cost(new ChatAsk(null, WriterPrompts.Refine(original, instruction, request, ctx), null, RefineTemp, RefineTokens, WriterPrompts.RefineSchema));
+
     /// <summary>한 줄 지시로 후보 하나를 다시 쓴다. 원문 그대로 돌아오면 그 사실을 알리고 조금 더 뜨겁게 한 번 더 묻는다(실측: 8B가 베끼곤 했다).</summary>
     public Task<RefineResult> RefineAsync(WriterCandidate original, string instruction, string request, WriterContext ctx, CancellationToken ct) =>
         RefineAsync(original, instruction, request, ctx, WriterFilter.MaxWords, ct);
