@@ -76,6 +76,30 @@ public static class CoherenceCheck
 
     public const string NoPosture = "none";
 
+    /// <summary>카드에 보일 한 줄: 정해진 자세(한국어) · 장소(모델이 적은 말 그대로)만. 둘 다 정해지지 않았으면 null.</summary>
+    public static string? LabelNote(SceneLabel label)
+    {
+        var parts = new List<string>(2);
+        var posture = label.Posture.Trim();
+        if (Stated(posture)) parts.Add("자세 " + PostureKo.GetValueOrDefault(posture, posture));
+        var place = label.Place.Trim();
+        if (Stated(place)) parts.Add("장소 " + place);
+        return parts.Count > 0 ? string.Join(" · ", parts) : null;
+    }
+
+    /// <summary>점검 뒤 기억할 표(카드 글 → 읽은 자세 · 장소). 이번에 읽은 것으로 덮고, 못 읽은 카드는 글이 그대로면 지난 것을 둔다.
+    /// 지금 어느 카드에도 없는 글(<paramref name="cardTexts"/> 밖)은 지운다. 들어온 표는 바꾸지 않고 새 표를 돌려준다.</summary>
+    public static Dictionary<string, SceneLabel> MergeLabels(IReadOnlyDictionary<string, SceneLabel> kept,
+        IReadOnlyDictionary<LinePart, SceneLabel> read, IReadOnlySet<string> cardTexts)
+    {
+        var merged = new Dictionary<string, SceneLabel>(StringComparer.Ordinal);
+        foreach (var (text, label) in kept)
+            if (cardTexts.Contains(text)) merged[text] = label;
+        foreach (var (scene, label) in read)
+            if (cardTexts.Contains(scene.Text)) merged[scene.Text] = label;
+        return merged;
+    }
+
     private static readonly IReadOnlySet<string> PostureSet = new HashSet<string>(Postures, StringComparer.Ordinal);
 
     /// <summary>체위 태그 이름 → 받는 쪽의 큰 자세(태그 뜻풀이). 판단은 모델이 하고, 이 표는 후보 옆에 뜻만 붙인다 —
@@ -99,7 +123,8 @@ public static class CoherenceCheck
         ["reverse_upright_straddle"] = "sitting",
     };
 
-    private static readonly IReadOnlyDictionary<string, string> PostureKo = new Dictionary<string, string>(StringComparer.Ordinal)
+    /// <summary>큰 자세의 한국어(<see cref="Postures"/>마다 하나) — 걸린 까닭과 카드 표시(<see cref="LabelNote"/>)가 함께 쓴다.</summary>
+    public static readonly IReadOnlyDictionary<string, string> PostureKo = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["lying on back"] = "등을 대고 누움",
         ["lying on side"] = "옆으로 누움",

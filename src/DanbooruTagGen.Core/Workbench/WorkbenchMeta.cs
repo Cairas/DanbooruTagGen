@@ -68,6 +68,10 @@ public sealed class WorkbenchMeta
     /// <summary>거의 같은 장면 찾기에서 사용자가 괜찮다고 한 카드 짝(<see cref="SameScenes.OkKey"/>). <see cref="ClashOk"/>와 같은 규칙.</summary>
     public HashSet<string> SameSceneOk { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>어긋난 조합 찾기가 카드마다 읽은 큰 자세 · 장소(카드 글 <see cref="PairText.Card"/> → 읽은 것). 카드에 보인다.
+    /// 글로 기억하므로 카드 글을 바꾸면 보이지 않는다. 되돌리기 단계에 찍지 않는다(<see cref="WorkbenchDocument"/>가 지금 것을 이어 간다).</summary>
+    public Dictionary<string, SceneLabel> SceneLabels { get; set; } = new(StringComparer.Ordinal);
+
     /// <summary>비슷하지만 함께 남기기로 한 그림(이미지 Id → 묶음 번호). 번호가 같은 그림끼리는 비슷하다고 다시 알리지 않는다.</summary>
     public Dictionary<string, int> KeptTogether { get; set; } = new(StringComparer.Ordinal);
 

@@ -375,4 +375,47 @@ public class CoherenceCheckTests
         Assert.Equal(new[] { ("장면 › 제단", Behind), ("장면 › 제단", "doggystyle"), ("장면 › 동굴", Behind), ("장면 › 동굴", "doggystyle") },
             result.Clashes.Select(c => (c.Scene.Where, c.Option.Text)));
     }
+
+    // 카드에 보일 한국어 자세: 모델이 고르는 큰 자세마다 하나씩, 겹치지 않게
+    [Fact]
+    public void PostureKo_covers_every_posture()
+    {
+        Assert.Equal(CoherenceCheck.Postures.Order(), CoherenceCheck.PostureKo.Keys.Order());
+        Assert.Equal(CoherenceCheck.Postures.Count, CoherenceCheck.PostureKo.Values.Distinct().Count());
+        Assert.Equal("등을 대고 누움", CoherenceCheck.PostureKo["lying on back"]);
+        Assert.Equal("들려 있음", CoherenceCheck.PostureKo["held up in the air"]);
+    }
+
+    // 카드 표시: 정해진 것만 적고, 둘 다 none이면 아무것도 띄우지 않는다
+    [Fact]
+    public void LabelNote_shows_only_what_was_read()
+    {
+        Assert.Equal("자세 등을 대고 누움 · 장소 stone altar", CoherenceCheck.LabelNote(new SceneLabel("lying on back", "stone altar")));
+        Assert.Equal("자세 네 발로 엎드림", CoherenceCheck.LabelNote(new SceneLabel("on all fours", "none")));
+        Assert.Equal("장소 dark cave", CoherenceCheck.LabelNote(new SceneLabel("none", "dark cave")));
+        Assert.Null(CoherenceCheck.LabelNote(new SceneLabel("none", "none")));
+        Assert.Null(CoherenceCheck.LabelNote(new SceneLabel("", " ")));
+    }
+
+    // 점검 뒤 기억할 표: 이번에 읽은 것으로 덮고, 이번에 못 읽은 카드는 글이 그대로면 지난 것을 두고, 지금 어느 카드에도 없는 글은 지운다
+    [Fact]
+    public void MergeLabels_overwrites_keeps_unread_and_prunes_gone_text()
+    {
+        var kept = new Dictionary<string, SceneLabel>(StringComparer.Ordinal)
+        {
+            ["altar"] = new("kneeling", "none"),
+            ["cave"] = new("kneeling", "dark cave"),
+            ["gone"] = new("standing", "none"),
+        };
+        var read = new Dictionary<LinePart, SceneLabel> { [new LinePart("장면 › 제단", "altar", 1, 0)] = new("lying on back", "stone altar") };
+
+        var merged = CoherenceCheck.MergeLabels(kept, read, new HashSet<string>(StringComparer.Ordinal) { "altar", "cave", "new" });
+
+        Assert.Equal(new Dictionary<string, SceneLabel>
+        {
+            ["altar"] = new("lying on back", "stone altar"),
+            ["cave"] = new("kneeling", "dark cave"),
+        }, merged);
+        Assert.Equal(3, kept.Count);   // 들어온 표는 그대로 둔다(새 표를 돌려준다)
+    }
 }

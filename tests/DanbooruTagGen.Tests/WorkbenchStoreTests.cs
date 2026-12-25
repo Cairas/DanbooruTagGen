@@ -104,6 +104,18 @@ public sealed class WorkbenchStoreTests : IDisposable
         Assert.Equal(meta.SameSceneOk, back.SameSceneOk);
     }
 
+    // 카드마다 읽은 큰 자세 · 장소도 저장된다(다시 열면 카드에 그대로 보인다)
+    [Fact]
+    public void SceneLabels_round_trip()
+    {
+        var meta = SampleMeta();
+        meta.SceneLabels = new(StringComparer.Ordinal) { ["lying; bedroom"] = new SceneLabel("lying on back", "bedroom"), ["night"] = new SceneLabel("none", "none") };
+        WorkbenchStore.SaveMeta(_root, "r1", meta);
+        var back = WorkbenchStore.LoadMeta(_root, "r1");
+        Assert.NotNull(back);
+        Assert.Equal(meta.SceneLabels, back.SceneLabels);
+    }
+
     [Fact]
     public void LoadMeta_Missing_ReturnsNull() => Assert.Null(WorkbenchStore.LoadMeta(_root, "nope"));
 

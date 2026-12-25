@@ -139,7 +139,11 @@ public sealed partial class WorkbenchViewModel
             foreach (var link in meta.SceneLinks)
                 if (SceneLinks.Resolve(recipe, link) is { } card) Links.TryAdd(card, link);
             foreach (var image in meta.Images) ImageNames.TryAdd(image.Id, image.DisplayName);
+            Labels = meta.SceneLabels;
         }
+
+        /// <summary>카드 글 → 어긋난 조합 찾기가 읽은 큰 자세 · 장소.</summary>
+        public IReadOnlyDictionary<string, SceneLabel> Labels { get; }
 
         public Dictionary<string, string> Reasons { get; } = new(StringComparer.Ordinal);
         public Dictionary<AlternativeGroup, SceneLink> Links { get; } = new(ReferenceEqualityComparer.Instance);
@@ -273,13 +277,17 @@ public sealed partial class WorkbenchViewModel
             var group = slot.Groups[g];
             var card = g < bundle.Cards.Count ? bundle.Cards[g] : new SceneCardViewModel(this, bundle, g);
             card.Update(group, Chips(card.Chips, group.Tags, WorkbenchColumn.Scene, new TagLocation(slotIndex, g), ctx, rules), ImageOf(group, index),
-                total > 0 && group.Weight > 0 ? 100.0 * group.Weight / total : 0);
+                total > 0 && group.Weight > 0 ? 100.0 * group.Weight / total : 0, LabelNoteOf(group, index));
             if (card.FocusKey == TagAutocompleteBox.PendingFocusKey) card.IsTagInputOpen = true;
             cards.Add(card);
         }
         bundle.Update(slot.Label, slot.IsEnabled, cards.Count == bundle.Cards.Count ? bundle.Cards : cards);
         return bundle;
     }
+
+    /// <summary>이 카드의 지금 글로 읽어 둔 자세 · 장소 한 줄. 글이 바뀌었으면(다른 글로 읽었으면) 없다.</summary>
+    private static string? LabelNoteOf(AlternativeGroup group, BoardIndex index) =>
+        index.Labels.Count > 0 && index.Labels.TryGetValue(PairText.Card(group), out var label) ? CoherenceCheck.LabelNote(label) : null;
 
     private VariationAxisRowViewModel BuildAxis(int slotIndex, RandomPoolSlot slot, WorkbenchContext ctx, ConflictRules rules, CardTagIndex? cardIndex)
     {

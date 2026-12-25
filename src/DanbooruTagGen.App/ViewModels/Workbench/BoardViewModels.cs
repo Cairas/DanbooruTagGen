@@ -428,7 +428,7 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     }
 
     /// <summary>이 자리 카드의 지금 내용에 맞춘다. 바뀐 것만 화면에 알린다(카드를 새로 만들지 않아 누르던 버튼 · 커서가 그대로 남는다).</summary>
-    internal void Update(AlternativeGroup group, IReadOnlyList<ChipViewModel> chips, CardImage? image, double percent)
+    internal void Update(AlternativeGroup group, IReadOnlyList<ChipViewModel> chips, CardImage? image, double percent, string? poseNote = null)
     {
         if (_group is not null && !ReferenceEquals(_group, group))
         {
@@ -479,8 +479,21 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
             _shownExpanded = IsRowExpanded;
             OnPropertyChanged(nameof(IsRowExpanded));
         }
+        if (PoseNote != poseNote)
+        {
+            PoseNote = poseNote;
+            OnPropertyChanged(nameof(PoseNote));
+            OnPropertyChanged(nameof(Summary));
+            OnPropertyChanged(nameof(SummaryTooltip));
+        }
         RefreshShownChips();
     }
+
+    /// <summary>어긋난 조합 찾기가 이 카드의 지금 글에서 읽은 큰 자세 · 장소(정해진 것만). 읽지 않았거나 글이 바뀌었으면 null.</summary>
+    public string? PoseNote { get; private set; }
+
+    /// <summary>자세 · 장소 표시에 올리면 보이는 설명.</summary>
+    public const string PoseNoteTip = "어긋난 조합 찾기에서 언어 모델이 이 카드의 글을 읽은 큰 자세 · 장소입니다(틀릴 수 있음). 카드 글을 바꾸면 사라지고, 다음 점검에서 다시 읽습니다.";
 
     public int SlotIndex => _bundle.SlotIndex;
     public int AltOrdinal => _bundle.AltOrdinal;
@@ -546,14 +559,16 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     public bool HasLink => ImageName is not null;
     public double Percent { get; private set; }
     public string PercentText => IsOn ? $"{Percent:0.#}%" : "꺼짐";
-    /// <summary>목록 보기 한 줄 요약: 태그 수와 앞의 6개. 나머지는 "외 N개"로 — 접힌 것을 빠진 것으로 오해하지 않게.</summary>
-    public string Summary => Chips.Count == 0
+    /// <summary>목록 보기 한 줄 요약: 태그 수와 앞의 6개. 나머지는 "외 N개"로 — 접힌 것을 빠진 것으로 오해하지 않게.
+    /// 읽어 둔 자세 · 장소(<see cref="PoseNote"/>)가 있으면 앞에 붙인다(줄이 잘려도 보이게).</summary>
+    public string Summary => (PoseNote is { } note ? $"[{note}] " : "") + (Chips.Count == 0
         ? "태그 없음"
         : $"태그 {Chips.Count}개 · " + string.Join(", ", Chips.Take(6).Select(c => c.Meaning.Length > 0 ? c.Meaning : c.Display))
-          + (Chips.Count > 6 ? $" 외 {Chips.Count - 6}개" : "");
+          + (Chips.Count > 6 ? $" 외 {Chips.Count - 6}개" : ""));
 
-    /// <summary>요약에 올리면 보이는 전체 태그.</summary>
-    public string SummaryTooltip => Chips.Count == 0 ? "태그 없음" : string.Join(", ", Chips.Select(c => c.Display));
+    /// <summary>요약에 올리면 보이는 전체 태그(읽어 둔 자세 · 장소가 있으면 그 설명도).</summary>
+    public string SummaryTooltip => (Chips.Count == 0 ? "태그 없음" : string.Join(", ", Chips.Select(c => c.Display)))
+        + (PoseNote is { } note ? $"\n\n{note} — {PoseNoteTip}" : "");
 
     public string Label
     {

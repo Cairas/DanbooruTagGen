@@ -2,6 +2,7 @@ using System.Windows;
 using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.Views.Workbench;
+using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Meaning;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench;
@@ -173,13 +174,15 @@ public sealed partial class WorkbenchViewModel
         var missingNote = missing ? "뜻 비교 모델이 없어 거의 같은 장면 카드는 보지 않았습니다." : null;
         if (questions.Count == 0 && (!lookSame || meaning is null))
             return new(new CoherenceResult(Array.Empty<Clash>(), 0, 0, plan.Pairs), null, null, missingNote, missing);
-        if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) return new(null, "언어 모델이 준비되지 않았습니다.");
+        if (RunOverride is null && !LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) return new(null, "언어 모델이 준비되지 않았습니다.");
+        var recipeId = Document.Recipe.Id;
         WriterLog.Append($"coherence recipe={Document.Recipe.Name} scenes={plan.Scenes.Count} pairs={plan.Pairs} questions={questions.Count} same={(meaning is null ? "off" : "on")}");
 
         var vectorsTask = lookSame && meaning is not null ? meaning.EmbedAsync(plan.Scenes.Select(s => s.Text).ToList(), MeaningKind.Compare, ct) : null;
         CoherenceResult? result = null;
-        var stopped = await RunLlmAsync(LlmPhase.Text,
+        var stopped = await RunPhaseAsync(LlmPhase.Text,
             async chat => result = await CoherenceCheck.CheckAsync(chat, plan, ok, status, ct, s => WriterLog.Append("coherence " + s)), status, ct);
+        if (result is not null && Document.Recipe.Id == recipeId) KeepSceneLabels(result.Labels);
         if (result is null || vectorsTask is null) return new(result, stopped, null, missingNote, missing);
 
         var vectors = await vectorsTask;
@@ -188,6 +191,19 @@ public sealed partial class WorkbenchViewModel
         var same = SameScenes.Find(plan.Scenes, vectors, result.Labels, s => SameScenes.FamilyOf(recipe, s), Document.Meta.SameSceneOk);
         WriterLog.Append($"coherence same scenes={same.Count}" + string.Concat(same.Select(p => $"\n  {p.Score:0.000} {p.A.Where} ~ {p.B.Where}")));
         return new(result, stopped, same);
+    }
+
+    /// <summary>점검이 읽은 카드마다의 큰 자세 · 장소를 기억해 카드에 보인다(<see cref="WorkbenchMeta.SceneLabels"/>). 편집 기록은 남기지 않는다 —
+    /// 레시피를 바꾸지 않는 읽은 결과다. 저장 · 임시 저장에 함께 실린다. 지금 어느 카드에도 없는 글의 것은 지운다.</summary>
+    private void KeepSceneLabels(IReadOnlyDictionary<LinePart, SceneLabel> read)
+    {
+        var texts = new HashSet<string>(Document.Recipe.Slots.OfType<AlternativeSlot>().SelectMany(s => s.Groups).Select(PairText.Card), StringComparer.Ordinal);
+        var kept = Document.Meta.SceneLabels;
+        var merged = CoherenceCheck.MergeLabels(kept, read, texts);
+        if (merged.Count == kept.Count && merged.All(m => kept.TryGetValue(m.Key, out var old) && old == m.Value)) return;
+        Document.Meta.SceneLabels = merged;
+        Rebuild();
+        SaveDraft();
     }
 
     /// <summary>안내의 고치기 버튼들. 누르면 가이드와 같은 기능을 연다.</summary>

@@ -54,6 +54,8 @@
                     </Grid>
                     <TextBlock Text="{Binding ImageName, StringFormat=이미지: {0}}" FontSize="11" Foreground="{DynamicResource Wb.MutedText}"
                                TextTrimming="CharacterEllipsis" Visibility="{Binding ImageName, Converter={StaticResource NonEmptyToVis}}"/>
+                    <TextBlock Text="{Binding PoseNote}" FontSize="11" Foreground="{DynamicResource Wb.MutedText}" TextTrimming="CharacterEllipsis"
+                               Visibility="{Binding PoseNote, Converter={StaticResource NonEmptyToVis}}" ToolTip="{x:Static vm:SceneCardViewModel.PoseNoteTip}"/>
                     <DockPanel Margin="0,4,0,0">
                         <Button DockPanel.Dock="Right" Content="⋯" Padding="8,0" Margin="4,0,0,0" ToolTip="장면 메뉴(복제 · 지우기)"
                                 wb:WorkbenchBehaviors.OpensContextMenu="True">

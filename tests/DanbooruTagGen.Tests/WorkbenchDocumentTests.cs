@@ -286,6 +286,29 @@ public class WorkbenchDocumentTests
         Assert.Equal(["i1"], back.Edited);
     }
 
+    /// <summary>카드마다 읽은 자세 · 장소는 카드 글로 기억하므로 되돌리기 단계에 찍지 않는다 — 편집 · 되돌리기 · 다시 하기를 거쳐도 지금 것이 남고
+    /// (글을 되돌리면 그 글의 표시가 다시 보인다), 임시 저장에도 남는다.</summary>
+    [Fact]
+    public void SceneLabels_SurviveUndoRedoPrepareAndDraft()
+    {
+        var doc = WorkbenchDocument.Open(Everything(), null);
+        Fixed(doc).Tags.Add("apron");
+        doc.Commit("태그 추가");
+        var labels = new Dictionary<string, SceneLabel>(StringComparer.Ordinal) { ["bedroom; night"] = new("lying on back", "bedroom") };
+        doc.Meta.SceneLabels = labels;   // 점검 뒤 — 편집 기록 없이
+
+        Assert.Equal(1, doc.ChangeCount);
+        doc.Undo();
+        Assert.Same(labels, doc.Meta.SceneLabels);
+        doc.Redo();
+        Assert.Same(labels, doc.Meta.SceneLabels);
+        Put(doc, 0, "night");
+        Assert.Same(labels, doc.Meta.SceneLabels);
+
+        var draft = doc.CaptureDraft()();
+        Assert.Equal(labels, WorkbenchDocument.FromDraft(draft).Meta.SceneLabels);
+    }
+
     /// <summary>읽은 내용 고치기 · 다시 읽기는 되돌릴 수 있어야 한다 — 이미지 객체는 단계끼리 함께 쓰므로 그 한 장만 사본으로 바꾼다.</summary>
     [Fact]
     public void Undo_BringsBackReadingReplacedByCopy()

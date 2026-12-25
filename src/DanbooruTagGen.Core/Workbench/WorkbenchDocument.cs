@@ -109,7 +109,7 @@ public sealed class WorkbenchDocument
             _current = made.State;
         }
         else Push(made.State);
-        made.Meta.LastAnalysis = Meta.LastAnalysis;   // 찍은 것에는 없다 — 지금 것을 이어 간다
+        Carry(Meta, made.Meta);   // 찍은 것에는 없다 — 지금 것을 이어 간다
         (Recipe, Meta) = (made.Recipe, made.Meta);
         return made.State.Step;
     }
@@ -165,13 +165,21 @@ public sealed class WorkbenchDocument
     /// 다른 스레드에서 해도 된다(찍은 뒤의 편집은 섞이지 않는다).</summary>
     public Func<WorkbenchDraft> CaptureDraft()
     {
-        var (now, original, analysis) = (Take("", 0), OriginalJson, Meta.LastAnalysis);
+        var (now, original) = (Take("", 0), OriginalJson);
+        var kept = new WorkbenchMeta { LastAnalysis = Meta.LastAnalysis, SceneLabels = new(Meta.SceneLabels, StringComparer.Ordinal) };
         return () =>
         {
             var state = now.Read();
-            state.Meta.LastAnalysis = analysis;
+            Carry(kept, state.Meta);
             return new WorkbenchDraft(state.Recipe, state.Meta, original);
         };
+    }
+
+    /// <summary>되돌리기 단계에 찍지 않고 문서가 지금 것을 이어 가는 것: 지난 문장 분석, 카드마다 읽은 자세 · 장소(카드 글로 기억한다).</summary>
+    private static void Carry(WorkbenchMeta from, WorkbenchMeta to)
+    {
+        to.LastAnalysis = from.LastAnalysis;
+        to.SceneLabels = from.SceneLabels;
     }
 
     private static WorkbenchMeta CloneMeta(WorkbenchMeta meta) =>
@@ -182,13 +190,13 @@ public sealed class WorkbenchDocument
     private void Restore(Snapshot s)
     {
         _current = s;
-        var analysis = Meta.LastAnalysis;
+        var now = Meta;
         (Recipe, Meta) = s.Read();
-        Meta.LastAnalysis = analysis;   // 지난 문장 분석은 되돌리지 않는다
+        Carry(now, Meta);   // 지난 문장 분석 · 읽은 자세 · 장소는 되돌리지 않는다
     }
 
     /// <summary>찍어 둔 상태 하나: 레시피와 이미지를 뺀 meta는 압축한 JSON으로, 이미지는 그때의 목록만(이미지 객체는 함께 쓴다).
-    /// 지난 문장 분석(<see cref="WorkbenchMeta.LastAnalysis"/>)은 찍지 않는다 — 문서가 지금 것을 이어 간다.</summary>
+    /// 지난 문장 분석(<see cref="WorkbenchMeta.LastAnalysis"/>)과 읽은 자세 · 장소(<see cref="WorkbenchMeta.SceneLabels"/>)는 찍지 않는다 — 문서가 지금 것을 이어 간다.</summary>
     internal sealed record Snapshot(byte[] Packed, AnalyzedImage[] Images, string Description, int Step)
     {
         /// <summary>저장 파일과 같은 형식에서 들여쓰기와 이미지 목록만 뺀다.</summary>
@@ -204,7 +212,8 @@ public sealed class WorkbenchDocument
         {
             if (type.Type != typeof(WorkbenchMeta)) return;
             for (int i = type.Properties.Count - 1; i >= 0; i--)
-                if (type.Properties[i].PropertyType == typeof(List<AnalyzedImage>) || type.Properties[i].PropertyType == typeof(Reading.SavedAnalysis))
+                if (type.Properties[i].PropertyType == typeof(List<AnalyzedImage>) || type.Properties[i].PropertyType == typeof(Reading.SavedAnalysis)
+                    || type.Properties[i].PropertyType == typeof(Dictionary<string, SceneLabel>))
                     type.Properties.RemoveAt(i);
         }
 

@@ -44,6 +44,7 @@ internal static partial class Checks
         await PlacedReviewAsync(workbench, Bundle());
         await RetryWorkbenchAsync(workbench, Bundle());
         await PairBlocksAsync(workbench);
+        await SceneLabelsAsync(workbench);
         await PoseFixAsync(workbench);
         await LineFixAsync(workbench);
 
