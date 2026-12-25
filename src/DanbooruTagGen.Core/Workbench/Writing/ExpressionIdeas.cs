@@ -55,7 +55,8 @@ public static partial class ExpressionIdeas
         sb.AppendLine("Each idea is either \"axis\" (a small visible variation that fits any scene of the concept) or \"card\" (a new scene of the concept: a moment, a place or an act).");
         sb.AppendLine("Spread the ideas over different kinds: the face and eyes, how the body reacts, a detail of the pose, the camera and framing, the light and surroundings, a new moment or act.");
         sb.AppendLine("Rules: only things that can be seen in a picture; no dialogue, no written text; everyone is an adult (woman, man), never girl or boy, never mention age; " +
-                      "Do not suggest the woman's looks (hair, eye colour, skin colour, body type, animal ears, a tail, horns or wings) - they are chosen separately; " +
+                      "never suggest the woman's looks (hair, eye colour, skin colour, body type, animal ears, a tail, horns or wings) - they are chosen separately, " +
+                      "but the body of the man or of a creature in the scene may be described; " +
                       "no x-ray, cross-section or other views of the inside of a body; name body parts and sexual acts plainly, never with euphemisms.");
         sb.AppendLine("\"label\" is a short Korean name of at most 12 characters. \"request\" is one direct, concrete line in Korean that asks a sentence writer for this expression. " +
                       "\"en\" is the same request in English. \"place\" is \"axis\" or \"card\".");

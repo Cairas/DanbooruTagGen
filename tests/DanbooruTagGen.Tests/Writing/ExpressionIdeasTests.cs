@@ -107,7 +107,8 @@ public class ExpressionIdeasTests
         Assert.Contains("A woman kneels on the cave floor", prompt);
         Assert.Contains("표정", prompt);
         Assert.Contains("exactly 5", prompt);
-        Assert.Contains("Do not suggest the woman's looks", prompt);
+        Assert.Contains("never suggest the woman's looks", prompt);
+        Assert.Contains("the body of the man or of a creature in the scene may be described", prompt);
         Assert.Contains("no dialogue", prompt);
         Assert.Contains("never mention age", prompt);
         Assert.Contains("x-ray", prompt);
