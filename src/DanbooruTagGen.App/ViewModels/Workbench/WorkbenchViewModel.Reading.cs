@@ -507,7 +507,7 @@ public sealed partial class WorkbenchViewModel
         {
             if (sources.GetValueOrDefault(page.ImageId) is not { } path || !File.Exists(path))
             {
-                lock (failures) failures.Add($"{page.Name} — 원본 파일이 없습니다{then}");
+                lock (failures) failures.Add(MissingSource(page.Name) + then);
                 return null;
             }
             try { return await Task.Run(() => side is { } s ? ImageLoader.EncodeJpeg(path, s) : ImageLoader.EncodeJpeg(path), token); }
@@ -518,6 +518,9 @@ public sealed partial class WorkbenchViewModel
             }
         };
     }
+
+    /// <summary>원본 그림을 싣지 못한 까닭(원본 파일이 없음) — 알림에 쓴다.</summary>
+    private static string MissingSource(string name) => $"{name} — 원본 파일이 없습니다";
 
     /// <summary>서버를 켜고 일을 시킨다. 메모리가 모자라면 [다시 확인]으로 되풀이할 수 있다.
     /// 멈췄으면 그 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 그대로 올린다.</summary>
@@ -732,11 +735,21 @@ public sealed partial class WorkbenchViewModel
     /// 장면 문장을 묻는 쪽은 <see cref="Reader"/>로 켜진 축 · 카드 태그도 함께.</summary>
     /// <param name="mend">고칠 문제 종류(없으면 첫 창에서 고른 것, <see cref="LlmService.AutoMend"/>).</param>
     internal SentenceReading NewReader(ILlmChat chat, Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null, IssueKinds? mend = null) =>
-        new(chat)
+        ReaderOf(elsewhere, tagsOf, mend)(chat);
+
+    /// <summary><see cref="NewReader"/>에 실을 것을 지금(화면 스레드에서) 한 번 모아 두고, 대화 통로마다 문장 분석을 만든다 —
+    /// 여러 줄을 함께 보낼 때 다른 스레드에서도 쓴다(모아 둔 것은 읽기만 한다).</summary>
+    private Func<ILlmChat, SentenceReading> ReaderOf(Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null, IssueKinds? mend = null)
+    {
+        var casts = Casts();
+        var captionTags = _llm.CaptionTags ? CaptionTags() : null;
+        bool faithful = _llm.FaithfulReading;
+        var kinds = mend ?? _llm.AutoMend;
+        return chat => new(chat)
         {
-            Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = Casts(), Log = LogUnreadable, Faithful = _llm.FaithfulReading, Mend = mend ?? _llm.AutoMend,
-            CaptionTagsOf = _llm.CaptionTags ? CaptionTags() : null,
+            Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = casts, Log = LogUnreadable, Faithful = faithful, Mend = kinds, CaptionTagsOf = captionTags,
         };
+    }
 
     /// <summary>그림 Id → JoyCaption에 줄 태그 낱말(<see cref="TagHints.ForCaption"/>, 생김새는 뺀다). 그림 · 기준값 · 생김새 판단은 부를 때 한 번 잡아 두고
     /// 낱말은 물을 때 만든다 — 대부분의 질문은 JoyCaption이 아니고, 질문은 다른 스레드에서도 돈다(잡아 둔 것은 읽기만 한다).</summary>

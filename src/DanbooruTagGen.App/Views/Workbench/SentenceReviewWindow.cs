@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -13,6 +14,7 @@ using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.Views.Fixing;
 using DanbooruTagGen.Core.Workbench.Reading;
+using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.App.Views.Workbench;
 
@@ -201,7 +203,7 @@ public sealed class SentenceReviewWindow : Window
     private readonly Button _insert = new() { Padding = new Thickness(14, 4, 14, 4), MinWidth = 110, FontWeight = FontWeights.SemiBold };
     private readonly ComboBox _lineWeight = new() { MinWidth = 64, ItemStringFormat = "0.##", VerticalContentAlignment = VerticalAlignment.Center };
     private readonly Button _allIn = Plain("보이는 것 모두 넣기"), _allOut = Plain("보이는 것 모두 빼기"), _browse = Plain("크게 보며 넘기기");
-    private readonly Button _retryPicked = Plain("고른 줄 다시 받기"), _refinePicked = Plain("고치기"), _stopBulk = Plain("멈추기");
+    private readonly Button _retryPicked = Plain("고른 줄 다시 받기"), _refinePicked = Plain("고치기"), _stopBulk = Plain("멈추기"), _fixAll = Plain(FixAllLabel(0));
     private readonly ComboBox _retryPicker = new() { MinWidth = 210, VerticalContentAlignment = VerticalAlignment.Center,
         ToolTip = "줄마다 [다시 받기]와 [고른 줄 다시 받기]가 쓸 모델입니다. 글 모델은 읽은 내용으로(문장 쓸 때 그림도 보고 받았으면 그 그림도 함께), JoyCaption은 원본 그림을 다시 봅니다(이야기 · 전제는 모릅니다). " +
                   "둘 다면 JoyCaption 다음 글 모델 순서로 두 문장을 나란히 받고, 글 모델이 JoyCaption 문장의 뜻도 옮깁니다. [이걸로]로 고릅니다. 고른 값은 기억합니다." };
@@ -446,6 +448,10 @@ public sealed class SentenceReviewWindow : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         buttons.Children.Add(_allIn);
         buttons.Children.Add(_allOut);
+        _fixAll.ToolTip = "보이는 줄 가운데 [문제 고치기]가 있는 줄을 모두 그것처럼 고칩니다. 원본 그림이 있는 줄은 그림과 함께 하나씩, 없는 줄은 설명만으로 여러 줄씩 함께. " +
+                          "[멈추기]로 멈추고, 다시 누르면 남은 줄을 이어서 고칩니다. 줄마다 ↶로 앞 문장.";
+        _fixAll.Click += async (_, _) => await FixAllProblems();
+        buttons.Children.Add(_fixAll);
         DockPanel.SetDock(buttons, Dock.Left);
         first.Children.Add(buttons);
         first.Children.Add(new TextBlock { Foreground = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), TextWrapping = TextWrapping.Wrap,
@@ -783,6 +789,138 @@ public sealed class SentenceReviewWindow : Window
         }, stopped => stopped ? $"멈췄습니다 — {changed}줄 바뀜" : $"{rows.Count}줄 중 {changed}줄 바뀜. 줄마다 ↶로 앞 문장으로 돌아갑니다.");
     }
 
+    /// <summary>[문제 있는 줄 모두 고치기]의 글(보이는 줄 가운데 [문제 고치기]가 있는 줄 수).</summary>
+    internal static string FixAllLabel(int rows) => rows > 0 ? $"문제 있는 {rows}줄 모두 고치기" : "문제 있는 줄 모두 고치기";
+
+    /// <summary>그림 없는 줄을 한 번에 몇 줄씩 맡기나 — 묶음마다 모델을 놓아 그사이 다른 줄의 요청(뜻 받기 등)이 끼어들고, 바쁜 줄도 그만큼만이다.</summary>
+    internal const int TogetherChunk = 12;
+
+    /// <summary>그림 없는 줄이 이만큼이면 그림 읽기 차림이 켜져 있어도 글 차림으로 바꿔 켜고 함께 보낸다(바꾸는 수십 초보다 버는 시간이 크다).</summary>
+    internal const int SwitchToTextAt = 12;
+
+    /// <summary>[문제 있는 줄 모두 고치기](설계 2026-12-26 G): 보이는 줄 가운데 [문제 고치기]가 있는 줄을 모두 그것처럼 고친다 — 수십 · 수백 장이어도 한 번에.
+    /// 원본 그림이 없는 줄은 설명만으로 <see cref="TogetherChunk"/>줄씩 맡겨 함께(<see cref="FixSession.ManyAsync"/>), 그림이 있는 줄은 그 뒤에 그림과 함께 하나씩
+    /// (그림 읽기 차림은 함께 받지 못한다). 줄은 제 차례에 바빠진다 — 기다리는 줄은 손으로 고칠 수 있고 그 글로 묻는다(그사이 문제가 없어졌으면 건너뛴다).
+    /// [멈추기] · [넣기]면 그 자리에서, 모델을 쓰지 못하면 거기서 멈춘다. 끝에 ⚠를 다시 보고 다 고친 줄 · 일부 고친 줄 · 그대로인 줄을 센다.</summary>
+    internal Task FixAllProblems()
+    {
+        var rows = Shown.Where(r => r.HasFixable && !r.Fix.IsBusy).ToList();
+        var before = rows.Select(r => r.Fix.Current).ToList();
+        var pictures = rows.Where(r => r.Fix.Host is IProblemFixHost host && host.FixesWithPicture(r.Fix)).ToList();
+        var text = rows.Except(pictures).ToList();
+        var session = _setup.Session;
+        bool started = session is not null && (text.Count > 0 && !session.IsReadyFor(LlmPhase.Text) || pictures.Count > 0 && !session.IsReadyFor(LlmPhase.Pages));
+        var asked = DateTime.UtcNow;
+        var watch = Stopwatch.StartNew();
+        string? error = null;
+        var progress = new FixProgress(rows.Count);
+        return BulkAsync(rows.Count, async stop =>
+        {
+            if (text.Count > 0)
+                error = session is null ? await OneByOneAsync(text, "그림 없는 줄 하나씩", progress, stop) : await FixTogetherAsync(session, text, progress, stop);
+            if (error is null && pictures.Count > 0 && !stop.IsCancellationRequested)
+                error = await OneByOneAsync(pictures, "그림과 함께 하나씩", progress, stop);
+        }, stopped =>
+        {
+            _doubtTimer.Stop();
+            FindDoubts();
+            int changed = rows.Where((r, i) => !ReferenceEquals(before[i], r.Fix.Current)).Count();
+            int left = rows.Where((r, i) => !ReferenceEquals(before[i], r.Fix.Current) && r.HasFixable).Count();
+            var took = WriterReport.Took(watch.Elapsed, started, text.Count > 0 && pictures.Count > 0 ? null : WriterReport.Warm(asked, session?.ReadyAt));
+            var counts = $"문제 있는 {rows.Count}줄 중 {changed - left}줄을 다 고쳤고 {left}줄은 일부만, {rows.Count - changed}줄은 그대로입니다(까닭은 줄마다). {took}";
+            return stopped ? $"멈췄습니다 — {counts} 다시 누르면 남은 줄을 이어서 고칩니다."
+                : error is not null ? $"{error} — {counts} 다시 누르면 남은 줄을 이어서 고칩니다."
+                : $"{counts} 줄마다 ↶로 앞 문장으로 돌아갑니다.";
+        });
+    }
+
+    /// <summary>[문제 있는 줄 모두 고치기]의 진행: 끝낸 줄 수(답을 받았거나 건너뛴 줄 — 다른 스레드에서도 센다).</summary>
+    private sealed class FixProgress(int total)
+    {
+        private int _done;
+        public int Done => Volatile.Read(ref _done);
+        public void Step() => Interlocked.Increment(ref _done);
+        public string Text(string how) => $"문제 고치는 중 {Done}/{total} — {how}";
+    }
+
+    /// <summary>여러 줄 일이 돌고 있는 동안만 진행 글을 바꾼다(늦게 온 진행이 끝 글을 덮지 않게).</summary>
+    private void ReportWhile(CancellationToken stop, string text)
+    {
+        if (_bulk is { } bulk && bulk.Token == stop && !stop.IsCancellationRequested) Report(text);
+    }
+
+    /// <summary>줄마다 차례로 [문제 고치기](원본 그림이 있으면 그림과 함께 — 그림 읽기 차림은 하나씩 받는다). 모델을 쓰지 못하면 그 한국어 한 줄을 돌려주고 멈춘다.</summary>
+    private async Task<string?> OneByOneAsync(IReadOnlyList<ReviewRow> rows, string how, FixProgress progress, CancellationToken stop)
+    {
+        foreach (var row in rows)
+        {
+            if (stop.IsCancellationRequested) return null;
+            ReportWhile(stop, progress.Text(how));
+            if (!row.Fix.IsBusy && row.HasFixable && row.Fix.Host is IProblemFixHost host)
+            {
+                FixReply? reply = null;
+                await row.Fix.RefineFromAsync(async ct => reply = await host.FixProblemsAsync(row.Fix, ct));
+                if (reply is { ModelFailed: true }) return reply.Message ?? "모델을 쓰지 못했습니다.";
+            }
+            progress.Step();
+        }
+        return null;
+    }
+
+    /// <summary>그림 없는 줄을 <see cref="TogetherChunk"/>줄씩 함께 고친다. 묶음의 줄은 보내기 바로 전에 준비한다(그사이 손으로 고친 글로).
+    /// 줄은 평소처럼 기다릴 답을 받는다(바쁨 · ↶ · 줄의 멈추기 그대로) — 줄을 따로 멈추면 그 줄은 보내지 않는다. 모델을 쓰지 못하면 그 한국어 한 줄.</summary>
+    private async Task<string?> FixTogetherAsync(FixSession session, IReadOnlyList<ReviewRow> rows, FixProgress progress, CancellationToken stop)
+    {
+        bool switchToText = rows.Count >= SwitchToTextAt;
+        int together = ChatParallel.MaxParallel;
+        for (int start = 0; start < rows.Count && !stop.IsCancellationRequested; start += TogetherChunk)
+        {
+            var chunk = new List<(ReviewRow Row, PreparedFix Fix)>();
+            foreach (var row in rows.Skip(start).Take(TogetherChunk))
+            {
+                if (!row.Fix.IsBusy && row.HasFixable && row.Fix.Host is IProblemFixHost host && host.PrepareFixProblems(row.Fix) is { } fix) chunk.Add((row, fix));
+                else progress.Step();
+            }
+            if (chunk.Count == 0) continue;
+            ReportWhile(stop, progress.Text("그림 없는 줄 " + ConceptRequestWindow.Together(together)));
+            var replies = chunk.Select(_ => new TaskCompletionSource<FixReply>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+            var waits = chunk.Select((c, i) => c.Row.Fix.RefineFromAsync(ct => replies[i].Task.WaitAsync(ct))).ToArray();
+            var runs = chunk.Select((c, i) => (Func<ILlmChat, CancellationToken, Task<FixReply>>)((chat, token) =>
+                waits[i].IsCompleted ? Task.FromResult(FixReply.Failed("")) : c.Fix.Run(chat, token))).ToList();   // 따로 멈춘 줄은 보내지 않는다
+            string? error = null;
+            try
+            {
+                error = await session.ManyAsync(runs, ChatParallel.Degree(chunk.Max(c => c.Fix.Cost)), (i, reply) =>
+                {
+                    replies[i].TrySetResult(reply);
+                    progress.Step();
+                    Dispatcher.BeginInvoke(() => ReportWhile(stop, progress.Text("그림 없는 줄 " + ConceptRequestWindow.Together(Volatile.Read(ref together)))));
+                }, stop, switchToText, most => Volatile.Write(ref together, most));
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                // [멈추기] · [넣기] — 답 안 온 줄은 아래에서 멈춘다
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                AppLog.Exception("문제 있는 줄 모두 고치기 실패", ex);
+                error = "요청이 실패했습니다 — " + ex.Message;
+            }
+            finally
+            {
+                for (int i = 0; i < chunk.Count; i++)
+                {
+                    if (replies[i].Task.IsCompleted) continue;
+                    if (error is not null) replies[i].TrySetResult(FixReply.Failed(error));
+                    else chunk[i].Row.Fix.Stop();
+                }
+            }
+            await Task.WhenAll(waits);
+            if (error is not null) return error;
+        }
+        return null;
+    }
+
     /// <summary>여러 줄 일 하나: 하던 것은 멈추고, [멈추기] · [넣기]면 <paramref name="work"/>가 받는 토큰이 멈춘다. 끝 글은 <paramref name="done"/>(멈췄나).</summary>
     private async Task BulkAsync(int count, Func<CancellationToken, Task> work, Func<bool, string> done)
     {
@@ -837,6 +975,9 @@ public sealed class SentenceReviewWindow : Window
     {
         bool running = _bulk is not null;
         int picked = _list.SelectedItems.Count;
+        int fixable = Shown.Count(r => r.HasFixable);
+        _fixAll.IsEnabled = !running && fixable > 0;
+        _fixAll.Content = FixAllLabel(fixable);
         _retryPicked.IsEnabled = !running && picked > 0;
         _refinePicked.IsEnabled = !running && picked > 0 && _bulkInstruction.Text.Trim().Length > 0;
         _stopBulk.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
@@ -858,6 +999,7 @@ public sealed class SentenceReviewWindow : Window
         _view.Filter = o => shown.Contains((ReviewRow)o);
         _empty.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _browse.IsEnabled = _allIn.IsEnabled = _allOut.IsEnabled = shown.Count > 0;
+        UpdateBulk();
     }
 
     /// <summary>보기를 바꾼다(화면 점검 · 단축).</summary>
@@ -876,6 +1018,7 @@ public sealed class SentenceReviewWindow : Window
         var found = _setup.Doubts(_rows.Where(r => !r.IsStory).ToList());
         foreach (var row in _rows) row.Doubts = row.IsStory ? [] : found.GetValueOrDefault(row.ImageId, []);
         UpdateCounts();
+        UpdateBulk();
     }
 
     private void OnRowChanged(object? sender, PropertyChangedEventArgs e)

@@ -94,6 +94,23 @@ public class LineProblemsTests
         Assert.Contains("- It is too long", ReadingPrompts.Fix("s", "x", LineProblems.Of(string.Join(' ', Enumerable.Repeat("word", 90)), null, null), 50));
     }
 
+    /// <summary>여러 줄을 함께 보낼 때(설계 2026-12-26 G): 어림 크기가 그림 없이 묻는 실제 질문(답이 잘려 늘려 묻는 때까지)을 덮고,
+    /// 보통 장면이면 여러 줄을 함께 보낸다.</summary>
+    [Fact]
+    public async Task FixProblemsCost_CoversTheRealAsk_AndLetsSeveralGoTogether()
+    {
+        var chat = new ScriptedChat((ask, _) => ask.User.Contains("Translate", StringComparison.Ordinal)
+            ? ScriptedChat.Ok("""{"korean": "뜻"}""") : new ChatReply("{", "length"));
+        await new SentenceReading(chat) { CastOf = _ => PictureCast.Of(Alone()) }.FixProblemsAsync(Note(), Messy, MessyProblems(), Alone(), false, null, CancellationToken.None);
+        var asks = chat.Asks.Where(a => a.User.Contains("Problems:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, asks.Count);
+        int cost = SentenceReading.FixProblemsCost(Note(), Messy, MessyProblems(), story: false, PictureCast.Of(Alone()));
+        Assert.All(asks, a => Assert.True(cost >= ChatParallel.Cost(a), $"{cost} < {ChatParallel.Cost(a)}"));
+        Assert.True(ChatParallel.Degree(cost) >= 2, $"{cost}");
+        var longer = new PageNote("p", "p", new ImageReading { Scene = string.Concat(Enumerable.Repeat("a woman lies on a bed by a window, ", 40)) });
+        Assert.True(SentenceReading.FixProblemsCost(longer, Messy, MessyProblems(), false, PictureCast.Of(Alone())) > cost);
+    }
+
     [Fact]
     public async Task FixProblems_TakesTheAnswerThatFixesAll_WithThePicture()
     {

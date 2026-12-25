@@ -306,16 +306,21 @@ public sealed class ConceptRequestWindow : Window
         var replies = rows.Select(_ => new TaskCompletionSource<FixReply>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
         var waits = rows.Select((r, i) => r.Fix.RefineFromAsync(ct => replies[i].Task.WaitAsync(ct))).ToArray();
         int degree = ChatParallel.Degree(prepared.Max(p => p.Cost), ChatParallel.MaxParallel), answered = 0;
-        _progress.Text = $"보내는 중 — {rows.Count}줄을 {degree}줄씩 함께";
+        _progress.Text = $"보내는 중 — {rows.Count}줄을 {Together(degree)}";
         string? error = null;
         try
         {
+            // 그림 읽기 차림이 받으면 하나씩 — 실제로 함께 보내는 수로 알린다
             error = await session.ManyAsync(prepared.Select(p => p.Run).ToList(), degree, (i, reply) =>
             {
                 replies[i].TrySetResult(reply);
                 int n = Interlocked.Increment(ref answered);
-                Dispatcher.BeginInvoke(() => { if (_bulk == cts) _progress.Text = $"보내는 중 {n}/{rows.Count} — {degree}줄씩 함께"; });
-            }, cts.Token);
+                Dispatcher.BeginInvoke(() => { if (_bulk == cts) _progress.Text = $"보내는 중 {n}/{rows.Count} — {Together(Volatile.Read(ref degree))}"; });
+            }, cts.Token, onStart: most =>
+            {
+                Volatile.Write(ref degree, most);
+                Dispatcher.BeginInvoke(() => { if (_bulk == cts) _progress.Text = $"보내는 중 — {rows.Count}줄을 {Together(most)}"; });
+            });
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -338,6 +343,9 @@ public sealed class ConceptRequestWindow : Window
         await Task.WhenAll(waits);
         return (answered, error);
     }
+
+    /// <summary>진행 글의 "함께 보내는 수"(그림 읽는 차림이 받거나 요청이 크면 하나씩).</summary>
+    internal static string Together(int most) => most > 1 ? $"{most}줄씩 함께" : "하나씩";
 
     /// <summary>하나씩(묶을 수 없는 줄이 섞였을 때). 답 받은 줄 수.</summary>
     private async Task<int> OneByOneAsync(IReadOnlyList<ConceptRequestRow> rows, string text, CancellationTokenSource cts)

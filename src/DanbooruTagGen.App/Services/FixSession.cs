@@ -24,6 +24,7 @@ public sealed partial class FixSession : ObservableObject, IAsyncDisposable
     private readonly IProgress<string> _status;
     private WarmSession? _session;
     private LlmPhase _phase;
+    private LlmPhase? _fakePhase;
     private string _model = "";
     private bool _disposed;
 
@@ -49,23 +50,27 @@ public sealed partial class FixSession : ObservableObject, IAsyncDisposable
     public Task<WriterCall<T>> CaptionAsync<T>(Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class =>
         RunAsync(LlmPhase.Caption, work, ct);
 
-    /// <summary>여러 요청을 세션 한 번 사용 안에서 동시에 보낸다(많아야 <paramref name="degree"/>개 — <see cref="ChatParallel.MapAsync"/>, 설계 2026-12-25 B).
-    /// 답마다 <paramref name="onEach"/>(번호, 답)를 부른다 — 화면 스레드가 아닐 수 있다. 모델을 못 쓰면 그 한국어 한 줄, 다 보냈으면 null.
-    /// 멈추면 취소 예외가 그대로 나간다.</summary>
+    /// <summary>여러 글 요청을 세션 한 번 사용 안에서 동시에 보낸다(많아야 <paramref name="degree"/>개 — <see cref="ChatParallel.MapAsync"/>, 설계 2026-12-25 B).
+    /// 켜 둔 서버가 그림 읽기 차림이면 그 서버가 받되 하나씩(문맥이 4,096칸이라 함께 받으면 넘친다, 설계 2026-12-26 G) —
+    /// <paramref name="switchToText"/>면 글 차림으로 바꿔 켜고 함께(요청이 많아 바꾸는 수십 초보다 함께 보내 버는 시간이 클 때).
+    /// 보내기 전에 실제로 함께 보낼 수를 <paramref name="onStart"/>로 알린다. 답마다 <paramref name="onEach"/>(번호, 답)를 부른다 — 둘 다 화면 스레드가 아닐 수 있다.
+    /// 모델을 못 쓰면 그 한국어 한 줄, 다 보냈으면 null. 멈추면 취소 예외가 그대로 나간다.</summary>
     public async Task<string?> ManyAsync(IReadOnlyList<Func<ILlmChat, CancellationToken, Task<FixReply>>> runs, int degree,
-        Action<int, FixReply> onEach, CancellationToken ct)
+        Action<int, FixReply> onEach, CancellationToken ct, bool switchToText = false, Action<int>? onStart = null)
     {
         if (runs.Count == 0) return null;
-        var call = await TextAsync<object>(async (chat, token) =>
+        var call = await RunAsync<object>(LlmPhase.Text, async (chat, token) =>
         {
-            await ChatParallel.MapAsync(runs, degree, async (run, i, t) =>
+            int most = Serving == LlmPhase.Text ? degree : 1;
+            onStart?.Invoke(most);
+            await ChatParallel.MapAsync(runs, most, async (run, i, t) =>
             {
                 var reply = await run(chat, t).ConfigureAwait(false);
                 onEach(i, reply);
                 return 0;
             }, token).ConfigureAwait(false);
             return Sent;
-        }, ct);
+        }, ct, exact: switchToText);
         return call.Value is null ? call.Error ?? "모델을 쓰지 못했습니다." : null;
     }
 
@@ -83,15 +88,23 @@ public sealed partial class FixSession : ObservableObject, IAsyncDisposable
     /// 그림 읽기는 그림 읽기 차림만, 그림 묘사는 묘사 차림만(다른 모델).</summary>
     internal static bool Serves(LlmPhase have, LlmPhase want) => want == LlmPhase.Text ? have is LlmPhase.Text or LlmPhase.Pages : have == want;
 
-    private async Task<WriterCall<T>> RunAsync<T>(LlmPhase phase, Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class
+    /// <summary>지금 든 차림(켠 적이 없으면 null). 화면 점검의 가짜 모델은 진짜처럼 요청에 따라 바꿔 든 것으로 센다.</summary>
+    internal LlmPhase? Serving => ChatOverride is not null ? _fakePhase : _session is null ? null : _phase;
+
+    /// <param name="exact">그 차림 그대로여야 한다 — 글 요청을 그림 읽기 차림이 받지 않게(<see cref="ManyAsync"/>).</param>
+    private async Task<WriterCall<T>> RunAsync<T>(LlmPhase phase, Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct, bool exact = false) where T : class
     {
         await _gate.WaitAsync(ct);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (ChatOverride is { } fake) return new WriterCall<T>(await work(fake(phase), ct), null);
+            if (ChatOverride is { } fake)
+            {
+                if (_fakePhase is not { } have || !Serves(have, phase) || exact && have != phase) _fakePhase = phase;
+                return new WriterCall<T>(await work(fake(phase), ct), null);
+            }
             var model = LlmService.SpecFor(phase, _llm.Writer).Id;
-            if (_session is null || !Serves(_phase, phase) || _model != model)
+            if (_session is null || !Serves(_phase, phase) || exact && _phase != phase || _model != model)
             {
                 if (_session is not null)
                 {

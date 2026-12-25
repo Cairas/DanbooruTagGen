@@ -62,6 +62,39 @@ internal static partial class Checks
             $"{string.Join(",", phases)} · {row.Fix.En} · {row.Fix.Message}");
     }
 
+    /// <summary>설계 G: 실제로 맡는 쪽으로 [문제 있는 줄 모두 고치기] — 원본이 없는 줄은 먼저 설명만으로(한 줄씩 고칠 때와 같은 알림), 원본이 있는 줄은 그 뒤에
+    /// 그림과 함께(그림 읽기 차림). 새 창으로(원본이 있는지는 창마다 한 번 본다).</summary>
+    private static async Task RealFixAllAsync(WorkbenchViewModel workbench, WorkbenchViewModel.TextResult text, IReadOnlyList<PageNote> pages, FixSession session,
+        AnalyzedImage bad, AnalyzedImage clean)
+    {
+        Section("[문제 있는 줄 모두 고치기]: 실제로 맡는 쪽");
+        clean.SourcePath = Path.Combine(Path.GetTempPath(), $"없는-그림-{Guid.NewGuid():N}.png");
+        var setup = workbench.PicturesReviewOf(text, pages, session);
+        var window = OffScreen(new SentenceReviewWindow(setup), 920, 760);
+        await Do("확인 창", window.Show, window);
+        await Do("전체 보기", () => window.ShowRows(ReviewFilter.All), window);
+        var row = setup.Rows.First(r => r.ImageId == bad.Id);
+        var other = setup.Rows.First(r => r.ImageId == clean.Id);
+        await Do("원본이 없는 그림의 줄에 생김새를 손으로", () => { other.Fix.En = LooksLine; return Task.CompletedTask; }, window, until: () => other.HasFixable);
+        var chat = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? $$"""{"korean":"{{BetterKo}}"}""" : $$"""{"line":"{{BetterLine}}"}""");
+        var phases = new List<LlmPhase>();
+        session.ChatOverride = phase => { lock (phases) phases.Add(phase); return chat; };
+        var button = FixAllButton(window);
+        Expect("두 줄을 셈", Equals(button.Content, SentenceReviewWindow.FixAllLabel(2)) && button.IsEnabled, $"{button.Content}");
+        await Do("누르기(가짜 모델)", () => Click(button), window, until: () => BulkLine(window).Length > 0);
+        var asks = chat.Asks.Where(IsProblemFix).ToList();
+        Expect("원본이 없는 줄은 먼저 그림 없이(글 차림) · 있는 줄은 그 뒤에 그림과 함께(그림 읽기 차림)",
+            asks.Count == 2 && asks[0].Jpeg is null && asks[0].User.Contains("picture: scene-1", StringComparison.Ordinal)
+            && asks[1].Jpeg is { Length: > 0 } && asks[1].User.Contains("picture: scene-0", StringComparison.Ordinal)
+            && phases.IndexOf(LlmPhase.Text) >= 0 && phases.IndexOf(LlmPhase.Text) < phases.IndexOf(LlmPhase.Pages) && session.Serving == LlmPhase.Pages,
+            $"{asks.Count}번 · {string.Join(",", phases)}");
+        Expect("알림은 한 줄씩 고칠 때와 같음", other.Fix.En == LineFinish.En(BetterLine) && other.Fix.Message.Contains("설명만으로", StringComparison.Ordinal)
+            && other.Fix.Message.Contains("원본 파일이 없습니다", StringComparison.Ordinal) && row.Fix.En == LineFinish.En(BetterLine)
+            && !row.Fix.Message.Contains("설명만으로", StringComparison.Ordinal), $"{other.Fix.Message} / {row.Fix.Message}");
+        Expect("끝 글", BulkLine(window).StartsWith("문제 있는 2줄 중 ", StringComparison.Ordinal), BulkLine(window));
+        window.Finish();
+    }
+
     private static async Task ProblemFixAsync(WorkbenchViewModel workbench)
     {
         Section("[문제 고치기]: 줄의 ⚠를 모두 짚어 그 곳만 고침");
@@ -87,6 +120,7 @@ internal static partial class Checks
 
         var lastBefore = workbench.Document.Meta.LastAnalysis;
         var sourceBefore = bad.SourcePath;
+        var cleanSourceBefore = clean.SourcePath;
         var file = Path.Combine(Path.GetTempPath(), "문제고치기-" + Guid.NewGuid().ToString("N") + ".jpg");
         await using var session = workbench.ChipSession();
         try
@@ -140,10 +174,12 @@ internal static partial class Checks
                 && !row.Fix.Message.Contains("설명만으로", StringComparison.Ordinal), $"{seen.Asks.Count(IsProblemFix)}번 · {string.Join(",", phases)} · {row.Fix.Message}");
             await RetryMendAsync(window, row, session);
             window.Finish();
+            await RealFixAllAsync(workbench, text, pages, session, bad, clean);
         }
         finally
         {
             bad.SourcePath = sourceBefore;
+            clean.SourcePath = cleanSourceBefore;
             session.ChatOverride = null;
             File.Delete(file);
             workbench.WaitForAnalysisWrite();   // 창을 닫으며 남긴 지난 결과를 되돌린다

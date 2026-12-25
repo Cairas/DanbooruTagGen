@@ -501,8 +501,7 @@ public sealed class SentenceReading(ILlmChat chat)
         CancellationToken ct)
     {
         if (!problems.Any) return null;
-        var prompt = ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, problems, story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords,
-            Cast(page), jpeg is not null);
+        var prompt = FixProblemsPrompt(page, en, problems, story, Cast(page), jpeg is not null);
         (string En, LineProblems Left)? best = null;
         int tokens = FixTokens;
         foreach (var temperature in FirstTemperatures)
@@ -518,6 +517,14 @@ public sealed class SentenceReading(ILlmChat chat)
         }
         return best is not { } got ? null : new ProblemFix(new SceneLine(true, got.En, await MeaningAsync(got.En, ct).ConfigureAwait(false)), got.Left);
     }
+
+    private static string FixProblemsPrompt(PageNote page, string en, LineProblems problems, bool story, PictureCast cast, bool seen) =>
+        ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, problems, story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords, cast, seen);
+
+    /// <summary>그림 없이 묻는 [문제 고치기] 하나가 문맥에서 차지할 어림 토큰 — 여러 줄을 함께 보낼 때 동시 개수를 정한다(설계 2026-12-26 G).
+    /// 답이 잘려 늘려 묻는 때(<see cref="More"/>)까지 덮는다. 뜻 받기는 그 뒤에 따로 묻는다(더 작다).</summary>
+    public static int FixProblemsCost(PageNote page, string en, LineProblems problems, bool story, PictureCast cast) =>
+        ChatParallel.Cost(new ChatAsk(null, FixProblemsPrompt(page, en, problems, story, cast, seen: false), null, FirstTemperatures[0], FixTokens * 2));
 
     /// <summary>[다시 받기] 뒤의 자동 다듬기(설계 2026-12-26 F): 처음 분석과 같이 고른 종류(<see cref="Mend"/>)의 문제 낱말만 고친다(<see cref="FixLineAsync"/>).
     /// 고칠 것이 없거나 받을 답이 없으면 null. 고치면 뜻도 새로 받는다.</summary>

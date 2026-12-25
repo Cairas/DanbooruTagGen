@@ -18,6 +18,9 @@ public interface IBatchFixHost : IFixHost
 public sealed record FixReply(string? En, string Ko, string? Message, object? Payload = null)
 {
     public static FixReply Failed(string message) => new(null, "", message);
+
+    /// <summary>모델을 쓰지 못한 실패(켜지 못함 · 메모리 부족 · 꺼짐 · 오류). 여러 줄 일은 여기서 멈춘다 — 줄마다 다시 켜려 들지 않게(설계 2026-12-26 G).</summary>
+    public bool ModelFailed { get; init; }
 }
 
 /// <summary>고치기 줄이 바깥에 맡기는 일. 어느 자리의 문장인지는 줄의 <see cref="FixRowViewModel.Key"/>로 안다.</summary>
@@ -56,6 +59,13 @@ public interface IProblemFixHost : IFixHost
 
     /// <summary>문제를 고친 문장과 뜻. 문제를 줄인 답이 없으면 실패 답. 아직 남은 문제 · 그림을 못 실었음은 <see cref="FixReply.Message"/>에.</summary>
     Task<FixReply> FixProblemsAsync(FixRowViewModel row, CancellationToken ct);
+
+    /// <summary>[문제 있는 줄 모두 고치기](설계 2026-12-26 G): 원본 그림을 실어 고칠 줄인가 — 그런 줄은 그림 읽기 차림에서 하나씩 <see cref="FixProblemsAsync"/>로.</summary>
+    bool FixesWithPicture(FixRowViewModel row);
+
+    /// <summary>그림 없이(설명만으로) 고칠 줄을 다른 줄과 함께 보낼 준비. 화면 스레드에서, 그 줄을 보내기 바로 전에 부른다(그사이 손으로 고친 글로 묻게).
+    /// 답은 <see cref="FixProblemsAsync"/>와 같다. 고칠 문제가 없거나 맡지 못하는 줄이면 null.</summary>
+    PreparedFix? PrepareFixProblems(FixRowViewModel row);
 }
 
 /// <summary>[다시 받기]에 쓸 모델(설계 2026-12-23): 글 모델(읽은 내용으로) · JoyCaption(원본 그림을 다시 봄) · 둘 다(나란히 받아 고름).</summary>
