@@ -114,6 +114,20 @@ public static partial class LookWords
     [GeneratedRegex(@"\bits\s+(?:[a-z-]+\s+){0,3}$", RegexOptions.IgnoreCase)]
     private static partial Regex ItsRightBefore();
 
+    // 사람이 아닌 것 — 악마 · 천사 · 서큐버스처럼 사람일 수 있는 것은 넣지 않는다.
+    private const string Creature =
+        @"(?:(?:dragon|wyvern|wyrm|drake|beast|monster|creature|animal|dog|puppy|cat|kitten|fox|horse|pony|bird|bat|owl|eagle|hawk|raven|crow|dove|" +
+        @"moth|insect|bug|spider|snake|serpent|lizard|fish|unicorn|pegasus|griffin|gryphon|phoenix|tiger|lion|bear|rabbit|bunny|deer|stag|goat|" +
+        @"ram|bull|cow|pig|boar|squirrel|rat|dinosaur|tentacle|slime|golem|statue|doll|robot|plush|plushie|teddy|toy|pet|familiar|mount)(?:e?s)?" +
+        @"|wolf|wolves|mice|mouse|butterfly|butterflies|bunnies|puppies|ponies)";
+
+    /// <summary>"a dragon with large wings": 짐승 · 용 바로 뒤의 with는 그것의 몸이다(앞에 she가 있어도). 쉼표가 끼면 여자 쪽으로 본다.</summary>
+    [GeneratedRegex(@"\b" + Creature + @"\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex CreatureRightBefore();
+
+    [GeneratedRegex(@"\b" + Creature + @"\s+with\s+(?:[a-z-]+\s+){0,5}$", RegexOptions.IgnoreCase)]
+    private static partial Regex CreatureWithBefore();
+
     [GeneratedRegex(@"\b(?:(?<f>woman|women|lady|ladies|she|her|hers|herself)|(?<m>man|men|male|males|he|him|his|himself|guy|guys))\b(?!['’]s\b)", RegexOptions.IgnoreCase)]
     private static partial Regex Person();
 
@@ -188,13 +202,15 @@ public static partial class LookWords
     /// <summary>지우고도 남은 여자의 생김새 낱말들(나온 차례, <see cref="Has"/>와 같은 판단) — 자동 다듬기가 모델에게 짚어 준다.</summary>
     public static IReadOnlyList<string> Found(string en) =>
         string.IsNullOrWhiteSpace(en) ? []
-        : AnyLook().Matches(en).Where(m => !ItsRightBefore().IsMatch(en[..m.Index]) && (!AboutMan(en, m.Index) || FemaleRightAfter().IsMatch(en[(m.Index + m.Length)..])))
+        : AnyLook().Matches(en).Where(m => !ItsRightBefore().IsMatch(en[..m.Index]) && !CreatureWithBefore().IsMatch(en[..m.Index])
+                && (!AboutMan(en, m.Index) || FemaleRightAfter().IsMatch(en[(m.Index + m.Length)..])))
             .Select(m => m.Value).ToList();
 
     private static string WithReplacement(Match m, string before)
     {
         if (AboutMan(before, m.Groups["w"].Index)) return m.Value;
         string lead = m.Groups["lead"].Value, with = m.Groups["w"].Value;
+        if (lead.Length == 0 && CreatureRightBefore().IsMatch(before)) return m.Value;
         if (m.Groups["and"].Success) return lead + with;
         string items = m.Groups["items"].Value.TrimEnd();
         var next = NextWord(m.Result("$'"));

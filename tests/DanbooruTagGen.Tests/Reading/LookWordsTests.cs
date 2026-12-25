@@ -22,6 +22,7 @@ public class LookWordsTests
     [InlineData("A busty blonde office lady files papers", "An office lady files papers")]
     [InlineData("A dark-skinned woman dances, her pale skin glowing", "A woman dances, her skin glowing")]
     [InlineData("A woman in a black maid uniform with horns and bat wings bows", "A woman in a black maid uniform bows")]
+    [InlineData("She rides a dragon, with green eyes and a curvy figure", "She rides a dragon")]
     public void Strip_RemovesHerLooks(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en));
 
     [Theory]
@@ -33,6 +34,9 @@ public class LookWordsTests
     [InlineData("A woman in a white dress with a black hair ribbon")]
     [InlineData("A woman with messy hair sleeps in a black bunny costume")]
     [InlineData("A woman holds a black maid uniform up to the light")]
+    [InlineData("She rides a dragon with large wings over the city")]
+    [InlineData("She hugs a fox with fluffy ears and a bushy tail")]
+    [InlineData("She pets a wolf with golden eyes in the snow")]
     [InlineData("")]
     public void Strip_LeavesTheRest(string en) => Assert.Equal(en, LookWords.Strip(en));
 
@@ -66,6 +70,9 @@ public class LookWordsTests
     [InlineData("A full body view of a woman on a bed", false)]
     [InlineData("The dragon wraps her in its huge leathery wings", false)]
     [InlineData("A woman spreads her huge wings", true)]
+    [InlineData("She rides a dragon with large wings over the city", false)]
+    [InlineData("She hugs a fox with fluffy ears", false)]
+    [InlineData("She rides a dragon with a pair of large wings, her long blonde hair streaming", true)]
     public void Has_FindsWhatIsLeft(string en, bool has) => Assert.Equal(has, LookWords.Has(en));
 
     [Theory]
