@@ -319,7 +319,31 @@ public static class ReadingPrompts
     /// <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것) — 묘사에 없는 것을 더하지 않게.
     /// <paramref name="unseen"/>: 그림과 맞대보기가 짚은 곳(문장에서 베낀 말), <paramref name="seen"/>: 그림을 함께 싣는다(설명과 다르면 그림을 따르게).
     /// 둘 다 없으면 질문은 전과 같다.</summary>
-    public static string Fix(string scene, string line, LineIssues issues, int words, PictureCast? cast = null, IReadOnlyList<string>? unseen = null, bool seen = false)
+    public static string Fix(string scene, string line, LineIssues issues, int words, PictureCast? cast = null, IReadOnlyList<string>? unseen = null, bool seen = false) =>
+        FixWith(scene, line, ProblemLines(issues, unseen), words, cast, seen);
+
+    // [문제 고치기](설계 2026-12-26 F)만 쓰는 줄 — 태거에 없는 남자 · 사람 수보다 많은 손 · 너무 긴 글.
+    private const string FixMan =
+        "- There is no man in this picture, but it describes one. Take out the man, his body and hands, and everything only he does; keep what she does and how her body is placed.";
+
+    private const string FixHands =
+        "- It gives @PEOPLE@ in the picture @HANDS@ hands; a person has at most two. Name each hand once and say whose it is, and take out the extra ones.";
+
+    private const string FixLong = "- It is too long (@COUNT@ words). Keep the most important parts and cut the rest to fit the length below.";
+
+    /// <summary>[문제 고치기](설계 2026-12-26 F): 줄의 지금 문제(<paramref name="problems"/>)를 모두 짚어 그것만 고치게 한다. 질문의 틀은 자동 다듬기와 같다 —
+    /// 문제 낱말 · 그림에 없는 곳뿐이면 그 질문과 똑같다.</summary>
+    public static string Fix(string scene, string line, LineProblems problems, int words, PictureCast? cast = null, bool seen = false)
+    {
+        var lines = ProblemLines(problems.Issues, problems.Unseen);
+        if (problems.Man) lines.Add(FixMan);
+        if (problems is { HandsOver: > 0, Persons: int persons })
+            lines.Add(FixHands.Replace("@PEOPLE@", persons == 1 ? "the one person" : $"the {persons} people").Replace("@HANDS@", problems.Hands.ToString()));
+        if (problems.TooLong) lines.Add(FixLong.Replace("@COUNT@", problems.Words.ToString()));
+        return FixWith(scene, line, lines, words, cast, seen);
+    }
+
+    private static List<string> ProblemLines(LineIssues issues, IReadOnlyList<string>? unseen)
     {
         static string Quoted(IReadOnlyList<string> found) =>
             string.Join(", ", found.Distinct(StringComparer.OrdinalIgnoreCase).Select(w => "\"" + w + "\""));
@@ -329,6 +353,11 @@ public static class ReadingPrompts
         if (issues.Vague.Count > 0) problems.Add(FixVague.Replace("@WORDS@", Quoted(issues.Vague)));
         if (issues.Inside.Count > 0) problems.Add(FixInside.Replace("@WORDS@", Quoted(issues.Inside)));
         if (unseen is { Count: > 0 }) problems.Add(FixUnseen.Replace("@WORDS@", Quoted(unseen)));
+        return problems;
+    }
+
+    private static string FixWith(string scene, string line, List<string> problems, int words, PictureCast? cast, bool seen)
+    {
         return Adult(FixAsk, cast)
             .Replace("@SEEN@", seen ? Seen : "")
             .Replace("@CAST@", CastNote(cast))

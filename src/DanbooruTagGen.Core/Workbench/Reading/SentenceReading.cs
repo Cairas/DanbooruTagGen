@@ -493,6 +493,41 @@ public sealed class SentenceReading(ILlmChat chat)
 
     private static readonly double[] CheckTemperatures = [0.2, 0.4];
 
+    /// <summary>[문제 고치기](설계 2026-12-26 F): 줄의 지금 문제(<paramref name="problems"/>)를 모두 짚어 그 곳만 고치게 한다 — 그 그림의 설명과,
+    /// <paramref name="jpeg"/>가 있으면 그림도(설명과 다르면 그림을 따르게). 0.3 → 0.6. 처음과 다르고, 처음 낱말 수의 <see cref="FixShare"/> 이상이고,
+    /// 어느 종류도 늘지 않고(<see cref="LineProblems.NoWorseThan"/>) 문제의 합이 줄어든 답만 받는다. 모두 고친 답이 오면 바로, 아니면 덜 남은 쪽.
+    /// <paramref name="image"/>: 남자 · 손을 다시 셀 태거 점수. 받을 답이 없으면 null(원래 문장 그대로). 받으면 뜻도 새로 받는다(못 받으면 빈 뜻).</summary>
+    public async Task<ProblemFix?> FixProblemsAsync(PageNote page, string en, LineProblems problems, AnalyzedImage? image, bool story, byte[]? jpeg,
+        CancellationToken ct)
+    {
+        if (!problems.Any) return null;
+        var prompt = ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, problems, story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords,
+            Cast(page), jpeg is not null);
+        (string En, LineProblems Left)? best = null;
+        int tokens = FixTokens;
+        foreach (var temperature in FirstTemperatures)
+        {
+            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            tokens = More(reply, FixTokens);
+            if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("문제 고치기", reply); continue; }
+            if (LineFinish.En(raw) is not { Length: > 0 } mended || Same(mended, en) || Words(mended) < Math.Ceiling(Words(en) * FixShare)) continue;
+            var left = LineProblems.Of(mended, image, problems.Unseen);
+            if (left.Count >= problems.Count || !left.NoWorseThan(problems)) continue;
+            if (best is null || left.Count < best.Value.Left.Count) best = (mended, left);
+            if (!left.Any) break;
+        }
+        return best is not { } got ? null : new ProblemFix(new SceneLine(true, got.En, await MeaningAsync(got.En, ct).ConfigureAwait(false)), got.Left);
+    }
+
+    /// <summary>[다시 받기] 뒤의 자동 다듬기(설계 2026-12-26 F): 처음 분석과 같이 고른 종류(<see cref="Mend"/>)의 문제 낱말만 고친다(<see cref="FixLineAsync"/>).
+    /// 고칠 것이 없거나 받을 답이 없으면 null. 고치면 뜻도 새로 받는다.</summary>
+    public async Task<SceneLine?> MendAsync(PageNote page, SceneLine line, bool story, CancellationToken ct)
+    {
+        if (!NeedsFix(line, Mend)) return null;
+        var mended = await FixLineAsync(page, line.En, story, ct).ConfigureAwait(false);
+        return mended is null ? null : line with { En = mended, Ko = await MeaningAsync(mended, ct).ConfigureAwait(false) };
+    }
+
     /// <summary>남자를 뺀 문장은 처음 낱말 수의 이만큼은 되어야 바로 받는다. 남자 몫이 빠지니 다시 받기(<see cref="FullShare"/>)보다 낮고, 다듬기(<see cref="FixShare"/>)보다 높다.</summary>
     public const double DropShare = 0.7;
 
