@@ -302,8 +302,11 @@ public sealed partial class FixRowViewModel : ObservableObject
             Message = "같은 문장이 나왔습니다 — 한 번 더 해 보세요.";
             return;
         }
-        Message = reply.Message ?? (source == FixSource.Retry ? "새로 받았습니다. 앞 문장은 ↶로 돌아갑니다." : "고쳤습니다. 앞 문장은 ↶로 돌아갑니다.");
+        Message = reply.Message ?? (source == FixSource.Retry ? RetriedMessage : "고쳤습니다. 앞 문장은 ↶로 돌아갑니다.");
     }
+
+    /// <summary>[다시 받기]로 새 문장을 받았을 때의 알림(맡는 쪽이 따로 말하지 않으면).</summary>
+    public const string RetriedMessage = "새로 받았습니다. 앞 문장은 ↶로 돌아갑니다.";
 
     private void Show(FixVersion version)
     {

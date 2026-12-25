@@ -1,3 +1,4 @@
+using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.Core.Workbench.Reading;
 using static DanbooruTagGen.ScreenCheck.Probe;
 
@@ -15,7 +16,51 @@ internal static partial class Checks
     /// <summary>생김새는 빼도 "없는 것을 말하는 말"이 새로 생긴 답 — 문제 수는 줄어도 받지 않는다.</summary>
     private const string WorseLine = "Her hair spills over the bed as she kneels there without her shoes and smiles at the camera";
 
+    private const string RetryAbsent = "She kneels on the bed without her shoes and smiles at the camera by the window";
+    private const string RetryMended = "She kneels barefoot on the bed by the window and smiles at the camera";
+    private const string RetryMendedKo = "맨발로 창가 침대에 무릎을 꿇고 웃는다";
+    private const string RetryPillow = "She kneels on the bed and rests her cheek on the pillow while smiling at the camera";
+    private const string CaptionAbsent = "She kneels on the rumpled bed without her shoes by the window and smiles at the camera";
+
     private static bool IsProblemFix(ChatAsk a) => a.User.Contains("Problems:", StringComparison.Ordinal);
+
+    /// <summary>[다시 받기](설계 2026-12-26 F): 글 모델로 받은 줄은 처음 분석처럼 고른 종류를 앱이 바로 고치고, 고칠 수 없는 것이 남으면 알린다.
+    /// JoyCaption이 받은 줄은 고치지 않고 남은 것만 알린다.</summary>
+    private static async Task RetryMendAsync(SentenceReviewWindow window, ReviewRow row, FixSession session)
+    {
+        Section("[다시 받기]: 받은 줄도 앱이 고침 · 남은 것은 알림");
+        var retry = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? $$"""{"korean":"{{RetryMendedKo}}"}"""
+            : IsProblemFix(ask) ? $$"""{"line":"{{RetryMended}}"}""" : $$"""{"line":"{{RetryAbsent}}","line_ko":"신발 없이 무릎을 꿇는다"}""");
+        session.ChatOverride = _ => retry;
+        await Do("[다시 받기] — 고를 종류가 든 답(가짜 모델)", () => { row.Fix.RetryCommand.Execute(null); return Task.CompletedTask; }, window,
+            until: () => !row.Fix.IsBusy && retry.Asks.Count > 0);
+        var fixes = retry.Asks.Where(IsProblemFix).ToList();
+        Expect("받은 줄의 '없는 것을 말하는 말'을 같은 요청 안에서 고침 · 새 뜻 · 알림 · ↶", row.Fix.En == LineFinish.En(RetryMended) && row.Fix.Ko == RetryMendedKo
+            && fixes.Count > 0 && fixes.All(a => a.User.Contains("It says what is absent", StringComparison.Ordinal) && a.User.Contains("without", StringComparison.Ordinal))
+            && row.Fix.Message.StartsWith("새로 받아 앱이 고쳤습니다(없는 것을 말하는 말)", StringComparison.Ordinal) && row.Fix.UndoCommand.CanExecute(null),
+            $"{fixes.Count}번 · {row.Fix.En} · {row.Fix.Message}");
+
+        var left = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"뜻"}"""
+            : IsProblemFix(ask) ? $$"""{"line":"{{RetryMended}}"}""" : $$"""{"line":"{{RetryPillow}}","line_ko":"베개에 뺨을 대고 웃는다"}""");
+        session.ChatOverride = _ => left;
+        await Do("[다시 받기] — 앱이 고치지 않는 것이 든 답", () => { row.Fix.RetryCommand.Execute(null); return Task.CompletedTask; }, window,
+            until: () => !row.Fix.IsBusy && left.Asks.Count > 0);
+        Expect("그대로 받고 남은 것을 알림 · [문제 고치기]를 일러 줌", row.Fix.En == LineFinish.En(RetryPillow) && !left.Asks.Any(IsProblemFix)
+            && row.Fix.Message.Contains("아직 남음: 그림에 없는 것", StringComparison.Ordinal) && row.Fix.Message.Contains("[문제 고치기]", StringComparison.Ordinal),
+            row.Fix.Message);
+        await Do("까닭 다시 보기", () => Task.CompletedTask, window, until: () => row.HasFixable);
+        Expect("⚠ '그림과 다른 곳'과 [문제 고치기]가 다시 보임", row.HasFixable && row.Doubts.Any(d => d.StartsWith(WorkbenchViewModel.UnseenDoubt, StringComparison.Ordinal)),
+            string.Join(" · ", row.Doubts));
+
+        var phases = new List<LlmPhase>();
+        var caption = new RecordingChat(ask => ask.Plain ? CaptionAbsent
+            : ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"뜻"}""" : $$"""{"line":"{{RetryMended}}"}""");
+        session.ChatOverride = phase => { lock (phases) phases.Add(phase); return caption; };
+        await Do("[다시 받기] — JoyCaption", () => row.Fix.RetryWithAsync(RetryModel.Caption), window, until: () => !row.Fix.IsBusy);
+        Expect("JoyCaption이 받은 줄은 앱이 고치지 않음 · 남은 것은 알림", phases.Contains(LlmPhase.Caption) && !caption.Asks.Any(IsProblemFix)
+            && row.Fix.En.Contains("without her shoes", StringComparison.Ordinal) && row.Fix.Message.Contains("아직 남음: 없는 것을 말하는 말", StringComparison.Ordinal),
+            $"{string.Join(",", phases)} · {row.Fix.En} · {row.Fix.Message}");
+    }
 
     private static async Task ProblemFixAsync(WorkbenchViewModel workbench)
     {
@@ -93,6 +138,7 @@ internal static partial class Checks
                 until: () => !row.Fix.IsBusy && row.Fix.En == LineFinish.En(BetterLine));
             Expect("원본 그림을 함께 실음(그림 단계) · 설명만으로라는 말은 없음", seen.Asks.Where(IsProblemFix).ToList() is [{ Jpeg.Length: > 0 }] && phases.Contains(LlmPhase.Pages)
                 && !row.Fix.Message.Contains("설명만으로", StringComparison.Ordinal), $"{seen.Asks.Count(IsProblemFix)}번 · {string.Join(",", phases)} · {row.Fix.Message}");
+            await RetryMendAsync(window, row, session);
             window.Finish();
         }
         finally

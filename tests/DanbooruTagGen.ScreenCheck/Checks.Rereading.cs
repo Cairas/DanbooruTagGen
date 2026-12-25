@@ -154,6 +154,18 @@ internal static partial class Checks
             Expect("글 모델이 그 그림과 함께(그림을 싣는 차림)", phases.SequenceEqual([LlmPhase.Pages]) && ask is { Jpeg.Length: > 0 }
                 && ask.User.Contains("The picture itself is attached", StringComparison.Ordinal) && seen.En == LineFinish.En(RetriedLine),
                 $"{string.Join(", ", phases)} · {seen.En} · {seen.Message}");
+
+            // 설계 2026-12-26 F: 글 모델로 받은 줄은 처음 분석처럼 고른 종류를 앱이 같은 요청 안에서 고친다
+            const string absent = "A woman kneels on the bakery floor without her apron and lifts a tray of bread to the counter";
+            const string mended = "A woman kneels on the bakery floor in a plain dress and lifts a tray of bread to the counter";
+            var mendChat = new RecordingChat(a => a.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"빵 쟁반을 든다"}"""
+                : a.User.Contains("Problems:", StringComparison.Ordinal) ? $$"""{"line":"{{mended}}"}""" : $$"""{"line":"{{absent}}","line_ko":"앞치마 없이"}""");
+            session.ChatOverride = _ => mendChat;
+            llm.LinesSeePicture = false;
+            var text = workbench.ChipFixRow(chip, session)!;
+            await Do("[다시 받기](글 모델 · 고를 종류가 든 답)", () => text.RetryCommand.ExecuteAsync(null), _window);
+            Expect("받은 줄의 '없는 것을 말하는 말'을 앱이 바로 고침 · 알림", text.En == LineFinish.En(mended) && mendChat.Asks.Any(a => a.User.Contains("Problems:", StringComparison.Ordinal))
+                && text.Message.StartsWith("새로 받아 앱이 고쳤습니다(없는 것을 말하는 말)", StringComparison.Ordinal), $"{text.En} · {text.Message}");
         }
         finally
         {

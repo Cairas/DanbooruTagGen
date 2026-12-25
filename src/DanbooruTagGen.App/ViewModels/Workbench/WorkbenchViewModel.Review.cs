@@ -17,7 +17,8 @@ namespace DanbooruTagGen.App.ViewModels.Workbench;
 /// 문장 쓸 때 그림도 보고 받은 줄이면 글 모델도 처음처럼 그 그림을 함께 본다.</summary>
 public sealed partial class WorkbenchViewModel
 {
-    private sealed record Answer(SceneLine? Line);
+    /// <param name="Received">앱이 고친 줄이면 고치기 전에 받은 줄(<see cref="SentenceReading.MendAsync"/>).</param>
+    private sealed record Answer(SceneLine? Line, SceneLine? Received = null);
 
     private const string CaptionName = "JoyCaption";
 
@@ -66,14 +67,22 @@ public sealed partial class WorkbenchViewModel
         public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct) =>
             RetryWithAsync(row, Model == RetryModel.Caption ? RetryModel.Caption : RetryModel.Writer, ct);
 
-        public Task<FixReply> RetryWithAsync(FixRowViewModel row, RetryModel model, CancellationToken ct)
+        /// <summary>다시 받기(설계 2026-12-26 F): 글 모델로 받은 줄은 처음 분석처럼 고른 종류(<see cref="LlmService.AutoMend"/>)를 앱이 고친다 —
+        /// JoyCaption이 받은 줄과 JoyCaption만으로 받은 창(고칠 것을 고르지 않음)은 고치지 않는다. 받은 뒤 아직 남은 문제는 알린다(<see cref="WithLeft"/>).</summary>
+        public async Task<FixReply> RetryWithAsync(FixRowViewModel row, RetryModel model, CancellationToken ct)
         {
-            if (row.Key is not string id) return Task.FromResult(FixReply.Failed("이 줄은 다시 받을 수 없습니다."));
-            if (model == RetryModel.Caption) return owner.DirectRetryAsync(session, id, row.En, ct);
-            if (!CanRetryWith(row, RetryModel.Writer) || !pages.TryGetValue(id, out var page))
-                return Task.FromResult(FixReply.Failed("이 그림은 읽은 내용이 없어 글 모델로는 다시 받을 수 없습니다(JoyCaption은 원본 그림을 다시 봅니다)."));
-            var premise = story ? Premise() : "";
-            return seen ? owner.SeenRetryAsync(session, page, story, premise, row.En, ct) : RetryLineAsync(session, owner.Reader, page, story, premise, row.En, ct);
+            if (row.Key is not string id) return FixReply.Failed("이 줄은 다시 받을 수 없습니다.");
+            FixReply reply;
+            if (model == RetryModel.Caption) reply = await owner.DirectRetryAsync(session, id, row.En, ct);
+            else
+            {
+                if (!CanRetryWith(row, RetryModel.Writer) || !pages.TryGetValue(id, out var page))
+                    return FixReply.Failed("이 그림은 읽은 내용이 없어 글 모델로는 다시 받을 수 없습니다(JoyCaption은 원본 그림을 다시 봅니다).");
+                var premise = story ? Premise() : "";
+                reply = seen ? await owner.SeenRetryAsync(session, page, story, premise, row.En, ct, mend: !direct)
+                    : await RetryLineAsync(session, owner.Reader, page, story, premise, row.En, ct, mend: !direct);
+            }
+            return owner.WithLeft(reply, id, Unseen.GetValueOrDefault(id));
         }
 
         /// <summary>원본 파일이 있나(창이 열려 있는 동안 그림마다 한 번만 본다 — 줄 버튼이 자주 묻는다).</summary>
@@ -200,27 +209,42 @@ public sealed partial class WorkbenchViewModel
 
     /// <summary>[다시 받기] 공통: 그 그림을 같은 질문으로(이어지는 작품이면 <paramref name="premise"/>를 맥락으로), 앞 문장과 다르게.
     /// <paramref name="readerOf"/>: 처음 문장과 같은 조건(빼는 칸 · 카드 태그)으로 묻는 쪽(<see cref="Reader"/>).
-    /// <paramref name="jpeg"/>: 그 그림 — 있으면 실어서 그림을 싣는 차림에서 묻는다(없으면 글 차림).</summary>
+    /// <paramref name="jpeg"/>: 그 그림 — 있으면 실어서 그림을 싣는 차림에서 묻는다(없으면 글 차림).
+    /// <paramref name="mend"/>: 받은 줄에 고른 종류의 문제가 남았으면 같은 모델이 바로 고친다(<see cref="SentenceReading.MendAsync"/> — 처음 분석의 자동 다듬기와 같게).</summary>
     private static async Task<FixReply> RetryLineAsync(FixSession session, Func<ILlmChat, SentenceReading> readerOf, PageNote page, bool story, string premise, string previous,
-        CancellationToken ct, byte[]? jpeg = null)
+        CancellationToken ct, byte[]? jpeg = null, bool mend = false)
     {
         async Task<Answer> Work(ILlmChat chat, CancellationToken token)
         {
             var reader = readerOf(chat);
-            return new Answer(story ? await reader.RetryLineAsync(premise, page, previous, token, jpeg) : await reader.RetryPictureLineAsync(page, previous, token, jpeg));
+            var line = story ? await reader.RetryLineAsync(premise, page, previous, token, jpeg) : await reader.RetryPictureLineAsync(page, previous, token, jpeg);
+            if (!mend || line is not { NudeOrSex: true, En.Length: > 0 }) return new Answer(line);
+            return await reader.MendAsync(page, line, story, token) is { En.Length: > 0 } mended ? new Answer(mended, line) : new Answer(line);
         }
         return LineReply(jpeg is null ? await session.TextAsync(Work, ct) : await session.PagesAsync(Work, ct));
     }
 
+    /// <summary>다시 받은 줄에 아직 남은 문제(<see cref="LineProblems"/> — ⚠와 같은 판단)를 알림 끝에 붙인다: [문제 고치기]로 그 곳만 고칠 수 있다고.
+    /// 받지 못한 답 · 남은 것이 없는 답은 그대로.</summary>
+    private FixReply WithLeft(FixReply reply, string imageId, IReadOnlyList<string>? unseen)
+    {
+        if (reply.En is not { Length: > 0 } en) return reply;
+        var left = LineProblems.Of(en, Document.Meta.Images.FirstOrDefault(i => i.Id == imageId), unseen);
+        if (!left.Any) return reply;
+        return reply with { Message = $"{reply.Message ?? FixRowViewModel.RetriedMessage} 아직 남음: {string.Join(" · ", left.Names)} — [문제 고치기]로 그 곳만 고칠 수 있습니다." };
+    }
+
     /// <summary>그림도 보고 받은 줄의 [다시 받기](글 모델): 처음처럼 그 그림(긴 변 <see cref="LinePictureSide"/>)을 싣는다.
     /// 원본이 없거나 열리지 않으면 묘사만으로 받고 그 까닭을 알린다.</summary>
-    private async Task<FixReply> SeenRetryAsync(FixSession session, PageNote page, bool story, string premise, string previous, CancellationToken ct)
+    private async Task<FixReply> SeenRetryAsync(FixSession session, PageNote page, bool story, string premise, string previous, CancellationToken ct, bool mend = false)
     {
         var missed = new List<string>();
         var jpeg = await JpegOf(missed, LinePictureSide)(page, ct);
-        var reply = await RetryLineAsync(session, Reader, page, story, premise, previous, ct, jpeg);
-        return jpeg is not null || reply.En is not { Length: > 0 } || missed.Count == 0 ? reply
-            : reply with { Message = $"새로 받았습니다 — 그림을 싣지 못해 묘사만으로 받았습니다({missed[0]}). 앞 문장은 ↶로 돌아갑니다." };
+        var reply = await RetryLineAsync(session, Reader, page, story, premise, previous, ct, jpeg, mend);
+        if (jpeg is not null || reply.En is not { Length: > 0 } || missed.Count == 0) return reply;
+        var note = $"그림을 싣지 못해 묘사만으로 받았습니다({missed[0]})";
+        // 앱이 고쳤다는 알림이 있으면 지우지 않고 뒤에 덧붙인다
+        return reply with { Message = reply.Message is { } said ? $"{said} {note}." : $"새로 받았습니다 — {note}. 앞 문장은 ↶로 돌아갑니다." };
     }
 
     /// <summary>JoyCaption만의 [다시 받기]: 그 그림의 원본을 JoyCaption이 더 뜨겁게 다시 보고 문장 하나(앞 문장 <paramref name="previous"/>과 같거나 많이 짧으면 한 번 더).</summary>
@@ -249,8 +273,15 @@ public sealed partial class WorkbenchViewModel
             null => FixReply.Failed("모델의 답을 읽지 못했습니다 — 원래 문장을 둡니다."),
             { NudeOrSex: false } => FixReply.Failed("이야기 쪽이라고 답했습니다 — 원래 문장을 둡니다."),
             { En.Length: 0 } => FixReply.Failed("쓸 문장을 받지 못했습니다(못 쓰는 낱말 등) — 원래 문장을 둡니다."),
-            var line => new FixReply(line.En, line.Ko, null),
+            var line => new FixReply(line.En, line.Ko, answer.Received is { } received ? RetryMendedMessage(received.En, noMeaning: line.Ko.Length == 0) : null),
         };
+    }
+
+    /// <summary>다시 받아 앱이 고친 줄의 알림: 받은 문장에서 무엇을 고쳤는지 · ↶ · 뜻을 못 받았으면 [뜻 받기].</summary>
+    private static string RetryMendedMessage(string receivedEn, bool noMeaning)
+    {
+        var what = IssueNames(LineIssues.Of(receivedEn));
+        return $"새로 받아 앱이 고쳤습니다{(what.Count > 0 ? $"({string.Join(" · ", what)})" : "")} — 앞 문장은 ↶로 돌아갑니다." + (noMeaning ? " 뜻은 [뜻 받기]로." : "");
     }
 
     /// <summary>말로 고치기가 받는 전제의 낱말 한도 — 전제는 40낱말까지 묻는다(<see cref="ReadingPrompts"/>). 장면 문장은 <see cref="PictureLineCheck.MostWords"/>.</summary>

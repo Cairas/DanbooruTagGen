@@ -29,7 +29,9 @@ public sealed partial class WorkbenchViewModel
                 return linked && hasFile && imageId is not null ? owner.DirectRetryAsync(session, imageId, row.En, ct)
                     : Task.FromResult(FixReply.Failed("이 문장은 이어진 원본 그림이 없어 다시 받을 수 없습니다 — 말로 고치거나 손으로 고치세요."));
             if (page is null) return Task.FromResult(FixReply.Failed("이 문장은 읽은 그림이 없어 다시 받을 수 없습니다 — 말로 고치거나 손으로 고치세요."));
-            return way == RewriteWay.Seen ? owner.SeenRetryAsync(session, page, story, premise, row.En, ct) : RetryLineAsync(session, owner.Reader, page, story, premise, row.En, ct);
+            // 글 모델로 받은 줄은 처음 분석처럼 고른 종류를 앱이 고친다(설계 2026-12-26 F)
+            return way == RewriteWay.Seen ? owner.SeenRetryAsync(session, page, story, premise, row.En, ct, mend: true)
+                : RetryLineAsync(session, owner.Reader, page, story, premise, row.En, ct, mend: true);
         }
 
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct) =>

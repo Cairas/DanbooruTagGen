@@ -938,14 +938,20 @@ public sealed partial class WorkbenchViewModel
     /// <summary>앱이 고친 줄의 알림: 처음 문장에서 무엇을 고쳤는지(<paramref name="unseen"/>: 그림에 없는 것도) · ↶ · 뜻을 못 받았으면 [뜻 받기].</summary>
     private static string AutoMessage(string originalEn, bool noMeaning, bool unseen = false)
     {
-        var issues = LineIssues.Of(originalEn);
+        var what = IssueNames(LineIssues.Of(originalEn));
+        if (unseen) what.Add("그림에 없는 것");
+        return $"앱이 고쳤습니다{(what.Count > 0 ? $"({string.Join(" · ", what)})" : "")} — 처음 문장은 ↶로 돌아갑니다." + (noMeaning ? " 뜻은 [뜻 받기]로." : "");
+    }
+
+    /// <summary>낱말로 짚는 문제의 이름(알림용, <see cref="LineProblems.Names"/>와 같은 말).</summary>
+    private static List<string> IssueNames(LineIssues issues)
+    {
         var what = new List<string>();
         if (issues.Looks.Count > 0) what.Add("생김새");
         if (issues.Absent.Count > 0) what.Add("없는 것을 말하는 말");
         if (issues.Vague.Count > 0) what.Add("추측 · 추상 말");
         if (issues.Inside.Count > 0) what.Add("몸속 보기");
-        if (unseen) what.Add("그림에 없는 것");
-        return $"앱이 고쳤습니다{(what.Count > 0 ? $"({string.Join(" · ", what)})" : "")} — 처음 문장은 ↶로 돌아갑니다." + (noMeaning ? " 뜻은 [뜻 받기]로." : "");
+        return what;
     }
 
     /// <summary>앱이 고친 판에 있는 줄의 까닭(확인할 것).</summary>
