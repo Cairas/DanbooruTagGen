@@ -111,7 +111,7 @@ public static partial class LookWords
     private static partial Regex FemaleRightAfter();
 
     /// <summary>"its (huge leathery) wings": 사람이 아닌 것(용 · 짐승)의 몸 — 앞의 her와 상관없이 여자의 생김새가 아니다(표현 제안 2026-12-25).</summary>
-    [GeneratedRegex(@"\bits\s+(?:[a-z-]+\s+){0,3}$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\bits\s+(?:(?!(?:her|hers|she|herself)\b)[a-z-]+\s+){0,3}$", RegexOptions.IgnoreCase)]
     private static partial Regex ItsRightBefore();
 
     // 사람이 아닌 것. 여자를 가리킬 수도 있는 말(악마 · 서큐버스, 펫 플레이의 pet · kitten · puppy, 바니 bunny, 인형 doll,
