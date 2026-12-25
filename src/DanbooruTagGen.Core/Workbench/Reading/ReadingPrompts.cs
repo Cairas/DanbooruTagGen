@@ -260,7 +260,7 @@ public static class ReadingPrompts
     // 자동 다듬기(설계 2026-12-24): 문제 낱말을 짚어 주고 그것만 고치게 한다 — 통째로 다시 쓰면 처음 문장의 자세한 것을 잃는다.
     private const string FixAsk = """
         Below is the description of one picture and the English text written from it for an image generator. The text has a few problems.
-        Fix only those problems and keep everything else as it is: the same people, actions, clothing, places and details, in the same order.
+        Fix only those problems and keep everything else as it is: the same people, actions, clothing, places and details, in the same order.@SEEN@
 
         picture: @SCENE@
         text: @LINE@@CAST@
@@ -312,9 +312,14 @@ public static class ReadingPrompts
     private const string FixInside =
         "- It describes the inside of a body (an x-ray, cross-section or cutaway view): @WORDS@. Take that view out and describe only what is seen from the outside.";
 
+    // 그림과 맞대보기(설계 2026-12-26 E)가 짚은 곳 — 그림을 함께 싣는다(seen).
+    private const string FixUnseen = "- It describes things the picture does not show: @WORDS@. Take them out, or change them to what the picture shows.";
+
     /// <summary>자동 다듬기: <paramref name="line"/>의 문제 낱말(<paramref name="issues"/>)만 고치게 한다. 길이 규칙은 장면 문장과 같다(<paramref name="words"/>낱말).
-    /// <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것) — 묘사에 없는 것을 더하지 않게.</summary>
-    public static string Fix(string scene, string line, LineIssues issues, int words, PictureCast? cast = null)
+    /// <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것) — 묘사에 없는 것을 더하지 않게.
+    /// <paramref name="unseen"/>: 그림과 맞대보기가 짚은 곳(문장에서 베낀 말), <paramref name="seen"/>: 그림을 함께 싣는다(설명과 다르면 그림을 따르게).
+    /// 둘 다 없으면 질문은 전과 같다.</summary>
+    public static string Fix(string scene, string line, LineIssues issues, int words, PictureCast? cast = null, IReadOnlyList<string>? unseen = null, bool seen = false)
     {
         static string Quoted(IReadOnlyList<string> found) =>
             string.Join(", ", found.Distinct(StringComparer.OrdinalIgnoreCase).Select(w => "\"" + w + "\""));
@@ -323,7 +328,9 @@ public static class ReadingPrompts
         if (issues.Absent.Count > 0) problems.Add(FixAbsent.Replace("@WORDS@", Quoted(issues.Absent)));
         if (issues.Vague.Count > 0) problems.Add(FixVague.Replace("@WORDS@", Quoted(issues.Vague)));
         if (issues.Inside.Count > 0) problems.Add(FixInside.Replace("@WORDS@", Quoted(issues.Inside)));
+        if (unseen is { Count: > 0 }) problems.Add(FixUnseen.Replace("@WORDS@", Quoted(unseen)));
         return Adult(FixAsk, cast)
+            .Replace("@SEEN@", seen ? Seen : "")
             .Replace("@CAST@", CastNote(cast))
             .Replace("@LENGTH@", Length(words))
             .Replace("@PROBLEMS@", string.Join("\n", problems))

@@ -47,6 +47,9 @@ public static class ReadingParser
     /// <summary>자동 다듬기의 답: 고친 영어 문장.</summary>
     public static string? Fix(string json) => Read(json, o => Str(o, "line"));
 
+    /// <summary>그림과 맞대보기의 답(<see cref="PictureCheck"/>): 그림에 없다고 짚은 곳(문장에서 베낀 말). 그 칸이 없으면 못 읽은 것(null).</summary>
+    public static IReadOnlyList<string>? Unseen(string json) => Read(json, o => o.TryGetProperty("not_in_picture", out _) ? List(o, "not_in_picture") : null);
+
     public static string? Korean(string json) => Read(json, o => Str(o, "korean"));
 
     /// <summary>한글이 한 글자라도 있는가.</summary>

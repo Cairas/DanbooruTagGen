@@ -409,6 +409,90 @@ public sealed class SentenceReading(ILlmChat chat)
         return kept is null ? null : new SceneLine(true, kept, await MeaningAsync(kept, ct).ConfigureAwait(false));
     }
 
+    /// <summary>맞대볼 줄의 수(<see cref="CheckLinesAsync"/>가 묻는 줄: 넣을 줄이고 비지 않은 것) — 부르는 쪽이 진행 막대에 쓴다.</summary>
+    public static int ToCheck(IReadOnlyList<SceneLine?> lines) => lines.Count(l => l is { NudeOrSex: true, En.Length: > 0 });
+
+    /// <summary>그림과 맞대보기(설계 2026-12-26 E): 줄마다 그 그림을 실어(<paramref name="jpegOf"/>) 문장 가운데 그림에 없는 곳을 받는다 — 그림 단계는 처리 칸이 하나라 하나씩.
+    /// 고칠 것으로 골랐으면(<see cref="Mend"/>에 <see cref="IssueKinds.Unseen"/>) 짚은 곳이 있는 줄을 같은 그림과 함께 고친다(<see cref="FixUnseenAsync"/>).
+    /// 결과는 <paramref name="lines"/> 순서. 넣지 않을 줄 · 빈 줄 · 그림을 못 실은 줄 · 두 번 다 못 읽은 줄 · 오류난 줄은 null(모른다 — 문장은 그대로).
+    /// 연달아 <see cref="ErrorStreak"/>번 오류면 나머지는 묻지 않는다(서버가 멎었다). 멈추면(취소) 예외를 올린다. <paramref name="done"/>에는 끝난 수를 알린다.</summary>
+    public async Task<LineCheck?[]> CheckLinesAsync(IReadOnlyList<PageNote> pages, IReadOnlyList<SceneLine?> lines, bool story,
+        Func<PageNote, CancellationToken, Task<byte[]?>> jpegOf, IProgress<int>? done, CancellationToken ct)
+    {
+        var result = new LineCheck?[lines.Count];
+        int finished = 0, streak = 0;
+        for (int i = 0; i < Math.Min(pages.Count, lines.Count) && streak < ErrorStreak; i++)
+        {
+            if (lines[i] is not { NudeOrSex: true, En.Length: > 0 } line) continue;
+            byte[]? jpeg = null;
+            IReadOnlyList<string>? unseen = null;
+            try
+            {
+                jpeg = await jpegOf(pages[i], ct).ConfigureAwait(false);
+                if (jpeg is not null) unseen = await CheckLineAsync(pages[i], line.En, jpeg, ct).ConfigureAwait(false);
+                streak = 0;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)   // 서버 오류 · 제한 시간 — 그 줄만. 멈춘 것(취소)은 그대로 올린다
+            {
+                Log?.Invoke($"문장 분석 · 그림과 맞대보기: 한 줄을 건너뜀 — {ex.GetType().Name}");
+                streak++;
+            }
+            if (unseen is not null)
+            {
+                SceneLine? mended = null;
+                if (unseen.Count > 0 && Mend.HasFlag(IssueKinds.Unseen) && jpeg is not null)
+                    try { mended = await FixUnseenAsync(pages[i], line.En, unseen, story, jpeg, ct).ConfigureAwait(false); }
+                    catch (Exception ex) when (!ct.IsCancellationRequested)   // 고치기만 못 했다 — 짚은 곳은 남긴다
+                    {
+                        Log?.Invoke($"문장 분석 · 그림에 없는 것 고치기: 한 줄을 건너뜀 — {ex.GetType().Name}");
+                        streak++;
+                    }
+                result[i] = new LineCheck(unseen, mended is null ? null : line with { En = mended.En, Ko = mended.Ko });
+            }
+            done?.Report(++finished);
+        }
+        return result;
+    }
+
+    /// <summary>한 줄을 그림과 맞대본다 — 0.2, 못 읽으면 0.4로 한 번 더. 짚은 곳(문장에 있는 것만, 없으면 빈 목록), 두 번 다 못 읽으면 null.</summary>
+    public async Task<IReadOnlyList<string>?> CheckLineAsync(PageNote page, string en, byte[] jpeg, CancellationToken ct)
+    {
+        var prompt = PictureCheck.Prompt(en, Cast(page));
+        int tokens = CheckTokens;
+        foreach (var temperature in CheckTemperatures)
+        {
+            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            tokens = More(reply, CheckTokens);
+            if (PictureCheck.Read(reply.Content) is { } found) return PictureCheck.Phrases(found, en);
+            Unreadable("그림과 맞대보기", reply);
+        }
+        return null;
+    }
+
+    /// <summary>그림에 없는 것 고치기(설계 2026-12-26 E): 짚은 곳(<paramref name="unseen"/>)만 빼거나 그림대로 바꾸게 한다 — 그림을 싣고, 설명과 다르면 그림을 따르게. 0.3 → 0.6.
+    /// 처음과 다르고, 짚은 곳이 줄고, 다른 고칠 것(<see cref="Mend"/>)이 늘지 않고, 처음 낱말 수의 <see cref="FixShare"/> 이상일 때만 받는다.
+    /// 받으면 뜻도 새로 받는다(못 받으면 빈 뜻). 받을 답이 없으면 null — 처음 문장 그대로 둔다.</summary>
+    public async Task<SceneLine?> FixUnseenAsync(PageNote page, string en, IReadOnlyList<string> unseen, bool story, byte[] jpeg, CancellationToken ct)
+    {
+        if (unseen.Count == 0) return null;
+        var before = LineIssues.Of(en).Only(Mend);
+        var prompt = ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, before.Only(IssueKinds.None), story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords,
+            Cast(page), unseen, seen: true);
+        int tokens = FixTokens;
+        foreach (var temperature in FirstTemperatures)
+        {
+            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            tokens = More(reply, FixTokens);
+            if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("그림에 없는 것 고치기", reply); continue; }
+            if (LineFinish.En(raw) is { Length: > 0 } mended && !Same(mended, en) && PictureCheck.Remaining(mended, unseen).Count < unseen.Count
+                && LineIssues.Of(mended).Only(Mend).Count <= before.Count && Words(mended) >= Math.Ceiling(Words(en) * FixShare))
+                return new SceneLine(true, mended, await MeaningAsync(mended, ct).ConfigureAwait(false));
+        }
+        return null;
+    }
+
+    private static readonly double[] CheckTemperatures = [0.2, 0.4];
+
     /// <summary>남자를 뺀 문장은 처음 낱말 수의 이만큼은 되어야 바로 받는다. 남자 몫이 빠지니 다시 받기(<see cref="FullShare"/>)보다 낮고, 다듬기(<see cref="FixShare"/>)보다 높다.</summary>
     public const double DropShare = 0.7;
 
@@ -634,6 +718,7 @@ public sealed class SentenceReading(ILlmChat chat)
     private const int LineTokens = 400;       // 한국어 뜻까지 담아 50낱말
     private const int PictureTokens = 520;    // 전제 몫까지 담아 길다(60낱말)
     private const int FixTokens = 300;        // 영어만 60낱말 + 여유
+    private const int CheckTokens = 300;      // 짚은 곳 몇 개(문장에서 베낀 말)
 
     // 읽어 둔 설명에 생김새가 있으면 모델이 따라 쓴다 — 묻기 전에 덜어 낸다(이미 읽어 둔 그림에도 바로 듣는다).
     private string LinePrompt(string premise, PageNote page, bool seen = false) =>

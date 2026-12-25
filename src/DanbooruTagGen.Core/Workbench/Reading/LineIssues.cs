@@ -2,9 +2,11 @@ using System.Text.RegularExpressions;
 
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
-/// <summary>자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25): 고른 것만 앱이 고치고, 나머지는 확인 창의 문제 표시로만 남는다.</summary>
+/// <summary>자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25): 고른 것만 앱이 고치고, 나머지는 확인 창의 문제 표시로만 남는다.
+/// <see cref="All"/>은 글로 찾는 네 종류다. <see cref="Unseen"/>(그림에 없는 것, 설계 2026-12-26 E)은 그림과 맞대봐야 알아 <see cref="All"/>에 넣지 않는다 —
+/// 예전 설정(모두 = 15)을 그대로 읽으면 이 칸은 꺼져 있다.</summary>
 [Flags]
-public enum IssueKinds { None = 0, Looks = 1, Absent = 2, Vague = 4, Inside = 8, All = Looks | Absent | Vague | Inside }
+public enum IssueKinds { None = 0, Looks = 1, Absent = 2, Vague = 4, Inside = 8, All = Looks | Absent | Vague | Inside, Unseen = 16 }
 
 /// <summary>장면 문장에 남은 고칠 것(설계 2026-12-24): 지우고도 남은 여자의 생김새, 없는 것을 말하는 말(그림 모델은 말한 것을 그려 넣는다 —
 /// docs/tagqna-tips.md), 추측 · 추상 · 돌려 말하기(그릴 것이 없다), 몸속 보기(x-ray · 단면 — 몸에 구멍처럼 그려진다, 설계 2026-12-25).
