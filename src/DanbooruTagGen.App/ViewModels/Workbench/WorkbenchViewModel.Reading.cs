@@ -724,11 +724,10 @@ public sealed partial class WorkbenchViewModel
     /// <summary>장면 문장을 묻는 쪽(처음 · 다시 만들기 · [다시 받기] 모두). 켜진 축이 고르는 시각 칸(표정 · 시점 · 포즈 · 체위)은 묻지 않는다 —
     /// 문장의 것과 축의 것이 한 줄에서 부딪힌다. 그 그림의 카드 · 고정 태그를 함께 주어 거기에 맞춰 쓰게 한다(사용자 선택 2026-12-22).
     /// 태그는 부를 때 한 번 모아 둔다 — 질문은 한꺼번에 돌아 다른 스레드에서 레시피를 읽지 않게.</summary>
-    private SentenceReading Reader(ILlmChat chat)
-    {
-        var tags = CardTags();
-        return NewReader(chat, WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context), tags);
-    }
+    private SentenceReading Reader(ILlmChat chat) => LineReaderOf()(chat);
+
+    /// <summary><see cref="Reader"/>에 실을 것(켜진 축 · 카드 태그)을 지금(화면 스레드에서) 모아 두고 대화 통로마다 만든다 — 여러 줄을 함께 보낼 때(설계 2026-12-26 H).</summary>
+    private Func<ILlmChat, SentenceReading> LineReaderOf() => ReaderOf(WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context), CardTags());
 
     /// <summary>앱에서 문장 분석(<see cref="SentenceReading"/>)을 만드는 유일한 곳: 읽지 못한 답을 남기고(<see cref="LogUnreadable"/>),
     /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>) · JoyCaption 태그(<see cref="LlmService.CaptionTags"/>)를 싣는다.

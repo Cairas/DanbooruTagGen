@@ -119,6 +119,7 @@ internal static partial class Checks
         await DropManAsync();
         await ProblemFixAsync(workbench);
         await FixAllAsync(workbench);
+        await ManyRowJobsAsync(workbench);
     }
 
     /// <summary>고친 줄의 뜻을 못 받으면(한글이 아님) 고친 영어는 그대로 두고 뜻만 비운다 — 확인 창은 전처럼 [뜻 받기].</summary>

@@ -175,6 +175,7 @@ internal static partial class Checks
             await RetryMendAsync(window, row, session);
             window.Finish();
             await RealFixAllAsync(workbench, text, pages, session, bad, clean);
+            await RealManyRowsAsync(workbench, text, pages, session);
         }
         finally
         {

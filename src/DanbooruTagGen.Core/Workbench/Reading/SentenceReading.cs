@@ -526,6 +526,20 @@ public sealed class SentenceReading(ILlmChat chat)
     public static int FixProblemsCost(PageNote page, string en, LineProblems problems, bool story, PictureCast cast) =>
         ChatParallel.Cost(new ChatAsk(null, FixProblemsPrompt(page, en, problems, story, cast, seen: false), null, FirstTemperatures[0], FixTokens * 2));
 
+    /// <summary>그림 없이 묻는 [다시 받기] 하나(<see cref="RetryPictureLineAsync"/> · 이어지는 작품이면 <see cref="RetryLineAsync"/>)가 문맥에서 차지할 어림 토큰 —
+    /// 여러 줄을 함께 보낼 때 동시 개수를 정한다(설계 2026-12-26 H). 답이 잘려 늘려 묻는 때(<see cref="More"/>)와, 받은 줄을 바로 고치는
+    /// 자동 다듬기(<see cref="MendAsync"/> — 받을 줄은 앞 문장 <paramref name="previousEn"/>만 하다고 본다)까지 덮는다. 요청은 차례로라 둘 중 큰 쪽이다.</summary>
+    public int RetryCost(PageNote page, bool story, string premise, string previousEn)
+    {
+        var (prompt, tokens) = story ? (LinePrompt(premise, page), LineTokens) : (PicturePrompt(page), PictureTokens);
+        int retry = ChatParallel.Cost(new ChatAsk(null, prompt, null, RetryTemperatures[0], tokens * 2));
+        int mend = ChatParallel.Cost(new ChatAsk(null, FixPrompt(page, previousEn, LineIssues.Of(previousEn), story), null, FirstTemperatures[0], FixTokens * 2));
+        return Math.Max(retry, Math.Max(mend, KoreanCost(previousEn)));
+    }
+
+    /// <summary>[뜻 받기] 하나(<see cref="KoreanAsync"/>)가 문맥에서 차지할 어림 토큰(설계 2026-12-26 H).</summary>
+    public static int KoreanCost(string en) => ChatParallel.Cost(KoreanAsk(en));
+
     /// <summary>[다시 받기] 뒤의 자동 다듬기(설계 2026-12-26 F): 처음 분석과 같이 고른 종류(<see cref="Mend"/>)의 문제 낱말만 고친다(<see cref="FixLineAsync"/>).
     /// 고칠 것이 없거나 받을 답이 없으면 null. 고치면 뜻도 새로 받는다.</summary>
     public async Task<SceneLine?> MendAsync(PageNote page, SceneLine line, bool story, CancellationToken ct)

@@ -95,28 +95,36 @@ public sealed partial class FixRowViewModel : ObservableObject
                 await MeanChoiceAsync();
             return;
         }
-        await RunAsync(ct => _host.RetryAsync(this, ct), FixSource.Retry, "다시 받는 중…");
+        await RetryFromAsync(ct => _host.RetryAsync(this, ct));
     }
+
+    /// <summary>다시 받기를 바깥에서 받는 답으로 받는다(여러 줄 일의 동시 보내기, 설계 2026-12-26 H): 고를 문장은 비우고, 바쁨 표시 · ↶ · 메시지 · <see cref="Stop"/>은 그대로.
+    /// 답을 받았으면 true.</summary>
+    internal Task<bool> RetryFromAsync(Func<CancellationToken, Task<FixReply>> ask)
+    {
+        Choices.Clear();
+        return RunAsync(ask, FixSource.Retry, "다시 받는 중…");
+    }
+
+    /// <summary>이 모델로 다시 받는 물음(모델을 고르지 않는 쪽이면 그 쪽의 [다시 받기]).</summary>
+    internal Func<CancellationToken, Task<FixReply>> RetryAsk(RetryModel model) =>
+        _host is IRetryModelHost host ? ct => host.RetryWithAsync(this, model, ct) : ct => _host.RetryAsync(this, ct);
 
     /// <summary>이 모델로 다시 받을 수 있나(모델을 고르지 않는 쪽이면 <see cref="CanRetry"/>).</summary>
     internal bool CanRetryWith(RetryModel model) => _host is IRetryModelHost host ? host.CanRetryWith(this, model) : CanRetry;
 
     /// <summary>그 모델 하나로 다시 받아 바로 바꾼다(앞 문장은 ↶로). 모델을 고르지 않는 쪽이면 [다시 받기]와 같다.</summary>
-    internal Task RetryWithAsync(RetryModel model)
-    {
-        if (_host is not IRetryModelHost host) return RetryCommand.ExecuteAsync(null);
-        Choices.Clear();
-        return RunAsync(ct => host.RetryWithAsync(this, model, ct), FixSource.Retry, "다시 받는 중…");
-    }
+    internal Task RetryWithAsync(RetryModel model) => _host is IRetryModelHost ? RetryFromAsync(RetryAsk(model)) : RetryCommand.ExecuteAsync(null);
 
     /// <summary>그 모델(글 모델 · JoyCaption)로 받아 고를 문장에 보탠다 — 지금 문장은 그대로. <paramref name="fresh"/>면 앞의 고를 문장을 비운다.
-    /// <paramref name="next"/>: 이어서 받을 모델 이름(마지막이면 null). 답을 받았으면 true(멈췄거나 새 요청이 오면 false).</summary>
-    internal async Task<bool> AddChoiceAsync(RetryModel model, bool fresh, string? next)
+    /// <paramref name="next"/>: 이어서 받을 모델 이름(마지막이면 null). 답을 받았으면 true(멈췄거나 새 요청이 오면 false).
+    /// <paramref name="ask"/>: 바깥에서 받는 답(여러 줄 일의 동시 보내기, 설계 2026-12-26 H) — 없으면 그 모델로 묻는다.</summary>
+    internal async Task<bool> AddChoiceAsync(RetryModel model, bool fresh, string? next, Func<CancellationToken, Task<FixReply>>? ask = null)
     {
         if (_host is not IRetryModelHost host) return false;
         if (fresh) Choices.Clear();
         var label = host.NameOf(model);
-        return await RunAsync(ct => host.RetryWithAsync(this, model, ct), FixSource.Retry, $"{label}: 받는 중…", reply =>
+        return await RunAsync(ask ?? (ct => host.RetryWithAsync(this, model, ct)), FixSource.Retry, $"{label}: 받는 중…", reply =>
         {
             var choice = FixChoice.Of(model, label, reply);
             Choices.Add(choice);
@@ -128,14 +136,14 @@ public sealed partial class FixRowViewModel : ObservableObject
     }
 
     /// <summary>둘 다 받기의 JoyCaption 고를 문장에 뜻을 채운다(설계 2026-12-24) — 글 모델 고를 문장이 문장을 받았을 때만(그때 글 모델이 올라와 있어
-    /// 모델을 바꿔 끼우지 않는다). 받는 동안 고르거나 닫으면 늦은 뜻은 붙지 않는다. 못 받으면 뜻 없이 두고 알린다. 물어서 답을 받았으면 true.</summary>
-    internal async Task<bool> MeanChoiceAsync()
+    /// 모델을 바꿔 끼우지 않는다). 받는 동안 고르거나 닫으면 늦은 뜻은 붙지 않는다. 못 받으면 뜻 없이 두고 알린다. 물어서 답을 받았으면 true.
+    /// <paramref name="ask"/>: 바깥에서 받는 그 글(<see cref="MeaningWanted"/>)의 뜻(설계 2026-12-26 H) — 없으면 묻는다.</summary>
+    internal async Task<bool> MeanChoiceAsync(Func<CancellationToken, Task<FixReply>>? ask = null)
     {
-        if (_host is not IRetryModelHost host
-            || Choices.FirstOrDefault(c => c.Model == RetryModel.Writer) is not { CanPick: true }
-            || Choices.FirstOrDefault(c => c.Model == RetryModel.Caption) is not { CanPick: true, Ko.Length: 0, En: { } en } choice) return false;
+        if (_host is not IRetryModelHost host || MeaningWanted is not { } en
+            || Choices.FirstOrDefault(c => c.Model == RetryModel.Caption) is not { } choice) return false;
         var after = Message;
-        return await RunAsync(ct => host.KoreanOfAsync(en, ct), FixSource.Retry, $"{choice.Label} 문장의 뜻 받는 중…", reply =>
+        return await RunAsync(ask ?? (ct => host.KoreanOfAsync(en, ct)), FixSource.Retry, $"{choice.Label} 문장의 뜻 받는 중…", reply =>
         {
             int at = Choices.IndexOf(choice);
             bool got = reply.Ko.Length > 0 && at >= 0;
@@ -144,6 +152,11 @@ public sealed partial class FixRowViewModel : ObservableObject
             return true;
         });
     }
+
+    /// <summary>뜻을 채울 JoyCaption 고를 문장의 글(<see cref="MeanChoiceAsync"/>가 묻는 것) — 글 모델 고를 문장이 문장을 받았고 JoyCaption 것에 뜻이 없을 때만. 없으면 null.</summary>
+    internal string? MeaningWanted =>
+        Choices.FirstOrDefault(c => c.Model == RetryModel.Writer) is { CanPick: true }
+        && Choices.FirstOrDefault(c => c.Model == RetryModel.Caption) is { CanPick: true, Ko.Length: 0, En: { } en } ? en : null;
 
     /// <summary>[이걸로]: 그 문장을 새 판으로(앞 문장은 ↶로). 아직 받는 중이면 멈춘다 — 늦게 온 답은 붙지 않는다.</summary>
     [RelayCommand]
@@ -199,12 +212,15 @@ public sealed partial class FixRowViewModel : ObservableObject
     private bool CanUndoNow() => !IsBusy && History.CanUndo;
 
     [RelayCommand(CanExecute = nameof(CanKoreanNow))]
-    private async Task Korean()
+    private Task Korean() => KoreanFromAsync(ct => _host.KoreanAsync(this, ct));
+
+    /// <summary>[뜻 받기]를 바깥에서 받는 답으로(여러 줄 일의 동시 보내기, 설계 2026-12-26 H). 받는 동안 손으로 더 고쳤으면 그 뜻은 버린다. 물어서 답을 받았으면 true.</summary>
+    internal async Task<bool> KoreanFromAsync(Func<CancellationToken, Task<FixReply>> ask)
     {
         var en = Current.En;
-        await RunAsync(async ct =>
+        return await RunAsync(async ct =>
         {
-            var reply = await _host.KoreanAsync(this, ct);
+            var reply = await ask(ct);
             return reply with { En = null, Message = reply.Ko.Length > 0 ? null : reply.Message ?? "뜻을 받지 못했습니다." };
         }, FixSource.Hand, "뜻 받는 중…", reply =>
         {

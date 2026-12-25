@@ -96,8 +96,11 @@ public sealed partial class WorkbenchViewModel
     private async Task<FixReply> KoreanOf(FixSession session, string en, CancellationToken ct)
     {
         var call = await session.TextAsync((chat, token) => NewReader(chat).KoreanAsync(en, token), ct);
-        return call.Value is { Length: > 0 } ko ? new FixReply(null, ko, null) : FixReply.Failed(call.Error ?? "뜻을 받지 못했습니다.");
+        return call.Value is { } ko ? KoreanReply(ko) : FixReply.Failed(call.Error ?? "뜻을 받지 못했습니다.") with { ModelFailed = true };
     }
+
+    /// <summary>받은 뜻을 고치기 줄의 답으로(빈 뜻이면 실패 답).</summary>
+    private static FixReply KoreanReply(string ko) => ko.Length > 0 ? new FixReply(null, ko, null) : FixReply.Failed("뜻을 받지 못했습니다.");
 
     /// <summary>다시 읽을 수 없는 이유. 읽을 수 있으면 null.</summary>
     private string? CannotRead(AnalyzedImage image) =>

@@ -25,7 +25,7 @@ public sealed partial class WorkbenchViewModel
     /// <param name="direct">JoyCaption만으로 받은 줄: 처음 고른 모델이 JoyCaption(그 그림을 다시 본다).</param>
     /// <param name="seen">문장 쓸 때 그림도 보고 받은 줄: 글 모델로 다시 받을 때도 그 그림을 싣는다(<see cref="SeenRetryAsync"/>).</param>
     private sealed class ReviewFixHost(WorkbenchViewModel owner, FixSession session, Dictionary<string, PageNote> pages, bool story, bool direct = false, bool seen = false)
-        : IRetryModelHost, IDropManHost, IProblemFixHost
+        : IRetryModelHost, IDropManHost, IProblemFixHost, IBatchReviewHost
     {
         private readonly Dictionary<string, bool> _hasFile = new(StringComparer.Ordinal);
         private Dictionary<string, string?>? _sources;
@@ -97,11 +97,35 @@ public sealed partial class WorkbenchViewModel
 
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct)
         {
+            var (target, request, most) = RefineTarget(row);
+            return owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: true, most, ct);
+        }
+
+        /// <summary>[고른 줄 고치기]가 함께 보낼 말로 고치기 하나(설계 2026-12-26 H) — 답은 <see cref="RefineAsync"/>와 같다.</summary>
+        public PreparedFix PrepareRefine(FixRowViewModel row, string instruction)
+        {
+            var (target, request, most) = RefineTarget(row);
+            return owner.PrepareRefineLine(target, row, instruction, request, stripLooks: true, most);
+        }
+
+        /// <summary>말로 고치기의 맥락(전제 줄이면 전제, 카드에 이어진 그림이면 그 카드) · 묻는 것 · 낱말 한도.</summary>
+        private (WriterTarget Target, string Request, int MostWords) RefineTarget(FixRowViewModel row)
+        {
             bool premise = ReferenceEquals(row.Key, PremiseKey);
             WriterTarget target = premise ? new WriteToPremise() : owner.CardOf(row.Key as string) is { } card ? new WriteToCard(card) : new WriteToNewAxis();
-            var request = premise ? "the premise of the story, one sentence" : ReadingPrompts.SceneRequest(story);
-            return owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: true, premise ? PremiseMostWords : PictureLineCheck.MostWords, ct);
+            return (target, premise ? "the premise of the story, one sentence" : ReadingPrompts.SceneRequest(story), premise ? PremiseMostWords : PictureLineCheck.MostWords);
         }
+
+        /// <summary>글 모델로 받는 줄이고 그림을 싣지 않는다(그림도 보고 받은 줄은 원본이 없을 때만 — 그때는 묘사만으로 받고 알린다).</summary>
+        public bool RetriesTogether(FixRowViewModel row, RetryModel model) =>
+            model == RetryModel.Writer && CanRetryWith(row, RetryModel.Writer) && (!seen || !HasFile((string)row.Key!));
+
+        public PreparedFix? PrepareRetry(FixRowViewModel row, RetryModel model) =>
+            RetriesTogether(row, model) && pages.TryGetValue((string)row.Key!, out var page)
+                ? owner.PrepareRetryLine(page, story, story ? Premise() : "", row.En, mend: !direct, Unseen.GetValueOrDefault(page.ImageId), seen ? MissingSource(page.Name) : null)
+                : null;
+
+        public PreparedFix PrepareKorean(string en) => owner.PrepareKorean(en);
 
         public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => owner.KoreanOf(session, row.En, ct);
 
@@ -135,7 +159,7 @@ public sealed partial class WorkbenchViewModel
         var jpeg = seen ? await JpegOf(missed, LinePictureSide)(page, ct) : null;
         async Task<Answer> Work(ILlmChat chat, CancellationToken token) => new(await NewReader(chat).DropManAsync(page, en, story, token, jpeg));
         var call = jpeg is null ? await session.TextAsync(Work, ct) : await session.PagesAsync(Work, ct);
-        if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "받지 못했습니다 — 원래 문장을 둡니다.");
+        if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "받지 못했습니다 — 원래 문장을 둡니다.") with { ModelFailed = true };
         if (answer.Line is not { En.Length: > 0 } line)
             return FixReply.Failed("남자를 빼지 못했습니다(답에 남자가 남음) — 원래 문장을 둡니다. 말로 고치기로 다시 해 볼 수 있습니다.");
         static int Words(string s) => s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
@@ -244,22 +268,59 @@ public sealed partial class WorkbenchViewModel
     private static async Task<FixReply> RetryLineAsync(FixSession session, Func<ILlmChat, SentenceReading> readerOf, PageNote page, bool story, string premise, string previous,
         CancellationToken ct, byte[]? jpeg = null, bool mend = false)
     {
-        async Task<Answer> Work(ILlmChat chat, CancellationToken token)
+        var work = RetryWork(readerOf, page, story, premise, previous, jpeg, mend);
+        return LineReply(jpeg is null ? await session.TextAsync(work, ct) : await session.PagesAsync(work, ct));
+    }
+
+    /// <summary>[다시 받기] 한 번에 묻는 것(받고, <paramref name="mend"/>면 바로 고친다) — 하나씩 받을 때와 함께 보낼 때가 같다.</summary>
+    private static Func<ILlmChat, CancellationToken, Task<Answer>> RetryWork(Func<ILlmChat, SentenceReading> readerOf, PageNote page, bool story, string premise, string previous,
+        byte[]? jpeg, bool mend) => async (chat, token) =>
+    {
+        var reader = readerOf(chat);
+        var line = story ? await reader.RetryLineAsync(premise, page, previous, token, jpeg) : await reader.RetryPictureLineAsync(page, previous, token, jpeg);
+        if (!mend || line is not { NudeOrSex: true, En.Length: > 0 }) return new Answer(line);
+        return await reader.MendAsync(page, line, story, token) is { En.Length: > 0 } mended ? new Answer(mended, line) : new Answer(line);
+    };
+
+    /// <summary>여러 줄 [다시 받기](설계 2026-12-26 H)의 그림 없이 묻는 줄: 화면 스레드에서 묻는 쪽 · 앞 문장 · 그 그림을 모아 둔다. 답과 알림은 하나씩 받을 때와 같다.
+    /// <paramref name="missing"/>: 그림도 보고 받은 줄인데 원본이 없는 그림의 까닭(하나씩 받을 때처럼 알림에 붙인다).</summary>
+    private PreparedFix PrepareRetryLine(PageNote page, bool story, string premise, string previous, bool mend, IReadOnlyList<string>? unseen, string? missing)
+    {
+        var readerOf = LineReaderOf();
+        var image = Document.Meta.Images.FirstOrDefault(i => i.Id == page.ImageId);
+        var work = RetryWork(readerOf, page, story, premise, previous, jpeg: null, mend);
+        return new PreparedFix(readerOf(CostOnly.Chat).RetryCost(page, story, premise, previous), async (chat, token) =>
         {
-            var reader = readerOf(chat);
-            var line = story ? await reader.RetryLineAsync(premise, page, previous, token, jpeg) : await reader.RetryPictureLineAsync(page, previous, token, jpeg);
-            if (!mend || line is not { NudeOrSex: true, En.Length: > 0 }) return new Answer(line);
-            return await reader.MendAsync(page, line, story, token) is { En.Length: > 0 } mended ? new Answer(mended, line) : new Answer(line);
-        }
-        return LineReply(jpeg is null ? await session.TextAsync(Work, ct) : await session.PagesAsync(Work, ct));
+            var reply = AnswerReply(await work(chat, token).ConfigureAwait(false));
+            return WithLeft(missing is null ? reply : WithMissed(reply, missing), image, unseen);
+        });
+    }
+
+    /// <summary>크기 어림(<see cref="SentenceReading.RetryCost"/>)에만 쓰는 대화 통로 — 묻지 않는다.</summary>
+    private sealed class CostOnly : ILlmChat
+    {
+        public static readonly CostOnly Chat = new();
+
+        public Task<ChatReply> AskAsync(ChatAsk ask, CancellationToken ct) => throw new InvalidOperationException("크기 어림용 — 묻지 않습니다.");
+    }
+
+    /// <summary>뜻 받기 하나를 준비한다(여러 줄을 함께 — 설계 2026-12-26 H). 답은 <see cref="KoreanOf"/>와 같다.</summary>
+    private PreparedFix PrepareKorean(string en)
+    {
+        var readerOf = ReaderOf();
+        return new PreparedFix(SentenceReading.KoreanCost(en), async (chat, token) => KoreanReply(await readerOf(chat).KoreanAsync(en, token).ConfigureAwait(false)));
     }
 
     /// <summary>다시 받은 줄에 아직 남은 문제(<see cref="LineProblems"/> — ⚠와 같은 판단)를 알림 끝에 붙인다: [문제 고치기]로 그 곳만 고칠 수 있다고.
     /// 받지 못한 답 · 남은 것이 없는 답은 그대로.</summary>
-    private FixReply WithLeft(FixReply reply, string imageId, IReadOnlyList<string>? unseen)
+    private FixReply WithLeft(FixReply reply, string imageId, IReadOnlyList<string>? unseen) =>
+        WithLeft(reply, Document.Meta.Images.FirstOrDefault(i => i.Id == imageId), unseen);
+
+    /// <inheritdoc cref="WithLeft(FixReply, string, IReadOnlyList{string}?)"/>
+    private static FixReply WithLeft(FixReply reply, AnalyzedImage? image, IReadOnlyList<string>? unseen)
     {
         if (reply.En is not { Length: > 0 } en) return reply;
-        var left = LineProblems.Of(en, Document.Meta.Images.FirstOrDefault(i => i.Id == imageId), unseen);
+        var left = LineProblems.Of(en, image, unseen);
         if (!left.Any) return reply;
         return reply with { Message = $"{reply.Message ?? FixRowViewModel.RetriedMessage} 아직 남음: {string.Join(" · ", left.Names)} — [문제 고치기]로 그 곳만 고칠 수 있습니다." };
     }
@@ -271,8 +332,14 @@ public sealed partial class WorkbenchViewModel
         var missed = new List<string>();
         var jpeg = await JpegOf(missed, LinePictureSide)(page, ct);
         var reply = await RetryLineAsync(session, Reader, page, story, premise, previous, ct, jpeg, mend);
-        if (jpeg is not null || reply.En is not { Length: > 0 } || missed.Count == 0) return reply;
-        var note = $"그림을 싣지 못해 묘사만으로 받았습니다({missed[0]})";
+        return jpeg is not null || missed.Count == 0 ? reply : WithMissed(reply, missed[0]);
+    }
+
+    /// <summary>그림도 보고 받은 줄을 그림 없이 받았다 — 그 까닭(<paramref name="missed"/>)을 알림에. 받지 못한 답은 그대로.</summary>
+    private static FixReply WithMissed(FixReply reply, string missed)
+    {
+        if (reply.En is not { Length: > 0 }) return reply;
+        var note = $"그림을 싣지 못해 묘사만으로 받았습니다({missed})";
         // 앱이 고쳤다는 알림이 있으면 지우지 않고 뒤에 덧붙인다
         return reply with { Message = reply.Message is { } said ? $"{said} {note}." : $"새로 받았습니다 — {note}. 앞 문장은 ↶로 돌아갑니다." };
     }
@@ -295,9 +362,11 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>다시 받은 줄을 고치기 줄의 답으로.</summary>
-    private static FixReply LineReply(Views.Workbench.WriterCall<Answer> call)
+    private static FixReply LineReply(Views.Workbench.WriterCall<Answer> call) =>
+        call.Value is { } answer ? AnswerReply(answer) : FixReply.Failed(call.Error ?? "받지 못했습니다 — 원래 문장을 둡니다.") with { ModelFailed = true };
+
+    private static FixReply AnswerReply(Answer answer)
     {
-        if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "받지 못했습니다 — 원래 문장을 둡니다.");
         return answer.Line switch
         {
             null => FixReply.Failed("모델의 답을 읽지 못했습니다 — 원래 문장을 둡니다."),
@@ -325,7 +394,7 @@ public sealed partial class WorkbenchViewModel
     {
         var prepared = PrepareRefineLine(target, row, instruction, request, stripLooks, maxWords);
         var call = await session.TextAsync(prepared.Run, ct);
-        return call.Value ?? FixReply.Failed(call.Error ?? "고치지 못했습니다 — 원래 문장을 둡니다.");
+        return call.Value ?? FixReply.Failed(call.Error ?? "고치지 못했습니다 — 원래 문장을 둡니다.") with { ModelFailed = true };
     }
 
     /// <summary>말로 고치기 하나를 준비한다(화면 스레드): 맥락 · 원문을 지금 모아 두고, 보내기와 답 다듬기는 받은 대화 통로로(다른 스레드에서도).</summary>

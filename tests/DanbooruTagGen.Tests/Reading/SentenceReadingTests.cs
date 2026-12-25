@@ -553,6 +553,34 @@ public class SentenceReadingTests
         Assert.Equal("The woman kneels by a man", (await new SentenceReading(same).CaptionLineAsync(new byte[] { 1 }, again: true, CancellationToken.None, FullBefore))?.En);
     }
 
+    /// <summary>여러 줄 [다시 받기]를 함께 보낼 때의 크기 어림(설계 2026-12-26 H): 잘려 늘려 묻는 다시 받기 · 받은 줄의 자동 다듬기 · 뜻까지 덮고,
+    /// 보통 장면이면 여러 줄을 함께 보낸다. 설명이 길면 커진다.</summary>
+    [Fact]
+    public async Task RetryCost_CoversTheRealAsks_AndLetsSeveralGoTogether()
+    {
+        var note = Note("1", "A woman kneels on the kitchen floor by the window, a man stands behind her", "대사");
+        SentenceReading Reader(ILlmChat chat) => new(chat) { TagsOf = _ => "kneeling, kitchen, apron", Elsewhere = Elsewhere.Pose };
+        foreach (bool story in new[] { false, true })
+        {
+            var cut = new ScriptedChat(new ChatReply("{", "length"));
+            var reader = Reader(cut);
+            if (story) await reader.RetryLineAsync("A wife cooks for her husband", note, FullBefore, CancellationToken.None);
+            else await reader.RetryPictureLineAsync(note, FullBefore, CancellationToken.None);
+            const string vague = "She seems shy and maybe nervous as she kneels on the kitchen floor with a tray while a man stands behind her";
+            await reader.MendAsync(note, new SceneLine(true, vague, "뜻"), story, CancellationToken.None);
+            Assert.Equal(4, cut.Asks.Count);   // 다시 받기 2번(늘려서) · 다듬기 2번
+            Assert.True(cut.Asks[1].MaxTokens > cut.Asks[0].MaxTokens);
+            int cost = Reader(cut).RetryCost(note, story, "A wife cooks for her husband", vague);
+            Assert.All(cut.Asks, a => Assert.True(cost >= ChatParallel.Cost(a), $"{cost} < {ChatParallel.Cost(a)}"));
+            Assert.True(ChatParallel.Degree(cost) >= 2, $"{cost}");
+            var longer = new PageNote("p", "p", new ImageReading { Scene = string.Concat(Enumerable.Repeat("a woman lies on a bed by a window, ", 40)) });
+            Assert.True(Reader(cut).RetryCost(longer, story, "p", vague) > cost);
+        }
+        var korean = new ScriptedChat(ScriptedChat.Ok("""{"korean": "뜻"}"""));
+        await new SentenceReading(korean).KoreanAsync(FullBefore, CancellationToken.None);
+        Assert.Equal(ChatParallel.Cost(Assert.Single(korean.Asks)), SentenceReading.KoreanCost(FullBefore));
+    }
+
     [Fact]
     public async Task RetryPictureLine_Unreadable_Null()
     {

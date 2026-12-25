@@ -105,3 +105,19 @@ public interface IRetryModelHost : IFixHost
     /// <summary>글 하나의 한국어 뜻(<see cref="FixReply.Ko"/>) — 고를 문장(지금 문장이 아닌 것)에 쓴다. 글 모델이 옮긴다.</summary>
     Task<FixReply> KoreanOfAsync(string en, CancellationToken ct);
 }
+
+/// <summary>문장 확인 창의 여러 줄 일을 묶어 보낼 수 있는 쪽(설계 2026-12-26 H): 말로 고치기(<see cref="IBatchFixHost"/>)처럼 다시 받기 · 뜻 받기도
+/// 그림 없이 묻는 줄은 다른 줄과 함께 보낸다. 준비는 화면 스레드에서, 그 줄을 보내기 바로 전에 부른다(그사이 손으로 고친 글로 묻게).
+/// 답은 하나씩 할 때(<see cref="IRetryModelHost.RetryWithAsync"/> · <see cref="IFixHost.KoreanAsync"/>)와 같다.</summary>
+public interface IBatchReviewHost : IBatchFixHost
+{
+    /// <summary>이 줄을 그 모델(<see cref="RetryModel.Writer"/> · <see cref="RetryModel.Caption"/>)로 다시 받을 때 그림 없이 물어 함께 보낼 수 있나 —
+    /// 그림을 싣는 줄(JoyCaption · 문장 쓸 때 그림도 보고 받은 줄)은 그림 읽기 차림에서 하나씩.</summary>
+    bool RetriesTogether(FixRowViewModel row, RetryModel model);
+
+    /// <summary>함께 보낼 다시 받기 하나. 함께 보낼 수 없는 줄이면 null.</summary>
+    PreparedFix? PrepareRetry(FixRowViewModel row, RetryModel model);
+
+    /// <summary>글 하나의 뜻 받기(<see cref="FixReply.Ko"/>만 — 글 모델에게).</summary>
+    PreparedFix PrepareKorean(string en);
+}

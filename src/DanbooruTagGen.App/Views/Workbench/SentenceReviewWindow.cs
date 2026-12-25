@@ -13,6 +13,7 @@ using CommunityToolkit.Mvvm.Input;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.Views.Fixing;
+using DanbooruTagGen.Core.Fixing;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 
@@ -176,7 +177,7 @@ public sealed record SentenceReviewChoice(IReadOnlyList<PremiseCandidate> Premis
 public enum ReviewFilter { Doubts, All, Out, Story }
 
 /// <summary>문장 분석의 확인 창(두 종류 하나로, 설계 2026-12-22). 수백 장이라도 하나씩 고르지 않게: 처음부터 모두 넣기로 되어 있고, 앱이 고른
-/// "확인할 것"만 먼저 보인다. 줄마다 손으로 고치거나 [다시 받기] · 말로 고치기 · ↶, 고른 줄은 한꺼번에(차례로, 멈출 수 있다).
+/// "확인할 것"만 먼저 보인다. 줄마다 손으로 고치거나 [다시 받기] · 말로 고치기 · ↶, 고른 줄은 한꺼번에(그림 없이 묻는 줄은 여러 줄씩 함께, 멈출 수 있다).
 /// 이어지는 작품이면 위에 줄거리와 전제 후보(고치기 줄)를 두고, 전제를 바꾸면 보이는 줄을 다시 받을지 알린다.
 /// [넣기]는 돌던 요청을 멈추고 보이는 문장을 넣는다.</summary>
 public sealed class SentenceReviewWindow : Window
@@ -203,13 +204,14 @@ public sealed class SentenceReviewWindow : Window
     private readonly Button _insert = new() { Padding = new Thickness(14, 4, 14, 4), MinWidth = 110, FontWeight = FontWeights.SemiBold };
     private readonly ComboBox _lineWeight = new() { MinWidth = 64, ItemStringFormat = "0.##", VerticalContentAlignment = VerticalAlignment.Center };
     private readonly Button _allIn = Plain("보이는 것 모두 넣기"), _allOut = Plain("보이는 것 모두 빼기"), _browse = Plain("크게 보며 넘기기");
-    private readonly Button _retryPicked = Plain("고른 줄 다시 받기"), _refinePicked = Plain("고치기"), _stopBulk = Plain("멈추기"), _fixAll = Plain(FixAllLabel(0));
+    private readonly Button _retryPicked = Plain("고른 줄 다시 받기"), _refinePicked = Plain("고치기"), _stopBulk = Plain("멈추기"), _fixAll = Plain(FixAllLabel(0)),
+        _meanAll = Plain(MeanAllLabel(0));
     private readonly ComboBox _retryPicker = new() { MinWidth = 210, VerticalContentAlignment = VerticalAlignment.Center,
         ToolTip = "줄마다 [다시 받기]와 [고른 줄 다시 받기]가 쓸 모델입니다. 글 모델은 읽은 내용으로(문장 쓸 때 그림도 보고 받았으면 그 그림도 함께), JoyCaption은 원본 그림을 다시 봅니다(이야기 · 전제는 모릅니다). " +
                   "둘 다면 JoyCaption 다음 글 모델 순서로 두 문장을 나란히 받고, 글 모델이 JoyCaption 문장의 뜻도 옮깁니다. [이걸로]로 고릅니다. 고른 값은 기억합니다." };
     private RetryModel _retryModel;
     private readonly TextBox _bulkInstruction = new() { MinWidth = 200, VerticalContentAlignment = VerticalAlignment.Center,
-        ToolTip = "고른 줄마다 같은 말로 고칩니다(차례로)." };
+        ToolTip = "고른 줄마다 같은 말로 고칩니다(여러 줄씩 함께)." };
     private readonly TextBlock _bulkText = new() { Foreground = Muted, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
     private readonly CheckBox _offWhenOut = new() { Content = "뺀 그림은 카드도 끄기(다시 켤 수 있음)", Margin = new Thickness(0, 0, 0, 4),
         ToolTip = "끄지 않으면 문장만 빼고, 카드는 지금 상태 그대로 둡니다." };
@@ -223,6 +225,7 @@ public sealed class SentenceReviewWindow : Window
     private CancellationTokenSource? _bulk;
     private CancellationTokenSource? _morePremises;
     private bool _batch;
+    private bool _bulkQueued;
 
     internal SentenceReviewWindow(ReviewSetup setup)
     {
@@ -255,6 +258,7 @@ public sealed class SentenceReviewWindow : Window
         {
             row.PropertyChanged += OnRowChanged;
             row.Changed += _ => { _doubtTimer.Stop(); _doubtTimer.Start(); };
+            row.Fix.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(FixRowViewModel.KoStale)) QueueBulk(); };
         }
         _doubtTimer.Tick += (_, _) =>
         {
@@ -395,7 +399,7 @@ public sealed class SentenceReviewWindow : Window
 
         var notice = new DockPanel();
         var retry = Plain("보이는 줄 다시 받기");
-        retry.ToolTip = "지금 고른 첫 전제를 맥락으로, 목록에 보이는 줄을 차례로 다시 받습니다(앞 문장은 줄마다 ↶로).";
+        retry.ToolTip = "지금 고른 첫 전제를 맥락으로, 목록에 보이는 줄을 다시 받습니다(그림 없이 묻는 줄은 여러 줄씩 함께, 앞 문장은 줄마다 ↶로).";
         retry.Click += async (_, _) => await RetryShown();
         DockPanel.SetDock(retry, Dock.Right);
         notice.Children.Add(retry);
@@ -452,6 +456,10 @@ public sealed class SentenceReviewWindow : Window
                           "[멈추기]로 멈추고, 다시 누르면 남은 줄을 이어서 고칩니다. 줄마다 ↶로 앞 문장.";
         _fixAll.Click += async (_, _) => await FixAllProblems();
         buttons.Children.Add(_fixAll);
+        _meanAll.ToolTip = "보이는 줄 가운데 뜻이 지금 문장과 맞지 않는 줄(손으로 고쳤거나 뜻을 받지 못한 줄)의 뜻을 한 번에 받습니다(글 모델 · 여러 줄씩 함께). " +
+                           "받는 동안 손으로 더 고친 줄의 뜻은 버립니다.";
+        _meanAll.Click += async (_, _) => await MeanAll();
+        buttons.Children.Add(_meanAll);
         DockPanel.SetDock(buttons, Dock.Left);
         first.Children.Add(buttons);
         first.Children.Add(new TextBlock { Foreground = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), TextWrapping = TextWrapping.Wrap,
@@ -459,9 +467,9 @@ public sealed class SentenceReviewWindow : Window
         panel.Children.Add(first);
 
         var second = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
-        _retryPicked.ToolTip = "고른 줄마다 같은 질문을 다시 해 새 문장을 받습니다(차례로).";
+        _retryPicked.ToolTip = "고른 줄마다 같은 질문을 다시 해 새 문장을 받습니다. 그림 없이 묻는 줄은 여러 줄씩 함께, 그림을 싣는 줄(JoyCaption · 그림도 보고 받은 줄)은 그 뒤에 하나씩.";
         _retryPicked.Click += async (_, _) => await RetryRows(Picked());
-        _refinePicked.ToolTip = "고른 줄마다 왼쪽 말로 고칩니다(차례로).";
+        _refinePicked.ToolTip = "고른 줄마다 왼쪽 말로 고칩니다(여러 줄씩 함께).";
         _refinePicked.Click += async (_, _) => await RefineRows(Picked(), _bulkInstruction.Text);
         _bulkInstruction.TextChanged += (_, _) => UpdateBulk();
         _stopBulk.Click += (_, _) => StopBulk();
@@ -709,45 +717,62 @@ public sealed class SentenceReviewWindow : Window
         _premiseNotice.Visibility = PremiseChanged && _rows.Any(r => !r.IsStory) ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>목록에 보이는 줄을 지금 고른 전제로 차례로 다시 받는다 — 전제를 쓰는 것은 글 모델뿐이라 고른 모델과 상관없이 글 모델로. 누르는 순간 알림은 내린다.</summary>
+    /// <summary>목록에 보이는 줄을 지금 고른 전제로 다시 받는다 — 전제를 쓰는 것은 글 모델뿐이라 고른 모델과 상관없이 글 모델로. 누르는 순간 알림은 내린다.
+    /// 그림 없이 묻는 줄은 여러 줄씩 함께(설계 2026-12-26 H).</summary>
     internal Task RetryShown()
     {
         _linesPremise = CurrentPremise;
         UpdatePremiseNotice();
-        return RunRowsAsync(Shown.Where(r => !r.IsStory && r.Fix.CanRetryWith(RetryModel.Writer)).ToList(), "다시 받는 중", fix => fix.RetryWithAsync(RetryModel.Writer));
+        return ManyRowsAsync(Shown.Where(r => !r.IsStory && r.Fix.CanRetryWith(RetryModel.Writer)).ToList(), "다시 받는 중", RetryJob(_ => RetryModel.Writer));
     }
 
-    /// <summary>고른 줄을 고른 모델로 차례로. 둘 다면 <see cref="RetryBothAsync"/>.</summary>
+    /// <summary>고른 줄을 고른 모델로 — 그림 없이 묻는 줄은 여러 줄씩 함께, 그림을 싣는 줄은 그 뒤에 하나씩(설계 2026-12-26 H). 둘 다면 <see cref="RetryBothAsync"/>.</summary>
     internal Task RetryRows(IReadOnlyList<ReviewRow> rows) =>
         _retryModel == RetryModel.Both && RetryModelShown ? RetryBothAsync(rows.Where(r => r.Fix.CanRetry).ToList())
-        : RunRowsAsync(rows.Where(r => r.Fix.CanRetry).ToList(), "다시 받는 중", fix => fix.RetryCommand.ExecuteAsync(null));
+        : ManyRowsAsync(rows.Where(r => r.Fix.CanRetry).ToList(), "다시 받는 중", RetryJob(SingleModel));
+
+    /// <summary>줄의 [다시 받기]가 쓰는 모델 하나: 맡은 쪽이 JoyCaption을 골랐으면 JoyCaption, 아니면 글 모델(둘 다는 <see cref="RetryBothAsync"/>).</summary>
+    private static RetryModel SingleModel(ReviewRow row) => row.Fix.Host is IRetryModelHost { Model: RetryModel.Caption } ? RetryModel.Caption : RetryModel.Writer;
+
+    /// <summary>다시 받기: 받는 동안 바쁜 줄(줄에서 따로 누른 것)은 건너뛴다.</summary>
+    private static RowJob RetryJob(Func<ReviewRow, RetryModel> model) => new(
+        r => r.Fix.Host is IBatchReviewHost host && host.RetriesTogether(r.Fix, model(r)),
+        r => !r.Fix.IsBusy && r.Fix.Host is IBatchReviewHost host ? host.PrepareRetry(r.Fix, model(r)) : null,
+        r => r.Fix.IsBusy ? null : r.Fix.RetryAsk(model(r)),
+        (r, ask) => r.Fix.RetryFromAsync(ask),
+        TextHow: "그림 없는 줄 ", AloneHow: "그림과 함께 하나씩", AlonePhase: LlmPhase.Pages);
 
     /// <summary>둘 다: 모든 줄을 JoyCaption으로 받은 뒤 모든 줄을 글 모델로, 끝에 올라와 있는 글 모델이 JoyCaption 문장의 뜻을 옮긴다(설계 2026-12-24 —
-    /// 모델 바꾸기는 두 번 그대로). 지금 문장은 그대로 두고 줄마다 고를 문장으로 쌓는다. 그사이 고르거나 닫은 줄은 뒤 차례에서 건너뛴다.</summary>
+    /// 모델 바꾸기는 두 번 그대로). 글 모델 차례와 뜻은 그림 없이 묻는 줄이면 여러 줄씩 함께(설계 2026-12-26 H — 글 모델 차례는 그림을 싣는 줄을 먼저 해
+    /// 뜻을 옮길 때 글 차림이 올라와 있게). 지금 문장은 그대로 두고 줄마다 고를 문장으로 쌓는다. 그사이 고르거나 닫은 줄은 뒤 차례에서 건너뛴다.</summary>
     private Task RetryBothAsync(IReadOnlyList<ReviewRow> rows)
     {
         var (writer, caption) = (NameOf(RetryModel.Writer), NameOf(RetryModel.Caption));
+        var captions = new RowJob(_ => false, _ => null,
+            r => r.Fix.IsBusy ? null : r.Fix.RetryAsk(RetryModel.Caption),
+            (r, ask) => r.Fix.AddChoiceAsync(RetryModel.Caption, fresh: true, next: writer, ask),
+            AloneHow: "그림과 함께 하나씩", AlonePhase: LlmPhase.Caption);
+        var writers = new RowJob(
+            r => r.Fix.Host is IBatchReviewHost host && host.RetriesTogether(r.Fix, RetryModel.Writer),
+            r => r.Fix.HasChoices && !r.Fix.IsBusy && r.Fix.Host is IBatchReviewHost host ? host.PrepareRetry(r.Fix, RetryModel.Writer) : null,
+            r => r.Fix.HasChoices && !r.Fix.IsBusy ? r.Fix.RetryAsk(RetryModel.Writer) : null,
+            (r, ask) => r.Fix.AddChoiceAsync(RetryModel.Writer, fresh: false, next: null, ask),
+            TextHow: "그림 없는 줄 ", AloneHow: "그림과 함께 하나씩", AlonePhase: LlmPhase.Pages);
+        var meanings = new RowJob(
+            r => r.Fix.Host is IBatchReviewHost,
+            r => r.Fix.MeaningWanted is { } en && !r.Fix.IsBusy && r.Fix.Host is IBatchReviewHost host ? host.PrepareKorean(en) : null,
+            r => r.Fix.MeaningWanted is { } en && !r.Fix.IsBusy && r.Fix.Host is IRetryModelHost host ? ct => host.KoreanOfAsync(en, ct) : null,
+            (r, ask) => r.Fix.MeanChoiceAsync(ask));
+        var timing = new Timing(_setup.Session, started: _setup.Session is not null, mixed: true);   // 모델을 적어도 한 번 바꾼다
+        string? error = null;
         return BulkAsync(rows.Count, async stop =>
         {
-            for (int i = 0; i < rows.Count && !stop.IsCancellationRequested; i++)
-            {
-                Report($"다시 받는 중({caption}) {i + 1}/{rows.Count}");
-                await rows[i].Fix.AddChoiceAsync(RetryModel.Caption, fresh: true, next: writer);
-            }
-            for (int i = 0; i < rows.Count && !stop.IsCancellationRequested; i++)
-            {
-                if (!rows[i].Fix.HasChoices) continue;
-                Report($"다시 받는 중({writer}) {i + 1}/{rows.Count}");
-                await rows[i].Fix.AddChoiceAsync(RetryModel.Writer, fresh: false, next: null);
-            }
-            for (int i = 0; i < rows.Count && !stop.IsCancellationRequested; i++)
-            {
-                if (!rows[i].Fix.HasChoices) continue;
-                Report($"뜻 받는 중({caption} 문장) {i + 1}/{rows.Count}");
-                await rows[i].Fix.MeanChoiceAsync();
-            }
-        }, stopped => stopped ? "멈췄습니다 — 받은 문장은 줄마다 [이걸로]로 고릅니다."
-            : $"{rows.Count}줄에 두 모델의 문장을 받았습니다 — 줄마다 [이걸로]로 고릅니다(고르지 않은 줄은 지금 문장 그대로).");
+            error = await RunJobAsync(rows, captions, new FixProgress($"다시 받는 중({caption})", rows.Count), stop)
+                ?? await RunJobAsync(rows, writers, new FixProgress($"다시 받는 중({writer})", rows.Count), stop, aloneFirst: true)
+                ?? await RunJobAsync(rows, meanings, new FixProgress($"뜻 받는 중({caption} 문장)", rows.Count), stop);
+        }, stopped => stopped ? $"멈췄습니다 — 받은 문장은 줄마다 [이걸로]로 고릅니다. {timing.Took()}"
+            : error is not null ? $"{error} — 받은 문장은 줄마다 [이걸로]로 고릅니다. {timing.Took()}"
+            : $"{rows.Count}줄에 두 모델의 문장을 받았습니다 — 줄마다 [이걸로]로 고릅니다(고르지 않은 줄은 지금 문장 그대로). {timing.Took()}");
     }
 
     private string NameOf(RetryModel model) => _setup.RetryOptions.FirstOrDefault(o => o.Model == model)?.Name ?? model.ToString();
@@ -762,31 +787,62 @@ public sealed class SentenceReviewWindow : Window
         UpdateBulk();
     }
 
-    internal Task RefineRows(IReadOnlyList<ReviewRow> rows, string instruction)
+    /// <summary>고른 줄마다 같은 말로 고친다 — 여러 줄씩 함께(설계 2026-12-26 H). 줄마다 지시 칸에 그 말을 둔다(그 줄만 바꿔 다시 고칠 수 있게).
+    /// 고친 줄이 있으면 최근 말에 한 번 남긴다(하나씩 고칠 때처럼 — 못 고친 말은 남기지 않는다).</summary>
+    internal async Task RefineRows(IReadOnlyList<ReviewRow> rows, string instruction)
     {
         var text = instruction.Trim();
-        if (text.Length == 0) return Task.CompletedTask;
-        return RunRowsAsync(rows.Where(r => r.Fix.CanRefine && r.Fix.En.Trim().Length > 0).ToList(), "고치는 중", fix =>
+        if (text.Length == 0) return;
+        var todo = rows.Where(r => r.Fix.CanRefine && r.Fix.En.Trim().Length > 0).ToList();
+        var before = todo.Select(r => r.Fix.Current).ToList();
+        foreach (var row in todo) row.Fix.Instruction = text;
+        await ManyRowsAsync(todo, "고치는 중", RefineJob(text));
+        if (todo.Where((r, i) => !ReferenceEquals(before[i], r.Fix.Current) && r.Fix.Current.Source == FixSource.Refine).FirstOrDefault() is { Fix.RemembersInstructions: true } done)
+            done.Fix.Instructions.Used(text);
+    }
+
+    private static RowJob RefineJob(string text) => new(
+        r => r.Fix.Host is IBatchFixHost,
+        r => !r.Fix.IsBusy && r.Fix.En.Trim().Length > 0 && r.Fix.Host is IBatchFixHost host ? host.PrepareRefine(r.Fix, text) : null,
+        r => !r.Fix.IsBusy && r.Fix.En.Trim().Length > 0 ? ct => r.Fix.Host.RefineAsync(r.Fix, text, ct) : null,
+        (r, ask) => r.Fix.RefineFromAsync(ask));
+
+    /// <summary>[뜻 없는 n줄 뜻 받기]의 글(보이는 줄 가운데 뜻이 지금 문장과 맞지 않는 줄 수).</summary>
+    internal static string MeanAllLabel(int rows) => $"뜻 없는 {rows}줄 뜻 받기";
+
+    /// <summary>[뜻 없는 n줄 뜻 받기](설계 2026-12-26 H): 보이는 줄 가운데 뜻이 지금 문장과 맞지 않는 줄(손으로 고쳤거나 뜻을 받지 못한 줄)의 뜻을 한 번에 —
+    /// 글 모델에게 여러 줄씩 함께. 받는 동안 손으로 더 고친 줄의 뜻은 버린다. [멈추기] · [넣기]면 그 자리에서, 모델을 쓰지 못하면 거기서 멈춘다.</summary>
+    internal Task MeanAll()
+    {
+        var rows = Shown.Where(r => r.Fix.KoStale && !r.Fix.IsBusy).ToList();
+        var timing = TimingOf(rows, MeaningJob);
+        string? error = null;
+        return BulkAsync(rows.Count, async stop => error = await RunJobAsync(rows, MeaningJob, new FixProgress("뜻 받는 중", rows.Count), stop), stopped =>
         {
-            fix.Instruction = text;
-            return fix.RefineCommand.ExecuteAsync(null);
+            var counts = $"뜻 없는 {rows.Count}줄 중 {rows.Count(r => !r.Fix.KoStale)}줄의 뜻을 받았습니다(못 받은 줄은 줄마다 까닭). {timing.Took()}";
+            return stopped ? $"멈췄습니다 — {counts}" : error is not null ? $"{error} — {counts}" : counts;
         });
     }
 
-    /// <summary>여러 줄을 차례로(모델은 한 번에 하나씩 받는다). 진행은 "n/m", [멈추기]나 [넣기]면 그 줄에서 멈춘다.</summary>
-    private Task RunRowsAsync(IReadOnlyList<ReviewRow> rows, string label, Func<FixRowViewModel, Task> act)
+    private static readonly RowJob MeaningJob = new(
+        r => r.Fix.Host is IBatchReviewHost,
+        r => !r.Fix.IsBusy && r.Fix.KoStale && r.Fix.Host is IBatchReviewHost host ? host.PrepareKorean(r.Fix.En) : null,
+        r => !r.Fix.IsBusy && r.Fix.KoStale ? ct => r.Fix.Host.KoreanAsync(r.Fix, ct) : null,
+        (r, ask) => r.Fix.KoreanFromAsync(ask));
+
+    /// <summary>여러 줄 일(다시 받기 · 말로 고치기): 그림 없이 묻는 줄은 여러 줄씩 함께, 나머지는 하나씩(<see cref="RunJobAsync"/>). 진행은 "n/m",
+    /// [멈추기] · [넣기]면 그 자리에서, 모델을 쓰지 못하면 거기서 멈춘다. 끝 글은 바뀐 줄 수와 걸린 시간.</summary>
+    private Task ManyRowsAsync(IReadOnlyList<ReviewRow> rows, string label, RowJob job)
     {
-        int changed = 0;
-        return BulkAsync(rows.Count, async stop =>
+        var before = rows.Select(r => r.Fix.Current).ToList();
+        var timing = TimingOf(rows, job);
+        string? error = null;
+        return BulkAsync(rows.Count, async stop => error = await RunJobAsync(rows, job, new FixProgress(label, rows.Count), stop), stopped =>
         {
-            for (int i = 0; i < rows.Count && !stop.IsCancellationRequested; i++)
-            {
-                Report($"{label} {i + 1}/{rows.Count}");
-                var before = rows[i].Fix.Current;
-                await act(rows[i].Fix);
-                if (!ReferenceEquals(before, rows[i].Fix.Current)) changed++;
-            }
-        }, stopped => stopped ? $"멈췄습니다 — {changed}줄 바뀜" : $"{rows.Count}줄 중 {changed}줄 바뀜. 줄마다 ↶로 앞 문장으로 돌아갑니다.");
+            var counts = $"{rows.Count}줄 중 {rows.Where((r, i) => !ReferenceEquals(before[i], r.Fix.Current)).Count()}줄 바뀜. {timing.Took()}";
+            return stopped ? $"멈췄습니다 — {counts}" : error is not null ? $"{error} — {counts} 답을 못 받은 줄은 그대로입니다."
+                : $"{counts} 줄마다 ↶로 앞 문장으로 돌아갑니다.";
+        });
     }
 
     /// <summary>[문제 있는 줄 모두 고치기]의 글(보이는 줄 가운데 [문제 고치기]가 있는 줄 수).</summary>
@@ -806,41 +862,102 @@ public sealed class SentenceReviewWindow : Window
     {
         var rows = Shown.Where(r => r.HasFixable && !r.Fix.IsBusy).ToList();
         var before = rows.Select(r => r.Fix.Current).ToList();
-        var pictures = rows.Where(r => r.Fix.Host is IProblemFixHost host && host.FixesWithPicture(r.Fix)).ToList();
-        var text = rows.Except(pictures).ToList();
-        var session = _setup.Session;
-        bool started = session is not null && (text.Count > 0 && !session.IsReadyFor(LlmPhase.Text) || pictures.Count > 0 && !session.IsReadyFor(LlmPhase.Pages));
-        var asked = DateTime.UtcNow;
-        var watch = Stopwatch.StartNew();
+        var timing = TimingOf(rows, FixAllJob);
         string? error = null;
-        var progress = new FixProgress(rows.Count);
-        return BulkAsync(rows.Count, async stop =>
-        {
-            if (text.Count > 0)
-                error = session is null ? await OneByOneAsync(text, "그림 없는 줄 하나씩", progress, stop) : await FixTogetherAsync(session, text, progress, stop);
-            if (error is null && pictures.Count > 0 && !stop.IsCancellationRequested)
-                error = await OneByOneAsync(pictures, "그림과 함께 하나씩", progress, stop);
-        }, stopped =>
+        return BulkAsync(rows.Count, async stop => error = await RunJobAsync(rows, FixAllJob, new FixProgress("문제 고치는 중", rows.Count), stop), stopped =>
         {
             _doubtTimer.Stop();
             FindDoubts();
             int changed = rows.Where((r, i) => !ReferenceEquals(before[i], r.Fix.Current)).Count();
             int left = rows.Where((r, i) => !ReferenceEquals(before[i], r.Fix.Current) && r.HasFixable).Count();
-            var took = WriterReport.Took(watch.Elapsed, started, text.Count > 0 && pictures.Count > 0 ? null : WriterReport.Warm(asked, session?.ReadyAt));
-            var counts = $"문제 있는 {rows.Count}줄 중 {changed - left}줄을 다 고쳤고 {left}줄은 일부만, {rows.Count - changed}줄은 그대로입니다(까닭은 줄마다). {took}";
+            var counts = $"문제 있는 {rows.Count}줄 중 {changed - left}줄을 다 고쳤고 {left}줄은 일부만, {rows.Count - changed}줄은 그대로입니다(까닭은 줄마다). {timing.Took()}";
             return stopped ? $"멈췄습니다 — {counts} 다시 누르면 남은 줄을 이어서 고칩니다."
                 : error is not null ? $"{error} — {counts} 다시 누르면 남은 줄을 이어서 고칩니다."
                 : $"{counts} 줄마다 ↶로 앞 문장으로 돌아갑니다.";
         });
     }
 
-    /// <summary>[문제 있는 줄 모두 고치기]의 진행: 끝낸 줄 수(답을 받았거나 건너뛴 줄 — 다른 스레드에서도 센다).</summary>
-    private sealed class FixProgress(int total)
+    /// <summary>문제 고치기: 그사이 문제가 없어졌거나 바빠진 줄은 건너뛴다.</summary>
+    private static readonly RowJob FixAllJob = new(
+        r => r.Fix.Host is IProblemFixHost host && !host.FixesWithPicture(r.Fix),
+        r => !r.Fix.IsBusy && r.HasFixable && r.Fix.Host is IProblemFixHost host ? host.PrepareFixProblems(r.Fix) : null,
+        r => !r.Fix.IsBusy && r.HasFixable && r.Fix.Host is IProblemFixHost host ? ct => host.FixProblemsAsync(r.Fix, ct) : null,
+        (r, ask) => r.Fix.RefineFromAsync(ask),
+        TextHow: "그림 없는 줄 ", AloneHow: "그림과 함께 하나씩", AlonePhase: LlmPhase.Pages);
+
+    /// <summary>여러 줄 일 하나의 줄마다 할 것(설계 2026-12-26 H). <see cref="Together"/>: 그림 없이 물어 다른 줄과 함께 보낼 줄인가(누를 때 한 번 나눈다).
+    /// <see cref="Prepare"/>: 함께 보낼 줄을 보내기 바로 전에 준비한다(그사이 손으로 고친 글로 — 할 것이 없어졌으면 null, 건너뛴다).
+    /// <see cref="Ask"/>: 하나씩 물을 것(null이면 건너뛴다). <see cref="Wait"/>: 줄이 그 답을 받는 방식(바쁨 · ↶ · 줄의 멈추기 그대로).
+    /// <see cref="TextHow"/> · <see cref="AloneHow"/>: 진행 글. <see cref="AlonePhase"/>: 하나씩 묻는 줄이 쓰는 차림(걸린 시간에 모델 켜기가 드는지).</summary>
+    private sealed record RowJob(
+        Func<ReviewRow, bool> Together,
+        Func<ReviewRow, PreparedFix?> Prepare,
+        Func<ReviewRow, Func<CancellationToken, Task<FixReply>>?> Ask,
+        Func<ReviewRow, Func<CancellationToken, Task<FixReply>>, Task> Wait,
+        string TextHow = "",
+        string AloneHow = "하나씩",
+        LlmPhase AlonePhase = LlmPhase.Text);
+
+    /// <summary>함께 보낼 줄(모델 세션이 있을 때만)과 하나씩 물을 줄.</summary>
+    private (List<ReviewRow> Together, List<ReviewRow> Alone) Split(IReadOnlyList<ReviewRow> rows, RowJob job)
+    {
+        if (_setup.Session is null) return ([], rows.ToList());
+        var together = rows.Where(job.Together).ToList();
+        var set = together.ToHashSet();
+        return (together, rows.Where(r => !set.Contains(r)).ToList());
+    }
+
+    /// <summary>줄들을 그 일로: 함께 보낼 줄은 <see cref="TogetherChunk"/>줄씩 함께(<see cref="TogetherAsync"/>), 나머지는 하나씩(<see cref="OneByOneAsync"/>) —
+    /// <paramref name="aloneFirst"/>면 하나씩 먼저(뒤에 글 요청이 이어질 때 글 차림으로 끝나게). 모델을 쓰지 못하면 그 한국어 한 줄을 돌려주고 멈춘다.
+    /// [멈추기] · [넣기]면 null.</summary>
+    private async Task<string?> RunJobAsync(IReadOnlyList<ReviewRow> rows, RowJob job, FixProgress progress, CancellationToken stop, bool aloneFirst = false)
+    {
+        var (together, alone) = Split(rows, job);
+        var steps = new List<Func<Task<string?>>>
+        {
+            () => together.Count == 0 ? Task.FromResult<string?>(null) : TogetherAsync(_setup.Session!, together, job, progress, stop),
+            () => alone.Count == 0 ? Task.FromResult<string?>(null) : OneByOneAsync(alone, job, progress, stop),
+        };
+        if (aloneFirst) steps.Reverse();
+        foreach (var step in steps)
+        {
+            if (stop.IsCancellationRequested) return null;
+            if (await step() is { } error) return error;
+        }
+        return null;
+    }
+
+    /// <summary>걸린 시간 문구(<see cref="WriterReport.Took"/>) — 누를 때 모델이 그 일을 바로 받을 수 있었나(<paramref name="started"/>),
+    /// 두 차림을 다 쓰나(<paramref name="mixed"/> — 그러면 켜는 시간을 나누지 않는다).</summary>
+    private sealed class Timing(FixSession? session, bool started, bool mixed)
+    {
+        private readonly DateTime _asked = DateTime.UtcNow;
+        private readonly Stopwatch _watch = Stopwatch.StartNew();
+
+        public string Took() => WriterReport.Took(_watch.Elapsed, started, mixed ? null : WriterReport.Warm(_asked, session?.ReadyAt));
+    }
+
+    private Timing TimingOf(IReadOnlyList<ReviewRow> rows, RowJob job)
+    {
+        var session = _setup.Session;
+        var (together, alone) = Split(rows, job);
+        bool started = session is not null && (together.Count > 0 && !session.IsReadyFor(LlmPhase.Text) || alone.Count > 0 && !session.IsReadyFor(job.AlonePhase));
+        return new Timing(session, started, together.Count > 0 && alone.Count > 0);
+    }
+
+    /// <summary>여러 줄 일의 진행: 끝낸 줄 수(답을 받았거나 건너뛴 줄 — 다른 스레드에서도 센다).</summary>
+    private sealed class FixProgress(string label, int total)
     {
         private int _done;
         public int Done => Volatile.Read(ref _done);
         public void Step() => Interlocked.Increment(ref _done);
-        public string Text(string how) => $"문제 고치는 중 {Done}/{total} — {how}";
+
+        /// <summary>함께 보내는 동안은 끝낸 줄 수, 하나씩이면(<paramref name="current"/>) 지금 줄의 차례. 어떻게 보내는지(<paramref name="how"/>)는 모델 세션이 있을 때만.</summary>
+        public string Text(string? how, bool current = false)
+        {
+            int n = current ? Math.Min(Done + 1, total) : Done;
+            return how is null ? $"{label} {n}/{total}" : $"{label} {n}/{total} — {how}";
+        }
     }
 
     /// <summary>여러 줄 일이 돌고 있는 동안만 진행 글을 바꾼다(늦게 온 진행이 끝 글을 덮지 않게).</summary>
@@ -849,17 +966,19 @@ public sealed class SentenceReviewWindow : Window
         if (_bulk is { } bulk && bulk.Token == stop && !stop.IsCancellationRequested) Report(text);
     }
 
-    /// <summary>줄마다 차례로 [문제 고치기](원본 그림이 있으면 그림과 함께 — 그림 읽기 차림은 하나씩 받는다). 모델을 쓰지 못하면 그 한국어 한 줄을 돌려주고 멈춘다.</summary>
-    private async Task<string?> OneByOneAsync(IReadOnlyList<ReviewRow> rows, string how, FixProgress progress, CancellationToken stop)
+    /// <summary>줄마다 차례로(원본 그림을 싣는 줄 — 그림 읽기 차림은 하나씩 받는다 — 이거나 묶을 수 없는 줄). 모델을 쓰지 못하면 그 한국어 한 줄을 돌려주고 멈춘다
+    /// (줄마다 다시 켜려 들지 않게, 설계 2026-12-26 G).</summary>
+    private async Task<string?> OneByOneAsync(IReadOnlyList<ReviewRow> rows, RowJob job, FixProgress progress, CancellationToken stop)
     {
+        var how = _setup.Session is null ? null : job.AloneHow;
         foreach (var row in rows)
         {
             if (stop.IsCancellationRequested) return null;
-            ReportWhile(stop, progress.Text(how));
-            if (!row.Fix.IsBusy && row.HasFixable && row.Fix.Host is IProblemFixHost host)
+            ReportWhile(stop, progress.Text(how, current: true));
+            if (job.Ask(row) is { } ask)
             {
                 FixReply? reply = null;
-                await row.Fix.RefineFromAsync(async ct => reply = await host.FixProblemsAsync(row.Fix, ct));
+                await job.Wait(row, async ct => reply = await ask(ct));
                 if (reply is { ModelFailed: true }) return reply.Message ?? "모델을 쓰지 못했습니다.";
             }
             progress.Step();
@@ -867,24 +986,25 @@ public sealed class SentenceReviewWindow : Window
         return null;
     }
 
-    /// <summary>그림 없는 줄을 <see cref="TogetherChunk"/>줄씩 함께 고친다. 묶음의 줄은 보내기 바로 전에 준비한다(그사이 손으로 고친 글로).
+    /// <summary>그림 없이 묻는 줄을 <see cref="TogetherChunk"/>줄씩 함께. 묶음의 줄은 보내기 바로 전에 준비한다(그사이 손으로 고친 글로).
     /// 줄은 평소처럼 기다릴 답을 받는다(바쁨 · ↶ · 줄의 멈추기 그대로) — 줄을 따로 멈추면 그 줄은 보내지 않는다. 모델을 쓰지 못하면 그 한국어 한 줄.</summary>
-    private async Task<string?> FixTogetherAsync(FixSession session, IReadOnlyList<ReviewRow> rows, FixProgress progress, CancellationToken stop)
+    private async Task<string?> TogetherAsync(FixSession session, IReadOnlyList<ReviewRow> rows, RowJob job, FixProgress progress, CancellationToken stop)
     {
         bool switchToText = rows.Count >= SwitchToTextAt;
         int together = ChatParallel.MaxParallel;
+        string How() => job.TextHow + ConceptRequestWindow.Together(Volatile.Read(ref together));
         for (int start = 0; start < rows.Count && !stop.IsCancellationRequested; start += TogetherChunk)
         {
             var chunk = new List<(ReviewRow Row, PreparedFix Fix)>();
             foreach (var row in rows.Skip(start).Take(TogetherChunk))
             {
-                if (!row.Fix.IsBusy && row.HasFixable && row.Fix.Host is IProblemFixHost host && host.PrepareFixProblems(row.Fix) is { } fix) chunk.Add((row, fix));
+                if (job.Prepare(row) is { } fix) chunk.Add((row, fix));
                 else progress.Step();
             }
             if (chunk.Count == 0) continue;
-            ReportWhile(stop, progress.Text("그림 없는 줄 " + ConceptRequestWindow.Together(together)));
+            ReportWhile(stop, progress.Text(How()));
             var replies = chunk.Select(_ => new TaskCompletionSource<FixReply>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
-            var waits = chunk.Select((c, i) => c.Row.Fix.RefineFromAsync(ct => replies[i].Task.WaitAsync(ct))).ToArray();
+            var waits = chunk.Select((c, i) => job.Wait(c.Row, ct => replies[i].Task.WaitAsync(ct))).ToArray();
             var runs = chunk.Select((c, i) => (Func<ILlmChat, CancellationToken, Task<FixReply>>)((chat, token) =>
                 waits[i].IsCompleted ? Task.FromResult(FixReply.Failed("")) : c.Fix.Run(chat, token))).ToList();   // 따로 멈춘 줄은 보내지 않는다
             string? error = null;
@@ -894,7 +1014,7 @@ public sealed class SentenceReviewWindow : Window
                 {
                     replies[i].TrySetResult(reply);
                     progress.Step();
-                    Dispatcher.BeginInvoke(() => ReportWhile(stop, progress.Text("그림 없는 줄 " + ConceptRequestWindow.Together(Volatile.Read(ref together)))));
+                    Dispatcher.BeginInvoke(() => ReportWhile(stop, progress.Text(How())));
                 }, stop, switchToText, most => Volatile.Write(ref together, most));
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -903,7 +1023,7 @@ public sealed class SentenceReviewWindow : Window
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                AppLog.Exception("문제 있는 줄 모두 고치기 실패", ex);
+                AppLog.Exception("여러 줄 함께 보내기 실패", ex);
                 error = "요청이 실패했습니다 — " + ex.Message;
             }
             finally
@@ -969,6 +1089,18 @@ public sealed class SentenceReviewWindow : Window
         foreach (var premise in _premises) premise.Fix.Stop();
     }
 
+    /// <summary>줄의 뜻이 맞는지가 바뀌었다 — 한 번에 모아 [뜻 없는 n줄 뜻 받기]를 다시 센다(여러 줄 일이 수백 줄을 바꿔도 한 번).</summary>
+    private void QueueBulk()
+    {
+        if (_bulkQueued) return;
+        _bulkQueued = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            _bulkQueued = false;
+            UpdateBulk();
+        }, DispatcherPriority.Background);
+    }
+
     private List<ReviewRow> Picked() => _list.SelectedItems.Cast<ReviewRow>().ToList();
 
     private void UpdateBulk()
@@ -978,6 +1110,10 @@ public sealed class SentenceReviewWindow : Window
         int fixable = Shown.Count(r => r.HasFixable);
         _fixAll.IsEnabled = !running && fixable > 0;
         _fixAll.Content = FixAllLabel(fixable);
+        int stale = Shown.Count(r => r.Fix.KoStale);
+        _meanAll.Content = MeanAllLabel(stale);
+        _meanAll.IsEnabled = !running && stale > 0;
+        _meanAll.Visibility = stale > 0 ? Visibility.Visible : Visibility.Collapsed;   // 드물다 — 있을 때만
         _retryPicked.IsEnabled = !running && picked > 0;
         _refinePicked.IsEnabled = !running && picked > 0 && _bulkInstruction.Text.Trim().Length > 0;
         _stopBulk.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
