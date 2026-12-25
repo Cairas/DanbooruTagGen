@@ -139,7 +139,9 @@ internal static partial class Checks
             var problem = Find<ComboBox>(window).First(c => ReferenceEquals(c.ItemsSource, ConceptRequestWindow.Problems));
             var request = Find<TextBox>(window).First(t => t.ToolTip is string tip && tip.StartsWith("예: 더 노골적으로", StringComparison.Ordinal));
             List<string> Seen() => window.VisibleRows.Where(mine.Contains).Select(r => r.Fix.En).ToList();
-            Expect("처음에는 모든 줄", Seen().Count == 3 && request.Text.Length == 0);
+            Expect("처음에는 모든 줄 · 살펴볼 줄 수를 알림", Seen().Count == 3 && request.Text.Length == 0
+                && Find<TextBlock>(window).Any(t => t.Text.StartsWith("살펴볼 말이 든 줄 ", StringComparison.Ordinal) && t.Text.Contains("줄: '살펴볼 말이 든 줄'", StringComparison.Ordinal)),
+                string.Join(" / ", Find<TextBlock>(window).Select(t => t.Text).Where(t => t.StartsWith("살펴볼", StringComparison.Ordinal))));
             Expect("줄마다 살펴볼 말", mine[0].Note.Contains("생김새 'long blonde hair'", StringComparison.Ordinal) && mine[1].Note.Contains("애매한 말 'seems'", StringComparison.Ordinal)
                 && mine[2].Note.Length == 0, string.Join(" / ", mine.Select(r => r.Note)));
 

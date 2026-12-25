@@ -158,6 +158,8 @@ public sealed class ConceptRequestWindow : Window
         Closing += (_, _) => StopAll();
         foreach (var row in rows)
             row.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ConceptRequestRow.Use)) Update(); };
+        int issues = rows.Count(r => r.HasNote);
+        if (issues > 0) _progress.Text = $"{Problems[1].Name} {issues}개 — 줄: '{Problems[1].Name}'로 모아 보고 한꺼번에 고칠 수 있습니다.";
         Update();
     }
 
