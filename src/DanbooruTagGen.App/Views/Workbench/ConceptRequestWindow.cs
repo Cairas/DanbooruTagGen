@@ -58,7 +58,7 @@ public sealed class ConceptRequestWindow : Window
     private readonly ComboBox _problem = new() { ItemsSource = Problems, SelectedIndex = 0, MinWidth = 150, Margin = new Thickness(0, 0, 8, 0),
         ToolTip = "생김새 · 애매한 말처럼 살펴볼 말이 든 줄만 보입니다. 고르면 그에 맞는 요청을 채웁니다(직접 쓴 요청은 그대로)." };
     private readonly TextBox _request = new() { MaxLength = WriterPrompts.MaxRequest, MinWidth = 320, TextWrapping = TextWrapping.Wrap,
-        ToolTip = "예: 더 노골적으로 / 온몸이 땀에 젖게 / 카메라를 보게 (한국어로). 체크한 줄마다 이 말로 고칩니다." };
+        ToolTip = "예: 더 노골적으로 / 온몸이 땀에 젖게 / 카메라를 보게 (한국어로). 체크한 줄마다 이 말로 고칩니다(Enter로 보내기)." };
     private readonly Button _send = new() { Content = SendText, Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(6, 0, 0, 0) };
     private readonly Button _stop = new() { Content = "멈추기", Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(6, 0, 0, 0), Visibility = Visibility.Collapsed };
     private readonly TextBlock _progress = new() { Foreground = Brushes.Gray, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
@@ -147,6 +147,13 @@ public sealed class ConceptRequestWindow : Window
         _scope.SelectionChanged += (_, _) => { _view.Refresh(); Update(); };
         _problem.SelectionChanged += (_, _) => ProblemChanged();
         _request.TextChanged += (_, _) => Update();
+        _request.PreviewKeyDown += (_, e) =>
+        {
+            // 문장 만들기 창과 같이: 요청 칸에서 Enter면 보낸다(Ctrl+Enter는 [넣기])
+            if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None) return;
+            e.Handled = true;
+            if (_send.IsEnabled) _ = SendAsync();
+        };
         _send.Click += (_, _) => _ = SendAsync();
         _stop.Click += (_, _) => StopBulk();
         PreviewKeyDown += (_, e) =>

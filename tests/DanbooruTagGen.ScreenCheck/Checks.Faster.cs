@@ -1,5 +1,7 @@
 using System.Net.Http;
 using System.Text.Json;
+using System.Windows;
+using System.Windows.Input;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.ViewModels.Workbench;
 using DanbooruTagGen.App.Views.Workbench;
@@ -157,10 +159,16 @@ internal static partial class Checks
             Expect("둘 다 보임 · 사람이 쓴 요청은 그대로", Seen().SequenceEqual([looks, vague]) && request.Text == "보이는 것만 또렷하게", string.Join(" / ", Seen()) + " | " + request.Text);
             await Do("줄: 모든 줄", () => problem.SelectedIndex = 0, window);
             Expect("다시 모든 줄", Seen().Count == 3);
+            await Do("요청 칸에서 Enter", () => { PressEnter(request); return Task.CompletedTask; }, window, () => window.Pending.IsCompleted && mine.All(r => r.Changed));
+            Expect("Enter면 체크한 줄에 보냄", mine.All(r => r.Changed && r.Fix.En.EndsWith("her skin wet with sweat", StringComparison.Ordinal)),
+                string.Join(" / ", mine.Select(r => r.Fix.En)));
             window.Close();
         }
         await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
     }
+
+    private static void PressEnter(UIElement target) =>
+        target.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target)!, 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
 
     /// <summary>점검 축의 줄만 체크하고 범위를 변주 축으로 둔 창을 연다(말까지 써 둔다).</summary>
     private static async Task<(ConceptRequestWindow Window, List<ConceptRequestRow> Mine)> OpenFasterAsync(WorkbenchViewModel workbench, FixSession session, int slot)
