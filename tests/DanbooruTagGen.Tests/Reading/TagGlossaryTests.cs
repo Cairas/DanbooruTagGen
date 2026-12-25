@@ -36,6 +36,24 @@ public class TagGlossaryTests
         Assert.Contains(glosses, g => g.StartsWith("stomach bulge =", StringComparison.Ordinal) && g.Contains("seen from the outside"));
     }
 
+    /// <summary>설계 E: D에서 위키를 못 읽어 빠졌던 여섯 — 2026-12-26 단부루 위키 본문으로 읽었다.</summary>
+    [Theory]
+    [InlineData("handjob", "massaged by hand")]
+    [InlineData("fingering", "fingers rub or go into")]
+    [InlineData("cum in pussy", "left inside her pussy")]
+    [InlineData("imminent penetration", "about to happen")]
+    [InlineData("deep penetration", "all the way in")]
+    [InlineData("spread ass", "buttocks are spread apart")]
+    public void WikiEntries_FromE(string word, string meaning) =>
+        Assert.Contains(meaning, Assert.Single(TagGlossary.For([word])), StringComparison.Ordinal);
+
+    /// <summary>몸 안에 있는 것(정액 · 깊이 넣음)은 겉에서 보이는 것만 말하게 — 몸속을 말하면 구멍이 그려진다.</summary>
+    [Theory]
+    [InlineData("cum in pussy")]
+    [InlineData("deep penetration")]
+    public void InsideThings_DescribedFromTheOutside(string word) =>
+        Assert.Contains("from the outside", Assert.Single(TagGlossary.For([word])), StringComparison.Ordinal);
+
     [Fact]
     public void UnknownWords_Repeats_AndTheLimit()
     {

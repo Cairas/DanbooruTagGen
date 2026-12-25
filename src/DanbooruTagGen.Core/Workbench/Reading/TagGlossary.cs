@@ -4,7 +4,7 @@ namespace DanbooruTagGen.Core.Workbench.Reading;
 
 /// <summary>헷갈리기 쉬운 태그의 뜻(설계 2026-12-25 D). 태그가 아니라 자연어로 옮기다 보니 상태(벌어져 · 올라가 있음)를 행동(지금 손으로 벌림 · 올림)으로 읽어
 /// 손이 늘고(사용자가 본 손 3~4개), 몸속을 말하면 몸에 구멍이 그려진다. 뜻은 단부루 위키 본문으로 확인한 것만 넣는다
-/// (docs/picture-expression-research.md 5절 — 못 읽은 handjob · fingering 등은 넣지 않는다). 태그 낱말은 밑줄 대신 띄어쓰기(<see cref="TagHints"/>와 같다).</summary>
+/// (docs/picture-expression-research.md 5절 — 읽지 못한 태그는 넣지 않는다). 태그 낱말은 밑줄 대신 띄어쓰기(<see cref="TagHints"/>와 같다).</summary>
 public static partial class TagGlossary
 {
     /// <summary>한 질문에 싣는 풀이의 수 — 그림을 싣는 서버(문맥 4,096)에서도 질문이 넘치지 않게.</summary>
@@ -32,6 +32,13 @@ public static partial class TagGlossary
         ("double handjob", "one person gives two handjobs at once, one hand on each of two penises"),
         ("two-handed handjob", "one person strokes one penis with both hands"),
         ("cooperative handjob", "two or more people stroke the same penis"),
+        // 아래 여섯은 E 작업(2026-12-26)에 위키 본문으로 읽었다 — 괄호는 그림대로 쓰게 하는 지시(손 · 몸속).
+        ("handjob", "a penis is massaged by hand, usually until ejaculation (describe only the hands you can see doing it)"),
+        ("fingering", "fingers rub or go into the pussy, anus or mouth (if she does it to herself, it is masturbation)"),
+        ("cum in pussy", "cum has been left inside her pussy after ejaculation (describe only what shows from the outside, such as cum at the opening)"),
+        ("imminent penetration", "vaginal or anal penetration is about to happen but has not happened yet (nothing is inside yet)"),
+        ("deep penetration", "the penis is all the way in, to the base, with only the testicles showing (describe it from the outside)"),
+        ("spread ass", "the buttocks are spread apart to fully show the anus (say whose hands only if you see them)"),
         ("grabbing another's breast", "someone gropes another person's breast with a hand"),
         ("grabbing own breast", "she gropes her own breast with her own hand"),
         ("pov hands", "one or both of the viewer's own hands reach into the picture (they are the viewer's, not another person's)"),
