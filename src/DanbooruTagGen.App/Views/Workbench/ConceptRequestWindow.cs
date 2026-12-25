@@ -10,6 +10,7 @@ using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.ViewModels.Fixing;
 using DanbooruTagGen.App.ViewModels.Workbench;
 using DanbooruTagGen.App.Views.Fixing;
+using DanbooruTagGen.Core.Fixing;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 
@@ -49,7 +50,7 @@ public sealed class ConceptRequestWindow : Window
     ];
 
     internal const string SendText = "체크한 줄에 보내기";
-    internal const string UnchangedText = "안 바뀐 줄만 체크";
+    internal const string UnchangedText = "보낸 줄 중 안 바뀐 줄만 체크";
 
     private readonly IReadOnlyList<ConceptRequestRow> _rows;
     private readonly FixSession? _session;
@@ -62,8 +63,11 @@ public sealed class ConceptRequestWindow : Window
     private readonly Button _send = new() { Content = SendText, Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(6, 0, 0, 0) };
     private readonly Button _stop = new() { Content = "멈추기", Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(6, 0, 0, 0), Visibility = Visibility.Collapsed };
     private readonly TextBlock _progress = new() { Foreground = Brushes.Gray, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
+    private readonly Button _unchanged;
     private CancellationTokenSource? _bulk;
     private Task _pending = Task.CompletedTask;
+    /// <summary>마지막으로 보낸 줄과 보내기 전 판 — 그 판 그대로인 줄이 '안 바뀐 줄'이다(보낸 뒤 손으로 고친 줄은 빠진다).</summary>
+    private Dictionary<ConceptRequestRow, FixVersion>? _sent;
 
     internal ConceptRequestWindow(IReadOnlyList<ConceptRequestRow> rows, FixSession? session)
     {
@@ -105,9 +109,9 @@ public sealed class ConceptRequestWindow : Window
         picks.Children.Add(Small("보이는 줄 모두 체크", () => SetUse(true)));
         picks.Children.Add(Small("보이는 줄 모두 끄기", () => SetUse(false)));
         picks.Children.Add(Small("바뀐 줄만 체크", () => { foreach (var r in Visible()) r.Use = r.Changed; }));
-        var unchanged = Small(UnchangedText, () => { foreach (var r in Visible()) r.Use = !r.Changed; });
-        unchanged.ToolTip = "답을 못 받았거나 그대로인 줄만 체크합니다 — 그대로 다시 보내기 좋게.";
-        picks.Children.Add(unchanged);
+        _unchanged = Small(UnchangedText, CheckStayed);
+        _unchanged.ToolTip = "마지막에 보낸 줄 가운데 답을 못 받았거나 그대로인 줄만 체크합니다 — 그대로 다시 보내기 좋게. 보낸 적이 없으면 누를 수 없습니다.";
+        picks.Children.Add(_unchanged);
         top.Children.Add(picks);
         top.Children.Add(_progress);
 
@@ -203,6 +207,13 @@ public sealed class ConceptRequestWindow : Window
         foreach (var row in Visible()) row.Use = use;
     }
 
+    /// <summary>보이는 줄 가운데 마지막에 보냈고 아직 보내기 전 판 그대로인 줄만 체크한다.</summary>
+    private void CheckStayed()
+    {
+        if (_sent is not { } sent) return;
+        foreach (var row in Visible()) row.Use = sent.TryGetValue(row, out var before) && ReferenceEquals(before, row.Fix.Current);
+    }
+
     private void Update()
     {
         bool busy = _bulk is not null;
@@ -211,6 +222,7 @@ public sealed class ConceptRequestWindow : Window
         _stop.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         _scope.IsEnabled = !busy;
         _problem.IsEnabled = !busy;
+        _unchanged.IsEnabled = !busy && _sent is not null;
     }
 
     /// <summary>보이고 체크한 줄에 위의 말을 보낸다(묶을 수 있으면 여러 줄 함께). [멈추기] · [넣기] · 닫기면 답이 안 온 줄은 그대로 멈춘다.</summary>
@@ -228,6 +240,8 @@ public sealed class ConceptRequestWindow : Window
         _bulk = cts;
         Update();
         var befores = rows.Select(r => r.Fix.Current).ToList();
+        _sent = rows.Select((r, i) => (r, befores[i])).ToDictionary(p => p.r, p => p.Item2);
+        bool looks = SelectedProblem.Kinds == IssueKinds.Looks;
         bool started = _session?.IsReadyFor(LlmPhase.Text) == false;
         var asked = DateTime.UtcNow;
         var watch = Stopwatch.StartNew();
@@ -247,13 +261,29 @@ public sealed class ConceptRequestWindow : Window
             bool stopped = cts.IsCancellationRequested;
             if (_bulk == cts) _bulk = null;
             cts.Dispose();
+            int stripped = looks ? StripLooks(rows.Where((r, i) => !ReferenceEquals(befores[i], r.Fix.Current))) : 0;
             int changed = rows.Where((r, i) => !ReferenceEquals(befores[i], r.Fix.Current)).Count();
             var took = WriterReport.Took(watch.Elapsed, started, WriterReport.Warm(asked, _session?.ReadyAt));
             _progress.Text = stopped ? $"멈췄습니다 — {rows.Count}줄 중 {sent}줄의 답을 받았고 {changed}줄이 바뀌었습니다. {took}"
                 : error is not null ? $"{error} — {rows.Count}줄 중 {changed}줄이 바뀌었습니다. 답을 못 받은 줄은 그대로입니다({UnchangedText} → 다시 보내기). {took}"
                 : $"{rows.Count}줄 중 {changed}줄이 바뀌었습니다. {took} 줄마다 ↶로 앞 문장으로 돌아갑니다. 넣을 줄만 체크하고 [넣기]를 누르세요.";
+            if (stripped > 0) _progress.Text += $" 모델이 남긴 생김새는 {stripped}줄에서 앱이 마저 덜었습니다(↶면 모델의 답).";
             Update();
         }
+    }
+
+    /// <summary>'남은 생김새'로 보내 답을 받은 줄에 아직 여자의 생김새가 남았으면 앱이 지운 판을 얹는다(↶면 모델의 답). 얹은 줄 수.</summary>
+    private static int StripLooks(IEnumerable<ConceptRequestRow> answered)
+    {
+        int stripped = 0;
+        foreach (var row in answered)
+        {
+            var current = row.Fix.Current;
+            if (!LookWords.Has(current.En)) continue;
+            var en = LookWords.Strip(current.En);
+            if (row.Fix.Offer(new FixVersion(en, LookWords.StripKo(current.Ko), FixSource.Auto))) stripped++;
+        }
+        return stripped;
     }
 
     /// <summary>줄마다 말로 고치기를 준비한다. 하나라도 묶을 수 없으면 null.</summary>

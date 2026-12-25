@@ -5,6 +5,7 @@ using System.Windows.Input;
 using DanbooruTagGen.App.Services;
 using DanbooruTagGen.App.ViewModels.Workbench;
 using DanbooruTagGen.App.Views.Workbench;
+using DanbooruTagGen.Core.Fixing;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
@@ -67,6 +68,7 @@ internal static partial class Checks
         await using (var session = new FixSession(workbench.Llm, () => _window, "점검") { ChatOverride = _ => quick })
         {
             var (window, mine) = await OpenFasterAsync(workbench, session, slot);
+            Expect("보내기 전에는 '보낸 줄 중 안 바뀐 줄' 버튼을 못 누름", Find<Button>(window).Any(b => Equals(b.Content, ConceptRequestWindow.UnchangedText) && !b.IsEnabled));
             await Do("6줄 보내기", () => Click(Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.SendText))), window, () => window.Pending.IsCompleted);
             Expect("여러 줄을 함께(많아야 4)", quick.MaxInFlight >= 2 && quick.MaxInFlight <= ChatParallel.MaxParallel, $"동시 {quick.MaxInFlight}");
             Expect("답은 제 줄에", mine.Count == FasterTexts.Length && mine.Select(r => r.Fix.En).SequenceEqual(FasterTexts.Select(t => t + ", her skin wet with sweat")),
@@ -96,12 +98,18 @@ internal static partial class Checks
         await using (var session = new FixSession(workbench.Llm, () => _window, "점검") { ChatOverride = _ => partly })
         {
             var (window, mine) = await OpenFasterAsync(workbench, session, slot);
+            mine[^1].Use = false;   // 이 줄은 보내지 않는다 — 아래 '보낸 줄 중 안 바뀐 줄'에 들지 않아야 한다
             await Do("보내기(두 줄만 빨리 옴)", () => Click(Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.SendText))), window,
                 () => mine.Count(r => r.Changed) >= 2);
             await Do("멈추기(두 줄 받은 뒤)", () => Click(Find<Button>(window).First(b => Equals(b.Content, "멈추기"))), window, () => window.Pending.IsCompleted);
             Expect("멈추면 받은 줄 수를 바로 셈", mine.Count(r => r.Changed) == 2 && mine.All(r => !r.Fix.IsBusy)
-                && Find<TextBlock>(window).Any(t => t.Text.StartsWith("멈췄습니다 — 6줄 중 2줄의 답을 받았고 2줄이 바뀌었습니다.", StringComparison.Ordinal)),
+                && Find<TextBlock>(window).Any(t => t.Text.StartsWith("멈췄습니다 — 5줄 중 2줄의 답을 받았고 2줄이 바뀌었습니다.", StringComparison.Ordinal)),
                 string.Join(" / ", Find<TextBlock>(window).Select(t => t.Text).Where(t => t.StartsWith("멈췄", StringComparison.Ordinal)).Take(1)));
+            foreach (var r in window.VisibleRows) r.Use = false;
+            await Do("보낸 줄 중 안 바뀐 줄만 체크(멈춤)", () => Click(Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.UnchangedText))), window);
+            Expect("답 안 온 셋만 체크 · 안 보낸 줄은 그대로", window.VisibleRows.Where(r => r.Use).ToHashSet().SetEquals(mine.SkipLast(1).Where(r => !r.Changed))
+                && mine.SkipLast(1).Count(r => !r.Changed) == 3 && !mine[^1].Use,
+                $"체크 {window.VisibleRows.Count(r => r.Use)}줄 · 보이는 줄 {window.VisibleRows.Count}");
             window.Close();
         }
 
@@ -164,6 +172,21 @@ internal static partial class Checks
             await Do("요청 칸에서 Enter", () => { PressEnter(request); return Task.CompletedTask; }, window, () => window.Pending.IsCompleted && mine.All(r => r.Changed));
             Expect("Enter면 체크한 줄에 보냄", mine.All(r => r.Changed && r.Fix.En.EndsWith("her skin wet with sweat", StringComparison.Ordinal)),
                 string.Join(" / ", mine.Select(r => r.Fix.En)));
+            window.Close();
+
+            rows = workbench.RequestRowsOf(session);
+            var looksRow = rows.Single(r => r.Sentence.At.SlotIndex == slot && r.Fix.En == looks);
+            window = OffScreen(new ConceptRequestWindow(rows, session), 940, 760);
+            await Do("창 다시 열기", window.Show, window);
+            problem = Find<ComboBox>(window).First(c => ReferenceEquals(c.ItemsSource, ConceptRequestWindow.Problems));
+            await Do("줄: 남은 생김새 → 보내기", () => { problem.SelectedItem = looksProblem; return Click(Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.SendText))); },
+                window, () => window.Pending.IsCompleted && looksRow.Changed);
+            string reply = looks + ", her skin wet with sweat";
+            Expect("모델이 남긴 생김새를 앱이 마저 덞(↶면 모델의 답)", looksRow.Fix.En == LookWords.Strip(reply) && looksRow.Fix.En != reply && !LookWords.Has(looksRow.Fix.En)
+                && looksRow.Fix.Current.Source == FixSource.Auto && Find<TextBlock>(window).Any(t => t.Text.Contains("앱이 마저 덜었습니다", StringComparison.Ordinal)),
+                looksRow.Fix.En + " | " + string.Join(" / ", Find<TextBlock>(window).Select(t => t.Text).Where(t => t.Contains("바뀌었", StringComparison.Ordinal))));
+            await Do("↶", () => looksRow.Fix.UndoCommand.Execute(null), window);
+            Expect("↶면 모델의 답", looksRow.Fix.En == reply, looksRow.Fix.En);
             window.Close();
         }
         await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
