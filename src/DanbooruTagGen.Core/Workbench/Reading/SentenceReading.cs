@@ -382,6 +382,29 @@ public sealed class SentenceReading(ILlmChat chat)
         return null;
     }
 
+    /// <summary>[남자 빼고 고치기](설계 2026-12-25 D): 그 그림의 설명(<paramref name="jpeg"/>가 있으면 그림도)과 함께 <paramref name="en"/>에서 남자만 빼게 한다 — 0.3 → 0.6.
+    /// 남자 말(<see cref="PictureLineCheck.MentionsMan"/>)이 없고 처음 낱말 수의 <see cref="DropShare"/> 이상이면 바로 받는다. 둘 다 짧으면 남자 없는 더 긴 쪽.
+    /// 남자가 남은 답만 왔으면 null(원래 문장 그대로). 받으면 뜻도 새로 받는다(못 받으면 빈 뜻).</summary>
+    public async Task<SceneLine?> DropManAsync(PageNote page, string en, bool story, CancellationToken ct, byte[]? jpeg = null)
+    {
+        var prompt = ReadingPrompts.DropMan(LookWords.Strip(page.Reading.Scene), en, story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords, Cast(page), jpeg is not null);
+        string? kept = null;
+        int tokens = FixTokens;
+        foreach (var temperature in FirstTemperatures)
+        {
+            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            tokens = More(reply, FixTokens);
+            if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("남자 빼기", reply); continue; }
+            if (LineFinish.En(raw) is not { Length: > 0 } dropped || PictureLineCheck.MentionsMan(dropped) || Same(dropped, en)) continue;
+            if (Words(dropped) >= Math.Ceiling(Words(en) * DropShare)) { kept = dropped; break; }
+            if (kept is null || Words(dropped) > Words(kept)) kept = dropped;
+        }
+        return kept is null ? null : new SceneLine(true, kept, await MeaningAsync(kept, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>남자를 뺀 문장은 처음 낱말 수의 이만큼은 되어야 바로 받는다. 남자 몫이 빠지니 다시 받기(<see cref="FullShare"/>)보다 낮고, 다듬기(<see cref="FixShare"/>)보다 높다.</summary>
+    public const double DropShare = 0.7;
+
     /// <summary>고칠 것이 있는 줄의 수(<see cref="FixLinesAsync"/>가 묻는 줄) — 부르는 쪽이 진행 막대에 쓴다.</summary>
     public static int ToFix(IReadOnlyList<SceneLine?> lines, IssueKinds kinds = IssueKinds.All) => lines.Count(l => NeedsFix(l, kinds));
 

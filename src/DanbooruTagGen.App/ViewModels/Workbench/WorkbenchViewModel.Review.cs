@@ -24,7 +24,7 @@ public sealed partial class WorkbenchViewModel
     /// <param name="direct">JoyCaption만으로 받은 줄: 처음 고른 모델이 JoyCaption(그 그림을 다시 본다).</param>
     /// <param name="seen">문장 쓸 때 그림도 보고 받은 줄: 글 모델로 다시 받을 때도 그 그림을 싣는다(<see cref="SeenRetryAsync"/>).</param>
     private sealed class ReviewFixHost(WorkbenchViewModel owner, FixSession session, Dictionary<string, PageNote> pages, bool story, bool direct = false, bool seen = false)
-        : IRetryModelHost
+        : IRetryModelHost, IDropManHost
     {
         private readonly Dictionary<string, bool> _hasFile = new(StringComparer.Ordinal);
         private Dictionary<string, string?>? _sources;
@@ -94,6 +94,32 @@ public sealed partial class WorkbenchViewModel
         public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => owner.KoreanOf(session, row.En, ct);
 
         public Task<FixReply> KoreanOfAsync(string en, CancellationToken ct) => owner.KoreanOf(session, en, ct);
+
+        /// <summary>그 그림의 읽은 내용이 있는 줄(전제 줄은 아니다).</summary>
+        public bool CanDropMan(FixRowViewModel row) => row.Key is string id && pages.ContainsKey(id);
+
+        public Task<FixReply> DropManAsync(FixRowViewModel row, CancellationToken ct) =>
+            row.Key is string id && pages.TryGetValue(id, out var page) ? owner.DropManAsync(session, page, story, seen, row.En, ct)
+                : Task.FromResult(FixReply.Failed("이 줄은 그림 설명이 없어 남자를 뺄 수 없습니다 — 말로 고치거나 손으로 고치세요."));
+    }
+
+    /// <summary>[남자 빼고 고치기](설계 2026-12-25 D): 그 그림의 설명과(그림도 보고 받은 줄이면 처음처럼 그 그림도) 남자만 뺀다. 남자가 남으면 원래 문장을 둔다.
+    /// 많이 짧아졌거나(<see cref="SentenceReading.DropShare"/> 미만) 뜻을 못 받았거나 그림을 싣지 못했으면 알린다.</summary>
+    private async Task<FixReply> DropManAsync(FixSession session, PageNote page, bool story, bool seen, string en, CancellationToken ct)
+    {
+        var missed = new List<string>();
+        var jpeg = seen ? await JpegOf(missed, LinePictureSide)(page, ct) : null;
+        async Task<Answer> Work(ILlmChat chat, CancellationToken token) => new(await NewReader(chat).DropManAsync(page, en, story, token, jpeg));
+        var call = jpeg is null ? await session.TextAsync(Work, ct) : await session.PagesAsync(Work, ct);
+        if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "받지 못했습니다 — 원래 문장을 둡니다.");
+        if (answer.Line is not { En.Length: > 0 } line)
+            return FixReply.Failed("남자를 빼지 못했습니다(답에 남자가 남음) — 원래 문장을 둡니다. 말로 고치기로 다시 해 볼 수 있습니다.");
+        static int Words(string s) => s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+        var notes = new List<string>();
+        if (Words(line.En) < Math.Ceiling(Words(en) * SentenceReading.DropShare)) notes.Add("처음보다 많이 짧아졌습니다");
+        if (seen && jpeg is null && missed.Count > 0) notes.Add($"그림을 싣지 못해 설명만으로 고쳤습니다({missed[0]})");
+        if (line.Ko.Length == 0) notes.Add("뜻은 [뜻 받기]로");
+        return new FixReply(line.En, line.Ko, notes.Count == 0 ? null : $"남자를 뺐습니다 — {string.Join(", ", notes)}. 앞 문장은 ↶로.");
     }
 
     /// <summary>점검용: 글 모델과 JoyCaption을 둘 다 받아 두었다고 볼지(null이면 실제로 본다).</summary>

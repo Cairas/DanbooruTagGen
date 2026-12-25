@@ -83,6 +83,14 @@ internal static partial class Checks
             Expect("고친 것이 없어 닫을 때 묻지 않음", !setup.Rows.Any(r => r.IsChanged));
             bool DropManShown(ReviewRow r) => Find<Button>(window).Any(b => Equals(b.Content, DropManText) && b.IsVisible && ReferenceEquals(b.DataContext, r));
             Expect("남자 줄에만 [남자 빼고 고치기] · 남자는 자동으로 빼지 않음", manRow.ManFlagged && DropManShown(manRow) && !DropManShown(fixedRow) && manRow.Fix.En == ManLine);
+            const string NoManKo = "창가 침대에 무릎을 꿇고 시트를 쥔다";
+            var dropChat = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? $$"""{"korean":"{{NoManKo}}"}""" : $$"""{"line":"{{NoManLine}}"}""");
+            session.ChatOverride = _ => dropChat;
+            await Do("[남자 빼고 고치기](가짜 모델)", () => { manRow.DropManCommand.Execute(null); return Task.CompletedTask; }, window,
+                until: () => !manRow.Fix.IsBusy && manRow.Fix.En == NoManLine);
+            Expect("그 그림의 설명으로 남자만 뺌 · 뜻도 받음 · ↶", dropChat.Asks.Any(a => a.User.Contains("There is no man in this picture", StringComparison.Ordinal)
+                    && a.User.Contains("scene-1", StringComparison.Ordinal) && a.User.Contains(ManLine, StringComparison.Ordinal))
+                && manRow.Fix.Ko == NoManKo && manRow.Fix.UndoCommand.CanExecute(null), $"{dropChat.Asks.Count}번 · {manRow.Fix.Message}");
             await Do("그대로 넣기", () => window.Finish(), window);
             Expect("앱이 고친 문장은 사람이 고친 것으로 넣지 않음", window.Choice is { } kept && kept.Lines[looks.Id].En == LooksMended && !kept.Edited.Contains(looks.Id),
                 string.Join(", ", window.Choice?.Edited ?? new HashSet<string>()));
@@ -155,6 +163,52 @@ internal static partial class Checks
         await Do("까닭 다시 보기", () => Task.CompletedTask, window, until: () => !row.ManFlagged);
         Expect("남자가 빠지면 버튼이 사라짐", !Find<Button>(window).Any(b => Equals(b.Content, DropManText) && b.IsVisible));
         window.Finish();
+        await DropManWithPictureAsync();
+    }
+
+    /// <summary>설계 D: 그림 설명으로 남자를 빼는 쪽(<see cref="IDropManHost"/>)이 맡으면 말로 고치기를 부르지 않는다. 맡지 못하는 줄은 전처럼 말로 고치기.</summary>
+    private static async Task DropManWithPictureAsync()
+    {
+        Section("[남자 빼고 고치기]: 그림 설명으로");
+        var host = new PictureDropManHost();
+        var row = new ReviewRow("m", "남자.png", new FixRowViewModel(new FixVersion(ManLine, "남자가 뒤에서 허리를 잡는다", FixSource.First), host, _main.FixInstructions, "m"), _ => null);
+        var other = new ReviewRow("n", "남자2.png", new FixRowViewModel(new FixVersion(ManLine + " again", "남자가 또 잡는다", FixSource.First), host, _main.FixInstructions, "n"), _ => null);
+        static IReadOnlyDictionary<string, IReadOnlyList<string>> ManDoubts(IReadOnlyList<ReviewRow> rows) =>
+            rows.Where(r => r.Fix.En.Contains(" a man ", StringComparison.Ordinal)).ToDictionary(r => r.ImageId, _ => (IReadOnlyList<string>)[PictureLineCheck.ManNotTagged]);
+        var window = OffScreen(new SentenceReviewWindow(new ReviewSetup([row, other], _ => (null, false), ManDoubts)), 920, 760);
+        await Do("창 열기", window.Show, window);
+        await Do("누르기(설명이 있는 줄)", () => { row.DropManCommand.Execute(null); return Task.CompletedTask; }, window, until: () => !row.Fix.IsBusy && row.Fix.En == NoManLine);
+        Expect("그림 설명으로 뺌 · 말로 고치기는 부르지 않음 · 알림과 ↶", host.Dropped.SequenceEqual(["m"]) && host.Instructions.Count == 0 && row.Fix.En == NoManLine
+            && row.Fix.Message == PictureDropManHost.Note && row.Fix.UndoCommand.CanExecute(null), $"{string.Join(",", host.Dropped)} / {string.Join(",", host.Instructions)} / {row.Fix.Message}");
+        await Do("누르기(설명이 없는 줄)", () => { other.DropManCommand.Execute(null); return Task.CompletedTask; }, window, until: () => !other.Fix.IsBusy && other.Fix.En == NoManLine);
+        Expect("맡지 못하는 줄은 말로 고치기", host.Dropped.Count == 1 && host.Instructions.SequenceEqual([ReviewRow.DropManInstruction]), string.Join(",", host.Instructions));
+        window.Finish();
+    }
+
+    /// <summary>"m" 줄만 그림 설명으로 남자를 뺀다(<see cref="IDropManHost"/>), 나머지는 말로 고치기.</summary>
+    private sealed class PictureDropManHost : IDropManHost
+    {
+        public const string Note = "남자를 뺐습니다 — 앞 문장은 ↶로.";
+        public List<string> Dropped { get; } = new();
+        public List<string> Instructions { get; } = new();
+        public bool CanRetry(FixRowViewModel row) => false;
+        public bool CanRefine(FixRowViewModel row) => true;
+        public bool CanDropMan(FixRowViewModel row) => Equals(row.Key, "m");
+        public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct) => Task.FromResult(FixReply.Failed("다시 받지 않습니다."));
+
+        public Task<FixReply> DropManAsync(FixRowViewModel row, CancellationToken ct)
+        {
+            Dropped.Add((string)row.Key!);
+            return Task.FromResult(new FixReply(NoManLine, "창가 침대에 무릎을 꿇고 시트를 쥔다", Note));
+        }
+
+        public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct)
+        {
+            Instructions.Add(instruction);
+            return Task.FromResult(new FixReply(NoManLine, "창가 침대에 무릎을 꿇고 시트를 쥔다", null));
+        }
+
+        public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => Task.FromResult(new FixReply(null, "뜻", null));
     }
 
     /// <summary>[남자 빼고 고치기]가 넘긴 지시를 남기고, 남자를 뺀 문장을 준다.</summary>

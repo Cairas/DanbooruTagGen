@@ -1203,4 +1203,56 @@ public class SentenceReadingTests
         await joy.CaptionLineAsync(new byte[] { 1 }, again: false, CancellationToken.None, cast: alone);
         Assert.All(caption.Asks, a => Assert.Contains("you must refer to them as the woman", a.User));
     }
+
+    private const string WithMan = "A woman kneels on the bed by the window while a man holds her waist from behind and she grips the white sheets";
+
+    private static ScriptedChat DropChat(params string[] lines) => new((ask, i) =>
+        ask.User.Contains("Translate the text below into natural Korean", StringComparison.Ordinal) ? ScriptedChat.Ok("""{"korean":"창가 침대에 무릎을 꿇는다"}""")
+        : ScriptedChat.Ok($$"""{"line":"{{lines[Math.Min(i, lines.Length - 1)]}}"}"""));
+
+    /// <summary>설계 D: [남자 빼고 고치기]는 그림 설명과 함께 — 남자만 빼고 나머지 말 · 길이는 지킨다. 남자가 남은 답은 받지 않는다.</summary>
+    [Fact]
+    public async Task DropMan_TakesTheFirstAnswerWithoutTheMan_AndAsksItsMeaning()
+    {
+        const string clean = "A woman kneels on the bed by the window, arching her back as she grips the white sheets with both hands";
+        var chat = DropChat(WithMan, clean);
+        var line = await new SentenceReading(chat).DropManAsync(Note("1", "scene-1: a woman on a bed by a window"), WithMan, story: false, CancellationToken.None);
+        Assert.Equal(clean, line?.En);
+        Assert.Equal("창가 침대에 무릎을 꿇는다", line?.Ko);
+        Assert.Equal(3, chat.Asks.Count);
+        Assert.Contains("There is no man in this picture", chat.Asks[0].User);
+        Assert.Contains("scene-1: a woman on a bed by a window", chat.Asks[0].User);
+        Assert.Contains(WithMan, chat.Asks[0].User);
+        Assert.Contains("so the text stays about as long", chat.Asks[0].User);
+        Assert.Equal(new[] { 0.3, 0.6 }, chat.Asks.Take(2).Select(a => a.Temperature));
+        Assert.Null(chat.Asks[0].Jpeg);
+    }
+
+    [Fact]
+    public async Task DropMan_ManInEveryAnswer_GivesNothing()
+    {
+        var chat = DropChat(WithMan, "His hands hold her waist as she kneels on the bed by the window and grips the sheets");
+        Assert.Null(await new SentenceReading(chat).DropManAsync(Note("1", "s"), WithMan, story: false, CancellationToken.None));
+        Assert.DoesNotContain(chat.Asks, a => a.User.Contains("Translate", StringComparison.Ordinal));
+    }
+
+    /// <summary>둘 다 많이 짧으면(처음의 0.7 미만) 남자 없는 더 긴 쪽 — 부르는 쪽이 짧아졌다고 알린다.</summary>
+    [Fact]
+    public async Task DropMan_BothShort_TakesTheLonger()
+    {
+        var chat = DropChat("A woman kneels on the bed", "A woman kneels on the bed by the window");
+        var line = await new SentenceReading(chat).DropManAsync(Note("1", "s"), WithMan, story: true, CancellationToken.None);
+        Assert.Equal("A woman kneels on the bed by the window", line?.En);
+    }
+
+    [Fact]
+    public async Task DropMan_WithThePicture_AttachesIt()
+    {
+        var jpeg = new byte[] { 7 };
+        var chat = DropChat("A woman kneels on the bed by the window, arching her back as she grips the white sheets with both hands");
+        await new SentenceReading(chat).DropManAsync(Note("1", "s"), WithMan, story: false, CancellationToken.None, jpeg);
+        Assert.Same(jpeg, chat.Asks[0].Jpeg);
+        Assert.Contains("The picture itself is attached", chat.Asks[0].User);
+        Assert.Contains("say woman, never girl", chat.Asks[0].User);
+    }
 }

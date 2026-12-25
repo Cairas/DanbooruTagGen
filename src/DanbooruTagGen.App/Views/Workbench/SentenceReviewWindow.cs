@@ -66,11 +66,14 @@ public sealed partial class ReviewRow : ObservableObject
     public const string DropManInstruction =
         "There is no man in this picture. Take out the man, his body and hands, and everything only he does; keep her action, pose, clothing, props and the place as they are.";
 
-    /// <summary>[남자 빼고 고치기]: 정해진 지시로 말로 고친다(지시 칸 · 최근 말은 그대로). 앞 문장은 ↶로.</summary>
+    /// <summary>[남자 빼고 고치기]: 그 그림의 설명(그림도 보고 받은 줄이면 그림)으로 남자만 뺀다 — <see cref="IDropManHost"/>(설계 2026-12-25 D).
+    /// 문장만 보고 다듬으면 짧아지고 표현이 바뀌었다. 맡을 쪽이 없는 줄은 정해진 지시로 말로 고친다(지시 칸 · 최근 말은 그대로). 앞 문장은 ↶로.</summary>
     [RelayCommand(CanExecute = nameof(CanDropMan))]
-    private Task DropMan() => Fix.RefineWithAsync(DropManInstruction);
+    private Task DropMan() => Fix.Host is IDropManHost host && host.CanDropMan(Fix)
+        ? Fix.RefineFromAsync(ct => host.DropManAsync(Fix, ct))
+        : Fix.RefineWithAsync(DropManInstruction);
 
-    private bool CanDropMan() => !Fix.IsBusy && Fix.CanRefine;
+    private bool CanDropMan() => !Fix.IsBusy && (Fix.CanRefine || Fix.Host is IDropManHost host && host.CanDropMan(Fix));
 
     /// <summary>이야기 쪽이고 아직 문장이 없다.</summary>
     public bool IsStory => _story && Fix.En.Trim().Length == 0;

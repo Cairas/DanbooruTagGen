@@ -37,6 +37,17 @@ public interface IFixHost
     Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct);
 }
 
+/// <summary>[남자 빼고 고치기]를 그 그림의 설명으로 맡는 쪽(설계 2026-12-25 D) — 문장만 보고 다듬으면 짧아지고 표현이 바뀌었다.
+/// 맡지 못하는 줄(<see cref="CanDropMan"/> 거짓)은 정해진 지시로 말로 고친다.</summary>
+public interface IDropManHost : IFixHost
+{
+    /// <summary>이 줄의 그림 설명이 있어 남자를 뺄 수 있나.</summary>
+    bool CanDropMan(FixRowViewModel row);
+
+    /// <summary>남자만 뺀 문장(<see cref="FixReply.En"/>)과 뜻. 남자가 남으면 실패 답.</summary>
+    Task<FixReply> DropManAsync(FixRowViewModel row, CancellationToken ct);
+}
+
 /// <summary>[다시 받기]에 쓸 모델(설계 2026-12-23): 글 모델(읽은 내용으로) · JoyCaption(원본 그림을 다시 봄) · 둘 다(나란히 받아 고름).</summary>
 public enum RetryModel { Writer, Caption, Both }
 

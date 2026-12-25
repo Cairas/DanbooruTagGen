@@ -266,6 +266,34 @@ public static class ReadingPrompts
         {"line": "the fixed text"}
         """;
 
+    // [남자 빼고 고치기](설계 2026-12-25 D): 문장만 보고 다듬으면 남는 것이 적어 짧아지고 표현이 바뀌었다 — 그림 설명(그림도 보고 받은 줄이면 그림)과 함께,
+    // 남자 몫만 빼고 나머지는 같은 순서 · 같은 말로, 빈 낱말은 그녀가 하는 일 · 몸의 자리에 쓰게 한다.
+    private const string DropManAsk = """
+        Below is the description of one picture and the English text written from it for an image generator.
+        There is no man in this picture: the text, and maybe the description too, wrongly describe one.@SEEN@
+
+        picture: @SCENE@
+        text: @LINE@@CAST@
+
+        Rewrite the text without the man: take out the man, his body and hands, and everything only he does.
+        Keep everything else as it is - her action, pose, clothing, props, the place and the camera - in the same order and with the same words where you can.
+        Use the words you free up to describe more exactly what she does and how her body is placed, as the picture shows, so the text stays about as long.
+        Do not add any person or object that the picture does not show. Write @LENGTH@ in plain, concrete words.
+        @ADULT@
+        Reply with JSON only:
+        {"line": "the fixed text"}
+        """;
+
+    /// <summary>[남자 빼고 고치기]: <paramref name="line"/>에서 남자만 빼게 한다. <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것),
+    /// <paramref name="seen"/>: 그림을 함께 싣는다(설명과 다르면 그림을 따르게). 길이 규칙은 장면 문장과 같다(<paramref name="words"/>낱말).</summary>
+    public static string DropMan(string scene, string line, int words, PictureCast? cast = null, bool seen = false) => DropManAsk
+        .Replace("@SEEN@", seen ? Seen : "")
+        .Replace("@CAST@", CastNote(cast))
+        .Replace("@ADULT@", AdultWomen)
+        .Replace("@LENGTH@", Length(words))
+        .Replace("@SCENE@", string.IsNullOrWhiteSpace(scene) ? "(none)" : scene.Trim())
+        .Replace("@LINE@", line.Trim());
+
     private const string FixLooks =
         "- It describes the woman's looks (hair, eyes, skin, body type or non-human features), which are chosen separately: @WORDS@. Take these words out.";
 
