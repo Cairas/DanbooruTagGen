@@ -11,6 +11,7 @@ namespace DanbooruTagGen.App.Views.Workbench;
 /// <see cref="Mode"/>: 고른 언어 모델과 JoyCaption 켜기. <see cref="RereadDifferent"/>: 다르게 읽은 그림(다른 모델 · 예전 방식)도 다시 읽는다.
 /// <see cref="SeePicture"/>: 장면 문장을 쓸 때 그 그림도 모델에 보인다(칸에 고른 그대로 — JoyCaption만이면 쓰지 않을 뿐 고른 것은 남긴다).
 /// <see cref="Faithful"/>: 그림대로 보강(<see cref="DanbooruTagGen.App.Services.Settings.FaithfulReading"/>, 칸에 고른 그대로 — 처음 값은 참).
+/// <see cref="Check"/>: 다 쓴 뒤 그림과 맞대보기(<see cref="DanbooruTagGen.App.Services.Settings.CheckWithPicture"/>, 칸에 고른 그대로 — 처음 값은 참).
 /// <see cref="CaptionTags"/>: JoyCaption에 태그도 주기(<see cref="DanbooruTagGen.App.Services.Settings.CaptionTags"/>, 칸에 고른 그대로 — JoyCaption을 안 쓰면 고른 것만 남는다).</summary>
 public sealed record ReadStart(ImagesKind Kind, bool Reread)
 {
@@ -20,8 +21,9 @@ public sealed record ReadStart(ImagesKind Kind, bool Reread)
     public bool SeePicture { get; init; }
     public bool Faithful { get; init; } = true;
     /// <summary>자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25).</summary>
-    public IssueKinds Mend { get; init; } = IssueKinds.All;
+    public IssueKinds Mend { get; init; } = IssueKinds.All | IssueKinds.Unseen;
     public bool CaptionTags { get; init; } = true;
+    public bool Check { get; init; } = true;
 }
 
 /// <summary>첫 창에 보일 수: 새로 읽을 그림, 이미 읽은 그림, 그 가운데 지금 고른 방식과 다르게 읽은 그림(원본이 있어 다시 읽을 수 있는 것).</summary>
@@ -40,7 +42,7 @@ public sealed class ReadKindDialog : Window
 {
     private readonly RadioButton _story, _separate;
     private readonly ComboBox _model;
-    private readonly CheckBox _caption, _captionTags, _seePicture, _faithful;
+    private readonly CheckBox _caption, _captionTags, _seePicture, _faithful, _check;
     /// <summary>앱이 바로 고칠 문제 종류(<see cref="MendKinds"/> 차례).</summary>
     private readonly List<(CheckBox Box, IssueKinds Kind)> _mend = new();
     private readonly TextBlock _counts;
@@ -58,8 +60,9 @@ public sealed class ReadKindDialog : Window
     /// <param name="faithful">[그림대로 보강]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
     /// <param name="mend">[앱이 바로 고칠 것]에 골라 둘 종류(지난번에 고른 것, 처음에는 모두).</param>
     /// <param name="captionTags">[JoyCaption에 태그도 주기]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
+    /// <param name="check">[다 쓴 뒤 그림과 맞대보기]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
     internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last, Func<Window, bool>? clear = null,
-        bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All, bool captionTags = true)
+        bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All | IssueKinds.Unseen, bool captionTags = true, bool check = true)
     {
         _count = counts;
         _remembered = remembered;
@@ -125,6 +128,16 @@ public sealed class ReadKindDialog : Window
                       "이미 읽은 그림의 묘사는 그대로라, 견주려면 [모두 다시 읽기]로 다시 읽으세요.",
         };
         panel.Children.Add(_faithful);
+        _check = new CheckBox
+        {
+            IsChecked = check,
+            Margin = new Thickness(0, 0, 0, 4),
+            Content = new TextBlock { Text = CheckText, TextWrapping = TextWrapping.Wrap },
+            ToolTip = "장면 문장을 다 쓴 뒤 그림을 싣는 모델이 줄마다 그 그림을 다시 보고, 문장 가운데 그림에 없거나 다르게 있는 곳을 짚습니다.\n" +
+                      "짚은 곳은 확인 창에 '그림과 다른 곳'으로 보입니다(모델도 틀릴 수 있습니다). 아래 '그림에 없는 것'을 고르면 그 곳만 그림을 보며 고칩니다.\n" +
+                      "그림 모델을 한 번 더 켜고 줄마다 그림을 보내 느립니다. JoyCaption만이면 글 모델을 받아 두었을 때 짚기만 합니다.",
+        };
+        panel.Children.Add(_check);
         panel.Children.Add(MendRow(mend));
 
         _counts = Muted("");
@@ -138,6 +151,8 @@ public sealed class ReadKindDialog : Window
         _model.SelectionChanged += (_, _) => Recount();
         _caption.Checked += (_, _) => Recount();
         _caption.Unchecked += (_, _) => Recount();
+        _check.Checked += (_, _) => Recount();
+        _check.Unchecked += (_, _) => Recount();
         Recount();
     }
 
@@ -149,12 +164,15 @@ public sealed class ReadKindDialog : Window
 
     internal const string FaithfulText = "그림대로 보강 — 확실히 보이는 것만 쓰게 묻기(끄면 예전 방식, 비교용)";
 
+    internal const string CheckText = "다 쓴 뒤 그림과 맞대보기 — 그림에 없는 곳을 짚어 확인 창에 보임(그림을 한 번 더 봐서 느림)";
+
     internal const string MendText = "앱이 바로 고칠 것:";
 
     /// <summary>[앱이 바로 고칠 것]의 칸: 종류와 이름(자율 정책 C, 설계 2026-12-25).</summary>
     internal static readonly IReadOnlyList<(IssueKinds Kind, string Name)> MendKinds =
     [
         (IssueKinds.Looks, "남은 생김새"), (IssueKinds.Absent, "없는 것(not · without)"), (IssueKinds.Vague, "애매한 말 · 돌려 말하기"), (IssueKinds.Inside, "몸속 보기(x-ray 등)"),
+        (IssueKinds.Unseen, "그림에 없는 것"),
     ];
 
     /// <summary>문장을 다 쓴 뒤 앱이 같은 모델로 고칠 문제 종류. 끈 종류는 고치지 않고 확인 창의 "확인할 것"으로만 보인다.</summary>
@@ -180,9 +198,10 @@ public sealed class ReadKindDialog : Window
 
     /// <summary>고른 것, 취소면 null. <paramref name="counts"/>: 종류 · 방식으로 읽을 그림 수를 센다(고를 때마다 부른다).</summary>
     public static ReadStart? Ask(Window? owner, ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last = null,
-        Func<Window, bool>? clear = null, bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All, bool captionTags = true)
+        Func<Window, bool>? clear = null, bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All | IssueKinds.Unseen, bool captionTags = true,
+        bool check = true)
     {
-        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture, faithful, mend, captionTags) { Owner = owner ?? Application.Current.MainWindow };
+        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture, faithful, mend, captionTags, check) { Owner = owner ?? Application.Current.MainWindow };
         dialog.ShowDialog();
         return dialog._result;
     }
@@ -205,7 +224,8 @@ public sealed class ReadKindDialog : Window
         _captionTags.IsEnabled = mode.Direct || mode.Caption;   // JoyCaption을 쓸 때만(고른 것은 남는다)
         _seePicture.IsEnabled = !mode.Direct;   // JoyCaption만은 그림을 보고 바로 쓴다
         _faithful.IsEnabled = !mode.Direct;     // JoyCaption만은 고른 것을 남길 뿐(뜻 옮기기의 후보 폭만 바뀐다)
-        foreach (var (box, _) in _mend) box.IsEnabled = !mode.Direct;   // JoyCaption만은 다듬기 단계가 없다(고른 것은 남는다)
+        // JoyCaption만은 다듬기 단계가 없다 · 그림에 없는 것은 맞대볼 때만 고친다(고른 것은 남는다)
+        foreach (var (box, kind) in _mend) box.IsEnabled = !mode.Direct && (kind != IssueKinds.Unseen || _check.IsChecked == true);
         _buttons.Children.Clear();
         _starts.Clear();
         if (_clear is not null) _buttons.Children.Add(ClearButton());
@@ -264,7 +284,7 @@ public sealed class ReadKindDialog : Window
         b.Click += (_, _) =>
         {
             _result = shape(new ReadStart(Kind, Reread: false) { Mode = Mode, SeePicture = _seePicture.IsChecked == true, Faithful = _faithful.IsChecked == true, Mend = Mend,
-                CaptionTags = _captionTags.IsChecked == true });
+                CaptionTags = _captionTags.IsChecked == true, Check = _check.IsChecked == true });
             Close();
         };
         _starts.Add(b);

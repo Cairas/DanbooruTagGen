@@ -15,4 +15,8 @@ public sealed record SavedAnalysis(ImagesKind Kind, DateTime At, StoryFacts? Fac
 
     /// <summary>문장 쓸 때 그림도 보고 받은 결과(다시 열어도 글 모델의 [다시 받기]가 그 그림을 함께 본다). 예전 파일은 거짓.</summary>
     public bool Seen { get; init; }
+
+    /// <summary>그림과 맞대보기(설계 2026-12-26 E)가 짚은 곳: 그림 Id → 그 줄에서 그림에 없다고 한 말. 다시 열어도 지금 글에 남은 것만 확인할 것으로 보인다.
+    /// 맞대보지 않았거나 예전 파일이면 비어 있다.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> Unseen { get; init; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
 }

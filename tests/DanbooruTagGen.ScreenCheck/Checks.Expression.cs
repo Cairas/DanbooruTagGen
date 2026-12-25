@@ -51,7 +51,7 @@ internal static partial class Checks
         await Do("글 모델 다시 고르기", () => Find<ComboBox>(dialog).Single().SelectedIndex = 0, dialog);
         await Do("몸속 보기 · 없는 것 끄기", () => { boxes[3].IsChecked = false; boxes[1].IsChecked = false; }, dialog);
         await Do("[시작]", () => Find<Button>(dialog).Single(b => b.Content as string == "시작").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), _window);
-        Expect("[시작]에 실림", dialog.Result is { Mend: IssueKinds.Looks | IssueKinds.Vague }, $"{dialog.Result?.Mend}");
+        Expect("[시작]에 실림", dialog.Result is { Mend: IssueKinds.Looks | IssueKinds.Vague | IssueKinds.Unseen }, $"{dialog.Result?.Mend}");
 
         var none = OffScreen(new ReadKindDialog(ImagesKind.Separate, (_, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null,
             mend: IssueKinds.None), 560, 760);
@@ -60,12 +60,12 @@ internal static partial class Checks
         none.Close();
 
         Section("앱이 바로 고칠 것: 설정 · 문장 분석");
-        Expect("처음 값은 모두", new Settings().AutoMendKinds == IssueKinds.All);
+        Expect("처음 값은 모두(그림에 없는 것도)", new Settings().AutoMendKinds == (IssueKinds.All | IssueKinds.Unseen));
         var file = Path.Combine(AppPaths.AppDataDir, "mend-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
             File.WriteAllText(file, "{}");
-            Expect("예전 설정 파일(값 없음)도 모두", JsonStore.LoadOrDefault(file, new Settings()).AutoMendKinds == IssueKinds.All);
+            Expect("예전 설정 파일(값 없음)도 모두", JsonStore.LoadOrDefault(file, new Settings()).AutoMendKinds == (IssueKinds.All | IssueKinds.Unseen));
         }
         finally { File.Delete(file); }
         var llm = workbench.Llm;

@@ -138,9 +138,13 @@ public sealed class Settings
     /// <summary>JoyCaption에 그 그림의 태거 태그와 헷갈리는 낱말 풀이를 함께 준다(설계 2026-12-26 E). 처음 값은 참 — 예전 설정 파일에 없으면 참으로 읽힌다.</summary>
     public bool CaptionTags { get; set; } = true;
 
-    /// <summary>문장 분석의 자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25 — 생김새 · 없는 것 · 애매한 말 · 몸속 보기). 처음 값은 모두 —
-    /// 예전 설정 파일에 없으면 모두로 읽힌다(이전 동작 + 몸속 보기).</summary>
-    public IssueKinds AutoMendKinds { get; set; } = IssueKinds.All;
+    /// <summary>문장 분석의 자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25 — 생김새 · 없는 것 · 애매한 말 · 몸속 보기, 2026-12-26 E — 그림에 없는 것).
+    /// 처음 값은 모두와 그림에 없는 것 — 예전 설정 파일에 없으면 그렇게 읽힌다. 예전에 '모두'(그림에 없는 것이 생기기 전)로 저장했으면 그림에 없는 것은 꺼진 채다
+    /// (고르지 않은 종류는 고치지 않고 보이기만 한다).</summary>
+    public IssueKinds AutoMendKinds { get; set; } = IssueKinds.All | IssueKinds.Unseen;
+
+    /// <summary>장면 문장을 다 쓴 뒤 그림과 맞대보기(설계 2026-12-26 E): 그림을 싣는 차림에서 줄마다 그림에 없는 곳을 짚어 확인 창에 보인다. 처음 값은 참.</summary>
+    public bool CheckWithPicture { get; set; } = true;
 
     /// <summary>문장 분석 전에 생성이 끝나길 기다리고 모델을 내리게 할 ComfyUI 주소.</summary>
     public string ComfyUiUrl { get; set; } = "http://127.0.0.1:8188";

@@ -102,6 +102,18 @@ public sealed class LlmService : IDisposable
         }
     }
 
+    /// <summary>다 쓴 뒤 그림과 맞대보기(저장된다, <see cref="Settings.CheckWithPicture"/>).</summary>
+    public bool CheckWithPicture
+    {
+        get => _settings.CheckWithPicture;
+        set
+        {
+            if (_settings.CheckWithPicture == value) return;
+            _settings.CheckWithPicture = value;
+            SettingsStore.Save(_settings);
+        }
+    }
+
     /// <summary>JoyCaption에 태그도 주기(저장된다, <see cref="Settings.CaptionTags"/>).</summary>
     public bool CaptionTags
     {

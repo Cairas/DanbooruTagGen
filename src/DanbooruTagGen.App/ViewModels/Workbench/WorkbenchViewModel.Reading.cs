@@ -42,6 +42,12 @@ public sealed partial class WorkbenchViewModel
 
         /// <summary>문장 쓸 때 그림도 보고 받았다 — 확인 창의 [다시 받기](글 모델)도 그 그림을 함께 본다.</summary>
         public bool Seen { get; init; }
+
+        /// <summary>그림과 맞대보기가 짚은 곳(그림 Id → 그 줄에서 그림에 없다고 한 말, 설계 2026-12-26 E). 확인 창에는 지금 글에 남은 것만 보인다.</summary>
+        public IReadOnlyDictionary<string, IReadOnlyList<string>> Unseen { get; init; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+
+        /// <summary>앱이 그림에 없는 것을 고친 줄(앱이 고친 줄 알림에 그 종류를 보인다). 지난 결과로 다시 열면 비어 있다(처음 문장도 남기지 않는다).</summary>
+        public IReadOnlySet<string> UnseenFixed { get; init; } = new HashSet<string>(StringComparer.Ordinal);
     }
 
     /// <summary>2단계에서 받는 것 — 도중에 멈추거나 오류여도 받은 것까지 남기려고 받는 대로 담는다(사용자 요청 2026-12-22).</summary>
@@ -65,18 +71,35 @@ public sealed partial class WorkbenchViewModel
         /// <summary>자동 다듬기로 고친 줄(<see cref="Linked"/> 순서, 고친 영어와 그 뜻 — 고치지 않은 줄은 null). 다듬기 전이거나 멈췄으면 비어 있다.</summary>
         public SceneLine?[] Mended { get; set; } = [];
 
-        /// <summary>받은 것 — 못 받은 그림은 빈 문장(확인 창에서 "문장을 만들지 못함"으로 보이고 [다시 받기]로 받는다). 앱이 고친 줄은 고친 문장, 처음 문장은 <see cref="TextResult.Before"/>에.</summary>
+        /// <summary>그림과 맞대본 것(<see cref="Linked"/> 순서 — 맞대보지 않았거나 모르는 줄은 null). 맞대보기 전이거나 멈췄으면 비어 있다.</summary>
+        public LineCheck?[] Checks { get; set; } = [];
+
+        /// <summary>지금 줄: 앱이 고친 줄이면 고친 것, 아니면 받은 것(<see cref="Linked"/> 순서) — 맞대보기는 이것을 본다.</summary>
+        public SceneLine?[] Current() =>
+            Enumerable.Range(0, Linked.Count).Select(i => i < Mended.Length && Mended[i] is { } mended ? mended : Answers.Lines[i]).ToArray();
+
+        /// <summary>받은 것 — 못 받은 그림은 빈 문장(확인 창에서 "문장을 만들지 못함"으로 보이고 [다시 받기]로 받는다). 앱이 고친 줄은 고친 문장(그림에 없는 것을
+        /// 고쳤으면 그것), 처음 문장은 <see cref="TextResult.Before"/>에. 맞대보기가 짚은 곳은 <see cref="TextResult.Unseen"/>에.</summary>
         public TextResult Result()
         {
             var lines = new Dictionary<string, SceneLine>(StringComparer.Ordinal);
             var before = new Dictionary<string, SceneLine>(StringComparer.Ordinal);
+            var unseen = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+            var unseenFixed = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < Linked.Count; i++)
             {
                 var id = Linked[i].ImageId;
                 var line = Answers.Lines[i] ?? new SceneLine(true, "", "");
-                lines[id] = i < Mended.Length && Mended[i] is { } mended ? Mend(id, line, mended, before) : line;
+                var check = i < Checks.Length ? Checks[i] : null;
+                if (check is { Unseen.Count: > 0 }) unseen[id] = check.Unseen;
+                if (check?.Fixed is { } seen)
+                {
+                    lines[id] = Mend(id, line, seen, before);
+                    unseenFixed.Add(id);
+                }
+                else lines[id] = i < Mended.Length && Mended[i] is { } mended ? Mend(id, line, mended, before) : line;
             }
-            return new(Facts, Premises, lines) { Before = before };
+            return new(Facts, Premises, lines) { Before = before, Unseen = unseen, UnseenFixed = unseenFixed };
         }
 
         /// <summary>분석하지 못한 것 알림에 더할 줄.</summary>
@@ -123,7 +146,7 @@ public sealed partial class WorkbenchViewModel
         var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) { Direct = l.Text.Direct } : null;
         Func<Window, bool>? clear = Document.Meta.Images.Any(i => i.Reading is not null) || Document.Meta.LastAnalysis is not null ? AskClearReadings : null;
         if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear, _llm.LinesSeePicture, _llm.FaithfulReading, _llm.AutoMend,
-                _llm.CaptionTags) is not { } start) return;
+                _llm.CaptionTags, _llm.CheckWithPicture) is not { } start) return;
         if (start.Reopen && last is { } reopen)
         {
             await ReopenAsync(reopen);
@@ -134,6 +157,7 @@ public sealed partial class WorkbenchViewModel
         _llm.FaithfulReading = start.Faithful;
         _llm.AutoMend = start.Mend;
         _llm.CaptionTags = start.CaptionTags;
+        _llm.CheckWithPicture = start.Check;
         if (start.Mode.Direct)
         {
             await DirectCoreAsync();
@@ -171,7 +195,7 @@ public sealed partial class WorkbenchViewModel
                 {
                     var linked = LinkedPages(pages);
                     var into = composing = new Composing(pages, linked) { Scenes = SentenceReading.UnmeantScenes(linked) };
-                    stopped = await ComposeRunAsync(into, separate, start.SeePicture, failures, job, status, cts.Token);
+                    stopped = await ComposeRunAsync(into, separate, start.SeePicture, failures, job, status, cts.Token, start.Check);
                 }
             }
         }
@@ -273,17 +297,25 @@ public sealed partial class WorkbenchViewModel
     /// <paramref name="seePicture"/>(설계 2026-12-24): 이어지는 작품은 줄거리 · 전제 · 장면 설명 뜻을 글 단계에서 받고 장면 문장 · 다듬기는 그림을 싣는 단계에서
     /// (모델을 한 번 더 켠다), 서로 다른 그림은 그림 단계 하나(<see cref="SeenLinesAsync"/>) — 뜻을 채울 장면 설명이 있을 때만 그 앞에 글 단계를 하나 더
     /// (그림 단계는 처리 칸이 하나라 여럿을 한꺼번에 못 옮긴다). 그 글 단계가 멈추면 뜻 없이 넘어간다(<paramref name="failures"/>에 한 줄).
-    /// 앞 단계가 멈추면 뒤 단계는 하지 않는다. 멈춘 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 올린다.</summary>
+    /// 앞 단계가 멈추면 뒤 단계는 하지 않는다. 멈춘 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 올린다.
+    /// <paramref name="check"/>: 다 쓴 뒤 그림과 맞대보기(설계 2026-12-26 E) — 그림을 안 보면 글 단계 뒤 그림 단계를 하나 더(그 단계가 멈추면 맞대보지 않고
+    /// <paramref name="failures"/>에 한 줄), 보면 그림 단계 끝에서(<see cref="CheckAsync"/>).</summary>
     internal async Task<string?> ComposeRunAsync(Composing into, bool separate, bool seePicture, List<string> failures, WorkJobViewModel job,
-        IProgress<string> status, CancellationToken ct)
+        IProgress<string> status, CancellationToken ct, bool check = false)
     {
         if (!seePicture)
-            return await RunPhaseAsync(LlmPhase.Text, async chat =>
-            {
-                if (separate) await ComposePicturesAsync(chat, into, job, ct);
-                else await ComposeAsync(chat, into, job, ct);
-                await ScenesMeaningAsync(Reader(chat), into, job, ct);
-            }, status, ct);
+        {
+            if (await RunPhaseAsync(LlmPhase.Text, async chat =>
+                {
+                    if (separate) await ComposePicturesAsync(chat, into, job, ct);
+                    else await ComposeAsync(chat, into, job, ct);
+                    await ScenesMeaningAsync(Reader(chat), into, job, ct);
+                }, status, ct) is { } stopped) return stopped;
+            if (check && SentenceReading.ToCheck(into.Current()) > 0 && !into.Answers.GaveUp
+                && await RunPhaseAsync(LlmPhase.Pages, chat => CheckAsync(NewReader(chat), into, story: !separate, failures, job, ct), status, ct) is { } skipped)
+                failures.Add($"그림과 맞대보기 — {skipped}. 맞대보지 않고 둡니다");
+            return null;
+        }
         if (!separate)
         {
             if (await RunPhaseAsync(LlmPhase.Text, async chat =>
@@ -295,7 +327,33 @@ public sealed partial class WorkbenchViewModel
         }
         else if (into.Scenes.Count > 0 && await RunPhaseAsync(LlmPhase.Text, chat => ScenesMeaningAsync(Reader(chat), into, job, ct), status, ct) is { } missed)
             failures.Add($"장면 설명 뜻 — {missed}. 뜻 없이 둡니다(읽은 내용 창의 [뜻 받기]로 받습니다)");
-        return await RunPhaseAsync(LlmPhase.Pages, chat => SeenLinesAsync(chat, into, separate, failures, job, ct), status, ct);
+        return await RunPhaseAsync(LlmPhase.Pages, chat => SeenLinesAsync(chat, into, separate, failures, job, ct, check), status, ct);
+    }
+
+    /// <summary>그림과 맞대보기(설계 2026-12-26 E): 지금 줄(<see cref="Composing.Current"/>)을 그림마다 맞대보고(<see cref="SentenceReading.CheckLinesAsync"/>),
+    /// 고칠 것으로 골랐으면 고친 줄까지 <see cref="Composing.Checks"/>에. 고친 줄은 다시 맞대보지 않는다. 서버가 멎어 줄 쓰기를 그만두었으면 하지 않는다.
+    /// 원본이 없거나 열리지 않는 그림은 <paramref name="failures"/>에 — 같은 그림을 앞 단계가 이미 적었으면 다시 적지 않는다.</summary>
+    private async Task CheckAsync(SentenceReading reader, Composing into, bool story, List<string> failures, WorkJobViewModel job, CancellationToken ct)
+    {
+        var current = into.Current();
+        int total = SentenceReading.ToCheck(current);
+        if (total == 0 || into.Answers.GaveUp) return;
+        var missed = new List<string>();
+        into.Checks = await reader.CheckLinesAsync(into.Linked, current, story, JpegOf(missed, LinePictureSide, "(그림과 맞대보지 못했습니다)"),
+            LineProgress(total, job, "그림과 맞대보기", "그림과 맞대보기"), ct);
+        lock (failures)
+            foreach (var miss in missed)
+                if (!failures.Any(f => f.StartsWith(miss[..(miss.IndexOf(" — ", StringComparison.Ordinal) + 3)], StringComparison.Ordinal))) failures.Add(miss);
+    }
+
+    /// <summary>JoyCaption만의 맞대보기(설계 2026-12-26 E): 맞대보기를 켰고 글 모델이 있으면(<paramref name="writerReady"/>) 그림 단계에서 짚기만 한다 —
+    /// JoyCaption과 견주려고 받은 문장이라 다른 모델이 고치지 않는다. 그 단계가 멈추면 맞대보지 않고 <paramref name="failures"/>에 한 줄.</summary>
+    internal async Task DirectCheckAsync(Composing into, List<string> failures, WorkJobViewModel job, IProgress<string> status, bool writerReady, CancellationToken ct)
+    {
+        if (!_llm.CheckWithPicture || !writerReady || SentenceReading.ToCheck(into.Current()) == 0 || into.Answers.GaveUp) return;
+        if (await RunPhaseAsync(LlmPhase.Pages, chat => CheckAsync(NewReader(chat, mend: _llm.AutoMend & ~IssueKinds.Unseen), into, story: false, failures, job, ct), status, ct)
+            is { } skipped)
+            failures.Add($"그림과 맞대보기 — {skipped}. 맞대보지 않고 둡니다");
     }
 
     /// <summary>JoyCaption이 쓴 장면 설명(<see cref="Composing.Scenes"/>)의 뜻을 글 모델이 옮긴다(설계 2026-12-24) — 읽은 내용 창에 보인다.
@@ -383,6 +441,7 @@ public sealed partial class WorkbenchViewModel
             if (stopped is null && SentenceReading.Unmeant(into.Answers.Lines) > 0 && _llm.IsReady(_llm.Writer)
                 && await RunLlmAsync(LlmPhase.Text, chat => DirectMeaningsAsync(chat, into, job, cts.Token), status, cts.Token) is { } missed)
                 failures.Add($"문장 뜻 — {missed}. 뜻 없이 넣습니다(확인 창의 [뜻 받기]로 받습니다)");
+            if (stopped is null) await DirectCheckAsync(into, failures, job, status, _llm.IsReady(_llm.Writer), cts.Token);
         }
         catch (OperationCanceledException) { stopped = "멈췄습니다"; }
         catch (ObjectDisposedException) when (_closed) { stopped = "창을 닫았습니다"; }
@@ -629,8 +688,9 @@ public sealed partial class WorkbenchViewModel
     private static string LinesContext(Composing into) => into.Premises.FirstOrDefault()?.En ?? "";
 
     /// <summary>문장 쓸 때 그림도 보기(설계 2026-12-24): 그림을 싣는 서버에서 쪽마다 그 그림을 실어 장면 문장을 하나씩 쓰고, 같은 서버에서 하나씩 다듬는다
-    /// (다듬기는 글만 — 문제 낱말만 고친다). 원본이 없거나 열리지 않는 그림은 묘사만으로 쓰고 <paramref name="failures"/>에 적는다.</summary>
-    internal async Task SeenLinesAsync(ILlmChat chat, Composing into, bool separate, List<string> failures, WorkJobViewModel job, CancellationToken ct)
+    /// (다듬기는 글만 — 문제 낱말만 고친다). 원본이 없거나 열리지 않는 그림은 묘사만으로 쓰고 <paramref name="failures"/>에 적는다.
+    /// <paramref name="check"/>: 끝에 같은 단계에서 그림과 맞대보기(<see cref="CheckAsync"/>).</summary>
+    internal async Task SeenLinesAsync(ILlmChat chat, Composing into, bool separate, List<string> failures, WorkJobViewModel job, CancellationToken ct, bool check = false)
     {
         var reader = Reader(chat);
         var pictureOf = JpegOf(failures, LinePictureSide, "(그림 없이 묘사만으로 썼습니다)");
@@ -638,6 +698,7 @@ public sealed partial class WorkbenchViewModel
         if (separate) await reader.PictureLinesAsync(into.Linked, into.Answers, progress, ct, pictureOf);
         else await reader.LinesAsync(LinesContext(into), into.Linked, into.Answers, progress, ct, pictureOf);
         await MendAsync(reader, into, story: !separate, job, ct, oneAtATime: true);
+        if (check) await CheckAsync(reader, into, story: !separate, failures, job, ct);
     }
 
     /// <summary>2단계(서로 다른 그림): 줄거리와 전제를 묻지 않고 카드에 연결된 그림마다 한 문장. 답을 못 읽은 그림은 빈 문장으로 남겨 확인 창에서 알린다.</summary>
@@ -669,10 +730,11 @@ public sealed partial class WorkbenchViewModel
     /// <summary>앱에서 문장 분석(<see cref="SentenceReading"/>)을 만드는 유일한 곳: 읽지 못한 답을 남기고(<see cref="LogUnreadable"/>),
     /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>) · JoyCaption 태그(<see cref="LlmService.CaptionTags"/>)를 싣는다.
     /// 장면 문장을 묻는 쪽은 <see cref="Reader"/>로 켜진 축 · 카드 태그도 함께.</summary>
-    internal SentenceReading NewReader(ILlmChat chat, Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null) =>
+    /// <param name="mend">고칠 문제 종류(없으면 첫 창에서 고른 것, <see cref="LlmService.AutoMend"/>).</param>
+    internal SentenceReading NewReader(ILlmChat chat, Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null, IssueKinds? mend = null) =>
         new(chat)
         {
-            Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = Casts(), Log = LogUnreadable, Faithful = _llm.FaithfulReading, Mend = _llm.AutoMend,
+            Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = Casts(), Log = LogUnreadable, Faithful = _llm.FaithfulReading, Mend = mend ?? _llm.AutoMend,
             CaptionTagsOf = _llm.CaptionTags ? CaptionTags() : null,
         };
 
@@ -785,7 +847,7 @@ public sealed partial class WorkbenchViewModel
             var premises = text.Premises.Select(Premise).ToList();
             host.Premise = () => premises.FirstOrDefault(p => p.Use && p.Fix.En.Trim().Length > 0)?.Fix.En.Trim() ?? "";
             var facts = text.Facts;
-            var setup = WithRetryChoice(new ReviewSetup(ReviewRows(text.Lines, host, text.Before), ImageFileOf, Doubts)
+            var setup = WithRetryChoice(new ReviewSetup(ReviewRows(text.Lines, host, text.Before, text.UnseenFixed), ImageFileOf, rows => Doubts(rows, text.Unseen))
             {
                 Premises = premises,
                 StoryKo = facts?.StoryKo ?? "",
@@ -795,7 +857,7 @@ public sealed partial class WorkbenchViewModel
                 NewPremise = Premise,
                 Session = session,
                 LineWeight = _main.SceneSentenceWeight,
-                Keep = state => KeepReview(ImagesKind.Story, facts, text.Edited, state, seen: text.Seen),
+                Keep = state => KeepReview(ImagesKind.Story, facts, text.Edited, state, seen: text.Seen, unseen: text.Unseen),
             }, host);
             choice = text.Lines.Count == 0 && text.Premises.Count == 0 && facts is null ? null : SentenceReviewWindow.Ask(OwnerWindow, setup);
         }
@@ -844,8 +906,10 @@ public sealed partial class WorkbenchViewModel
     private ReviewFixHost ReviewHost(FixSession session, IReadOnlyList<PageNote> pages, bool story, bool direct = false, bool seen = false) =>
         new(this, session, pages.ToDictionary(p => p.ImageId, StringComparer.Ordinal), story, direct, seen);
 
-    /// <summary>확인 창의 줄: 작업대 쪽 순서대로, 이야기 쪽은 흐리게. <paramref name="before"/>에 있는 줄은 앱이 고친 것 — 고친 문장으로 시작하고 ↶로 처음 문장.</summary>
-    private List<ReviewRow> ReviewRows(IReadOnlyDictionary<string, SceneLine> lines, ReviewFixHost host, IReadOnlyDictionary<string, SceneLine>? before = null) =>
+    /// <summary>확인 창의 줄: 작업대 쪽 순서대로, 이야기 쪽은 흐리게. <paramref name="before"/>에 있는 줄은 앱이 고친 것 — 고친 문장으로 시작하고 ↶로 처음 문장.
+    /// <paramref name="unseenFixed"/>: 그 가운데 그림에 없는 것을 고친 줄(알림에 그 종류를 보인다).</summary>
+    private List<ReviewRow> ReviewRows(IReadOnlyDictionary<string, SceneLine> lines, ReviewFixHost host, IReadOnlyDictionary<string, SceneLine>? before = null,
+        IReadOnlySet<string>? unseenFixed = null) =>
         Document.Meta.Images.Where(i => lines.ContainsKey(i.Id))
             .OrderBy(i => i.DisplayName, Comparer<string>.Create(PageOrder.Compare))
             .Select(i =>
@@ -860,13 +924,14 @@ public sealed partial class WorkbenchViewModel
                     ExtraText = "읽은 내용",
                     ExtraCommand = ReadingCommand(i.Id, host, () => fix!),
                 };
-                if (original is not null && fix.Current.Source == FixSource.Auto) fix.Message = AutoMessage(original.En, noMeaning: line.Ko.Length == 0);
+                if (original is not null && fix.Current.Source == FixSource.Auto)
+                    fix.Message = AutoMessage(original.En, noMeaning: line.Ko.Length == 0, unseen: unseenFixed?.Contains(i.Id) == true);
                 return new ReviewRow(i.Id, i.DisplayName, fix, ThumbnailOf, story: !line.NudeOrSex);
             })
             .ToList();
 
-    /// <summary>앱이 고친 줄의 알림: 처음 문장에서 무엇을 고쳤는지 · ↶ · 뜻을 못 받았으면 [뜻 받기].</summary>
-    private static string AutoMessage(string originalEn, bool noMeaning)
+    /// <summary>앱이 고친 줄의 알림: 처음 문장에서 무엇을 고쳤는지(<paramref name="unseen"/>: 그림에 없는 것도) · ↶ · 뜻을 못 받았으면 [뜻 받기].</summary>
+    private static string AutoMessage(string originalEn, bool noMeaning, bool unseen = false)
     {
         var issues = LineIssues.Of(originalEn);
         var what = new List<string>();
@@ -874,20 +939,31 @@ public sealed partial class WorkbenchViewModel
         if (issues.Absent.Count > 0) what.Add("없는 것을 말하는 말");
         if (issues.Vague.Count > 0) what.Add("추측 · 추상 말");
         if (issues.Inside.Count > 0) what.Add("몸속 보기");
+        if (unseen) what.Add("그림에 없는 것");
         return $"앱이 고쳤습니다{(what.Count > 0 ? $"({string.Join(" · ", what)})" : "")} — 처음 문장은 ↶로 돌아갑니다." + (noMeaning ? " 뜻은 [뜻 받기]로." : "");
     }
 
     /// <summary>앱이 고친 판에 있는 줄의 까닭(확인할 것).</summary>
     internal const string AutoFixedDoubt = "앱이 고친 문장";
 
+    /// <summary>그림과 맞대보기가 짚은 곳의 까닭 머리(확인할 것).</summary>
+    internal const string UnseenDoubt = "그림과 다른 곳";
+
     /// <summary>확인해 볼 것(이야기 쪽을 뺀 줄로). 앱이 고친 판에 있는 줄은 <see cref="AutoFixedDoubt"/>도.</summary>
-    private IReadOnlyDictionary<string, IReadOnlyList<string>> Doubts(IReadOnlyList<ReviewRow> rows)
+    private IReadOnlyDictionary<string, IReadOnlyList<string>> Doubts(IReadOnlyList<ReviewRow> rows) => Doubts(rows, null);
+
+    /// <param name="unseen">그림과 맞대보기가 짚은 곳(그림 Id → 말) — 그 줄의 지금 글에 남은 것만 "<see cref="UnseenDoubt"/>: '…'"로(손으로 고쳐 없앴으면 보이지 않는다).</param>
+    private IReadOnlyDictionary<string, IReadOnlyList<string>> Doubts(IReadOnlyList<ReviewRow> rows, IReadOnlyDictionary<string, IReadOnlyList<string>>? unseen)
     {
         var images = Document.Meta.Images.ToDictionary(i => i.Id, StringComparer.Ordinal);
         var found = PictureLineCheck.Find(rows.Where(r => images.ContainsKey(r.ImageId)).Select(r => (images[r.ImageId], r.Fix.En)).ToList());
         var auto = rows.Where(r => r.Fix.Current.Source == FixSource.Auto).Select(r => r.ImageId).ToList();
-        if (auto.Count == 0) return found;
+        var left = unseen is not { Count: > 0 } ? []
+            : rows.Select(r => (r.ImageId, Left: unseen.TryGetValue(r.ImageId, out var said) ? PictureCheck.Remaining(r.Fix.En, said) : []))
+                .Where(r => r.Left.Count > 0).ToList();
+        if (auto.Count == 0 && left.Count == 0) return found;
         var all = new Dictionary<string, IReadOnlyList<string>>(found, StringComparer.Ordinal);
+        foreach (var (id, said) in left) all[id] = [.. all.GetValueOrDefault(id, []), $"{UnseenDoubt}: " + string.Join(" · ", said.Select(s => $"'{s}'"))];
         foreach (var id in auto) all[id] = [.. all.GetValueOrDefault(id, []), AutoFixedDoubt];
         return all;
     }
@@ -953,13 +1029,13 @@ public sealed partial class WorkbenchViewModel
     internal ReviewSetup PicturesReviewOf(TextResult text, IReadOnlyList<PageNote> pages, FixSession session, int storyCardsOff = 0)
     {
         var host = ReviewHost(session, pages, story: false, direct: text.Direct, seen: text.Seen);
-        return WithRetryChoice(new ReviewSetup(ReviewRows(text.Lines, host, text.Before), ImageFileOf, Doubts)
+        return WithRetryChoice(new ReviewSetup(ReviewRows(text.Lines, host, text.Before, text.UnseenFixed), ImageFileOf, rows => Doubts(rows, text.Unseen))
         {
             StoryCardsOff = storyCardsOff,
             OldPremises = Document.Meta.AutoSentences.Count(a => a.ImageId is null && !a.ByUser),
             Session = session,
             LineWeight = _main.SceneSentenceWeight,
-            Keep = state => KeepReview(ImagesKind.Separate, null, text.Edited, state, text.Direct, text.Seen),
+            Keep = state => KeepReview(ImagesKind.Separate, null, text.Edited, state, text.Direct, text.Seen, text.Unseen),
         }, host);
     }
 
@@ -973,6 +1049,7 @@ public sealed partial class WorkbenchViewModel
             Edited = text.Edited.ToList(),
             Direct = text.Direct,
             Seen = text.Seen,
+            Unseen = text.Unseen,
         };
 
     /// <summary>지난 결과로 남긴다: 문서(되돌리기와 상관없이)와 레시피 폴더의 파일(레시피를 저장하지 않아도 다음에 열리게). 파일은 뒤에서 차례로 쓴다.</summary>
@@ -990,11 +1067,15 @@ public sealed partial class WorkbenchViewModel
     /// <summary>쓰고 있는 지난 결과 파일이 끝나길 기다린다(점검 · 닫기 전).</summary>
     internal void WaitForAnalysisWrite() => _analysisWrite.Wait();
 
-    /// <summary>확인 창을 닫을 때(넣기 · 취소): 창의 지금 글로 지난 결과를 바꾼다.</summary>
-    private void KeepReview(ImagesKind kind, StoryFacts? facts, IReadOnlySet<string> before, ReviewState state, bool direct = false, bool seen = false)
+    /// <summary>확인 창을 닫을 때(넣기 · 취소): 창의 지금 글로 지난 결과를 바꾼다. 맞대보기가 짚은 곳(<paramref name="unseen"/>)은 남은 줄 것만 그대로 —
+    /// 다시 열면 그때의 글에 남은 것만 보인다.</summary>
+    private void KeepReview(ImagesKind kind, StoryFacts? facts, IReadOnlySet<string> before, ReviewState state, bool direct = false, bool seen = false,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? unseen = null)
     {
         var edited = before.Concat(state.Edited).Where(state.Lines.ContainsKey).Distinct(StringComparer.Ordinal).ToList();
-        KeepAnalysis(new SavedAnalysis(kind, DateTime.Now, facts, state.Premises, state.Lines, state.LinesPremise) { Edited = edited, Direct = direct, Seen = seen });
+        var said = (unseen ?? new Dictionary<string, IReadOnlyList<string>>()).Where(u => state.Lines.ContainsKey(u.Key))
+            .ToDictionary(u => u.Key, u => u.Value, StringComparer.Ordinal);
+        KeepAnalysis(new SavedAnalysis(kind, DateTime.Now, facts, state.Premises, state.Lines, state.LinesPremise) { Edited = edited, Direct = direct, Seen = seen, Unseen = said });
     }
 
     /// <summary>지난 결과를 지금 문서에 맞춰: 지금 없는 그림은 뺀다(<c>Dropped</c>). 남은 그림도 전제도 없으면 null.</summary>
@@ -1015,6 +1096,7 @@ public sealed partial class WorkbenchViewModel
             Edited = saved.Edited.Where(lines.ContainsKey).ToHashSet(StringComparer.Ordinal),
             Direct = saved.Direct,
             Seen = saved.Seen,
+            Unseen = saved.Unseen.Where(u => lines.ContainsKey(u.Key)).ToDictionary(u => u.Key, u => u.Value, StringComparer.Ordinal),
         };
         return (saved.Kind, text, pages, saved.Lines.Count - lines.Count);
     }
