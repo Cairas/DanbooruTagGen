@@ -69,7 +69,8 @@ internal static partial class Checks
             Expect("여러 줄을 함께(많아야 4)", quick.MaxInFlight >= 2 && quick.MaxInFlight <= ChatParallel.MaxParallel, $"동시 {quick.MaxInFlight}");
             Expect("답은 제 줄에", mine.Count == FasterTexts.Length && mine.Select(r => r.Fix.En).SequenceEqual(FasterTexts.Select(t => t + ", her skin wet with sweat")),
                 string.Join(" | ", mine.Select(r => r.Fix.En)));
-            Expect("끝 문구 · 걸린 시간", Find<TextBlock>(window).Any(t => t.Text.StartsWith("6줄 중 6줄이 바뀌었습니다. 걸린 시간 ", StringComparison.Ordinal)));
+            Expect("끝 문구 · 걸린 시간(켜 둔 모델)", Find<TextBlock>(window).Any(t => t.Text.StartsWith("6줄 중 6줄이 바뀌었습니다. 걸린 시간 ", StringComparison.Ordinal)
+                && !t.Text.Contains("모델 켜기", StringComparison.Ordinal)));
             await Do("안 바뀐 줄만 체크(다 바뀜)", () => Click(Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.UnchangedText))), window);
             Expect("바뀐 줄은 체크가 꺼짐", mine.All(r => !r.Use));
             window.Close();

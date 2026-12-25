@@ -322,7 +322,7 @@ public sealed class SentenceWriterWindow : Window
         if (!_closed && window.Chosen is { } idea) UseIdea(idea);
     }
 
-    internal IdeasWindow NewIdeasWindow() => new((shown, ct) => _host.IdeasAsync(shown, ct), _keptIdeas);
+    internal IdeasWindow NewIdeasWindow() => new((shown, ct) => _host.IdeasAsync(shown, ct), _keptIdeas) { IsModelOn = () => _host.IsModelOn };
 
     /// <summary>제안 창이 닫힌 뒤: 보인 제안 중 고르지 않은 것을 기억한다(다음에 열면 모델 없이 바로).</summary>
     internal void AfterIdeas(IdeasWindow window) => _keptIdeas = window.Shown.Where(i => !Equals(i, window.Chosen)).ToList();
@@ -523,6 +523,7 @@ public sealed class SentenceWriterWindow : Window
             }
         Run(async ct =>
         {
+            bool started = !_host.IsModelOn;
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var shown = _rows.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
             if (newWords.Count > 0 && !spread)
@@ -555,7 +556,7 @@ public sealed class SentenceWriterWindow : Window
             }, ct);
             if (_closed) return;
             var batch = result.Batch;
-            _status.Text = WriterReport.Bulk(result, count) + " " + WriterReport.Took(watch.Elapsed) + Understood(batch);
+            _status.Text = WriterReport.Bulk(result, count) + " " + WriterReport.Took(watch.Elapsed, started) + Understood(batch);
             if (batch.Candidates.Count == 0 && result.Stop == WriterBulkStop.Failed) return;
             ShowRepeats(spread ? Array.Empty<WriterRepeat>() : batch.Repeats, spread ? Array.Empty<string>() : _banned.ToList(),
                 spread ? Array.Empty<string>() : _alsoAvoid.ToList());

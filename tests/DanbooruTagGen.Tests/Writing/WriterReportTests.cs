@@ -88,4 +88,11 @@ public class WriterReportTests
     [InlineData(75_000, "걸린 시간 1분 15초.")]
     public void Took_SaysHowLong(int ms, string text) =>
         Assert.Equal(text, WriterReport.Took(TimeSpan.FromMilliseconds(ms)));
+
+    // 모델이 꺼져 있었으면 켜는 시간이 섞였다고 밝힌다 — 사용자가 알려 주는 속도를 둘로 나눠 볼 수 있게.
+    [Theory]
+    [InlineData(42400, "걸린 시간 42초(모델 켜기 포함).")]
+    [InlineData(75000, "걸린 시간 1분 15초(모델 켜기 포함).")]
+    public void Took_SaysWhenTheModelWasStarted(int ms, string text) =>
+        Assert.Equal(text, WriterReport.Took(TimeSpan.FromMilliseconds(ms), started: true));
 }

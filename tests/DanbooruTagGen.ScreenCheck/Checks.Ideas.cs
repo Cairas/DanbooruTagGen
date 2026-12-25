@@ -22,7 +22,8 @@ internal static partial class Checks
             ? [new("새 변주 축", new WriteToNewAxis()), new("새 장면 카드 — 점검 묶음", new WriteToNewCard(_bundle))]
             : [new("새 변주 축", new WriteToNewAxis())];
 
-        public bool IsModelOn => true;
+        public bool ModelOn { get; set; } = true;
+        public bool IsModelOn => ModelOn;
 
         public Task<WriterBulkResult> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread, IReadOnlyList<string> shown, int count,
             IReadOnlyList<string> banned, Action<WriterBatch> onBatch, CancellationToken ct)
@@ -106,12 +107,14 @@ internal static partial class Checks
         await Do("제안 채우기 — 새 장면", () => writer.UseIdea(cardIdea), writer);
         Expect("자리는 묶음의 새 카드 · 요청은 제안", target.SelectedItem is WriterTargetOption { Target: WriteToNewCard } && request.Text == cardIdea.Request, request.Text);
         Expect("넣을 이름을 알림", Find<TextBlock>(writer).Any(t => t.Text.Contains("'보물 더미 위' 이름의 새 장면 카드", StringComparison.Ordinal)));
-        await MakeAndInsertAsync(writer, checkTime: true);
+        host.ModelOn = false;
+        await MakeAndInsertAsync(writer, started: true);
+        host.ModelOn = true;
         Expect("새 카드 이름은 제안 이름", host.Inserted.LastOrDefault() is WriteToNewCard { Label: "보물 더미 위" }, $"{host.Inserted.LastOrDefault()}");
 
         await Do("제안 채우기 — 축", () => writer.UseIdea(axisIdea), writer);
         Expect("자리는 새 변주 축", target.SelectedItem is WriterTargetOption { Target: WriteToNewAxis } && request.Text == axisIdea.Request);
-        await MakeAndInsertAsync(writer);
+        await MakeAndInsertAsync(writer, started: false);
         Expect("새 축 이름은 제안 이름", host.Inserted.LastOrDefault() is WriteToNewAxis { Label: "땀과 열기" }, $"{host.Inserted.LastOrDefault()}");
 
         await Do("요청 고쳐 쓰기", () => request.Text = "온몸이 땀범벅", writer);
@@ -129,10 +132,13 @@ internal static partial class Checks
             string.Join(" / ", Find<TextBlock>(reopened).Select(t => t.Text).Take(4)));
         var fresh = new ExpressionIdea("젖은 시트", "시트가 땀으로 젖어 몸에 붙게", IdeaPlace.Axis);
         host.Replies.Enqueue(new(new IdeasResult([fresh], 0, WriterFailure.None), null));
+        host.ModelOn = false;
         await Do("다시 제안(기억한 것 빼고)", () => Click(Find<Button>(reopened).First(b => Equals(b.Content, IdeasWindow.AgainText))), reopened,
             () => reopened.Pending.IsCompleted && host.Asked.Count == asked + 1);
         Expect("기억한 이름도 빼라고 알림 · 새 것은 위", host.Asked[^1].Contains("거친 숨") && host.Asked[^1].Contains("땀과 열기")
             && reopened.Shown.SequenceEqual([fresh, newIdea, axisIdea]), string.Join(" / ", reopened.Shown.Select(i => i.Label)));
+        Expect("모델이 꺼져 있었으면 켜기 포함이라고", Find<TextBlock>(reopened).Any(t => t.Text.Contains("(모델 켜기 포함)", StringComparison.Ordinal)));
+        host.ModelOn = true;
         reopened.Close();
         writer.AfterIdeas(reopened);
         Expect("닫아도 받은 것은 기억", writer.KeptIdeas.SequenceEqual([fresh, newIdea, axisIdea]));
@@ -157,10 +163,13 @@ internal static partial class Checks
         await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
     }
 
-    private static async Task MakeAndInsertAsync(SentenceWriterWindow writer, bool checkTime = false)
+    /// <param name="started">null이 아니면 결과 줄의 걸린 시간과, 모델을 켰다는 말이 붙었는지(꺼져 있었으면 true)를 본다.</param>
+    private static async Task MakeAndInsertAsync(SentenceWriterWindow writer, bool? started = null)
     {
         await Do("만들기", () => Click(Find<Button>(writer).First(b => Equals(b.Content, "만들기"))), writer, () => writer.Pending.IsCompleted);
-        if (checkTime) Expect("만들기 결과에 걸린 시간", Find<TextBlock>(writer).Any(t => t.Text.Contains("걸린 시간", StringComparison.Ordinal)));
+        if (started is { } on)
+            Expect(on ? "만들기 결과에 걸린 시간 · 모델 켜기 포함" : "만들기 결과에 걸린 시간(켜 둔 모델)", Find<TextBlock>(writer).Any(t => t.Text.Contains("걸린 시간", StringComparison.Ordinal)
+                && t.Text.Contains("(모델 켜기 포함)", StringComparison.Ordinal) == on), string.Join(" / ", Find<TextBlock>(writer).Select(t => t.Text).Where(t => t.Contains("걸린", StringComparison.Ordinal))));
         await Do("모두 선택", () => Click(Find<Button>(writer).First(b => Equals(b.Content, "모두 선택"))), writer);
         await Do("넣기", () => Click(Find<Button>(writer).First(b => b.Content is string s && s.StartsWith("넣기", StringComparison.Ordinal))), writer);
     }
