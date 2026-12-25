@@ -428,30 +428,46 @@ public sealed partial class WorkbenchViewModel
         return null;
     }
 
-    /// <summary>카드 ⋯ [이미지 떼기]: 연결만 끊는다. 태그는 그대로, 이미지는 "연결 없는 이미지"로 남아 다른 카드에 붙이거나 지울 수 있다.</summary>
-    internal void DetachCardImage(int slotIndex, int altOrdinal, int groupIndex)
+    /// <summary>카드 ⋯ [이미지 떼기] · 고른 카드 [이미지 떼기](설계 2026-12-26 J — 수백 장도 되돌리기 한 번): 연결만 끊는다. 태그는 그대로,
+    /// 이미지는 "연결 없는 이미지"로 남아 다른 카드에 붙이거나 지울 수 있다.</summary>
+    internal void DetachCardImages(int slotIndex, IReadOnlyList<int> groupIndexes)
     {
-        var card = ((AlternativeSlot)Document.Recipe.Slots[slotIndex]).Groups[groupIndex];
-        int removed = Document.Meta.SceneLinks.RemoveAll(l => ReferenceEquals(SceneLinks.Resolve(Document.Recipe, l), card));
-        if (removed == 0) return;
-        StatusText = $"'{card.Label}'에서 이미지를 뗐습니다(태그는 그대로입니다).";
+        var groups = ((AlternativeSlot)Document.Recipe.Slots[slotIndex]).Groups;
+        var cards = groupIndexes.Select(g => groups[g]).ToHashSet(ReferenceEqualityComparer.Instance);
+        int removed = Document.Meta.SceneLinks.RemoveAll(l => SceneLinks.Resolve(Document.Recipe, l) is { } card && cards.Contains(card));
+        if (removed == 0)
+        {
+            if (groupIndexes.Count > 1) StatusText = $"고른 카드 {groupIndexes.Count}장에 이어진 이미지가 없습니다.";
+            return;
+        }
+        StatusText = groupIndexes.Count == 1 ? $"'{groups[groupIndexes[0]].Label}'에서 이미지를 뗐습니다(태그는 그대로입니다)."
+            : $"카드에서 이미지 {removed}장을 뗐습니다(태그는 그대로 · 이미지는 '연결 없는 이미지'로 · Ctrl+Z로 한 번에 되돌리기).";
         Commit("이미지 떼기");
     }
 
-    /// <summary>카드 ⋯ [이 카드 다시 분석]: 저장해 둔 점수로 이 카드 이미지의 태그를 다시 넣는다(모델은 다시 돌리지 않는다).
-    /// 레시피 어디에도 없는 태그(손으로 지운 것)의 고정 표시를 풀어 되살리고, 다른 자리로 옮긴 태그는 그대로 둔다.</summary>
-    internal void ReanalyzeCard(int slotIndex, int altOrdinal, int groupIndex)
+    /// <summary>카드 ⋯ [이 카드 다시 분석] · 고른 카드 [저장한 점수로 다시 분석](설계 2026-12-26 J — 수백 장도 되돌리기 한 번): 저장해 둔 점수로 그 카드들 이미지의
+    /// 태그를 다시 넣는다(모델은 다시 돌리지 않는다). 레시피 어디에도 없는 태그(손으로 지운 것)의 고정 표시를 풀어 되살리고, 다른 자리로 옮긴 태그는 그대로 둔다.</summary>
+    internal void ReanalyzeCards(int slotIndex, IReadOnlyList<int> groupIndexes)
     {
         var recipe = Document.Recipe;
         var meta = Document.Meta;
-        var card = ((AlternativeSlot)recipe.Slots[slotIndex]).Groups[groupIndex];
-        var link = meta.SceneLinks.FirstOrDefault(l => ReferenceEquals(SceneLinks.Resolve(recipe, l), card));
-        var image = link is null ? null : meta.Images.FirstOrDefault(i => i.Id == link.ImageId);
-        if (image is null) { StatusText = "이 카드에는 분석한 이미지가 없습니다."; return; }
+        var groups = ((AlternativeSlot)recipe.Slots[slotIndex]).Groups;
+        var imageOf = new Dictionary<AlternativeGroup, string>(ReferenceEqualityComparer.Instance);
+        foreach (var link in meta.SceneLinks)
+            if (SceneLinks.Resolve(recipe, link) is { } linked) imageOf.TryAdd(linked, link.ImageId);
+        var images = meta.Images.ToDictionary(i => i.Id, StringComparer.Ordinal);
+        var cards = groupIndexes.Select(g => groups[g])
+            .Select(card => (Card: card, Image: imageOf.TryGetValue(card, out var id) ? images.GetValueOrDefault(id) : null))
+            .Where(p => p.Image is not null).ToList();
+        if (cards.Count == 0)
+        {
+            StatusText = groupIndexes.Count == 1 ? "이 카드에는 분석한 이미지가 없습니다." : $"고른 카드 {groupIndexes.Count}장에 분석한 이미지가 없습니다.";
+            return;
+        }
 
         var present = CandidateKeys.Collect(AllRecipeRaws(Context));
         float threshold = meta.Settings.Threshold;
-        foreach (var tag in image.General.Where(kv => kv.Value > threshold).Select(kv => kv.Key))
+        foreach (var tag in cards.SelectMany(p => p.Image!.General.Where(kv => kv.Value > threshold).Select(kv => kv.Key)).Distinct())
         {
             var keys = CandidateKeys.Of(tag).ToList();
             if (keys.Any(present.Contains)) continue;
@@ -459,7 +475,9 @@ public sealed partial class WorkbenchViewModel
             meta.Excluded.RemoveAll(e => CandidateKeys.Of(e.Tag).Any(keys.Contains));
         }
         WorkbenchAssembler.Resplit(recipe, meta, meta.Settings, Context);
-        StatusText = $"'{card.Label}'을(를) 저장해 둔 점수로 다시 나눴습니다.";
+        int none = groupIndexes.Count - cards.Count;
+        StatusText = groupIndexes.Count == 1 ? $"'{cards[0].Card.Label}'을(를) 저장해 둔 점수로 다시 나눴습니다."
+            : $"카드 {cards.Count}장을 저장해 둔 점수로 다시 나눴습니다" + (none > 0 ? $"(이미지 없는 {none}장은 그대로)" : "") + " — Ctrl+Z로 한 번에 되돌립니다.";
         Commit("카드 다시 분석");
     }
 
@@ -484,11 +502,14 @@ public sealed partial class WorkbenchViewModel
         return true;
     }
 
-    /// <summary>[지우기]: 분석 기록에서 뺀다(태그와 썸네일 파일은 그대로 — 되돌리기로 살릴 수 있게).</summary>
-    internal void DeleteOrphan(AnalyzedImage image)
+    /// <summary>[지우기]: 고른 이미지를 분석 기록에서 뺀다(설계 2026-12-26 J — 수백 장도 되돌리기 한 번). 태그와 썸네일 파일은 그대로 — 되돌리기로 살릴 수 있게.</summary>
+    internal void DeleteOrphans(IReadOnlyList<AnalyzedImage> images)
     {
-        if (Document.Meta.Images.RemoveAll(i => i.Id == image.Id) == 0) return;
-        StatusText = $"이미지 '{image.DisplayName}'을(를) 지웠습니다(Ctrl+Z로 되돌리기).";
+        var ids = images.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        var gone = Document.Meta.Images.Where(i => ids.Contains(i.Id)).ToList();
+        if (gone.Count == 0) return;
+        Document.Meta.Images.RemoveAll(i => ids.Contains(i.Id));
+        StatusText = gone.Count == 1 ? $"이미지 '{gone[0].DisplayName}'을(를) 지웠습니다(Ctrl+Z로 되돌리기)." : $"이미지 {gone.Count}장을 지웠습니다(Ctrl+Z로 한 번에 되돌리기).";
         Commit("이미지 지우기");
     }
 

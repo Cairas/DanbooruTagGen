@@ -240,6 +240,36 @@ public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemo
     [RelayCommand]
     private Task RemakePicked() => _owner.RemakePickedAsync(SlotIndex, PickedIndexes);
 
+    /// <summary>고른 카드를 저장해 둔 점수로 다시 나눈다(설계 2026-12-26 J — 모델은 돌리지 않음, 되돌리기 한 번).</summary>
+    [RelayCommand]
+    private void ReanalyzePicked() => _owner.ReanalyzeCards(SlotIndex, PickedIndexes);
+
+    /// <summary>고른 카드에서 이미지를 뗀다(태그는 그대로, 되돌리기 한 번).</summary>
+    [RelayCommand]
+    private void DetachPicked() => _owner.DetachCardImages(SlotIndex, PickedIndexes);
+
+    /// <summary>고른 카드의 비중을 한 번에 정한다(1~99 — 고른 카드가 모두 같은 비중이면 그 수로 시작).</summary>
+    [RelayCommand]
+    private void WeighPicked()
+    {
+        var picked = Cards.Where(c => c.IsPicked).ToList();
+        if (picked.Count == 0) return;
+        var weights = picked.Where(c => c.Weight > 0).Select(c => c.Weight).Distinct().ToList();
+        if (_owner.AskText("고른 카드 비중", $"고른 카드 {picked.Count}장의 비중(1~{WorkbenchViewModel.MaxSceneWeight}, 꺼진 카드는 켤 때의 비중)", weights.Count == 1 ? $"{weights[0]}" : "") is not { } text) return;
+        if (WeightOf(text) is not { } weight)
+        {
+            _owner.StatusText = WeightHint;
+            return;
+        }
+        _owner.SetGroupsWeight(SlotIndex, AltOrdinal, picked.Select(c => c.GroupIndex).ToList(), weight);
+    }
+
+    internal static readonly string WeightHint = $"비중은 1~{WorkbenchViewModel.MaxSceneWeight} 사이 숫자로 넣습니다(끄려면 [끄기]).";
+
+    /// <summary>[비중…]에 넣은 글 → 비중(1~<see cref="WorkbenchViewModel.MaxSceneWeight"/>). 숫자가 아니거나 범위 밖이면 null — 0으로 끄지 않는다(끄기는 [끄기]).</summary>
+    internal static int? WeightOf(string text) =>
+        int.TryParse(text.Trim(), out int weight) && weight is >= 1 and <= WorkbenchViewModel.MaxSceneWeight ? weight : null;
+
     /// <summary>그림이 이어진 카드가 있다 — [문장 확인 창]을 보인다.</summary>
     public bool HasLinks => Cards.Any(c => c.HasLink);
 
@@ -642,10 +672,10 @@ public sealed partial class SceneCardViewModel : ObservableObject, ITagTarget
     private Task ReplaceImage() => _owner.ReplaceCardImageAsync(SlotIndex, GroupIndex);
 
     [RelayCommand]
-    private void DetachImage() => _owner.DetachCardImage(SlotIndex, AltOrdinal, GroupIndex);
+    private void DetachImage() => _owner.DetachCardImages(SlotIndex, [GroupIndex]);
 
     [RelayCommand]
-    private void Reanalyze() => _owner.ReanalyzeCard(SlotIndex, AltOrdinal, GroupIndex);
+    private void Reanalyze() => _owner.ReanalyzeCards(SlotIndex, [GroupIndex]);
 
     /// <summary>이 카드 그림에서 모델이 읽은 것을 보고 고친다 · 다시 읽는다.</summary>
     [RelayCommand]

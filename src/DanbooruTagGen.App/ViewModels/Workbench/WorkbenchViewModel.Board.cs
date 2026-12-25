@@ -20,7 +20,7 @@ public sealed partial class WorkbenchViewModel
     private const string HandMovedReason = "손으로 옮김";
     private const string ExistingReason = "기존 레시피";
     private const string SceneLabelBase = "장면";
-    private const int MaxSceneWeight = 99;
+    internal const int MaxSceneWeight = 99;
 
     /// <summary>장면 묶음이 이보다 많은 카드를 가지면 처음부터 목록 보기로 연다(카드가 화면을 다 덮지 않게).</summary>
     private const int ListViewAbove = 8;
@@ -742,6 +742,39 @@ public sealed partial class WorkbenchViewModel
         }
         if (groupIndexes.Count > 1) StatusText = $"카드 {targets.Count}장을 {(on ? "켰습니다" : "껐습니다")}(Ctrl+Z로 되돌릴 수 있습니다).";
         Commit(on ? "장면 켜기" : "장면 끄기");
+    }
+
+    /// <summary>고른 카드의 비중을 한 번에(설계 2026-12-26 J — 되돌리기 한 번, 1~<see cref="MaxSceneWeight"/>). 꺼진 카드는 꺼진 채로 두고 켤 때의 비중만 바꾼다
+    /// (끄기는 사람이 고른 것이라). 이미 그 비중인 카드는 건너뛴다.</summary>
+    internal void SetGroupsWeight(int slotIndex, int altOrdinal, IReadOnlyList<int> groupIndexes, int weight)
+    {
+        weight = Math.Clamp(weight, 1, MaxSceneWeight);
+        var groups = ((AlternativeSlot)Document.Recipe.Slots[slotIndex]).Groups;
+        var offWeights = Document.Meta.DisabledGroupWeights;
+        int on = 0, off = 0;
+        foreach (int g in groupIndexes)
+        {
+            if (groups[g].Weight > 0)
+            {
+                if (groups[g].Weight == weight) continue;
+                groups[g].Weight = weight;
+                on++;
+            }
+            else
+            {
+                var key = SceneGroups.Key(altOrdinal, g);
+                if (offWeights.TryGetValue(key, out int kept) && kept == weight) continue;
+                offWeights[key] = weight;
+                off++;
+            }
+        }
+        if (on + off == 0)
+        {
+            StatusText = $"고른 카드 {groupIndexes.Count}장은 이미 모두 비중 {weight}입니다.";
+            return;
+        }
+        StatusText = $"카드 {on + off}장의 비중을 {weight}(으)로 했습니다" + (off > 0 ? $"(꺼진 {off}장은 꺼진 채로 — 켜면 {weight})" : "") + " — Ctrl+Z로 한 번에 되돌립니다.";
+        Commit("장면 비중");
     }
 
     internal void SetGroupWeight(int slotIndex, int groupIndex, int weight)
