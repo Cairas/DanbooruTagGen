@@ -24,7 +24,7 @@ public sealed partial class WorkbenchViewModel
     /// <param name="direct">JoyCaption만으로 받은 줄: 처음 고른 모델이 JoyCaption(그 그림을 다시 본다).</param>
     /// <param name="seen">문장 쓸 때 그림도 보고 받은 줄: 글 모델로 다시 받을 때도 그 그림을 싣는다(<see cref="SeenRetryAsync"/>).</param>
     private sealed class ReviewFixHost(WorkbenchViewModel owner, FixSession session, Dictionary<string, PageNote> pages, bool story, bool direct = false, bool seen = false)
-        : IRetryModelHost, IDropManHost
+        : IRetryModelHost, IDropManHost, IProblemFixHost
     {
         private readonly Dictionary<string, bool> _hasFile = new(StringComparer.Ordinal);
         private Dictionary<string, string?>? _sources;
@@ -34,6 +34,9 @@ public sealed partial class WorkbenchViewModel
         public bool Direct => direct;
 
         public bool Seen => seen;
+
+        /// <summary>그림과 맞대보기가 짚은 곳(그림 Id → 말, 설계 2026-12-26 E) — [문제 고치기]가 글에 남은 것을 함께 고친다.</summary>
+        public IReadOnlyDictionary<string, IReadOnlyList<string>> Unseen { get; init; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
 
         public RetryModel Model { get; set; } = direct ? RetryModel.Caption : RetryModel.Writer;
 
@@ -98,6 +101,12 @@ public sealed partial class WorkbenchViewModel
         /// <summary>그 그림의 읽은 내용이 있는 줄(전제 줄은 아니다).</summary>
         public bool CanDropMan(FixRowViewModel row) => row.Key is string id && pages.ContainsKey(id);
 
+        public bool CanFixProblems(FixRowViewModel row) => CanDropMan(row);
+
+        public Task<FixReply> FixProblemsAsync(FixRowViewModel row, CancellationToken ct) =>
+            row.Key is string id && pages.TryGetValue(id, out var page) ? owner.FixProblemsAsync(session, page, story, Unseen.GetValueOrDefault(id), row.En, ct)
+                : Task.FromResult(FixReply.Failed("이 줄은 그림 설명이 없어 고칠 수 없습니다 — 말로 고치거나 손으로 고치세요."));
+
         public Task<FixReply> DropManAsync(FixRowViewModel row, CancellationToken ct) =>
             row.Key is string id && pages.TryGetValue(id, out var page) ? owner.DropManAsync(session, page, story, seen, row.En, ct)
                 : Task.FromResult(FixReply.Failed("이 줄은 그림 설명이 없어 남자를 뺄 수 없습니다 — 말로 고치거나 손으로 고치세요."));
@@ -121,6 +130,34 @@ public sealed partial class WorkbenchViewModel
         if (line.Ko.Length == 0) notes.Add("뜻은 [뜻 받기]로");
         return new FixReply(line.En, line.Ko, notes.Count == 0 ? null : $"남자를 뺐습니다 — {string.Join(", ", notes)}. 앞 문장은 ↶로.");
     }
+
+    private sealed record ProblemAnswer(ProblemFix? Fix);
+
+    /// <summary>[문제 고치기](설계 2026-12-26 F): 그 줄의 지금 문제(<see cref="LineProblems"/> — ⚠와 같은 판단)를 모두 짚어 그 곳만 고친다.
+    /// 원본 그림이 열리면 그림도 싣는다(그림 단계). 못 열면 설명만으로 고치고 알린다. 아직 남은 문제 · 뜻을 못 받았음도 알린다.</summary>
+    private async Task<FixReply> FixProblemsAsync(FixSession session, PageNote page, bool story, IReadOnlyList<string>? unseen, string en, CancellationToken ct)
+    {
+        var image = Document.Meta.Images.FirstOrDefault(i => i.Id == page.ImageId);
+        var problems = LineProblems.Of(en, image, unseen);
+        if (!problems.Any) return FixReply.Failed(NothingToFix);
+        var missed = new List<string>();
+        var jpeg = await JpegOf(missed, LinePictureSide)(page, ct);
+        async Task<ProblemAnswer> Work(ILlmChat chat, CancellationToken token) =>
+            new(await NewReader(chat).FixProblemsAsync(page, en, problems, image, story, jpeg, token));
+        var call = jpeg is null ? await session.TextAsync(Work, ct) : await session.PagesAsync(Work, ct);
+        if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "받지 못했습니다 — 원래 문장을 둡니다.");
+        if (answer.Fix is not { } done)
+            return FixReply.Failed("문제를 줄인 답을 받지 못했습니다 — 원래 문장을 둡니다. [읽은 내용]에서 그림 설명을 고치거나 말로 고쳐 보세요.");
+        var notes = new List<string>();
+        if (done.Left.Any) notes.Add("아직 남음: " + string.Join(" · ", done.Left.Names));
+        if (jpeg is null) notes.Add(missed.Count > 0 ? $"그림을 싣지 못해 설명만으로 고쳤습니다({missed[0]})" : "그림 없이 설명만으로 고쳤습니다");
+        if (done.Line.Ko.Length == 0) notes.Add("뜻은 [뜻 받기]로");
+        return new FixReply(done.Line.En, done.Line.Ko,
+            $"{(done.Left.Any ? "일부 고쳤습니다" : "문제를 고쳤습니다")}{(notes.Count > 0 ? " — " + string.Join(", ", notes) : "")}. 앞 문장은 ↶로 돌아갑니다.");
+    }
+
+    /// <summary>[문제 고치기]가 고칠 것이 없을 때의 알림.</summary>
+    internal const string NothingToFix = "고칠 문제가 없습니다 — '문장을 만들지 못함 · 너무 짧음 · 똑같음'은 [다시 받기]로 받으세요.";
 
     /// <summary>점검용: 글 모델과 JoyCaption을 둘 다 받아 두었다고 볼지(null이면 실제로 본다).</summary>
     internal bool? RetryModelsReadyOverride { get; set; }

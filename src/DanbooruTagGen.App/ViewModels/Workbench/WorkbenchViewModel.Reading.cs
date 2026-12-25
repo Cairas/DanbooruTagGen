@@ -841,7 +841,7 @@ public sealed partial class WorkbenchViewModel
         SentenceReviewChoice? choice;
         await using (var session = ReviewSession())
         {
-            var host = ReviewHost(session, pages, story: true, seen: text.Seen);
+            var host = ReviewHost(session, pages, story: true, seen: text.Seen, unseen: text.Unseen);
             PremiseRow Premise(PremiseCandidate c) => new(new FixRowViewModel(new FixVersion(c.En, c.Ko, FixSource.First), host, _main.FixInstructions, ReviewFixHost.PremiseKey)
                 { RefineText = "고치기" });
             var premises = text.Premises.Select(Premise).ToList();
@@ -903,8 +903,13 @@ public sealed partial class WorkbenchViewModel
         new(_llm, () => Application.Current?.Windows.OfType<SentenceReviewWindow>().FirstOrDefault() ?? OwnerWindow, "문장 확인");
 
     /// <param name="seen">문장 쓸 때 그림도 보고 받은 줄 — 글 모델의 [다시 받기]도 그 그림을 싣는다.</param>
-    private ReviewFixHost ReviewHost(FixSession session, IReadOnlyList<PageNote> pages, bool story, bool direct = false, bool seen = false) =>
-        new(this, session, pages.ToDictionary(p => p.ImageId, StringComparer.Ordinal), story, direct, seen);
+    /// <param name="unseen">그림과 맞대보기가 짚은 곳 — [문제 고치기]가 글에 남은 것을 함께 고친다.</param>
+    private ReviewFixHost ReviewHost(FixSession session, IReadOnlyList<PageNote> pages, bool story, bool direct = false, bool seen = false,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? unseen = null) =>
+        new(this, session, pages.ToDictionary(p => p.ImageId, StringComparer.Ordinal), story, direct, seen)
+        {
+            Unseen = unseen ?? new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal),
+        };
 
     /// <summary>확인 창의 줄: 작업대 쪽 순서대로, 이야기 쪽은 흐리게. <paramref name="before"/>에 있는 줄은 앱이 고친 것 — 고친 문장으로 시작하고 ↶로 처음 문장.
     /// <paramref name="unseenFixed"/>: 그 가운데 그림에 없는 것을 고친 줄(알림에 그 종류를 보인다).</summary>
@@ -1028,7 +1033,7 @@ public sealed partial class WorkbenchViewModel
     /// <summary>서로 다른 그림의 확인 창에 줄 것(점검도 연다). <paramref name="storyCardsOff"/>: 지난번 이야기 쪽으로 꺼진 것으로 보이는 카드 수.</summary>
     internal ReviewSetup PicturesReviewOf(TextResult text, IReadOnlyList<PageNote> pages, FixSession session, int storyCardsOff = 0)
     {
-        var host = ReviewHost(session, pages, story: false, direct: text.Direct, seen: text.Seen);
+        var host = ReviewHost(session, pages, story: false, direct: text.Direct, seen: text.Seen, unseen: text.Unseen);
         return WithRetryChoice(new ReviewSetup(ReviewRows(text.Lines, host, text.Before, text.UnseenFixed), ImageFileOf, rows => Doubts(rows, text.Unseen))
         {
             StoryCardsOff = storyCardsOff,

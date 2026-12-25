@@ -30,7 +30,9 @@ public sealed partial class ReviewRow : ObservableObject
         _use = !story;
         fix.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(FixRowViewModel.IsBusy)) DropManCommand.NotifyCanExecuteChanged();
+            if (e.PropertyName != nameof(FixRowViewModel.IsBusy)) return;
+            DropManCommand.NotifyCanExecuteChanged();
+            FixProblemsCommand.NotifyCanExecuteChanged();
         };
         fix.VersionChanged += _ =>
         {
@@ -53,7 +55,7 @@ public sealed partial class ReviewRow : ObservableObject
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Dimmed))] private bool _use;
 
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasDoubts), nameof(DoubtText), nameof(ManFlagged))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasDoubts), nameof(DoubtText), nameof(ManFlagged), nameof(HasFixable))]
     private IReadOnlyList<string> _doubts = [];
 
     public bool HasDoubts => Doubts.Count > 0;
@@ -74,6 +76,25 @@ public sealed partial class ReviewRow : ObservableObject
         : Fix.RefineWithAsync(DropManInstruction);
 
     private bool CanDropMan() => !Fix.IsBusy && (Fix.CanRefine || Fix.Host is IDropManHost host && host.CanDropMan(Fix));
+
+    /// <summary>⚠ 가운데 [문제 고치기]가 고칠 수 있는 것(설계 2026-12-26 F). 못 만듦 · 너무 짧음 · 똑같음 · 앱이 고친 문장은 아니다.</summary>
+    private static readonly HashSet<string> FixableDoubts = new(StringComparer.Ordinal)
+    {
+        PictureLineCheck.Looks, PictureLineCheck.Absent, PictureLineCheck.Vague, PictureLineCheck.Inside,
+        PictureLineCheck.ManNotTagged, PictureLineCheck.TooManyHands, PictureLineCheck.TooLong,
+    };
+
+    /// <summary>[문제 고치기]를 보일 줄: ⚠에 고칠 수 있는 문제가 있고, 그 줄을 맡는 쪽이 있다.</summary>
+    public bool HasFixable => Fix.Host is IProblemFixHost host && host.CanFixProblems(Fix)
+        && Doubts.Any(d => FixableDoubts.Contains(d) || d.StartsWith(ViewModels.Workbench.WorkbenchViewModel.UnseenDoubt, StringComparison.Ordinal));
+
+    /// <summary>[문제 고치기](설계 2026-12-26 F): 그 줄의 ⚠ 문제를 모두 짚어 그 곳만 고친다(<see cref="IProblemFixHost"/>). 앞 문장은 ↶로.</summary>
+    [RelayCommand(CanExecute = nameof(CanFixProblems))]
+    private Task FixProblems() => Fix.Host is IProblemFixHost host && host.CanFixProblems(Fix)
+        ? Fix.RefineFromAsync(ct => host.FixProblemsAsync(Fix, ct))
+        : Task.CompletedTask;
+
+    private bool CanFixProblems() => !Fix.IsBusy && Fix.Host is IProblemFixHost host && host.CanFixProblems(Fix);
 
     /// <summary>이야기 쪽이고 아직 문장이 없다.</summary>
     public bool IsStory => _story && Fix.En.Trim().Length == 0;
@@ -579,6 +600,15 @@ public sealed class SentenceReviewWindow : Window
         dropMan.SetBinding(ButtonBase.CommandProperty, new Binding(nameof(ReviewRow.DropManCommand)));
         dropMan.SetBinding(VisibilityProperty, new Binding(nameof(ReviewRow.ManFlagged)) { Converter = new BooleanToVisibilityConverter() });
         title.AppendChild(dropMan);
+        var fixProblems = new FrameworkElementFactory(typeof(Button));
+        fixProblems.SetValue(ContentControl.ContentProperty, FixProblemsText);
+        fixProblems.SetValue(Control.PaddingProperty, new Thickness(6, 0, 6, 0));
+        fixProblems.SetValue(MarginProperty, new Thickness(8, 0, 0, 0));
+        fixProblems.SetValue(ToolTipProperty, "⚠의 문제(생김새 · not/without · 추측 말 · 몸속 보기 · 그림과 다른 곳 · 남자 · 손 개수 · 너무 김)를 모델에게 알려 주고 그 곳만 고칩니다.\n" +
+            "그림 설명과 함께, 원본 그림이 있으면 그림도 봅니다. 문제가 줄지 않았거나 다른 문제가 생긴 답은 받지 않습니다. 앞 문장은 ↶로 돌아갑니다.");
+        fixProblems.SetBinding(ButtonBase.CommandProperty, new Binding(nameof(ReviewRow.FixProblemsCommand)));
+        fixProblems.SetBinding(VisibilityProperty, new Binding(nameof(ReviewRow.HasFixable)) { Converter = new BooleanToVisibilityConverter() });
+        title.AppendChild(fixProblems);
         body.AppendChild(title);
         var fix = new FrameworkElementFactory(typeof(FixRowView));
         fix.SetBinding(DataContextProperty, new Binding(nameof(ReviewRow.Fix)));
@@ -615,6 +645,9 @@ public sealed class SentenceReviewWindow : Window
     }
 
     private const string ThumbTag = "thumb";
+
+    /// <summary>줄마다의 [문제 고치기] 버튼 글.</summary>
+    public const string FixProblemsText = "문제 고치기";
 
     private void AddPremise(PremiseRow row)
     {

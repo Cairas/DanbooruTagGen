@@ -48,6 +48,16 @@ public interface IDropManHost : IFixHost
     Task<FixReply> DropManAsync(FixRowViewModel row, CancellationToken ct);
 }
 
+/// <summary>[문제 고치기]를 맡는 쪽(설계 2026-12-26 F): 그 줄의 ⚠ 문제를 모두 짚어 그 곳만 고친다 — 그 그림의 설명과(원본이 있으면 그림도).</summary>
+public interface IProblemFixHost : IFixHost
+{
+    /// <summary>이 줄의 그림 설명이 있어 고칠 수 있나.</summary>
+    bool CanFixProblems(FixRowViewModel row);
+
+    /// <summary>문제를 고친 문장과 뜻. 문제를 줄인 답이 없으면 실패 답. 아직 남은 문제 · 그림을 못 실었음은 <see cref="FixReply.Message"/>에.</summary>
+    Task<FixReply> FixProblemsAsync(FixRowViewModel row, CancellationToken ct);
+}
+
 /// <summary>[다시 받기]에 쓸 모델(설계 2026-12-23): 글 모델(읽은 내용으로) · JoyCaption(원본 그림을 다시 봄) · 둘 다(나란히 받아 고름).</summary>
 public enum RetryModel { Writer, Caption, Both }
 
