@@ -16,7 +16,8 @@ public static partial class LookWords
         "voluminous|lustrous|sleek)";
 
     private const string Look = "(?:" + Colour + "|" + Shape + ")";
-    private const string LookSeq = Look + @"(?:(?:\s*,\s*|\s+and\s+|[\s-]+)" + Look + ")*";
+    // 되풀이 수를 묶어 둔다 — 실제 꾸밈말은 몇 개뿐이고, 묶지 않으면 꾸밈말이 길게 되풀이된 글에서 정규식이 제곱으로 헤맨다.
+    private const string LookSeq = Look + @"(?:(?:\s*,\s*|\s+and\s+|[\s-]+)" + Look + "){0,8}";
 
     // 머리끈 · 머리핀 같은 소품의 색은 생김새가 아니다.
     private const string HairNoun = @"hair(?![ -](?:ribbon|clip|band|tie|ornament|pin|bow|flower|accessor|scrunchie|piece|net|dryer|brush|stick|spray))\b";
@@ -285,29 +286,34 @@ public static partial class LookWords
 
     private const string KoLength = "(?:긴|짧은|길고|짧고|기다란|곱슬곱슬한|곱슬|웨이브진|웨이브|땋은|묶은|찰랑이는|윤기\\s*나는|풍성한)";
 
+    // 꾸밈말 되풀이는 여섯까지(영어 LookSeq와 같은 까닭).
     private const string KoItem =
-        "(?:(?:(?:" + KoLength + "|" + KoColour + ")\\s*)+(?:머리카락|머리칼|생머리|단발머리|머리)" +
-        "|(?:(?:" + KoLength + "|" + KoColour + ")\\s*)*(?:금발|흑발|은발|백발|적발|청발|갈발|단발|장발)(?:\\s*머리)?" +
+        "(?:(?:(?:" + KoLength + "|" + KoColour + ")\\s*){1,6}(?:머리카락|머리칼|생머리|단발머리|머리)" +
+        "|(?:(?:" + KoLength + "|" + KoColour + ")\\s*){0,6}(?:금발|흑발|은발|백발|적발|청발|갈발|단발|장발)(?:\\s*머리)?" +
         "|포니테일|트윈테일|양갈래\\s*머리|양갈래|땋은\\s*머리|올림머리" +
-        "|(?:" + KoColour + "\\s*)+(?:색\\s*)?(?:눈동자|눈)" +
-        "|(?:(?:까무잡잡한|가무잡잡한|구릿빛|그을린|햇볕에\\s*그을린|창백한|뽀얀|" + KoColour + ")\\s*)+피부" +
+        "|(?:" + KoColour + "\\s*){1,6}(?:색\\s*)?(?:눈동자|눈)" +
+        "|(?:(?:까무잡잡한|가무잡잡한|구릿빛|그을린|햇볕에\\s*그을린|창백한|뽀얀|" + KoColour + ")\\s*){1,6}피부" +
         "|(?:고양이|여우|강아지|늑대|토끼|동물|엘프|악마|용|호랑이|사자|염소)\\s*(?:귀|꼬리|뿔|날개)|뾰족한\\s*귀" +
         "|주근깨" +
-        "|(?:(?:풍만한|글래머러스한|글래머한|날씬한|가녀린|늘씬한|근육질의?|탄탄한|육감적인|볼륨감\\s*있는|아담한|굴곡진)\\s*)+(?:몸매|몸|체형))";
+        "|(?:(?:풍만한|글래머러스한|글래머한|날씬한|가녀린|늘씬한|근육질의?|탄탄한|육감적인|볼륨감\\s*있는|아담한|굴곡진)\\s*){1,6}(?:몸매|몸|체형))";
 
     private const string KoPerson =
         "(?:여자|여성|여인|아내|유부녀|주부|간호사|메이드|비서|그녀|아가씨|미녀|미인|누나|언니|엄마|어머니|부인|엘프)";
 
-    [GeneratedRegex(KoItem + "(?:\\s*(?:과|와|에|,|하고|및)\\s*" + KoItem + ")*(?:\\s*(?:을|를|이|가)\\s*(?:가진|지닌|한|단|달린|있는|난)|의|인)\\s*(?=" + KoPerson + ")")]
+    [GeneratedRegex(KoItem + "(?:\\s*(?:과|와|에|,|하고|및)\\s*" + KoItem + "){0,6}(?:\\s*(?:을|를|이|가)\\s*(?:가진|지닌|한|단|달린|있는|난)|의|인)\\s*(?=" + KoPerson + ")")]
     private static partial Regex KoLooks();
 
     [GeneratedRegex("(?:금발|흑발|은발|백발|적발|갈색\\s*머리|까무잡잡한|가무잡잡한|글래머러스한|글래머한|풍만한|육감적인|가녀린|주근깨투성이의?|엘프)(?:의|인)?\\s+(?=" + KoPerson + ")")]
     private static partial Regex KoAdj();
 
+    [GeneratedRegex(KoPerson)]
+    private static partial Regex KoPersonAny();
+
     /// <summary>한국어 문장에서 "금발의 여자", "푸른 눈을 가진 여자" 같은 꼴만 지운다(바로 뒤가 여자일 때만 — "하얀 눈이 내리는"은 그대로).</summary>
     public static string StripKo(string ko)
     {
-        if (string.IsNullOrWhiteSpace(ko)) return ko;
+        // 두 꼴 모두 뒤에 여자 낱말이 있어야 한다 — 없으면 훑지 않는다(꾸밈말이 길게 되풀이된 글에서 정규식이 헤매지 않게).
+        if (string.IsNullOrWhiteSpace(ko) || !KoPersonAny().IsMatch(ko)) return ko;
         var text = KoAdj().Replace(KoLooks().Replace(ko, ""), "");
         return text == ko ? ko : Spaces().Replace(text, " ").Trim();
     }

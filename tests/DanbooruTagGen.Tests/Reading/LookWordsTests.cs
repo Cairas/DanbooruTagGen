@@ -60,6 +60,8 @@ public class LookWordsTests
             string.Join(" ", Enumerable.Repeat("a black busty curvy", 300)) + " office",
             "with " + string.Join(" and ", Enumerable.Repeat("small horns", 300)) + " sitting",
             string.Join(" ", Enumerable.Repeat("긴 검은 하얀", 300)) + " 머리의 남자",
+            "여자가 " + string.Join(" ", Enumerable.Repeat("긴 검은 하얀", 300)) + " 머리의 남자",
+            "여자가 " + string.Join("과 ", Enumerable.Repeat("푸른 눈", 300)) + "의 남자",
         };
         var watch = System.Diagnostics.Stopwatch.StartNew();
         foreach (var t in texts) { LookWords.Strip(t); LookWords.Has(t); LookWords.StripKo(t); }
