@@ -208,6 +208,8 @@ public sealed partial class WorkbenchViewModel
     {
         public bool IsModelOn => session.IsRunning;
 
+        public DateTime? ModelReadyAt => session.ReadyAt;
+
         /// <summary>이 창에서 고른 공용 풀(창을 닫을 때까지 자리 목록에 남는다). <c>CopiedFrom</c>: 제공 풀을 복사한 것이면 그 풀의 id.</summary>
         private readonly List<(Pool Pool, string? CopiedFrom)> _pools = new();
 

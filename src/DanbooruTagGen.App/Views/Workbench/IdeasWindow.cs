@@ -78,6 +78,9 @@ public sealed class IdeasWindow : Window
     /// <summary>모델이 켜져 있는가(받기 전에 본다 — 꺼져 있었으면 걸린 시간에 켜기 포함이라고 붙인다). 없으면 붙이지 않는다.</summary>
     public Func<bool>? IsModelOn { get; init; }
 
+    /// <summary>모델이 마지막으로 켜진 때(UTC) — 알면 걸린 시간에서 켜는 시간을 나눈다. 없으면 "켜기 포함"만.</summary>
+    public Func<DateTime?>? ModelReadyAt { get; init; }
+
     /// <summary>[이걸로]로 닫았으면 그 제안. 닫았으면 null.</summary>
     public ExpressionIdea? Chosen { get; private set; }
 
@@ -100,12 +103,13 @@ public sealed class IdeasWindow : Window
         _again.IsEnabled = false;
         _status.Text = "제안 받는 중… (모델이 꺼져 있으면 켜는 데 수십 초)";
         bool started = IsModelOn?.Invoke() == false;
+        var asked = DateTime.UtcNow;
         var watch = Stopwatch.StartNew();
         try
         {
             var call = await _fetch(_shown.ToList(), cts.Token);
             if (cts.IsCancellationRequested) return;
-            _status.Text = Show(call) + " " + WriterReport.Took(watch.Elapsed, started);
+            _status.Text = Show(call) + " " + WriterReport.Took(watch.Elapsed, started, WriterReport.Warm(asked, ModelReadyAt?.Invoke()));
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {

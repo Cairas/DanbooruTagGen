@@ -29,6 +29,21 @@ public class WarmSessionTests
 
     private static WarmSession Session(Runner runner, int limitMs = 5000) => new(runner.Run, TimeSpan.FromMilliseconds(limitMs));
 
+    /// <summary>설계 E: 켜진 때를 남긴다(걸린 시간에서 모델 켜기를 나눠 보이게). 켜기 전에는 null, 다시 켜면 새 때.</summary>
+    [Fact]
+    public async Task ReadyAt_IsWhenTheServerCameUp()
+    {
+        var runner = new Runner();
+        await using var session = Session(runner);
+        Assert.Null(session.ReadyAt);
+        var before = DateTime.UtcNow;
+        await session.UseAsync((_, _) => Task.FromResult(1), CancellationToken.None);
+        var first = Assert.NotNull(session.ReadyAt);
+        Assert.InRange(first, before, DateTime.UtcNow);
+        await session.UseAsync((_, _) => Task.FromResult(2), CancellationToken.None);
+        Assert.Equal(first, session.ReadyAt);   // 켜 둔 채로는 그대로
+    }
+
     [Fact]
     public async Task Use_TwoRequests_OneRun()
     {

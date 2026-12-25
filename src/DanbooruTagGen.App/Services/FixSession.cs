@@ -71,6 +71,9 @@ public sealed partial class FixSession : ObservableObject, IAsyncDisposable
 
     private static readonly object Sent = new();
 
+    /// <summary>켜 둔 모델이 마지막으로 켜진 때(UTC) — 걸린 시간에서 켜는 시간을 나눈다(<see cref="WriterReport.Warm"/>). 켠 적이 없으면 null.</summary>
+    public DateTime? ReadyAt => _session?.ReadyAt;
+
     /// <summary>이 요청(<paramref name="want"/>)을 지금 켜 둔 모델이 바로 받는가 — 아니면 켜거나 바꾸는 시간이 든다(걸린 시간 문구에 밝힌다).
     /// 화면 점검의 가짜 모델은 늘 켜져 있다.</summary>
     public bool IsReadyFor(LlmPhase want) =>

@@ -229,6 +229,7 @@ public sealed class ConceptRequestWindow : Window
         Update();
         var befores = rows.Select(r => r.Fix.Current).ToList();
         bool started = _session?.IsReadyFor(LlmPhase.Text) == false;
+        var asked = DateTime.UtcNow;
         var watch = Stopwatch.StartNew();
         int sent = 0;
         string? error = null;
@@ -247,7 +248,7 @@ public sealed class ConceptRequestWindow : Window
             if (_bulk == cts) _bulk = null;
             cts.Dispose();
             int changed = rows.Where((r, i) => !ReferenceEquals(befores[i], r.Fix.Current)).Count();
-            var took = WriterReport.Took(watch.Elapsed, started);
+            var took = WriterReport.Took(watch.Elapsed, started, WriterReport.Warm(asked, _session?.ReadyAt));
             _progress.Text = stopped ? $"멈췄습니다 — {rows.Count}줄 중 {sent}줄의 답을 받았고 {changed}줄이 바뀌었습니다. {took}"
                 : error is not null ? $"{error} — {rows.Count}줄 중 {changed}줄이 바뀌었습니다. 답을 못 받은 줄은 그대로입니다({UnchangedText} → 다시 보내기). {took}"
                 : $"{rows.Count}줄 중 {changed}줄이 바뀌었습니다. {took} 줄마다 ↶로 앞 문장으로 돌아갑니다. 넣을 줄만 체크하고 [넣기]를 누르세요.";

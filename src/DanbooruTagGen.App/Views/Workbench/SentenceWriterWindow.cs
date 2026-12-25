@@ -24,6 +24,9 @@ public interface ISentenceWriterHost
 {
     IReadOnlyList<WriterTargetOption> Targets();
     bool IsModelOn { get; }
+
+    /// <summary>모델이 마지막으로 켜진 때(UTC) — 걸린 시간에서 켜는 시간을 나눈다(설계 2026-12-26 E). 모르면 null.</summary>
+    DateTime? ModelReadyAt => null;
     /// <summary><paramref name="showConcept"/>가 false면 모델에게 컨셉을 보이지 않는다(요청한 표현만 쓰게).</summary>
     /// <param name="onBatch">많이 받을 때 나눠 받은 묶음마다 부른다(한 번에 받으면 한 번).</param>
     Task<WriterBulkResult> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread, IReadOnlyList<string> shown, int count,
@@ -322,7 +325,7 @@ public sealed class SentenceWriterWindow : Window
         if (!_closed && window.Chosen is { } idea) UseIdea(idea);
     }
 
-    internal IdeasWindow NewIdeasWindow() => new((shown, ct) => _host.IdeasAsync(shown, ct), _keptIdeas) { IsModelOn = () => _host.IsModelOn };
+    internal IdeasWindow NewIdeasWindow() => new((shown, ct) => _host.IdeasAsync(shown, ct), _keptIdeas) { IsModelOn = () => _host.IsModelOn, ModelReadyAt = () => _host.ModelReadyAt };
 
     /// <summary>제안 창이 닫힌 뒤: 보인 제안 중 고르지 않은 것을 기억한다(다음에 열면 모델 없이 바로).</summary>
     internal void AfterIdeas(IdeasWindow window) => _keptIdeas = window.Shown.Where(i => !Equals(i, window.Chosen)).ToList();
@@ -524,6 +527,7 @@ public sealed class SentenceWriterWindow : Window
         Run(async ct =>
         {
             bool started = !_host.IsModelOn;
+            var asked = DateTime.UtcNow;
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var shown = _rows.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
             if (newWords.Count > 0 && !spread)
@@ -556,7 +560,7 @@ public sealed class SentenceWriterWindow : Window
             }, ct);
             if (_closed) return;
             var batch = result.Batch;
-            _status.Text = WriterReport.Bulk(result, count) + " " + WriterReport.Took(watch.Elapsed, started) + Understood(batch);
+            _status.Text = WriterReport.Bulk(result, count) + " " + WriterReport.Took(watch.Elapsed, started, WriterReport.Warm(asked, _host.ModelReadyAt)) + Understood(batch);
             if (batch.Candidates.Count == 0 && result.Stop == WriterBulkStop.Failed) return;
             ShowRepeats(spread ? Array.Empty<WriterRepeat>() : batch.Repeats, spread ? Array.Empty<string>() : _banned.ToList(),
                 spread ? Array.Empty<string>() : _alsoAvoid.ToList());

@@ -20,6 +20,9 @@ public sealed class WarmSession(Func<Func<ILlmChat, Task<int>>, CancellationToke
 
     public bool IsRunning => _chat is not null && _runTask is { IsCompleted: false };
 
+    /// <summary>서버가 마지막으로 켜진 때(UTC). 켠 적이 없으면 null. 요청 앞뒤의 시각과 견주어 걸린 시간에서 켜는 시간을 나눈다(설계 2026-12-26 E).</summary>
+    public DateTime? ReadyAt { get; private set; }
+
     public async Task<T> UseAsync<T>(Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct)
     {
         await _lock.WaitAsync(ct).ConfigureAwait(false);
@@ -82,6 +85,7 @@ public sealed class WarmSession(Func<Func<ILlmChat, Task<int>>, CancellationToke
             if (first == ready.Task)
             {
                 _chat = await ready.Task.ConfigureAwait(false);
+                ReadyAt = DateTime.UtcNow;
                 return _chat;
             }
         }

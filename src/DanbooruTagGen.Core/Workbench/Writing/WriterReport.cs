@@ -47,14 +47,24 @@ public static class WriterReport
     }
 
     /// <summary>모델 요청에 걸린 시간(설계 2026-12-25 B — 빨라졌는지 사용자가 말할 수 있게): "걸린 시간 12초.", 1분부터 "1분 15초", 1초 안이면 "1초 미만".
-    /// <paramref name="started"/>: 시작할 때 모델이 꺼져 있었다 — 켜는 시간이 섞였다고 붙인다.</summary>
-    public static string Took(TimeSpan took, bool started = false)
+    /// <paramref name="started"/>: 시작할 때 모델이 꺼져 있었다 — 켜는 시간이 섞였다고 붙인다.
+    /// <paramref name="warm"/>: 켜는 데 걸린 시간(설계 2026-12-26 E) — 알면 둘로 나눠 "(모델 켜기 25초 · 쓰기 15초)". 0이거나 전체보다 길면 모르는 것으로 본다.</summary>
+    public static string Took(TimeSpan took, bool started = false, TimeSpan? warm = null)
     {
-        int seconds = (int)Math.Round(took.TotalSeconds, MidpointRounding.AwayFromZero);
-        string span = took.TotalSeconds < 1 ? "1초 미만"
+        if (!started) return $"걸린 시간 {Span(took)}.";
+        if (warm is not { } w || w <= TimeSpan.Zero || w >= took) return $"걸린 시간 {Span(took)}(모델 켜기 포함).";
+        return $"걸린 시간 {Span(took)}(모델 켜기 {Span(w)} · 쓰기 {Span(took - w)}).";
+    }
+
+    /// <summary>켜는 데 걸린 시간: 요청한 때(<paramref name="asked"/>) 뒤에 켜졌으면(<paramref name="readyAt"/>) 그 사이. 앞서 켜져 있었거나 모르면 null.</summary>
+    public static TimeSpan? Warm(DateTime asked, DateTime? readyAt) => readyAt is { } ready && ready >= asked ? ready - asked : null;
+
+    private static string Span(TimeSpan span)
+    {
+        int seconds = (int)Math.Round(span.TotalSeconds, MidpointRounding.AwayFromZero);
+        return span.TotalSeconds < 1 ? "1초 미만"
             : seconds < 60 ? $"{seconds}초"
             : seconds % 60 == 0 ? $"{seconds / 60}분" : $"{seconds / 60}분 {seconds % 60}초";
-        return $"걸린 시간 {span}" + (started ? "(모델 켜기 포함)." : ".");
     }
 
     public static string Refine(RefineResult result) => result.Outcome switch

@@ -95,4 +95,28 @@ public class WriterReportTests
     [InlineData(75000, "걸린 시간 1분 15초(모델 켜기 포함).")]
     public void Took_SaysWhenTheModelWasStarted(int ms, string text) =>
         Assert.Equal(text, WriterReport.Took(TimeSpan.FromMilliseconds(ms), started: true));
+
+    // 설계 E: 켜는 데 걸린 때를 알면 둘로 나눠 보인다. 모르거나 맞지 않으면(0 · 전체보다 김) 지금처럼 "포함".
+    [Theory]
+    [InlineData(40_000, 25_000, "걸린 시간 40초(모델 켜기 25초 · 쓰기 15초).")]
+    [InlineData(95_000, 70_000, "걸린 시간 1분 35초(모델 켜기 1분 10초 · 쓰기 25초).")]
+    [InlineData(10_000, 9_700, "걸린 시간 10초(모델 켜기 10초 · 쓰기 1초 미만).")]
+    [InlineData(40_000, 0, "걸린 시간 40초(모델 켜기 포함).")]
+    [InlineData(40_000, 41_000, "걸린 시간 40초(모델 켜기 포함).")]
+    public void Took_SplitsTheStart(int ms, int warmMs, string text) =>
+        Assert.Equal(text, WriterReport.Took(TimeSpan.FromMilliseconds(ms), started: true, TimeSpan.FromMilliseconds(warmMs)));
+
+    /// <summary>켜는 데 걸린 시간: 요청한 때 뒤에 켜졌으면 그 사이, 앞서 켜져 있었거나 모르면 null.</summary>
+    [Fact]
+    public void Warm_IsFromTheAskToTheStart()
+    {
+        var asked = new DateTime(2026, 12, 26, 1, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(TimeSpan.FromSeconds(25), WriterReport.Warm(asked, asked.AddSeconds(25)));
+        Assert.Null(WriterReport.Warm(asked, asked.AddSeconds(-3)));
+        Assert.Null(WriterReport.Warm(asked, null));
+    }
+
+    [Fact]
+    public void Took_ModelWasOn_IgnoresTheStart() =>
+        Assert.Equal("걸린 시간 12초.", WriterReport.Took(TimeSpan.FromSeconds(12), started: false, TimeSpan.FromSeconds(5)));
 }
