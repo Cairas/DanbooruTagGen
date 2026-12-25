@@ -1,0 +1,132 @@
+using DanbooruTagGen.App.ViewModels.Workbench;
+using DanbooruTagGen.App.Views.Workbench;
+using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench.Reading;
+using DanbooruTagGen.Core.Workbench.Writing;
+using static DanbooruTagGen.ScreenCheck.Probe;
+
+namespace DanbooruTagGen.ScreenCheck;
+
+/// <summary>[표현 제안…](설계 2026-12-25, 부가 표현 — 앱 쪽). 모델은 켜지 않는다 — 정해 둔 제안 · 후보를 돌려주는 가짜 호스트.</summary>
+internal static partial class Checks
+{
+    /// <summary>제안은 차례로 정해 둔 답, 후보는 하나, 넣기는 받은 자리를 적어 둔다. <paramref name="withBundle"/>이 거짓이면 장면 묶음이 없다.</summary>
+    private sealed class IdeasHost(bool withBundle) : ISentenceWriterHost
+    {
+        private readonly AlternativeSlot _bundle = new() { Label = "점검 묶음" };
+        public Queue<WriterCall<IdeasResult>> Replies { get; } = new();
+        public List<IReadOnlyCollection<string>> Asked { get; } = new();
+        public List<WriterTarget> Inserted { get; } = new();
+
+        public IReadOnlyList<WriterTargetOption> Targets() => withBundle
+            ? [new("새 변주 축", new WriteToNewAxis()), new("새 장면 카드 — 점검 묶음", new WriteToNewCard(_bundle))]
+            : [new("새 변주 축", new WriteToNewAxis())];
+
+        public bool IsModelOn => true;
+
+        public Task<WriterBulkResult> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread, IReadOnlyList<string> shown, int count,
+            IReadOnlyList<string> banned, Action<WriterBatch> onBatch, CancellationToken ct)
+        {
+            var batch = new WriterBatch([new WriterCandidate($"A woman arches her back, her skin glistening with sweat ({Inserted.Count})", "땀")],
+                new Dictionary<DropReason, int>(), WriterFailure.None);
+            onBatch(batch);
+            return Task.FromResult(new WriterBulkResult(batch, WriterBulkStop.Done, null));
+        }
+
+        public Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct) =>
+            Task.FromResult(new WriterCall<RefineResult>(null, "고치지 못했습니다."));
+
+        public Task<WriterCall<IReadOnlyList<string>>> SynonymsAsync(IReadOnlyList<string> words, IReadOnlyList<string> sentences, CancellationToken ct) =>
+            Task.FromResult(new WriterCall<IReadOnlyList<string>>([], null));
+
+        public WriterInserted Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight)
+        {
+            Inserted.Add(target);
+            return new("넣었습니다", target);
+        }
+
+        public WriterTarget? ChoosePool() => null;
+        public string PoolNote(WriteToPool pool) => "";
+
+        public Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct)
+        {
+            Asked.Add(shown.ToList());
+            return Task.FromResult(Replies.Count > 0 ? Replies.Dequeue() : new WriterCall<IdeasResult>(null, "제안 없음"));
+        }
+    }
+
+    /// <summary>제안 창: 이름 · 자리 · 요청과 뺀 수, [다시 제안]은 보인 이름을 빼라고 알리고 못 읽으면 한국어 한 줄(보인 제안은 그대로),
+    /// [이걸로]면 그 제안으로 닫힘. 문장 만들기: 고른 제안이 자리 · 요청이 되고, 넣으면 제안 이름의 새 카드 · 새 축(요청을 고치면 요청으로 지음),
+    /// 묶음이 없으면 새 변주 축으로 알림. 작업대: 제안에 줄 축 이름 · 뺄 이름.</summary>
+    private static async Task IdeasAsync(WorkbenchViewModel workbench)
+    {
+        Section("표현 제안");
+        var axisIdea = new ExpressionIdea("땀과 열기", "온몸이 땀에 젖어 번들거리게", IdeaPlace.Axis);
+        var cardIdea = new ExpressionIdea("보물 더미 위", "보물 더미 위에서 하는 장면", IdeaPlace.Card);
+        var host = new IdeasHost(withBundle: true);
+        host.Replies.Enqueue(new(new IdeasResult([axisIdea, cardIdea], 1, WriterFailure.None), null));
+        host.Replies.Enqueue(new(new IdeasResult([], 0, WriterFailure.Unreadable), null));
+
+        var ideas = OffScreen(new IdeasWindow((shown, ct) => host.IdeasAsync(shown, ct)), 620, 520);
+        await Do("제안 창 열기", ideas.Show, ideas);
+        await Do("제안 받기", () => Task.CompletedTask, ideas, () => ideas.Pending.IsCompleted && host.Asked.Count > 0);
+        Expect("제안 둘 · 자리 표시 · 요청", ideas.Shown.SequenceEqual([axisIdea, cardIdea])
+            && Find<TextBlock>(ideas).Count(t => t.Text == IdeasWindow.PlaceText(IdeaPlace.Card)) == 1 && Find<TextBlock>(ideas).Any(t => t.Text == "보물 더미 위")
+            && Find<TextBlock>(ideas).Any(t => t.Text == axisIdea.Request), string.Join(" / ", Find<TextBlock>(ideas).Select(t => t.Text)));
+        Expect("뺀 수를 알림", Find<TextBlock>(ideas).Any(t => t.Text.StartsWith("제안 2개", StringComparison.Ordinal) && t.Text.Contains("1개는 이미 있는 이름", StringComparison.Ordinal)));
+        var again = Find<Button>(ideas).First(b => Equals(b.Content, IdeasWindow.AgainText));
+        await Do("다시 제안", () => Click(again), ideas, () => ideas.Pending.IsCompleted && host.Asked.Count == 2);
+        Expect("보인 이름을 빼라고 알림", host.Asked.Count == 2 && host.Asked[1].Contains("땀과 열기") && host.Asked[1].Contains("보물 더미 위"));
+        Expect("못 읽으면 한국어 한 줄 · 보인 제안은 그대로", ideas.Shown.Count == 2
+            && Find<TextBlock>(ideas).Any(t => t.Text.StartsWith("모델의 답을 읽지 못했습니다", StringComparison.Ordinal)));
+        var useCard = Find<Button>(ideas).First(b => Equals(b.Content, IdeasWindow.UseText) && ReferenceEquals(b.Tag, cardIdea));
+        await Do("[이걸로] — 새 장면", () => Click(useCard), _window);
+        Expect("고른 제안으로 닫힘", ideas.Chosen == cardIdea && !ideas.IsVisible);
+
+        var writer = OffScreen(new SentenceWriterWindow(host, new WriteToNewAxis()), 800, 680);
+        await Do("문장 만들기 열기", writer.Show, writer);
+        Expect("[표현 제안…] 버튼", Find<Button>(writer).Any(b => Equals(b.Content, "표현 제안…") && b.IsEnabled));
+        var target = Find<ComboBox>(writer).First(c => c.ItemsSource is IEnumerable<WriterTargetOption>);
+        var request = Find<TextBox>(writer).First(t => t.MaxLength == WriterPrompts.MaxRequest);
+        await Do("제안 채우기 — 새 장면", () => writer.UseIdea(cardIdea), writer);
+        Expect("자리는 묶음의 새 카드 · 요청은 제안", target.SelectedItem is WriterTargetOption { Target: WriteToNewCard } && request.Text == cardIdea.Request, request.Text);
+        Expect("넣을 이름을 알림", Find<TextBlock>(writer).Any(t => t.Text.Contains("'보물 더미 위' 이름의 새 장면 카드", StringComparison.Ordinal)));
+        await MakeAndInsertAsync(writer);
+        Expect("새 카드 이름은 제안 이름", host.Inserted.LastOrDefault() is WriteToNewCard { Label: "보물 더미 위" }, $"{host.Inserted.LastOrDefault()}");
+
+        await Do("제안 채우기 — 축", () => writer.UseIdea(axisIdea), writer);
+        Expect("자리는 새 변주 축", target.SelectedItem is WriterTargetOption { Target: WriteToNewAxis } && request.Text == axisIdea.Request);
+        await MakeAndInsertAsync(writer);
+        Expect("새 축 이름은 제안 이름", host.Inserted.LastOrDefault() is WriteToNewAxis { Label: "땀과 열기" }, $"{host.Inserted.LastOrDefault()}");
+
+        await Do("요청 고쳐 쓰기", () => request.Text = "온몸이 땀범벅", writer);
+        await MakeAndInsertAsync(writer);
+        Expect("고친 요청은 요청으로 이름", host.Inserted.LastOrDefault() is WriteToNewAxis { Label: "온몸이 땀범벅" }, $"{host.Inserted.LastOrDefault()}");
+        writer.Close();
+
+        var lone = OffScreen(new SentenceWriterWindow(new IdeasHost(withBundle: false), new WriteToNewAxis()), 800, 680);
+        await Do("묶음 없는 문장 만들기", lone.Show, lone);
+        await Do("제안 채우기 — 새 장면(묶음 없음)", () => lone.UseIdea(cardIdea), lone);
+        var loneTarget = Find<ComboBox>(lone).First(c => c.ItemsSource is IEnumerable<WriterTargetOption>);
+        Expect("묶음이 없으면 새 변주 축 · 알림", loneTarget.SelectedItem is WriterTargetOption { Target: WriteToNewAxis }
+            && Find<TextBlock>(lone).Any(t => t.Text.Contains("장면 묶음이 없어 새 변주 축", StringComparison.Ordinal)));
+        lone.Close();
+
+        var recipe = workbench.Document.Recipe;
+        recipe.Slots.Add(new RandomPoolSlot { Label = "점검 축", Tags = { "(she smiles softly at the viewer:1.2)" } });
+        workbench.Commit("점검 축");
+        var (ctx, axes, labels) = workbench.IdeaInputs(["보인 제안"]);
+        Expect("축 이름(전제 축 빼고) · 뺄 이름(축 · 카드 · 보인 것)", axes.Contains("점검 축") && !axes.Contains(SentenceAssembler.PremiseLabel)
+            && labels.Contains("점검 축") && labels.Contains("보인 제안"), string.Join(", ", axes));
+        Expect("맥락은 컨셉 전체", ctx.ShowConcept && ctx.Existing.Contains("she smiles softly at the viewer"), string.Join(" | ", ctx.Existing.TakeLast(3)));
+        Expect("툴바 명령", workbench.SuggestIdeasCommand.CanExecute(null));
+        await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
+    }
+
+    private static async Task MakeAndInsertAsync(SentenceWriterWindow writer)
+    {
+        await Do("만들기", () => Click(Find<Button>(writer).First(b => Equals(b.Content, "만들기"))), writer, () => writer.Pending.IsCompleted);
+        await Do("모두 선택", () => Click(Find<Button>(writer).First(b => Equals(b.Content, "모두 선택"))), writer);
+        await Do("넣기", () => Click(Find<Button>(writer).First(b => b.Content is string s && s.StartsWith("넣기", StringComparison.Ordinal))), writer);
+    }
+}

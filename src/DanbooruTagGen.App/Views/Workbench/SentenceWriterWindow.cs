@@ -40,6 +40,9 @@ public interface ISentenceWriterHost
 
     /// <summary>자리 설명 중 작업대만 아는 것(풀을 쓰는 레시피 수). 없으면 빈 문자열.</summary>
     string PoolNote(WriteToPool pool);
+
+    /// <summary>[표현 제안…]: 이 컨셉에 더할 표현(<see cref="ExpressionIdeas"/>). <paramref name="shown"/>은 이미 보인 제안 이름(빼라고 알린다).</summary>
+    Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct);
 }
 
 /// <summary>말로 문장 만들기(설계: 후보 여러 개 + 한 줄 다듬기). 요청 한 줄 → 후보(영어 + 한국어 뜻) → 덜 맞는 것은 [다듬기],
@@ -91,6 +94,9 @@ public sealed class SentenceWriterWindow : Window
     private bool _conceptChoice;
     /// <summary>"새 변주 축"으로 넣어 만든 축(요청별). 같은 요청으로 또 넣으면 새로 만들지 않고 그 축에 더한다.</summary>
     private readonly Dictionary<string, WriterTarget> _axisByRequest = new(StringComparer.Ordinal);
+    /// <summary>[표현 제안…]에서 고른 요청과 그 제안 이름 — 그 요청으로 새 축 · 새 카드에 넣으면 이름이 된다(요청을 고쳐 쓰면 요청으로 짓는다).</summary>
+    private readonly Dictionary<string, string> _ideaNames = new(StringComparer.Ordinal);
+    private readonly Button _ideas;
     private readonly TextBlock _count = new() { Foreground = Brushes.Gray, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
     private readonly StackPanel _list = new();
     private readonly TextBlock _empty = Muted("요청을 쓰고 [만들기]를 누르면 후보가 여기에 나옵니다. 후보를 누르거나 Ctrl+번호로 고른 것만 넣습니다.");
@@ -163,6 +169,9 @@ public sealed class SentenceWriterWindow : Window
         _takeBack.Margin = new Thickness(8, 8, 0, 0);
         _otherWords = MakeButton("다른 말로", () => Make(keepAll: false, otherWords: true));
         _otherWords.ToolTip = "체크한 낱말을 쓰지 말라고 하고 다시 받습니다(고른 후보는 남깁니다). 그 낱말을 쓴 후보는 받은 뒤 거릅니다. 같은 요청 동안 피할 낱말이 쌓입니다.";
+        _ideas = MakeButton("표현 제안…", OpenIdeas);
+        _ideas.ToolTip = "이 컨셉에 아직 없는 표현을 모델이 제안합니다. 고르면 요청과 자리(새 변주 축 · 새 장면 카드)가 채워집니다.";
+        _ideas.Margin = new Thickness(8, 0, 0, 0);
         _stop = MakeButton("멈추기", () => _cts?.Cancel());
         _stop.Visibility = Visibility.Collapsed;
         var close = MakeButton("닫기", Close);
@@ -179,7 +188,11 @@ public sealed class SentenceWriterWindow : Window
         targetRow.Children.Add(_model);
         top.Children.Add(targetRow);
         top.Children.Add(_targetHint);
-        top.Children.Add(new TextBlock { Text = "요청 — 넣고 싶은 표현이나 장면을 말로 쓰세요(한국어로 써도 됩니다)", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 4) });
+        var requestHead = new DockPanel { Margin = new Thickness(0, 10, 0, 4) };
+        DockPanel.SetDock(_ideas, Dock.Right);
+        requestHead.Children.Add(_ideas);
+        requestHead.Children.Add(new TextBlock { Text = "요청 — 넣고 싶은 표현이나 장면을 말로 쓰세요(한국어로 써도 됩니다)", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        top.Children.Add(requestHead);
         var requestRow = new Grid();
         requestRow.ColumnDefinitions.Add(new ColumnDefinition());
         requestRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -278,7 +291,11 @@ public sealed class SentenceWriterWindow : Window
             _closed = true;
             _cts?.Cancel();
         };
-        Loaded += (_, _) => _request.Focus();
+        Loaded += (_, _) =>
+        {
+            _request.Focus();
+            if (SuggestOnOpen) Dispatcher.BeginInvoke(OpenIdeas);
+        };
 
         LoadTargets(preset);
         ShowModel();
@@ -287,6 +304,37 @@ public sealed class SentenceWriterWindow : Window
 
     /// <summary>하던 요청이 끝날 때까지(닫은 뒤 모델을 내리기 전에 기다린다). 예외를 내지 않는다.</summary>
     public Task Pending { get; private set; } = Task.CompletedTask;
+
+    /// <summary>툴바 [표현 제안…]으로 열었다 — 창이 뜨면 바로 제안 창을 연다.</summary>
+    public bool SuggestOnOpen { get; init; }
+
+    /// <summary>[표현 제안…]: 제안 창(같은 모델)을 띄우고, 고르면 요청과 자리를 채운다.</summary>
+    private void OpenIdeas()
+    {
+        if (_busy || _closed) return;
+        var window = new IdeasWindow((shown, ct) => _host.IdeasAsync(shown, ct)) { Owner = this };
+        window.ShowDialog();
+        Pending = window.Pending;   // 닫혀도 하던 받기가 멈출 때까지 — 그 뒤에 모델을 내린다
+        ShowModel();
+        if (!_closed && window.Chosen is { } idea) UseIdea(idea);
+    }
+
+    /// <summary>고른 제안을 채운다: 새 장면 카드면 첫 묶음의 새 카드(묶음이 없으면 새 변주 축), 아니면 새 변주 축. 요청은 고쳐 써도 된다.</summary>
+    internal void UseIdea(ExpressionIdea idea)
+    {
+        var options = (_target.ItemsSource as IEnumerable<WriterTargetOption>)?.ToList() ?? new List<WriterTargetOption>();
+        var card = idea.Place == IdeaPlace.Card ? options.FirstOrDefault(o => o.Target is WriteToNewCard) : null;
+        var option = card ?? options.FirstOrDefault(o => o.Target is WriteToNewAxis);
+        if (option is not null) _target.SelectedItem = option;
+        _ideaNames[idea.Request] = idea.Label;
+        _request.Text = idea.Request;
+        _request.CaretIndex = _request.Text.Length;
+        var place = option?.Target is WriteToNewCard ? "새 장면 카드" : "새 변주 축";
+        _status.Text = $"제안 '{idea.Label}'을 채웠습니다 — 요청을 다듬어도 되고, [만들기]를 누르면 후보가 나옵니다. 넣으면 '{idea.Label}' 이름의 {place}가 됩니다." +
+                       (idea.Place == IdeaPlace.Card && card is null ? " (장면 묶음이 없어 새 변주 축에 넣습니다.)" : "");
+        _request.Focus();
+        Refresh();
+    }
 
     /// <summary>자주 쓰는 말(앱에 하나, 고치기 도구와 같은 목록). 없으면 다듬기 칸에 ▾를 보이지 않는다.</summary>
     public FixInstructionsStore? InstructionStore { get; init; }
@@ -606,13 +654,14 @@ public sealed class SentenceWriterWindow : Window
         string request = picked[0].Request;
         var chosen = target;
         bool toNewAxis = target is WriteToNewAxis;
-        // 이웃 장면: 카드 이름을 "요청 앞부분 · 방향"으로
-        if (target is WriteToNewCard newCard && texts.Any(w => w.Direction is not null))
-            target = newCard with { Label = SentenceInsert.AxisLabelOf(request) };
+        // 이웃 장면: 카드 이름을 "요청 앞부분 · 방향"으로. 표현 제안의 요청이면 그 제안 이름으로
+        var named = _ideaNames.GetValueOrDefault(request);
+        if (target is WriteToNewCard newCard && (named is not null || texts.Any(w => w.Direction is not null)))
+            target = newCard with { Label = named ?? SentenceInsert.AxisLabelOf(request) };
         if (toNewAxis)
             target = _axisByRequest.TryGetValue(request, out var made) && _host.Targets().Any(o => made.Equals(o.Target))
                 ? made
-                : new WriteToNewAxis(SentenceInsert.AxisLabelOf(request));
+                : new WriteToNewAxis(named ?? SentenceInsert.AxisLabelOf(request));
         var (status, next, takeBack) = _host.Insert(target, texts, Strength);
         _lastPoolInsert = takeBack is null ? null : (takeBack, picked);
         ChangeRows(() => { foreach (var row in picked) RemoveRow(row); });
@@ -702,6 +751,7 @@ public sealed class SentenceWriterWindow : Window
         _takeBack.Visibility = _lastPoolInsert is null ? Visibility.Collapsed : Visibility.Visible;
         _takeBack.IsEnabled = !_busy;
         _otherWords.IsEnabled = !_busy && _repeatChecks.Any(c => c.IsChecked == true);
+        _ideas.IsEnabled = !_busy;
         int length = _request.Text.Length;
         _count.Text = length >= WriterPrompts.MaxRequest ? $"{length}/{WriterPrompts.MaxRequest} — 여기까지만 씁니다" : $"{length}/{WriterPrompts.MaxRequest}";
         _count.Foreground = length >= WriterPrompts.MaxRequest ? Brushes.DarkOrange : Brushes.Gray;

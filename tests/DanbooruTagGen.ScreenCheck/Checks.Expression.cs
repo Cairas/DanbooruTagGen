@@ -32,6 +32,8 @@ internal static partial class Checks
         public WriterInserted Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight) => new("", target);
         public WriterTarget? ChoosePool() => null;
         public string PoolNote(WriteToPool pool) => "";
+        public Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct) =>
+            Task.FromResult(new WriterCall<IdeasResult>(null, "제안 없음"));
     }
 
     /// <summary>자율 정책 C: 첫 창의 [앱이 바로 고칠 것] — 처음에는 모두, 끈 것이 [시작]에 실리고 다음에도 남음, JoyCaption만이면 회색,

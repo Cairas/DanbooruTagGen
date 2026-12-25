@@ -281,4 +281,12 @@ public class SentenceInsertTests
             new[] { new Written(S1, "직후"), new Written(S2, "직후") });
         Assert.Equal(new[] { "c1", "사후 멍함 · 직후", "사후 멍함 · 직후 2" }, bundle.Groups.Select(g => g.Label));
     }
+
+    [Fact]
+    public void NewCard_LabelWithoutDirection_NamedByLabel()
+    {
+        var (recipe, bundle, _) = WithCard("smile");
+        SentenceInsert.Apply(recipe, new WorkbenchMeta(), new WriteToNewCard(bundle, "보물 더미 위"), new[] { new Written(S1), new Written(S2) });
+        Assert.Equal(new[] { "c1", "보물 더미 위", "보물 더미 위 2" }, bundle.Groups.Select(g => g.Label));
+    }
 }

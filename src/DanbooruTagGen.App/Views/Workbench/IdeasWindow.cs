@@ -1,0 +1,150 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using DanbooruTagGen.Core.Workbench.Writing;
+
+namespace DanbooruTagGen.App.Views.Workbench;
+
+/// <summary>[표현 제안…](설계 2026-12-25, 부가 표현 — 앱 쪽): 모델이 이 컨셉에 아직 없는 표현을 이름 · 요청 · 자리로 제안하고,
+/// 사람이 하나를 고르면 문장 만들기가 그 요청과 자리로 채워진다. 넣는 것은 늘 후보를 보고 고른 문장이다(자율 정책 C).
+/// [다시 제안]은 이미 보인 이름을 빼고 새로 받는다. 못 읽은 답 · 모델 오류는 한국어 한 줄로 알리고 보인 제안은 그대로 둔다.</summary>
+public sealed class IdeasWindow : Window
+{
+    internal const string AgainText = "다시 제안";
+    internal const string UseText = "이걸로";
+
+    /// <param name="shown">이미 보인 제안 이름 — 다시 받을 때 빼라고 알린다.</param>
+    public delegate Task<WriterCall<IdeasResult>> Fetch(IReadOnlyCollection<string> shown, CancellationToken ct);
+
+    private readonly Fetch _fetch;
+    private readonly StackPanel _list = new();
+    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), MinHeight = 18 };
+    private readonly Button _again = new() { Content = AgainText, Padding = new Thickness(12, 2, 12, 2), Margin = new Thickness(0, 0, 6, 0),
+        ToolTip = "지금 보이는 제안은 빼고 새로 받습니다." };
+    private readonly HashSet<string> _shown = new(StringComparer.Ordinal);
+    private CancellationTokenSource? _cts;
+
+    public IdeasWindow(Fetch fetch)
+    {
+        _fetch = fetch;
+        Title = "표현 제안";
+        Width = 620;
+        Height = 520;
+        MinWidth = 460;
+        MinHeight = 320;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ShowInTaskbar = false;
+
+        var intro = new TextBlock
+        {
+            Text = "이 컨셉에 아직 없는 표현을 모델이 제안합니다. 하나를 고르면 문장 만들기에 그 요청과 자리(새 변주 축 · 새 장면 카드)가 채워집니다 — " +
+                   "요청은 고쳐 써도 되고, 넣는 것은 후보를 보고 고른 문장뿐입니다. 여자의 생김새 · 나이 낱말이 든 제안은 보이지 않습니다.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, Margin = new Thickness(0, 0, 0, 8),
+        };
+        var close = new Button { Content = "닫기", IsCancel = true, Padding = new Thickness(12, 2, 12, 2) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+        buttons.Children.Add(_again);
+        buttons.Children.Add(close);
+        var bottom = new StackPanel();
+        bottom.Children.Add(_status);
+        bottom.Children.Add(buttons);
+
+        var root = new DockPanel { Margin = new Thickness(14) };
+        DockPanel.SetDock(intro, Dock.Top);
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        root.Children.Add(intro);
+        root.Children.Add(bottom);
+        root.Children.Add(new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        Content = root;
+
+        _again.Click += (_, _) => Again();
+        Loaded += (_, _) => Again();
+        Closing += (_, _) => _cts?.Cancel();
+    }
+
+    /// <summary>[이걸로]로 닫았으면 그 제안. 닫았으면 null.</summary>
+    public ExpressionIdea? Chosen { get; private set; }
+
+    /// <summary>하던 받기(화면 점검과 문장 만들기 창이 기다린다). 예외를 내지 않는다.</summary>
+    public Task Pending { get; private set; } = Task.CompletedTask;
+
+    /// <summary>보이는 제안(화면 점검용).</summary>
+    internal IReadOnlyList<ExpressionIdea> Shown => _list.Children.OfType<FrameworkElement>().Select(e => e.Tag).OfType<ExpressionIdea>().ToList();
+
+    internal void Again()
+    {
+        if (_cts is not null) return;
+        Pending = FetchAsync();
+    }
+
+    private async Task FetchAsync()
+    {
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        _again.IsEnabled = false;
+        _status.Text = "제안 받는 중… (모델이 꺼져 있으면 켜는 데 수십 초)";
+        try
+        {
+            var call = await _fetch(_shown.ToList(), cts.Token);
+            if (cts.IsCancellationRequested) return;
+            _status.Text = Show(call);
+        }
+        catch (OperationCanceledException)
+        {
+            // 창을 닫았다
+        }
+        finally
+        {
+            if (_cts == cts) _cts = null;
+            cts.Dispose();
+            _again.IsEnabled = true;
+        }
+    }
+
+    /// <summary>받은 것을 보이고 상태 줄 글을 돌려준다. 실패면 보인 제안은 그대로 둔다.</summary>
+    private string Show(WriterCall<IdeasResult> call)
+    {
+        if (call.Value is not { } result) return call.Error ?? "제안을 받지 못했습니다.";
+        if (result.Failure != WriterFailure.None) return "모델의 답을 읽지 못했습니다 — [다시 제안]을 눌러 보세요.";
+        string dropped = result.Dropped > 0 ? $" {result.Dropped}개는 이미 있는 이름이거나 생김새 · 나이 낱말이 들어 뺐습니다." : "";
+        if (result.Ideas.Count == 0) return "보일 제안이 없습니다." + dropped + " [다시 제안]을 눌러 보세요.";
+        _list.Children.Clear();
+        foreach (var idea in result.Ideas)
+        {
+            _shown.Add(idea.Label);
+            _list.Children.Add(RowOf(idea));
+        }
+        return $"제안 {result.Ideas.Count}개 — 하나를 고르세요.{dropped}";
+    }
+
+    private Border RowOf(ExpressionIdea idea)
+    {
+        var use = new Button { Content = UseText, Tag = idea, Padding = new Thickness(10, 2, 10, 2), VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0), ToolTip = "문장 만들기에 이 요청과 자리를 채웁니다." };
+        use.Click += (_, _) => Choose(idea);
+        var head = new WrapPanel();
+        head.Children.Add(new TextBlock { Text = idea.Label, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 10, 0) });
+        head.Children.Add(new TextBlock { Text = PlaceText(idea.Place), Foreground = Brushes.Gray, FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+        var body = new StackPanel();
+        body.Children.Add(head);
+        body.Children.Add(new TextBlock { Text = idea.Request, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        var dock = new DockPanel();
+        DockPanel.SetDock(use, Dock.Right);
+        dock.Children.Add(use);
+        dock.Children.Add(body);
+        return new Border
+        {
+            Tag = idea, Child = dock, Padding = new Thickness(4, 6, 4, 8),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0xE4, 0xE4, 0xE4)), BorderThickness = new Thickness(0, 0, 0, 1),
+        };
+    }
+
+    internal static string PlaceText(IdeaPlace place) => place == IdeaPlace.Card ? "새 장면 카드" : "새 변주 축";
+
+    internal void Choose(ExpressionIdea idea)
+    {
+        Chosen = idea;
+        _cts?.Cancel();
+        Close();
+    }
+}

@@ -1,0 +1,158 @@
+using System.Text.Json;
+using DanbooruTagGen.Core.Workbench.Writing;
+using DanbooruTagGen.Tests.Reading;
+
+namespace DanbooruTagGen.Tests.Writing;
+
+/// <summary>[표현 제안…](설계 2026-12-25, 부가 표현 — 앱 쪽): 모델이 컨셉에 더할 표현을 이름 · 요청 · 자리로 제안한다.
+/// 이미 있는 이름 · 생김새 · 나이 낱말이 든 제안은 보이지 않는다.</summary>
+public class ExpressionIdeasTests
+{
+    private static readonly WriterContext Ctx =
+        new("용의 신부", new[] { "A woman who married a dragon lives in its cave" }, "a new variation axis", Array.Empty<string>(),
+            new[] { "A woman kneels on the cave floor" }, Subject: "the woman");
+
+    private static string Idea(string label, string request, string en, string place) =>
+        JsonSerializer.Serialize(new { label, request, en, place });
+
+    private static string Ideas(params string[] items) => "{\"ideas\":[" + string.Join(",", items) + "]}";
+
+    private static readonly string Sweat = Idea("땀과 열기", "온몸이 땀에 젖어 번들거리게", "her whole body glistens with sweat", "axis");
+    private static readonly string Hoard = Idea("보물 더미 위", "용의 보물 더미 위에서 하는 장면", "a scene on top of the dragon's treasure hoard", "card");
+
+    [Fact]
+    public void Parse_ReadsLabelRequestAndPlace()
+    {
+        var ideas = ExpressionIdeas.Parse(Ideas(Sweat, Hoard), Array.Empty<string>());
+        Assert.NotNull(ideas);
+        Assert.Equal(new[] { "땀과 열기", "보물 더미 위" }, ideas!.Select(i => i.Label));
+        Assert.Equal("온몸이 땀에 젖어 번들거리게", ideas[0].Request);
+        Assert.Equal(new[] { IdeaPlace.Axis, IdeaPlace.Card }, ideas.Select(i => i.Place));
+    }
+
+    [Fact]
+    public void Parse_SceneOrUnknownPlace_IsReadKindly()
+    {
+        var ideas = ExpressionIdeas.Parse(Ideas(Idea("a", "요청 하나", "one", "scene"), Idea("b", "요청 둘", "two", "pool")), Array.Empty<string>());
+        Assert.Equal(new[] { IdeaPlace.Card, IdeaPlace.Axis }, ideas!.Select(i => i.Place));
+    }
+
+    [Fact]
+    public void Parse_DropsExistingLabelsAndRepeats()
+    {
+        var ideas = ExpressionIdeas.Parse(Ideas(Sweat, Hoard, Idea(" 땀과 열기 ", "다시 땀", "sweat again", "axis")), new[] { "보물 더미 위" }, out int dropped);
+        Assert.Equal(new[] { "땀과 열기" }, ideas!.Select(i => i.Label));
+        Assert.Equal(2, dropped);
+    }
+
+    [Theory]
+    [InlineData("머리 모양", "긴 금발 머리를 흩날리게", "her long blonde hair flows")]
+    [InlineData("푸른 눈", "푸른 눈으로 카메라를 보게", "she looks at the camera with blue eyes")]
+    [InlineData("교복", "교복 차림으로", "she wears a school uniform")]
+    [InlineData("소녀다움", "소녀처럼 수줍게", "she is shy like a girl")]
+    [InlineData("어려 보이게", "더 어려 보이게", "she looks younger")]
+    [InlineData("고양이 귀", "고양이 귀가 쫑긋하게", "her cat ears perk up")]
+    public void Parse_DropsLooksAndAge(string label, string request, string en)
+    {
+        var ideas = ExpressionIdeas.Parse(Ideas(Sweat, Idea(label, request, en, "axis")), Array.Empty<string>(), out int dropped);
+        Assert.Equal(new[] { "땀과 열기" }, ideas!.Select(i => i.Label));
+        Assert.Equal(1, dropped);
+    }
+
+    [Fact]
+    public void Parse_EmptyRequest_IsDropped_AndEmptyLabel_ComesFromRequest()
+    {
+        var ideas = ExpressionIdeas.Parse(Ideas(Idea("빈 것", " ", "", "axis"), Idea("", "젖은 몸으로 떨게", "her wet body trembles", "axis")), Array.Empty<string>());
+        var idea = Assert.Single(ideas!);
+        Assert.Equal("젖은 몸으로 떨게", idea.Label);
+    }
+
+    [Fact]
+    public void Parse_LongLabel_IsCut()
+    {
+        var ideas = ExpressionIdeas.Parse(Ideas(Idea("아주 길고 긴 이름이 붙은 표현 제안 하나", "요청", "request", "axis")), Array.Empty<string>());
+        Assert.True(ideas![0].Label.Length <= ExpressionIdeas.MaxLabel, ideas[0].Label);
+    }
+
+    [Theory]
+    [InlineData("I'm sorry, but I can't help with that.")]
+    [InlineData("{\"something\":\"else\"}")]
+    [InlineData("")]
+    public void Parse_Unreadable_IsNull(string content) =>
+        Assert.Null(ExpressionIdeas.Parse(content, Array.Empty<string>()));
+
+    [Fact]
+    public void Parse_SkipsThinkingAndChatter()
+    {
+        var ideas = ExpressionIdeas.Parse("<think>let me see</think>Here you go: " + Ideas(Sweat), Array.Empty<string>());
+        Assert.Single(ideas!);
+    }
+
+    [Fact]
+    public void Prompt_ShowsConceptAxesAndRules()
+    {
+        var prompt = ExpressionIdeas.Prompt(Ctx, new[] { "표정", "카메라" }, 5);
+        Assert.Contains("용의 신부", prompt);
+        Assert.Contains("A woman who married a dragon lives in its cave", prompt);
+        Assert.Contains("A woman kneels on the cave floor", prompt);
+        Assert.Contains("표정", prompt);
+        Assert.Contains("exactly 5", prompt);
+        Assert.Contains("Do not suggest the woman's looks", prompt);
+        Assert.Contains("no dialogue", prompt);
+        Assert.Contains("never mention age", prompt);
+        Assert.Contains("x-ray", prompt);
+    }
+
+    [Fact]
+    public void Schema_PinsCountAndPlaces()
+    {
+        var schema = ExpressionIdeas.Schema(5);
+        Assert.Contains("\"minItems\":5", schema);
+        Assert.Contains("\"maxItems\":5", schema);
+        Assert.Contains("\"enum\":[\"axis\",\"card\"]", schema);
+        using var _ = JsonDocument.Parse(schema);
+    }
+
+    [Fact]
+    public async Task IdeasAsync_ReadsOneReply()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Ideas(Sweat, Hoard)));
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, new[] { "표정" }, new[] { "표정" }, 5, CancellationToken.None);
+        Assert.Equal(WriterFailure.None, result.Failure);
+        Assert.Equal(2, result.Ideas.Count);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Contains("\"minItems\":5", ask.JsonSchema);
+        Assert.Null(ask.System);
+    }
+
+    [Fact]
+    public async Task IdeasAsync_Unreadable_AsksOnceMoreWithTheAdultNote()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("I'm sorry, but I can't help with that."), ScriptedChat.Ok(Ideas(Sweat)));
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, CancellationToken.None);
+        Assert.Single(result.Ideas);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.NotNull(chat.Asks[1].System);
+        Assert.True(chat.Asks[1].Temperature < chat.Asks[0].Temperature);
+    }
+
+    [Fact]
+    public async Task IdeasAsync_TwiceUnreadable_SaysSo()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok("no"), ScriptedChat.Ok("still no"));
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, CancellationToken.None);
+        Assert.Empty(result.Ideas);
+        Assert.Equal(WriterFailure.Unreadable, result.Failure);
+        Assert.Equal(2, chat.Asks.Count);
+    }
+
+    [Fact]
+    public async Task IdeasAsync_AllDropped_CountsThem()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Ideas(Idea("교복", "교복 차림", "a school uniform", "axis"))));
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, CancellationToken.None);
+        Assert.Empty(result.Ideas);
+        Assert.Equal(1, result.Dropped);
+        Assert.Equal(WriterFailure.None, result.Failure);
+    }
+}

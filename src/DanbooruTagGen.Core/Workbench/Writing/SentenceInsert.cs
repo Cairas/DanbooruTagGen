@@ -75,7 +75,7 @@ public static class SentenceInsert
     }
 
     /// <summary>문장마다 카드 하나(문장만, 비중 1). 끝에 붙인다 — 중간에 넣으면 뒤 카드의 이미지 연결 번호가 밀린다.
-    /// 이웃 장면(라벨 + 방향)이면 이름은 "라벨 · 방향", 아니면 "문장 장면 N".</summary>
+    /// 이웃 장면(라벨 + 방향)이면 이름은 "라벨 · 방향", 라벨만 있으면 "라벨"(겹치면 "라벨 2"), 없으면 "문장 장면 N".</summary>
     private static List<string> IntoNewCards(AlternativeSlot bundle, string? label, List<Written> items, double weight)
     {
         var placed = new List<string>();
@@ -84,9 +84,9 @@ public static class SentenceInsert
             if (bundle.Groups.Any(g => Holds(g.Tags, text))) continue;
             var raw = SentenceAssembler.Weighted(text, weight);
             var used = bundle.Groups.Select(g => g.Label);
-            var name = label is { Length: > 0 } && direction is { Length: > 0 }
-                ? UniqueLabel(used, $"{label}{FamilySeparator}{direction}", numbered: false)
-                : UniqueLabel(used, NewCardLabel, numbered: true);
+            var name = label is not { Length: > 0 } ? UniqueLabel(used, NewCardLabel, numbered: true)
+                : direction is { Length: > 0 } ? UniqueLabel(used, $"{label}{FamilySeparator}{direction}", numbered: false)
+                : UniqueLabel(used, label, numbered: false);   // 표현 제안의 이름(방향 없이)
             var card = new AlternativeGroup { Label = name, Weight = 1 };
             card.Tags.Add(raw);
             bundle.Groups.Add(card);

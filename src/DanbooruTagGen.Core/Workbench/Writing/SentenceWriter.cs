@@ -238,6 +238,34 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
         return unchanged ?? new RefineResult(null, RefineOutcome.Unreadable);
     }
 
+    /// <summary>[표현 제안…]: 컨셉에 더할 표현을 받는다(<see cref="ExpressionIdeas"/>). 못 읽으면(거절 글 포함) 성인 도구 지시를 붙이고
+    /// 차게 한 번 더 묻는다. 그래도 못 읽으면 <see cref="WriterFailure.Unreadable"/>.</summary>
+    /// <param name="existingLabels">이미 있는 축 · 카드 이름 — 같은 이름의 제안은 뺀다.</param>
+    public async Task<IdeasResult> IdeasAsync(WriterContext ctx, IReadOnlyList<string> axisLabels, IReadOnlyCollection<string> existingLabels, int count,
+        CancellationToken ct)
+    {
+        int size = Math.Clamp(count, 1, MaxCount);
+        var prompt = ExpressionIdeas.Prompt(ctx, axisLabels, size);
+        var schema = ExpressionIdeas.Schema(size);
+        string? system = null;
+        double temp = IdeasTemp;
+        for (int calls = 0; calls < 2; calls++)
+        {
+            var reply = await AskAsync(system, prompt, temp, TokensFor(size), schema, ct);
+            if (ExpressionIdeas.Parse(reply.Content, existingLabels, out int dropped) is { } ideas)
+            {
+                if (dropped > 0) Log($"ideas dropped {dropped}");
+                return new IdeasResult(ideas, dropped, WriterFailure.None);
+            }
+            Log("unreadable ideas");
+            system = WriterPrompts.System;
+            temp = IdeasRetryTemp;
+        }
+        return new IdeasResult(Array.Empty<ExpressionIdea>(), 0, WriterFailure.Unreadable);
+    }
+
+    private const double IdeasTemp = 0.9, IdeasRetryTemp = 0.5;
+
     /// <summary>[다른 말로]: 피할 낱말마다 같은 뜻의 다른 말(<see cref="WriterParser.Synonyms"/>). 못 읽으면 빈 목록 — 그 낱말만 피한다.</summary>
     public async Task<IReadOnlyList<string>> SynonymsAsync(IReadOnlyList<string> words, IReadOnlyList<string> sentences, CancellationToken ct)
     {

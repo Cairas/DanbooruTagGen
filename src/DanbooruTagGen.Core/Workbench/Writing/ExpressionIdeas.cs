@@ -1,0 +1,121 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using DanbooruTagGen.Core.Workbench.Reading;
+
+namespace DanbooruTagGen.Core.Workbench.Writing;
+
+/// <summary>제안이 들어갈 자리: 새 변주 축(어느 장면에나 붙는 작은 변화) 또는 새 장면 카드.</summary>
+public enum IdeaPlace { Axis, Card }
+
+/// <summary>[표현 제안…]의 제안 하나: 한국어 이름(새 축 · 카드의 이름이 된다), 문장 만들기에 줄 한국어 요청, 자리.</summary>
+public sealed record ExpressionIdea(string Label, string Request, IdeaPlace Place);
+
+/// <summary>제안 한 번의 결과. <see cref="Dropped"/>: 이미 있는 이름 · 겹침 · 생김새 · 나이 낱말로 뺀 수.
+/// <see cref="Failure"/>는 답을 끝내 못 읽었을 때만 None이 아니다.</summary>
+public sealed record IdeasResult(IReadOnlyList<ExpressionIdea> Ideas, int Dropped, WriterFailure Failure);
+
+/// <summary>[표현 제안…](설계 2026-12-25, 부가 표현 — 앱 쪽): 컨셉을 보이고 아직 없는 표현을 이름 · 요청 · 자리로 받는다.
+/// 고르면 문장 만들기가 그 자리와 요청으로 열린다 — 넣는 것은 늘 사람이 고른 문장이다(자율 정책 C: 보이기만 한다).
+/// 생김새(사용자 우선순위 1) · 나이 낱말이 든 제안은 보이지 않는다(<see cref="LookWords"/> · <see cref="SentenceGuard"/>).</summary>
+public static partial class ExpressionIdeas
+{
+    public const int DefaultCount = 5;
+
+    /// <summary>이름 글자 수 상한(새 축 이름과 같다 — <see cref="SentenceInsert.AxisLabelOf"/>).</summary>
+    public const int MaxLabel = 16;
+
+    private const int MaxExisting = 30;
+
+    // 한국어 요청 · 이름의 생김새: 문장 거름(StripKo)은 "금발의 여자" 꼴만 보지만, 제안은 짧은 말이라 낱말만 봐도 된다.
+    [GeneratedRegex(@"머리카락|머리칼|머리\s*모양|머리\s*색|헤어|금발|흑발|은발|백발|적발|단발|장발|포니테일|트윈테일|양갈래|눈동자|" +
+                    @"(?:푸른|파란|새파란|붉은|빨간|검은|까만|초록|녹색|금색|은색|보라|보랏빛|갈색|회색|황금빛)\s*(?:색\s*)?눈|눈\s*색|" +
+                    @"피부\s*색|피부\s*톤|까무잡잡|가무잡잡|구릿빛|몸매|체형|글래머|" +
+                    @"(?:고양이|여우|강아지|늑대|토끼|동물|짐승|엘프|악마)\s*(?:귀|꼬리|뿔|날개)|뾰족한\s*귀|꼬리|뿔|날개")]
+    private static partial Regex KoLooks();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spaces();
+
+    public static string Prompt(WriterContext ctx, IReadOnlyList<string> axisLabels, int count)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("You help build a concept for an image generator that makes adult artwork. Each prompt of the concept is the premise plus one scene card plus one entry from each variation axis.");
+        sb.AppendLine("Concept: " + ctx.RecipeName);
+        sb.AppendLine("Premise (in every prompt): " + (ctx.Premises.Count == 0 ? "(none)" : string.Join(" / ", ctx.Premises)));
+        if (ctx.Subject is { } subject) sb.AppendLine($"The pictures are mainly about {subject}.");
+        sb.AppendLine("Variation axes already there: " + (axisLabels.Count == 0 ? "(none)" : string.Join(", ", axisLabels)));
+        sb.AppendLine("Sentences already in the concept:");
+        var existing = ctx.Existing.TakeLast(MaxExisting).ToList();
+        if (existing.Count == 0) sb.AppendLine("- (none)");
+        foreach (var s in existing) sb.AppendLine("- " + s);
+        sb.AppendLine();
+        sb.AppendLine($"Suggest exactly {count} kinds of expression that this concept does not have yet and that would make its pictures richer and more varied.");
+        sb.AppendLine("Each idea is either \"axis\" (a small visible variation that fits any scene of the concept) or \"card\" (a new scene of the concept: a moment, a place or an act).");
+        sb.AppendLine("Spread the ideas over different kinds: the face and eyes, how the body reacts, a detail of the pose, the camera and framing, the light and surroundings, a new moment or act.");
+        sb.AppendLine("Rules: only things that can be seen in a picture; no dialogue, no written text; everyone is an adult (woman, man), never girl or boy, never mention age; " +
+                      "Do not suggest the woman's looks (hair, eye colour, skin colour, body type, animal ears, a tail, horns or wings) - they are chosen separately; " +
+                      "no x-ray, cross-section or other views of the inside of a body; name body parts and sexual acts plainly, never with euphemisms.");
+        sb.AppendLine("\"label\" is a short Korean name of at most 12 characters. \"request\" is one direct, concrete line in Korean that asks a sentence writer for this expression. " +
+                      "\"en\" is the same request in English. \"place\" is \"axis\" or \"card\".");
+        sb.AppendLine($"Reply with JSON only: {{\"ideas\":[{{\"label\":\"...\",\"request\":\"...\",\"en\":\"...\",\"place\":\"axis\"}}]}} with exactly {count} items.");
+        return sb.ToString();
+    }
+
+    public static string Schema(int count) =>
+        "{\"type\":\"object\",\"properties\":{\"ideas\":{\"type\":\"array\",\"minItems\":" + count + ",\"maxItems\":" + count + ",\"items\":" +
+        "{\"type\":\"object\",\"properties\":{\"label\":{\"type\":\"string\",\"maxLength\":40},\"request\":{\"type\":\"string\",\"maxLength\":200}," +
+        "\"en\":{\"type\":\"string\",\"maxLength\":300},\"place\":{\"type\":\"string\",\"enum\":[\"axis\",\"card\"]}}," +
+        "\"required\":[\"label\",\"request\",\"en\",\"place\"]}}},\"required\":[\"ideas\"]}";
+
+    public static IReadOnlyList<ExpressionIdea>? Parse(string content, IReadOnlyCollection<string> existingLabels) =>
+        Parse(content, existingLabels, out _);
+
+    /// <summary>제안 목록(뺀 것은 <paramref name="dropped"/>로 센다). 답에 제안 목록이 없으면 null.</summary>
+    public static IReadOnlyList<ExpressionIdea>? Parse(string content, IReadOnlyCollection<string> existingLabels, out int dropped)
+    {
+        dropped = 0;
+        using var doc = WriterParser.Json(content);
+        if (doc is null || ItemsOf(doc.RootElement) is not { } items) return null;
+
+        var seen = existingLabels.Select(Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ideas = new List<ExpressionIdea>();
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) { dropped++; continue; }
+            var request = Text(item, "request");
+            if (request.Length > WriterPrompts.MaxRequest) request = request[..WriterPrompts.MaxRequest];
+            var label = SentenceInsert.AxisLabelOf(Text(item, "label") is { Length: > 0 } named ? named : request);
+            var en = Text(item, "en");
+            if (request.Length == 0 || !seen.Add(Key(label)) || IsLooksOrAge(label, request, en)) { dropped++; continue; }
+            ideas.Add(new ExpressionIdea(label, request, PlaceOf(Text(item, "place"))));
+        }
+        return ideas;
+    }
+
+    private static bool IsLooksOrAge(string label, string request, string en) =>
+        LookWords.Has(en) || KoLooks().IsMatch(label + " " + request) || SentenceGuard.FindBanned(string.Join(" ", label, request, en)).Count > 0;
+
+    private static IdeaPlace PlaceOf(string place) =>
+        place.Contains("card", StringComparison.OrdinalIgnoreCase) || place.Contains("scene", StringComparison.OrdinalIgnoreCase) ? IdeaPlace.Card : IdeaPlace.Axis;
+
+    private static JsonElement? ItemsOf(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root;
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        if (root.TryGetProperty("ideas", out var ideas) && ideas.ValueKind == JsonValueKind.Array) return ideas;
+        foreach (var p in root.EnumerateObject())
+            if (p.Value.ValueKind == JsonValueKind.Array) return p.Value;
+        return null;
+    }
+
+    private static string Text(JsonElement o, string name)
+    {
+        foreach (var p in o.EnumerateObject())
+            if (string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String)
+                return Spaces().Replace(p.Value.GetString() ?? "", " ").Trim();
+        return "";
+    }
+
+    private static string Key(string label) => Spaces().Replace(label ?? "", " ").Trim();
+}

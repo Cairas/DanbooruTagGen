@@ -42,7 +42,8 @@ public sealed partial class WorkbenchViewModel
             ? OpenWriterAsync(axis.Label == SentenceAssembler.PremiseLabel ? new WriteToPremise() : new WriteToAxis(axis))
             : Task.CompletedTask;
 
-    internal async Task OpenWriterAsync(WriterTarget? preset)
+    /// <param name="suggest">툴바 [표현 제안…]: 창이 뜨면 바로 제안 창을 연다(같은 모델 — 두 번 켜지 않게).</param>
+    internal async Task OpenWriterAsync(WriterTarget? preset, bool suggest = false)
     {
         if (IsAnalyzing) { StatusText = "분석 중에는 문장 만들기를 열 수 없습니다. 끝난 뒤에 하세요."; return; }
         if (!LlmSetupDialog.EnsureReady(OwnerWindow, _llm)) { StatusText = "언어 모델이 준비되지 않아 문장 만들기를 열지 않았습니다."; return; }
@@ -58,7 +59,7 @@ public sealed partial class WorkbenchViewModel
         {
             _writerMeaning = meaning;
             if (meaning is not null) _ = PrewarmMeaningAsync(meaning, WriterContexts.For(Document.Recipe, new WriteToNewAxis()).Existing, warm.Token);
-            window = new SentenceWriterWindow(new WriterHost(this, session), preset) { Owner = OwnerWindow, InstructionStore = _main.FixInstructions };
+            window = new SentenceWriterWindow(new WriterHost(this, session), preset) { Owner = OwnerWindow, InstructionStore = _main.FixInstructions, SuggestOnOpen = suggest };
             _writerWindow = window;
             window.ShowDialog();
             await window.Pending;   // 하던 요청이 멈출 때까지 — 그 뒤에 서버를 내린다
@@ -231,6 +232,12 @@ public sealed partial class WorkbenchViewModel
             }
             _pools.Add((pool, copiedFrom));
             return new WriteToPool(pool);
+        }
+
+        public Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct)
+        {
+            var (ctx, axes, labels) = owner.IdeaInputs(shown);
+            return owner.CallWriterAsync(session, (writer, token) => writer.IdeasAsync(ctx, axes, labels, ExpressionIdeas.DefaultCount, token), ct);
         }
 
         public string PoolNote(WriteToPool pool)

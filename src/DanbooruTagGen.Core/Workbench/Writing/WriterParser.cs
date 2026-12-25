@@ -104,6 +104,9 @@ public static partial class WriterParser
         return array is { } items ? items.EnumerateArray().Select(Item).FirstOrDefault(c => c is { En.Length: > 0 }) : null;
     }
 
+    /// <summary>다른 답(표현 제안 등)도 같은 너그러움으로 읽는다: 생각 블록 · 앞뒤 말을 건너뛰고, 잘린 목록은 닫아 본다. 못 읽으면 null.</summary>
+    internal static JsonDocument? Json(string content) => Parse(content);
+
     /// <summary>객체를 먼저 보되, 맨 앞이 '['면 배열부터 본다(첫 '{'부터 읽으면 배열의 첫 항목만 잡힌다).</summary>
     private static JsonDocument? Parse(string content)
     {
