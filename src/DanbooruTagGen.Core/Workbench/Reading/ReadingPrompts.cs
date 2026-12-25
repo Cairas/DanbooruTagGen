@@ -147,7 +147,7 @@ public static class ReadingPrompts
 
         One page of this story:
         dialogue/narration: @TEXT@
-        picture: @SCENE@@SEEN@@TAGS@@CAST@
+        picture: @SCENE@@SEEN@@TAGS@@CAST@@GLOSS@
 
         Reply with JSON only:
         {
@@ -162,7 +162,7 @@ public static class ReadingPrompts
     // 혼자면 쓰지 말라고 하면 더 늘었다(15) — 보이는 사람 모두를 쓰라고만 한다(0).
     private const string PictureAsk = """
         The picture stands on its own; it has nothing to do with any other picture.
-        picture: @SCENE@@SEEN@@TAGS@@CAST@
+        picture: @SCENE@@SEEN@@TAGS@@CAST@@GLOSS@
 
         Reply with JSON only:
         {
@@ -320,6 +320,7 @@ public static class ReadingPrompts
         return ask + HintNote
             .Replace("@PEOPLE@", Join(hints.People)).Replace("@CAST@", CastNote(hints.Cast)).Replace("@WOMEN@", Join(hints.Women))
             .Replace("@MEN@", men ? "\nabout the man/men: " + Join(hints.Men) : "").Replace("@OTHER@", Join(hints.Other))
+            + TagGlossary.Note(hints.Women.Concat(hints.Men).Concat(hints.Other))
             + (faithful ? "\n" + FaithfulTags : "");
     }
 
@@ -351,12 +352,12 @@ public static class ReadingPrompts
     /// <paramref name="seen"/>: 그 그림을 함께 싣는다 — 묘사와 다르면 그림을 따르라고 한다.</summary>
     /// <paramref name="cast"/>: 그림 속 사람(태거, 설계 2026-12-25 D) — 확신할 때만 말하고, 남자를 예로 드는 말은 남자가 있을 때만.</summary>
     public static string Picture(string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false, PictureCast? cast = null) =>
-        Fill(PictureAsk.Replace("@LENGTH@", Length(PictureWords)), tags, elsewhere, " and their pose", seen, cast).Replace("@SCENE@", scene);
+        Fill(PictureAsk.Replace("@LENGTH@", Length(PictureWords)), tags, elsewhere, " and their pose", seen, cast, scene).Replace("@SCENE@", scene);
 
     /// <summary>이어지는 작품 한 쪽의 문장. <paramref name="seen"/>은 <see cref="Picture"/>와 같다.</summary>
     public static string Line(string premise, string text, string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false,
         PictureCast? cast = null) =>
-        Fill(LineAsk.Replace("@LENGTH@", Length(StoryWords)), tags, elsewhere, " and her pose", seen, cast)
+        Fill(LineAsk.Replace("@LENGTH@", Length(StoryWords)), tags, elsewhere, " and her pose", seen, cast, scene)
             .Replace("@PREMISE@", premise)
             .Replace("@TEXT@", string.IsNullOrWhiteSpace(text) ? "(none)" : text)
             .Replace("@SCENE@", scene);
@@ -364,7 +365,8 @@ public static class ReadingPrompts
     /// <summary>나이 지시: 남자가 없다고 확신하면 남자를 부르지 않는다(girl 금지는 그대로).</summary>
     private static string Adult(string ask, PictureCast? cast) => ask.Replace("@ADULT@", cast?.NoMan == true ? AdultWomen : AdultWords);
 
-    private static string Fill(string ask, string tags, Elsewhere elsewhere, string pose, bool seen, PictureCast? cast)
+    /// <param name="scene">그림 설명 — 헷갈리는 낱말(gaping 등)의 풀이를 찾는 데만 쓴다(<see cref="TagGlossary"/>).</param>
+    private static string Fill(string ask, string tags, Elsewhere elsewhere, string pose, bool seen, PictureCast? cast, string scene)
     {
         bool expression = elsewhere.HasFlag(Elsewhere.Expression), camera = elsewhere.HasFlag(Elsewhere.Viewpoint);
         bool posed = elsewhere.HasFlag(Elsewhere.Pose), position = elsewhere.HasFlag(Elsewhere.Position);
@@ -372,6 +374,7 @@ public static class ReadingPrompts
             : TagsNote.Replace("@TAGS@", tags.Trim()).Replace("@POSEDETAIL@", posed ? "" : " details of the pose,");
         return Adult(ask, cast)
             .Replace("@CAST@", CastNote(cast))
+            .Replace("@GLOSS@", TagGlossary.Note(TagGlossary.Split(tags), scene))
             .Replace("@SEEN@", seen ? Seen : "")
             .Replace("@SHOWN@", seen ? "the picture" : "the picture description")
             .Replace("@TAGS@", note)
