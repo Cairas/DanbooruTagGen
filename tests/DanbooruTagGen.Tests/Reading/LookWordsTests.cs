@@ -45,6 +45,11 @@ public class LookWordsTests
     [InlineData("")]
     public void Strip_LeavesTheRest(string en) => Assert.Equal(en, LookWords.Strip(en));
 
+    // 짐승 묘사 뒤에 her가 이어지면 그 뒤는 여자의 것이다 — 짐승 규칙으로 함께 남기지 않는다.
+    [Fact]
+    public void Strip_CreatureThenHerLooks_StillTakesHers() =>
+        Assert.DoesNotContain("blonde", LookWords.Strip("She rides a dragon with large wings and her long blonde hair, gripping its neck"));
+
     // 수백 장을 한 번에 거르므로 되풀이가 많은 글에서도 금방 끝나야 한다(정규식이 되돌아가며 헤매지 않게).
     [Fact]
     public void Strip_LongRepetitiveText_IsQuick()
@@ -80,6 +85,7 @@ public class LookWordsTests
     [InlineData("She is a kitten with cat ears", true)]
     [InlineData("She is a cow with cow horns", true)]
     [InlineData("She plays a fox with fluffy ears", true)]
+    [InlineData("She rides a dragon with large wings and her long blonde hair streams behind her", true)]
     [InlineData("She rides a dragon with a pair of large wings, her long blonde hair streaming", true)]
     public void Has_FindsWhatIsLeft(string en, bool has) => Assert.Equal(has, LookWords.Has(en));
 

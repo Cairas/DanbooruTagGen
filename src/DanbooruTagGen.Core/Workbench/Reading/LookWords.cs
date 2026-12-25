@@ -132,10 +132,13 @@ public static partial class LookWords
     [GeneratedRegex(Role + Creature + @"\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex RoleCreatureRightBefore();
 
-    [GeneratedRegex(@"\b" + Creature + @"\s+with\s+(?:[a-z-]+\s+){0,5}$", RegexOptions.IgnoreCase)]
+    // 사이에 her · she가 끼면("a dragon with large wings and her long hair") 그 뒤는 여자의 것이다.
+    private const string NotHers = @"(?:(?!(?:her|hers|she|herself)\b)[a-z-]+\s+){0,5}$";
+
+    [GeneratedRegex(@"\b" + Creature + @"\s+with\s+" + NotHers, RegexOptions.IgnoreCase)]
     private static partial Regex CreatureWithBefore();
 
-    [GeneratedRegex(Role + Creature + @"\s+with\s+(?:[a-z-]+\s+){0,5}$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(Role + Creature + @"\s+with\s+" + NotHers, RegexOptions.IgnoreCase)]
     private static partial Regex RoleCreatureWithBefore();
 
     private static bool CreaturesWith(string before) => CreatureWithBefore().IsMatch(before) && !RoleCreatureWithBefore().IsMatch(before);
