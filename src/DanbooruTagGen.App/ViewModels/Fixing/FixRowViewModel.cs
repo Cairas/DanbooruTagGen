@@ -211,6 +211,17 @@ public sealed partial class FixRowViewModel : ObservableObject
 
     private bool CanUndoNow() => !IsBusy && History.CanUndo;
 
+    /// <summary>여러 줄 되돌리기(설계 2026-12-26 I): 그 일이 쌓은 판(<paramref name="before"/> 뒤 <paramref name="after"/>까지)을 한 번에 걷는다.
+    /// 바쁘거나 그 뒤로 다시 고쳤으면 그대로 false.</summary>
+    internal bool UndoTo(FixMark before, FixMark after)
+    {
+        if (IsBusy || !History.UndoTo(before, after)) return false;
+        Show(History.Current);
+        Message = "";
+        VersionChanged?.Invoke(this);
+        return true;
+    }
+
     [RelayCommand(CanExecute = nameof(CanKoreanNow))]
     private Task Korean() => KoreanFromAsync(ct => _host.KoreanAsync(this, ct));
 

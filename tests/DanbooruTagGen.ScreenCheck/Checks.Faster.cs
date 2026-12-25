@@ -77,6 +77,18 @@ internal static partial class Checks
                 && !t.Text.Contains("모델 켜기", StringComparison.Ordinal)));
             await Do("안 바뀐 줄만 체크(다 바뀜)", () => Click(Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.UnchangedText))), window);
             Expect("바뀐 줄은 체크가 꺼짐", mine.All(r => !r.Use));
+
+            // 설계 I: 방금 보내 바뀐 줄을 한 번에 — 그 뒤로 손으로 고친 줄은 그대로
+            var undo = Find<Button>(window).First(b => b.Content is string s && s.StartsWith("방금 바뀐 ", StringComparison.Ordinal));
+            Expect("되돌릴 줄 수 · 끝 문구에 되돌리는 길", undo.IsVisible && undo.IsEnabled && Equals(undo.Content, ConceptRequestWindow.UndoLastLabel(6))
+                && Find<TextBlock>(window).Any(t => t.Text.Contains("[방금 바뀐 줄 되돌리기]로 한 번에, 줄마다 ↶로 앞 문장으로 돌아갑니다. 넣을 줄만", StringComparison.Ordinal)), $"{undo.Content}");
+            const string HandLine = "she waves at the viewer with both hands";
+            await Do("한 줄 손으로 고치기", () => { mine[2].Fix.En = HandLine; return Task.CompletedTask; }, window, until: () => Equals(undo.Content, ConceptRequestWindow.UndoLastLabel(5)));
+            await Do("방금 바뀐 5줄 되돌리기", () => Click(undo), window);
+            Expect("보내기 전 문장으로 · 손으로 고친 줄은 그대로 · 버튼 숨김", mine.Where((_, i) => i != 2).All(r => !r.Changed && r.Fix.Current.Source != FixSource.Refine)
+                && mine[2].Fix.En == HandLine && !undo.IsVisible
+                && Find<TextBlock>(window).Any(t => t.Text == "방금 바뀐 6줄 중 5줄을 보내기 전 문장으로 되돌렸습니다 — 그 뒤로 다시 고친 1줄은 그대로입니다."),
+                string.Join(" | ", mine.Select(r => r.Fix.En)));
             window.Close();
         }
 
@@ -187,6 +199,11 @@ internal static partial class Checks
                 looksRow.Fix.En + " | " + string.Join(" / ", Find<TextBlock>(window).Select(t => t.Text).Where(t => t.Contains("바뀌었", StringComparison.Ordinal))));
             await Do("↶", () => looksRow.Fix.UndoCommand.Execute(null), window);
             Expect("↶면 모델의 답", looksRow.Fix.En == reply, looksRow.Fix.En);
+            await Do("한 번 더 보내기(남은 생김새)", () => Click(Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.SendText))),
+                window, () => window.Pending.IsCompleted && looksRow.Fix.Current.Source == FixSource.Auto);
+            var undo = Find<Button>(window).First(b => b.Content is string s && s.StartsWith("방금 바뀐 ", StringComparison.Ordinal));
+            await Do("방금 바뀐 줄 되돌리기", () => Click(undo), window);
+            Expect("앱이 덜어 얹은 판까지 한 번에 · 보내기 전 문장", looksRow.Fix.En == reply && looksRow.Fix.Current.Source != FixSource.Auto && !undo.IsVisible, looksRow.Fix.En);
             window.Close();
         }
         await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);

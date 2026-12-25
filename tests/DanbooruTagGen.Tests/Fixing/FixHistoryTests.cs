@@ -97,4 +97,63 @@ public class FixHistoryTests
         history.Undo();
         Assert.Equal("처음", history.Current.Ko);
     }
+
+    // 여러 줄 되돌리기(설계 2026-12-26 I): 그 일이 쌓은 판만 한 번에 걷는다 — 뜻만 채운 것은 그대로로 친다
+    [Fact]
+    public void UndoTo_TakesOffWhatTheJobAdded_EvenAfterTheMeaningCame()
+    {
+        var history = new FixHistory(First);
+        history.SetHand("by hand");
+        var before = history.Mark();
+        history.Push(new FixVersion("answer", "", FixSource.Retry));
+        history.Push(new FixVersion("answer, mended", "", FixSource.Auto));
+        var after = history.Mark();
+        history.SetKo("뜻");   // [뜻 받기]는 판을 바꾸지 않는다
+
+        Assert.True(history.CanUndoTo(before, after));
+        Assert.True(history.UndoTo(before, after));
+        Assert.Equal("by hand", history.Current.En);
+        Assert.Equal(2, history.Versions.Count);
+        Assert.False(history.UndoTo(before, after));   // 두 번은 없다
+    }
+
+    // 그 뒤로 줄을 다시 고쳤으면(손 · 다른 받기 · ↶) 걷지 않는다
+    [Fact]
+    public void UndoTo_KeepsALineChangedSince()
+    {
+        static (FixHistory, FixMark, FixMark) Job()
+        {
+            var history = new FixHistory(First);
+            var before = history.Mark();
+            history.Push(new FixVersion("answer", "답", FixSource.Retry));
+            return (history, before, history.Mark());
+        }
+
+        var (hand, b1, a1) = Job();
+        hand.SetHand("answer by hand");
+        Assert.False(hand.CanUndoTo(b1, a1));
+
+        var (again, b2, a2) = Job();
+        again.Push(new FixVersion("another", "", FixSource.Refine));
+        Assert.False(again.CanUndoTo(b2, a2));
+
+        var (undone, b3, a3) = Job();
+        undone.Undo();
+        Assert.False(undone.CanUndoTo(b3, a3));
+
+        var (backHand, b5, a5) = Job();   // ↶ 뒤에 다시 고쳐 판 수가 같아져도
+        backHand.Undo();
+        backHand.SetHand("answer by hand");
+        Assert.False(backHand.CanUndoTo(b5, a5));
+
+        var (backRetry, b6, a6) = Job();
+        backRetry.Undo();
+        backRetry.Push(new FixVersion("another answer", "", FixSource.Retry));
+        Assert.False(backRetry.CanUndoTo(b6, a6));
+
+        var (same, b4, _) = Job();
+        Assert.False(same.CanUndoTo(b4, b4));   // 쌓은 판이 없으면 걷을 것도 없다
+        Assert.False(same.UndoTo(b4, b4));
+        Assert.Equal("answer", same.Current.En);
+    }
 }

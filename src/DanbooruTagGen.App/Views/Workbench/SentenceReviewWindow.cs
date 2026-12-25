@@ -206,6 +206,11 @@ public sealed class SentenceReviewWindow : Window
     private readonly Button _allIn = Plain("보이는 것 모두 넣기"), _allOut = Plain("보이는 것 모두 빼기"), _browse = Plain("크게 보며 넘기기");
     private readonly Button _retryPicked = Plain("고른 줄 다시 받기"), _refinePicked = Plain("고치기"), _stopBulk = Plain("멈추기"), _fixAll = Plain(FixAllLabel(0)),
         _meanAll = Plain(MeanAllLabel(0));
+    private readonly Button _undoLast = Plain(UndoLastLabel(0)), _pickWriter = Plain(""), _pickCaption = Plain(""), _dropChoices = Plain(DropChoicesText);
+    private readonly DockPanel _afterBar = new() { Margin = new Thickness(0, 4, 0, 0) };
+    private readonly StackPanel _choicesBar = new() { Orientation = Orientation.Horizontal };
+    /// <summary>마지막 여러 줄 일이 줄에 쌓은 판(설계 2026-12-26 I) — [방금 바뀐 n줄 되돌리기]가 걷는다. 바꾼 줄이 없던 일은 앞 것을 그대로 둔다.</summary>
+    private List<Undoable>? _lastChanged;
     private readonly ComboBox _retryPicker = new() { MinWidth = 210, VerticalContentAlignment = VerticalAlignment.Center,
         ToolTip = "줄마다 [다시 받기]와 [고른 줄 다시 받기]가 쓸 모델입니다. 글 모델은 읽은 내용으로(문장 쓸 때 그림도 보고 받았으면 그 그림도 함께), JoyCaption은 원본 그림을 다시 봅니다(이야기 · 전제는 모릅니다). " +
                   "둘 다면 JoyCaption 다음 글 모델 순서로 두 문장을 나란히 받고, 글 모델이 JoyCaption 문장의 뜻도 옮깁니다. [이걸로]로 고릅니다. 고른 값은 기억합니다." };
@@ -258,7 +263,7 @@ public sealed class SentenceReviewWindow : Window
         {
             row.PropertyChanged += OnRowChanged;
             row.Changed += _ => { _doubtTimer.Stop(); _doubtTimer.Start(); };
-            row.Fix.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(FixRowViewModel.KoStale)) QueueBulk(); };
+            row.Fix.PropertyChanged += (_, e) => { if (e.PropertyName is nameof(FixRowViewModel.KoStale) or nameof(FixRowViewModel.HasChoices)) QueueBulk(); };
         }
         _doubtTimer.Tick += (_, _) =>
         {
@@ -491,6 +496,26 @@ public sealed class SentenceReviewWindow : Window
         box.Children.Add(example);
         second.Children.Add(box);
         panel.Children.Add(second);
+
+        // 여러 줄 일 뒤: 고를 문장을 한 번에 고르기 · 버리기, 방금 바뀐 줄 되돌리기(설계 2026-12-26 I) — 그럴 줄이 있을 때만
+        _choicesBar.Children.Add(new TextBlock { Text = "고를 문장이 있는 줄:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+        _pickWriter.ToolTip = "고를 문장이 있는 보이는 줄마다 이 모델의 문장을 [이걸로] 고릅니다. 이 모델의 문장을 받지 못한 줄은 고를 문장을 그대로 둡니다.";
+        _pickCaption.ToolTip = _pickWriter.ToolTip;
+        _pickWriter.Click += (_, _) => PickAll(RetryModel.Writer);
+        _pickCaption.Click += (_, _) => PickAll(RetryModel.Caption);
+        _dropChoices.ToolTip = "고를 문장이 있는 보이는 줄마다 고를 문장을 버립니다(지금 문장 그대로).";
+        _dropChoices.Click += (_, _) => DropAllChoices();
+        _choicesBar.Children.Add(_pickWriter);
+        _choicesBar.Children.Add(_pickCaption);
+        _choicesBar.Children.Add(_dropChoices);
+        _undoLast.ToolTip = "마지막 여러 줄 일(다시 받기 · 고치기 · 문제 고치기 · 한 번에 고르기)이 바꾼 줄을 한 번에 앞 문장으로 되돌립니다. " +
+                            "그 뒤로 손으로 고쳤거나 다시 받은 줄은 그대로 둡니다.";
+        _undoLast.Click += (_, _) => UndoLast();
+        DockPanel.SetDock(_undoLast, Dock.Right);
+        _afterBar.Children.Add(_undoLast);
+        _afterBar.Children.Add(_choicesBar);
+        panel.Children.Add(_afterBar);
+
         _bulkText.Visibility = Visibility.Collapsed;
         panel.Children.Add(_bulkText);
         return panel;
@@ -807,6 +832,85 @@ public sealed class SentenceReviewWindow : Window
         r => !r.Fix.IsBusy && r.Fix.En.Trim().Length > 0 ? ct => r.Fix.Host.RefineAsync(r.Fix, text, ct) : null,
         (r, ask) => r.Fix.RefineFromAsync(ask));
 
+    /// <summary>[방금 바뀐 n줄 되돌리기]의 글(마지막 여러 줄 일이 바꾼 줄 가운데 그 뒤로 그대로인 줄 수).</summary>
+    internal static string UndoLastLabel(int rows) => $"방금 바뀐 {rows}줄 되돌리기";
+
+    /// <summary>[n줄 모두 그 모델 것으로]의 글(고를 문장 가운데 그 모델의 문장이 있는 줄 수).</summary>
+    internal static string PickAllLabel(string model, int rows) => $"{rows}줄 모두 {model} 것으로";
+
+    internal const string DropChoicesText = "고를 문장 모두 버리기";
+
+    /// <summary>끝 글의 되돌리는 길(바뀐 줄이 있을 때 — [모두에 요청]도 같은 말).</summary>
+    internal const string UndoHint = "[방금 바뀐 줄 되돌리기]로 한 번에, 줄마다 ↶로 앞 문장으로 돌아갑니다.";
+
+    /// <summary>여러 줄 일 하나가 줄에 쌓은 판: 일 앞뒤의 때(<see cref="FixHistory.Mark"/>).</summary>
+    private sealed record Undoable(ReviewRow Row, FixMark Before, FixMark After);
+
+    /// <summary>그 줄이 일 앞뒤로 판을 쌓았으면 남긴다.</summary>
+    private static void Record(List<Undoable>? changes, ReviewRow row, FixMark before)
+    {
+        var after = row.Fix.History.Mark();
+        if (changes is not null && row.Fix.History.CanUndoTo(before, after)) changes.Add(new Undoable(row, before, after));
+    }
+
+    /// <summary>방금 한 여러 줄 일이 바꾼 줄을 기억한다(바꾼 줄이 없으면 앞 일의 것을 그대로).</summary>
+    private void Remember(List<Undoable> changes)
+    {
+        if (changes.Count > 0) _lastChanged = changes;
+        UpdateBulk();
+    }
+
+    private int UndoableCount() => _lastChanged?.Count(u => u.Row.Fix.History.CanUndoTo(u.Before, u.After)) ?? 0;
+
+    /// <summary>[방금 바뀐 n줄 되돌리기](설계 2026-12-26 I): 마지막 여러 줄 일이 쌓은 판을 줄마다 한 번에 걷는다. 그 뒤로 손으로 고쳤거나 다시 받은 줄 · 바쁜 줄은 그대로.
+    /// 되돌린 것은 다시 되돌리지 않는다(↶와 같이).</summary>
+    internal void UndoLast()
+    {
+        if (_lastChanged is not { } last || _bulk is not null) return;
+        _lastChanged = null;
+        int undone = 0;
+        foreach (var u in last)
+            if (u.Row.Fix.UndoTo(u.Before, u.After)) undone++;
+        UpdateBulk();
+        Report(undone == last.Count ? $"방금 바뀐 {undone}줄을 앞 문장으로 되돌렸습니다."
+            : $"방금 바뀐 {last.Count}줄 중 {undone}줄을 앞 문장으로 되돌렸습니다 — 그 뒤로 다시 고친 {last.Count - undone}줄은 그대로입니다.");
+    }
+
+    /// <summary>그 줄의 고를 문장 가운데 그 모델의 것(받지 못했으면 null).</summary>
+    private static FixChoice? ChoiceOf(ReviewRow row, RetryModel model) => row.Fix.Choices.FirstOrDefault(c => c.Model == model && c.CanPick);
+
+    /// <summary>[n줄 모두 그 모델 것으로](설계 2026-12-26 I): 고를 문장이 있는 보이는 줄마다 그 모델의 문장을 [이걸로]. 그 모델의 문장이 없는 줄 · 받는 중인 줄은 그대로.</summary>
+    internal void PickAll(RetryModel model)
+    {
+        if (_bulk is not null) return;
+        var rows = Shown.Where(r => r.Fix.HasChoices && !r.Fix.IsBusy).ToList();
+        var changes = new List<Undoable>();
+        int picked = 0;
+        foreach (var row in rows)
+        {
+            if (ChoiceOf(row, model) is not { } choice) continue;
+            var before = row.Fix.History.Mark();
+            row.Fix.PickCommand.Execute(choice);
+            picked++;
+            Record(changes, row, before);
+        }
+        Remember(changes);
+        var name = NameOf(model);
+        int left = rows.Count - picked;
+        Report($"고를 문장이 있는 {rows.Count}줄 중 {picked}줄에 {name}의 문장을 넣었습니다({changes.Count}줄 바뀜)." +
+               (left > 0 ? $" {left}줄은 {name}의 문장이 없어 고를 문장을 그대로 둡니다." : "") + (changes.Count > 0 ? " " + UndoHint : ""));
+    }
+
+    /// <summary>[고를 문장 모두 버리기]: 고를 문장이 있는 보이는 줄마다 버린다(지금 문장 그대로). 받는 중인 줄은 그대로.</summary>
+    internal void DropAllChoices()
+    {
+        if (_bulk is not null) return;
+        var rows = Shown.Where(r => r.Fix.HasChoices && !r.Fix.IsBusy).ToList();
+        foreach (var row in rows) row.Fix.DropChoicesCommand.Execute(null);
+        UpdateBulk();
+        Report($"{rows.Count}줄의 고를 문장을 버렸습니다(지금 문장 그대로).");
+    }
+
     /// <summary>[뜻 없는 n줄 뜻 받기]의 글(보이는 줄 가운데 뜻이 지금 문장과 맞지 않는 줄 수).</summary>
     internal static string MeanAllLabel(int rows) => $"뜻 없는 {rows}줄 뜻 받기";
 
@@ -836,12 +940,15 @@ public sealed class SentenceReviewWindow : Window
     {
         var before = rows.Select(r => r.Fix.Current).ToList();
         var timing = TimingOf(rows, job);
+        var changes = new List<Undoable>();
         string? error = null;
-        return BulkAsync(rows.Count, async stop => error = await RunJobAsync(rows, job, new FixProgress(label, rows.Count), stop), stopped =>
+        return BulkAsync(rows.Count, async stop => error = await RunJobAsync(rows, job, new FixProgress(label, rows.Count), stop, changes: changes), stopped =>
         {
+            Remember(changes);
             var counts = $"{rows.Count}줄 중 {rows.Where((r, i) => !ReferenceEquals(before[i], r.Fix.Current)).Count()}줄 바뀜. {timing.Took()}";
-            return stopped ? $"멈췄습니다 — {counts}" : error is not null ? $"{error} — {counts} 답을 못 받은 줄은 그대로입니다."
-                : $"{counts} 줄마다 ↶로 앞 문장으로 돌아갑니다.";
+            var undo = changes.Count > 0 ? " " + UndoHint : "";
+            return stopped ? $"멈췄습니다 — {counts}{undo}" : error is not null ? $"{error} — {counts} 답을 못 받은 줄은 그대로입니다.{undo}"
+                : $"{counts}{undo}";
         });
     }
 
@@ -863,9 +970,11 @@ public sealed class SentenceReviewWindow : Window
         var rows = Shown.Where(r => r.HasFixable && !r.Fix.IsBusy).ToList();
         var before = rows.Select(r => r.Fix.Current).ToList();
         var timing = TimingOf(rows, FixAllJob);
+        var changes = new List<Undoable>();
         string? error = null;
-        return BulkAsync(rows.Count, async stop => error = await RunJobAsync(rows, FixAllJob, new FixProgress("문제 고치는 중", rows.Count), stop), stopped =>
+        return BulkAsync(rows.Count, async stop => error = await RunJobAsync(rows, FixAllJob, new FixProgress("문제 고치는 중", rows.Count), stop, changes: changes), stopped =>
         {
+            Remember(changes);
             _doubtTimer.Stop();
             FindDoubts();
             int changed = rows.Where((r, i) => !ReferenceEquals(before[i], r.Fix.Current)).Count();
@@ -873,7 +982,7 @@ public sealed class SentenceReviewWindow : Window
             var counts = $"문제 있는 {rows.Count}줄 중 {changed - left}줄을 다 고쳤고 {left}줄은 일부만, {rows.Count - changed}줄은 그대로입니다(까닭은 줄마다). {timing.Took()}";
             return stopped ? $"멈췄습니다 — {counts} 다시 누르면 남은 줄을 이어서 고칩니다."
                 : error is not null ? $"{error} — {counts} 다시 누르면 남은 줄을 이어서 고칩니다."
-                : $"{counts} 줄마다 ↶로 앞 문장으로 돌아갑니다.";
+                : changes.Count > 0 ? $"{counts} {UndoHint}" : counts;
         });
     }
 
@@ -909,14 +1018,15 @@ public sealed class SentenceReviewWindow : Window
 
     /// <summary>줄들을 그 일로: 함께 보낼 줄은 <see cref="TogetherChunk"/>줄씩 함께(<see cref="TogetherAsync"/>), 나머지는 하나씩(<see cref="OneByOneAsync"/>) —
     /// <paramref name="aloneFirst"/>면 하나씩 먼저(뒤에 글 요청이 이어질 때 글 차림으로 끝나게). 모델을 쓰지 못하면 그 한국어 한 줄을 돌려주고 멈춘다.
-    /// [멈추기] · [넣기]면 null.</summary>
-    private async Task<string?> RunJobAsync(IReadOnlyList<ReviewRow> rows, RowJob job, FixProgress progress, CancellationToken stop, bool aloneFirst = false)
+    /// [멈추기] · [넣기]면 null. <paramref name="changes"/>: 판을 쌓은 줄을 남길 곳([방금 바뀐 줄 되돌리기]).</summary>
+    private async Task<string?> RunJobAsync(IReadOnlyList<ReviewRow> rows, RowJob job, FixProgress progress, CancellationToken stop, bool aloneFirst = false,
+        List<Undoable>? changes = null)
     {
         var (together, alone) = Split(rows, job);
         var steps = new List<Func<Task<string?>>>
         {
-            () => together.Count == 0 ? Task.FromResult<string?>(null) : TogetherAsync(_setup.Session!, together, job, progress, stop),
-            () => alone.Count == 0 ? Task.FromResult<string?>(null) : OneByOneAsync(alone, job, progress, stop),
+            () => together.Count == 0 ? Task.FromResult<string?>(null) : TogetherAsync(_setup.Session!, together, job, progress, stop, changes),
+            () => alone.Count == 0 ? Task.FromResult<string?>(null) : OneByOneAsync(alone, job, progress, stop, changes),
         };
         if (aloneFirst) steps.Reverse();
         foreach (var step in steps)
@@ -968,7 +1078,7 @@ public sealed class SentenceReviewWindow : Window
 
     /// <summary>줄마다 차례로(원본 그림을 싣는 줄 — 그림 읽기 차림은 하나씩 받는다 — 이거나 묶을 수 없는 줄). 모델을 쓰지 못하면 그 한국어 한 줄을 돌려주고 멈춘다
     /// (줄마다 다시 켜려 들지 않게, 설계 2026-12-26 G).</summary>
-    private async Task<string?> OneByOneAsync(IReadOnlyList<ReviewRow> rows, RowJob job, FixProgress progress, CancellationToken stop)
+    private async Task<string?> OneByOneAsync(IReadOnlyList<ReviewRow> rows, RowJob job, FixProgress progress, CancellationToken stop, List<Undoable>? changes)
     {
         var how = _setup.Session is null ? null : job.AloneHow;
         foreach (var row in rows)
@@ -978,7 +1088,9 @@ public sealed class SentenceReviewWindow : Window
             if (job.Ask(row) is { } ask)
             {
                 FixReply? reply = null;
+                var before = row.Fix.History.Mark();
                 await job.Wait(row, async ct => reply = await ask(ct));
+                Record(changes, row, before);
                 if (reply is { ModelFailed: true }) return reply.Message ?? "모델을 쓰지 못했습니다.";
             }
             progress.Step();
@@ -988,7 +1100,8 @@ public sealed class SentenceReviewWindow : Window
 
     /// <summary>그림 없이 묻는 줄을 <see cref="TogetherChunk"/>줄씩 함께. 묶음의 줄은 보내기 바로 전에 준비한다(그사이 손으로 고친 글로).
     /// 줄은 평소처럼 기다릴 답을 받는다(바쁨 · ↶ · 줄의 멈추기 그대로) — 줄을 따로 멈추면 그 줄은 보내지 않는다. 모델을 쓰지 못하면 그 한국어 한 줄.</summary>
-    private async Task<string?> TogetherAsync(FixSession session, IReadOnlyList<ReviewRow> rows, RowJob job, FixProgress progress, CancellationToken stop)
+    private async Task<string?> TogetherAsync(FixSession session, IReadOnlyList<ReviewRow> rows, RowJob job, FixProgress progress, CancellationToken stop,
+        List<Undoable>? changes)
     {
         bool switchToText = rows.Count >= SwitchToTextAt;
         int together = ChatParallel.MaxParallel;
@@ -1004,7 +1117,9 @@ public sealed class SentenceReviewWindow : Window
             if (chunk.Count == 0) continue;
             ReportWhile(stop, progress.Text(How()));
             var replies = chunk.Select(_ => new TaskCompletionSource<FixReply>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+            var befores = chunk.Select(c => c.Row.Fix.History.Mark()).ToArray();
             var waits = chunk.Select((c, i) => job.Wait(c.Row, ct => replies[i].Task.WaitAsync(ct))).ToArray();
+            var recorded = chunk.Select((c, i) => RecordAsync(changes, c.Row, befores[i], waits[i])).ToArray();   // 줄마다 답을 받은 그때(그 뒤 손 고침은 빼고)
             var runs = chunk.Select((c, i) => (Func<ILlmChat, CancellationToken, Task<FixReply>>)((chat, token) =>
                 waits[i].IsCompleted ? Task.FromResult(FixReply.Failed("")) : c.Fix.Run(chat, token))).ToList();   // 따로 멈춘 줄은 보내지 않는다
             string? error = null;
@@ -1035,10 +1150,17 @@ public sealed class SentenceReviewWindow : Window
                     else chunk[i].Row.Fix.Stop();
                 }
             }
-            await Task.WhenAll(waits);
+            await Task.WhenAll(recorded);
             if (error is not null) return error;
         }
         return null;
+    }
+
+    /// <summary>줄이 답을 받으면(<paramref name="wait"/>) 판을 쌓았는지 남긴다(<see cref="Record"/>).</summary>
+    private static async Task RecordAsync(List<Undoable>? changes, ReviewRow row, FixMark before, Task wait)
+    {
+        await wait;
+        Record(changes, row, before);
     }
 
     /// <summary>여러 줄 일 하나: 하던 것은 멈추고, [멈추기] · [넣기]면 <paramref name="work"/>가 받는 토큰이 멈춘다. 끝 글은 <paramref name="done"/>(멈췄나).</summary>
@@ -1107,13 +1229,28 @@ public sealed class SentenceReviewWindow : Window
     {
         bool running = _bulk is not null;
         int picked = _list.SelectedItems.Count;
-        int fixable = Shown.Count(r => r.HasFixable);
+        var shown = Shown;
+        int fixable = shown.Count(r => r.HasFixable);
         _fixAll.IsEnabled = !running && fixable > 0;
         _fixAll.Content = FixAllLabel(fixable);
-        int stale = Shown.Count(r => r.Fix.KoStale);
+        int stale = shown.Count(r => r.Fix.KoStale);
         _meanAll.Content = MeanAllLabel(stale);
         _meanAll.IsEnabled = !running && stale > 0;
         _meanAll.Visibility = stale > 0 ? Visibility.Visible : Visibility.Collapsed;   // 드물다 — 있을 때만
+        int undoable = UndoableCount();
+        _undoLast.Content = UndoLastLabel(undoable);
+        _undoLast.IsEnabled = !running && undoable > 0;
+        _undoLast.Visibility = undoable > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var choosing = shown.Where(r => r.Fix.HasChoices).ToList();
+        foreach (var (button, model) in new[] { (_pickWriter, RetryModel.Writer), (_pickCaption, RetryModel.Caption) })
+        {
+            int can = choosing.Count(r => ChoiceOf(r, model) is not null);
+            button.Content = PickAllLabel(NameOf(model), can);
+            button.IsEnabled = !running && can > 0;
+        }
+        _dropChoices.IsEnabled = !running && choosing.Count > 0;
+        _choicesBar.Visibility = choosing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _afterBar.Visibility = undoable > 0 || choosing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _retryPicked.IsEnabled = !running && picked > 0;
         _refinePicked.IsEnabled = !running && picked > 0 && _bulkInstruction.Text.Trim().Length > 0;
         _stopBulk.Visibility = running ? Visibility.Visible : Visibility.Collapsed;

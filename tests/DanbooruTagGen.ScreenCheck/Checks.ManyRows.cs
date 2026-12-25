@@ -26,6 +26,8 @@ internal static partial class Checks
         public List<string> Order { get; } = new();
         public List<(int Key, string En)> Prepared { get; } = new();
         public string? FailAlone { get; set; }
+        /// <summary>그 키의 줄은 JoyCaption이 답을 못 준다(모델은 그대로 쓸 수 있음).</summary>
+        public Func<int, bool>? CaptionFails { get; set; }
 
         public int AloneCount
         {
@@ -53,6 +55,7 @@ internal static partial class Checks
                 int key = KeyOf(row);
                 lock (_gate) Order.Add($"{(model == RetryModel.Caption ? 'C' : 'W')}{key}");
                 await Task.Delay(10, ct);
+                if (model == RetryModel.Caption && CaptionFails?.Invoke(key) == true) return FixReply.Failed("JoyCaption이 그림을 읽지 못했습니다.");
                 return FailAlone is { } fail ? FixReply.Failed(fail) with { ModelFailed = true } : Answer(key, model);
             }
             finally { Interlocked.Decrement(ref _inFlight); }
@@ -190,6 +193,8 @@ internal static partial class Checks
         }
         await ManyBothAsync(workbench);
         await ManyStopAsync(workbench);
+        await ManyUndoAsync(workbench);
+        await ManyPickAsync(workbench);
     }
 
     /// <summary>둘 다 받기: JoyCaption은 모두 하나씩 먼저, 글 모델은 그림을 싣는 줄을 하나씩 먼저 한 뒤 나머지를 함께, 뜻은 함께.</summary>

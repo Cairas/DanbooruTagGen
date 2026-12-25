@@ -152,6 +152,17 @@ internal static partial class Checks
                     $"문제 있는 {Count}줄 중 {done}줄을 다 고쳤고 {partly.Count}줄은 일부만, {refused.Count}줄은 그대로입니다(까닭은 줄마다). 걸린 시간 ", StringComparison.Ordinal)
                 && BulkLine(window).EndsWith("줄마다 ↶로 앞 문장으로 돌아갑니다.", StringComparison.Ordinal), BulkLine(window));
             Expect("다시 누르면 남은 줄만", Equals(button.Content, SentenceReviewWindow.FixAllLabel(refused.Count + partly.Count)) && button.IsEnabled, $"{button.Content}");
+
+            // 설계 I: 그 일이 바꾼 줄만 한 번에 — 손으로 문제를 없애 건너뛴 줄은 그 일이 바꾼 줄이 아니다
+            var undo = Find<Button>(window).First(b => b.Content is string s && s.StartsWith("방금 바뀐 ", StringComparison.Ordinal));
+            int byJob = Count - refused.Count - 1;
+            Expect("방금 바뀐 줄 되돌리기: 그 일이 바꾼 줄 수", undo.IsVisible && undo.IsEnabled && Equals(undo.Content, SentenceReviewWindow.UndoLastLabel(byJob)), $"{undo.Content}");
+            await Do("방금 바뀐 줄 되돌리기", () => Click(undo), window);
+            Expect("그 일 앞 문장으로(기다리는 동안 고친 글 · 건너뛴 줄은 그대로) · 버튼 숨김", edited.Fix.En == EditedLine && skipped.Fix.En == "She kneels on the floor in scene 998"
+                && rows.Where(r => r != edited && r != skipped).All(r => r.Fix.Current.Source == FixSource.First) && !undo.IsVisible
+                && Find<TextBlock>(window).Any(t => t.Text == $"방금 바뀐 {byJob}줄을 앞 문장으로 되돌렸습니다."),
+                string.Join(" / ", Find<TextBlock>(window).Select(t => t.Text).Where(t => t.StartsWith("방금 바뀐 ", StringComparison.Ordinal)))
+                + $" · {edited.Fix.En} · {skipped.Fix.En} · {rows.Count(r => r != edited && r != skipped && r.Fix.Current.Source != FixSource.First)}줄 남음");
             window.Finish();
         }
         await FixAllStopAsync(workbench);
