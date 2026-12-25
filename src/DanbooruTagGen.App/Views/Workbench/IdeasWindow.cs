@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -84,11 +85,12 @@ public sealed class IdeasWindow : Window
         _cts = cts;
         _again.IsEnabled = false;
         _status.Text = "제안 받는 중… (모델이 꺼져 있으면 켜는 데 수십 초)";
+        var watch = Stopwatch.StartNew();
         try
         {
             var call = await _fetch(_shown.ToList(), cts.Token);
             if (cts.IsCancellationRequested) return;
-            _status.Text = Show(call);
+            _status.Text = Show(call) + " " + WriterReport.Took(watch.Elapsed);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {

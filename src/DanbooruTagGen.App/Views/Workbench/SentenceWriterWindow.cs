@@ -512,6 +512,7 @@ public sealed class SentenceWriterWindow : Window
             }
         Run(async ct =>
         {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
             var shown = _rows.Select(r => SentenceGuard.Clean(r.En.Text)).Where(t => t.Length > 0).ToList();
             if (newWords.Count > 0 && !spread)
             {
@@ -543,7 +544,7 @@ public sealed class SentenceWriterWindow : Window
             }, ct);
             if (_closed) return;
             var batch = result.Batch;
-            _status.Text = WriterReport.Bulk(result, count) + Understood(batch);
+            _status.Text = WriterReport.Bulk(result, count) + " " + WriterReport.Took(watch.Elapsed) + Understood(batch);
             if (batch.Candidates.Count == 0 && result.Stop == WriterBulkStop.Failed) return;
             ShowRepeats(spread ? Array.Empty<WriterRepeat>() : batch.Repeats, spread ? Array.Empty<string>() : _banned.ToList(),
                 spread ? Array.Empty<string>() : _alsoAvoid.ToList());

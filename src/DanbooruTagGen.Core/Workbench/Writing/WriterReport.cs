@@ -46,6 +46,15 @@ public static class WriterReport
         return $"{asked}개 중 {got}개 — 이 요청으로는 새 후보가 더 나오지 않습니다(요청을 넓히거나 나눠 보세요)." + (drops.Length > 0 ? " " + drops : "") + Trimmed(result.Batch);
     }
 
+    /// <summary>모델 요청에 걸린 시간(설계 2026-12-25 B — 빨라졌는지 사용자가 말할 수 있게): "걸린 시간 12초.", 1분부터 "1분 15초", 1초 안이면 "1초 미만".</summary>
+    public static string Took(TimeSpan took)
+    {
+        int seconds = (int)Math.Round(took.TotalSeconds, MidpointRounding.AwayFromZero);
+        if (took.TotalSeconds < 1) return "걸린 시간 1초 미만.";
+        if (seconds < 60) return $"걸린 시간 {seconds}초.";
+        return seconds % 60 == 0 ? $"걸린 시간 {seconds / 60}분." : $"걸린 시간 {seconds / 60}분 {seconds % 60}초.";
+    }
+
     public static string Refine(RefineResult result) => result.Outcome switch
     {
         RefineOutcome.Changed => "다듬었습니다. ↶로 이전 문장으로 돌릴 수 있습니다." + (result.Candidate is { LooksTrimmed: true } ? " 모델이 넣은 여자의 생김새는 덜어 냈습니다." : ""),

@@ -73,7 +73,8 @@ internal static partial class Checks
         Expect("제안 둘 · 자리 표시 · 요청", ideas.Shown.SequenceEqual([axisIdea, cardIdea])
             && Find<TextBlock>(ideas).Count(t => t.Text == IdeasWindow.PlaceText(IdeaPlace.Card)) == 1 && Find<TextBlock>(ideas).Any(t => t.Text == "보물 더미 위")
             && Find<TextBlock>(ideas).Any(t => t.Text == axisIdea.Request), string.Join(" / ", Find<TextBlock>(ideas).Select(t => t.Text)));
-        Expect("뺀 수를 알림", Find<TextBlock>(ideas).Any(t => t.Text.StartsWith("제안 2개", StringComparison.Ordinal) && t.Text.Contains("1개는 이미 있는 이름", StringComparison.Ordinal)));
+        Expect("뺀 수 · 걸린 시간을 알림", Find<TextBlock>(ideas).Any(t => t.Text.StartsWith("제안 2개", StringComparison.Ordinal) && t.Text.Contains("1개는 이미 있는 이름", StringComparison.Ordinal)
+            && t.Text.Contains("걸린 시간", StringComparison.Ordinal)));
         var again = Find<Button>(ideas).First(b => Equals(b.Content, IdeasWindow.AgainText));
         await Do("다시 제안", () => Click(again), ideas, () => ideas.Pending.IsCompleted && host.Asked.Count == 2);
         Expect("보인 이름을 빼라고 알림", host.Asked.Count == 2 && host.Asked[1].Contains("땀과 열기") && host.Asked[1].Contains("보물 더미 위"));
@@ -99,7 +100,7 @@ internal static partial class Checks
         await Do("제안 채우기 — 새 장면", () => writer.UseIdea(cardIdea), writer);
         Expect("자리는 묶음의 새 카드 · 요청은 제안", target.SelectedItem is WriterTargetOption { Target: WriteToNewCard } && request.Text == cardIdea.Request, request.Text);
         Expect("넣을 이름을 알림", Find<TextBlock>(writer).Any(t => t.Text.Contains("'보물 더미 위' 이름의 새 장면 카드", StringComparison.Ordinal)));
-        await MakeAndInsertAsync(writer);
+        await MakeAndInsertAsync(writer, checkTime: true);
         Expect("새 카드 이름은 제안 이름", host.Inserted.LastOrDefault() is WriteToNewCard { Label: "보물 더미 위" }, $"{host.Inserted.LastOrDefault()}");
 
         await Do("제안 채우기 — 축", () => writer.UseIdea(axisIdea), writer);
@@ -131,9 +132,10 @@ internal static partial class Checks
         await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
     }
 
-    private static async Task MakeAndInsertAsync(SentenceWriterWindow writer)
+    private static async Task MakeAndInsertAsync(SentenceWriterWindow writer, bool checkTime = false)
     {
         await Do("만들기", () => Click(Find<Button>(writer).First(b => Equals(b.Content, "만들기"))), writer, () => writer.Pending.IsCompleted);
+        if (checkTime) Expect("만들기 결과에 걸린 시간", Find<TextBlock>(writer).Any(t => t.Text.Contains("걸린 시간", StringComparison.Ordinal)));
         await Do("모두 선택", () => Click(Find<Button>(writer).First(b => Equals(b.Content, "모두 선택"))), writer);
         await Do("넣기", () => Click(Find<Button>(writer).First(b => b.Content is string s && s.StartsWith("넣기", StringComparison.Ordinal))), writer);
     }

@@ -80,4 +80,12 @@ public class WriterReportTests
     public void Refine_Dropped_SaysWhy() =>
         Assert.Equal("다듬은 문장을 뺐습니다(이미 있는 문장과 거의 같음) — 원문을 그대로 둡니다.",
             WriterReport.Refine(new RefineResult(null, RefineOutcome.Dropped, DropReason.Similar)));
+
+    [Theory]
+    [InlineData(400, "걸린 시간 1초 미만.")]
+    [InlineData(12_400, "걸린 시간 12초.")]
+    [InlineData(59_600, "걸린 시간 1분.")]
+    [InlineData(75_000, "걸린 시간 1분 15초.")]
+    public void Took_SaysHowLong(int ms, string text) =>
+        Assert.Equal(text, WriterReport.Took(TimeSpan.FromMilliseconds(ms)));
 }

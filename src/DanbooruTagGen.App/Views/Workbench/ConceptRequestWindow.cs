@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -31,6 +32,7 @@ public sealed class ConceptRequestWindow : Window
     ];
 
     internal const string SendText = "체크한 줄에 보내기";
+    internal const string UnchangedText = "안 바뀐 줄만 체크";
 
     private readonly IReadOnlyList<ConceptRequestRow> _rows;
     private readonly FixSession? _session;
@@ -79,6 +81,9 @@ public sealed class ConceptRequestWindow : Window
         picks.Children.Add(Small("보이는 줄 모두 체크", () => SetUse(true)));
         picks.Children.Add(Small("보이는 줄 모두 끄기", () => SetUse(false)));
         picks.Children.Add(Small("바뀐 줄만 체크", () => { foreach (var r in Visible()) r.Use = r.Changed; }));
+        var unchanged = Small(UnchangedText, () => { foreach (var r in Visible()) r.Use = !r.Changed; });
+        unchanged.ToolTip = "답을 못 받았거나 그대로인 줄만 체크합니다 — 그대로 다시 보내기 좋게.";
+        picks.Children.Add(unchanged);
         top.Children.Add(picks);
         top.Children.Add(_progress);
 
@@ -169,6 +174,7 @@ public sealed class ConceptRequestWindow : Window
         _bulk = cts;
         Update();
         var befores = rows.Select(r => r.Fix.Current).ToList();
+        var watch = Stopwatch.StartNew();
         int sent = 0;
         string? error = null;
         try
@@ -186,9 +192,10 @@ public sealed class ConceptRequestWindow : Window
             if (_bulk == cts) _bulk = null;
             cts.Dispose();
             int changed = rows.Where((r, i) => !ReferenceEquals(befores[i], r.Fix.Current)).Count();
-            _progress.Text = stopped ? $"멈췄습니다 — {rows.Count}줄 중 {sent}줄의 답을 받았고 {changed}줄이 바뀌었습니다."
-                : error is not null ? $"{error} — {rows.Count}줄 중 {changed}줄이 바뀌었습니다. 답을 못 받은 줄은 그대로입니다."
-                : $"{rows.Count}줄 중 {changed}줄이 바뀌었습니다. 줄마다 ↶로 앞 문장으로 돌아갑니다. 넣을 줄만 체크하고 [넣기]를 누르세요.";
+            var took = WriterReport.Took(watch.Elapsed);
+            _progress.Text = stopped ? $"멈췄습니다 — {rows.Count}줄 중 {sent}줄의 답을 받았고 {changed}줄이 바뀌었습니다. {took}"
+                : error is not null ? $"{error} — {rows.Count}줄 중 {changed}줄이 바뀌었습니다. 답을 못 받은 줄은 그대로입니다({UnchangedText} → 다시 보내기). {took}"
+                : $"{rows.Count}줄 중 {changed}줄이 바뀌었습니다. {took} 줄마다 ↶로 앞 문장으로 돌아갑니다. 넣을 줄만 체크하고 [넣기]를 누르세요.";
             Update();
         }
     }

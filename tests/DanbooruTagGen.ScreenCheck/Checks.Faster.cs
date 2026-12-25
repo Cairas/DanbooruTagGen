@@ -68,7 +68,9 @@ internal static partial class Checks
             Expect("여러 줄을 함께(많아야 4)", quick.MaxInFlight >= 2 && quick.MaxInFlight <= ChatParallel.MaxParallel, $"동시 {quick.MaxInFlight}");
             Expect("답은 제 줄에", mine.Count == FasterTexts.Length && mine.Select(r => r.Fix.En).SequenceEqual(FasterTexts.Select(t => t + ", her skin wet with sweat")),
                 string.Join(" | ", mine.Select(r => r.Fix.En)));
-            Expect("끝 문구", Find<TextBlock>(window).Any(t => t.Text.StartsWith("6줄 중 6줄이 바뀌었습니다", StringComparison.Ordinal)));
+            Expect("끝 문구 · 걸린 시간", Find<TextBlock>(window).Any(t => t.Text.StartsWith("6줄 중 6줄이 바뀌었습니다. 걸린 시간 ", StringComparison.Ordinal)));
+            await Do("안 바뀐 줄만 체크(다 바뀜)", () => Click(Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.UnchangedText))), window);
+            Expect("바뀐 줄은 체크가 꺼짐", mine.All(r => !r.Use));
             window.Close();
         }
 
@@ -92,6 +94,9 @@ internal static partial class Checks
             Expect("모델 오류면 줄마다 한국어 한 줄 · 문장은 그대로", mine.All(r => !r.Changed && r.Fix.Message == "요청이 실패했습니다 — 점검 오류")
                 && Find<TextBlock>(window).Any(t => t.Text.StartsWith("요청이 실패했습니다 — 점검 오류 — 6줄 중 0줄", StringComparison.Ordinal)),
                 string.Join(" / ", mine.Select(r => r.Fix.Message)));
+            foreach (var r in mine) r.Use = false;
+            await Do("안 바뀐 줄만 체크(실패한 줄)", () => Click(Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.UnchangedText))), window);
+            Expect("실패한 줄이 다시 체크됨", mine.All(r => r.Use));
             window.Close();
         }
         await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
