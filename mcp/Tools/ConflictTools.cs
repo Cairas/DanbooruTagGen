@@ -24,7 +24,7 @@ public sealed class ConflictTools(
             : $"{found.Count}개{(found.Count > limit ? $" (앞 {limit}개)" : "")}\n" + string.Join("\n", found.Take(limit).Select(l => $"{l.Line}  {l.Text}")));
     }
 
-    [McpServerTool(Name = "conflict_edit"), Description("모순 규칙을 고친다. token 없이 부르면 미리보기(새로 모순이 되는 레시피)와 확인 번호, token을 주면 적용한다.")]
+    [McpServerTool(Name = "conflict_edit"), Description("모순 규칙을 고친다(넣기·바꾸기·지우기, dedupe는 내용이 같은 규칙 줄을 첫 줄만 남김). token 없이 부르면 미리보기(새로 모순이 되는 레시피)와 확인 번호, token을 주면 적용한다.")]
     public string Edit(ConflictEdit[] edits, [Description("미리보기의 확인 번호")] string? token = null)
     {
         var plan = editor.Plan(edits);

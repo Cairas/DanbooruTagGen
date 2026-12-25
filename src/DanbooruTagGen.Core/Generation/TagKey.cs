@@ -244,7 +244,7 @@ public static class TagKey
     /// <summary>깊이 0(괄호 밖)에 있는 <paramref name="separator"/>의 위치들. 괄호 짝이 안 맞으면 null.
     /// conflicts.csv의 <c>A,B vs C,D</c> 편 구분처럼, 괄호 안 자연어 멤버 속 같은 글자를 구분자로 오인하면
     /// 안 되는 곳에서 쓴다.</summary>
-    internal static List<int>? IndexesOfTopLevel(string raw, string separator)
+    public static List<int>? IndexesOfTopLevel(string raw, string separator)
     {
         var result = new List<int>();
         int depth = 0;

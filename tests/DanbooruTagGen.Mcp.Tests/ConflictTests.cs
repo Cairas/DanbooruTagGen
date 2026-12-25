@@ -208,3 +208,54 @@ public class ConflictTests
         Assert.Contains(files, f => File.ReadAllText(f).Contains("악수 상대") && File.ReadAllText(f).Contains("requires|handshake"));
     }
 }
+
+public class ConflictDedupeTests
+{
+    private sealed class NoFooter : IFooter { public string Line(string tool) => "-"; }
+
+    private static (TestKit Kit, ConflictTools Tools) Make(TestRepo t)
+    {
+        var k = new TestKit(t);
+        return (k, new ConflictTools(t.Paths, k.Lib, new ConflictEditor(t.Paths, k.Gate, k.Lib), k.Ready, k.Publisher, new ConfirmTokens(), k.Work, k.Gate, new Reply(t.Paths, k.Gate, new NoFooter())));
+    }
+
+    private static string TokenOf(string text) => Regex.Match(text, "확인 번호: ([0-9a-f]+)").Groups[1].Value;
+
+    private static void Rules(TestRepo t, string text)
+    {
+        foreach (var f in new[] { t.Paths.ConflictsFile, Path.Combine(t.Output, "conflicts.csv") }) TestRepo.Write(f, text);
+    }
+
+    private static readonly ConflictEdit[] Dedupe = [new() { Op = "dedupe" }];
+
+    [Fact]
+    public void Dedupe_KeepsTheFirstOfEachSameRule()
+    {
+        using var t = new TestRepo();
+        const string text = "# 시험용 규칙\n시간|day,night\n밤낮|night, day\n머리 길이|short_hair,long_hair|character\n머리|long_hair,short_hair\n"
+            + "편|day vs night,umbrella\n편2|umbrella,night vs day\n@체력:3 무리|sitting=2,standing=2\n@체력 : 4 더|sitting=2,standing=2\n@체력:3 같음|standing=2,sitting=2\n";
+        Rules(t, text);
+        var m = Make(t);
+        var preview = m.Tools.Edit(Dedupe);
+        Assert.Equal(text, File.ReadAllText(t.Paths.ConflictsFile));
+        Assert.Contains("지우는 줄 3개", preview);
+        Assert.Contains("- 밤낮|night, day", preview);
+        m.Tools.Edit(Dedupe, TokenOf(preview));
+        Assert.Equal("# 시험용 규칙\n시간|day,night\n머리 길이|short_hair,long_hair|character\n머리|long_hair,short_hair\n편|day vs night,umbrella\n"
+            + "@체력:3 무리|sitting=2,standing=2\n@체력 : 4 더|sitting=2,standing=2\n", File.ReadAllText(t.Paths.ConflictsFile));
+        Assert.Contains("없습니다", Assert.Throws<ToolError>(() => m.Tools.Edit(Dedupe)).Message);
+        m.Kit.Publisher.Undo(null);
+        Assert.Equal(text, File.ReadAllText(t.Paths.ConflictsFile));
+    }
+
+    [Fact]
+    public void Dedupe_ShowsOnlyTheFirstLines()
+    {
+        using var t = new TestRepo();
+        Rules(t, string.Concat(Enumerable.Range(0, 21).Select(i => $"규칙 {i}|day,night\n")));
+        var preview = Make(t).Tools.Edit(Dedupe);
+        Assert.Contains("지우는 줄 20개", preview);
+        Assert.Contains($"- … 외 {20 - ConflictEditor.ShownLines}줄", preview);
+        Assert.DoesNotContain("규칙 20|", preview);
+    }
+}

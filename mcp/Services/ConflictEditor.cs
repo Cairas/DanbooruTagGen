@@ -18,8 +18,13 @@ public sealed class ConflictEditor(McpPaths paths, WriteGate gate, Library libra
         foreach (var line in added.Where(l => !l.StartsWith('#')))
             if (Rules([line]).Count != 1) throw new ToolError($"규칙으로 읽히지 않는 줄입니다: {TextCut.Cut(line, 160)} (형식: 라벨|태그,태그 — 멤버 둘 이상, 편끼리 겹치지 않게, 예산은 정수)");
         var after = file.ToText();
-        return new ConflictPlan(new FileChange(FileChange.Conflicts, "conflicts.csv", FileChange.ConflictsPath, before, after), Describe(removed, added));
+        var head = edits.Any(e => e.Op == "dedupe")
+            ? $"내용이 같은 규칙 줄은 첫 줄만 남깁니다 — 지우는 줄 {removed.Count}개. 라벨은 알림에만 쓰여 걸러내는 것은 그대로입니다.\n" : "";
+        return new ConflictPlan(new FileChange(FileChange.Conflicts, "conflicts.csv", FileChange.ConflictsPath, before, after), head + Describe(removed, added));
     }
+
+    /// <summary>미리보기에 그대로 보일 줄 수(지우는 · 넣는 줄 각각). 넘으면 수만.</summary>
+    internal const int ShownLines = 15;
 
     private string Describe(IReadOnlyList<string> removed, IReadOnlyList<string> added)
     {
@@ -36,8 +41,10 @@ public sealed class ConflictEditor(McpPaths paths, WriteGate gate, Library libra
         });
 
         var sb = new StringBuilder();
-        foreach (var l in removed) sb.AppendLine("- " + TextCut.Cut(l, 160));
-        foreach (var l in added) sb.AppendLine("+ " + TextCut.Cut(l, 160));
+        foreach (var l in removed.Take(ShownLines)) sb.AppendLine("- " + TextCut.Cut(l, 160));
+        if (removed.Count > ShownLines) sb.AppendLine($"- … 외 {removed.Count - ShownLines}줄");
+        foreach (var l in added.Take(ShownLines)) sb.AppendLine("+ " + TextCut.Cut(l, 160));
+        if (added.Count > ShownLines) sb.AppendLine($"+ … 외 {added.Count - ShownLines}줄");
         var definite = rows.Where(r => r.Definite.Count > 0).ToList();
         sb.AppendLine($"새로 항상 모순이 되는 레시피 {definite.Count}개");
         foreach (var r in definite.Take(10))

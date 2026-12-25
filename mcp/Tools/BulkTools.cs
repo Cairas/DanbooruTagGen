@@ -9,7 +9,7 @@ public sealed class BulkTools(BulkEditor editor, Publisher publisher, ConfirmTok
 {
     private const string Op = "bulk";
 
-    [McpServerTool(Name = "bulk_preview", ReadOnly = true), Description("여러 레시피 일괄 변경(태그 교체·제거, 풀 교체, 카테고리, 이름) 미리보기와 확인 번호. 결과를 사용자에게 보이고 답을 받은 뒤 bulk_apply를 부른다.")]
+    [McpServerTool(Name = "bulk_preview", ReadOnly = true), Description("여러 레시피 일괄 변경(태그 교체·제거, 풀 교체, 카테고리, 이름, 안 쓰이는 implies 표식 빼기·표식 이름 바꾸기) 미리보기와 확인 번호. 결과를 사용자에게 보이고 답을 받은 뒤 bulk_apply를 부른다.")]
     public string Preview(BulkOp op, [Description("없으면 번들 레시피 전체")] string[]? recipeIds = null, [Description("공용 풀의 후보도(태그 교체·제거)")] bool includePools = false)
     {
         var plan = editor.Plan(op, recipeIds, includePools);

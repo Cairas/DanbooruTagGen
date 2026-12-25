@@ -6,7 +6,7 @@ namespace DanbooruTagGen.Mcp.Services;
 /// <summary>conflicts.csv 조작 하나.</summary>
 public sealed record ConflictEdit
 {
-    [Description("add, replace, remove")] public string Op { get; init; } = "";
+    [Description("add, replace, remove, dedupe(내용이 같은 규칙 줄은 첫 줄만 남긴다 — 라벨은 알림에만 쓰여 보지 않는다. 다른 칸은 비움)")] public string Op { get; init; } = "";
     [Description("replace·remove: 줄 번호(conflict_search가 보여 준 것)")] public int? Line { get; init; }
     [Description("replace·remove: 지금 그 줄에 적힌 내용 그대로")] public string? Expected { get; init; }
     [Description("add·replace: 새 줄. 라벨|태그,태그[|character][|면제 태그], 편 나눔은 a,b vs c,d, 주석은 #")] public string? Text { get; init; }
@@ -14,7 +14,7 @@ public sealed record ConflictEdit
 }
 
 /// <summary>conflicts.csv의 글. 고친 줄 말고는 글자 그대로 둔다(만 줄이 넘는 손으로 쓴 파일이다).</summary>
-public sealed class ConflictFile
+public sealed partial class ConflictFile
 {
     private readonly List<string> _lines;
     private readonly string _newLine;
@@ -66,8 +66,17 @@ public sealed class ConflictFile
                     replaced[Checked(e, replaced)] = null;
                     removed.Add(e.Expected!);
                     break;
+                case "dedupe":
+                    var twins = Duplicates().Where(i => !replaced.ContainsKey(i)).ToList();
+                    if (twins.Count == 0) throw new ToolError("내용이 같은 규칙 줄이 없습니다.");
+                    foreach (var i in twins)
+                    {
+                        replaced[i] = null;
+                        removed.Add(_lines[i - 1]);
+                    }
+                    break;
                 default:
-                    throw new ToolError($"모르는 조작입니다: '{e.Op}' (add, replace, remove)");
+                    throw new ToolError($"모르는 조작입니다: '{e.Op}' (add, replace, remove, dedupe)");
             }
         }
 
@@ -95,6 +104,39 @@ public sealed class ConflictFile
         if (replaced.ContainsKey(line)) throw new ToolError($"{line}번째 줄을 두 번 고치려 했습니다.");
         return line;
     }
+
+    /// <summary>앞에 내용이 같은 규칙 줄이 있는 줄들(줄 번호, 1부터). 주석 · 빈 줄 · requires 줄은 보지 않는다.</summary>
+    private IEnumerable<int> Duplicates()
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < _lines.Count; i++)
+            if (SameRuleKey(_lines[i]) is { } key && !seen.Add(key)) yield return i + 1;
+    }
+
+    /// <summary>걸러내는 것이 같으면 같은 키: 라벨은 빼고(알림에만 쓰인다 — 예산 규칙은 라벨 머리의 "@자원:예산"까지), 멤버는 편마다 차례 없이,
+    /// 편도 차례 없이, 나머지 칸(범위 · 면제)은 글 그대로. 규칙 줄이 아니면 null.</summary>
+    internal static string? SameRuleKey(string line)
+    {
+        var t = line.Trim();
+        if (t.Length == 0 || t.StartsWith('#') || t.StartsWith(RequiresRules.LinePrefix, StringComparison.OrdinalIgnoreCase)) return null;
+        var parts = t.Split('|');
+        if (parts.Length < 2) return null;
+        var label = parts[0].Trim();
+        // 예산 규칙은 라벨 머리가 예산이다 — 앱과 같은 꼴로 읽고, 못 읽으면 라벨 전체를 본다(덜 지우는 쪽)
+        var head = !label.StartsWith('@') ? "" : BudgetHead().Match(label) is { Success: true } m ? $"@{m.Groups["res"].Value}:{m.Groups["limit"].Value}" : label;
+        var cuts = TagKey.IndexesOfTopLevel(parts[1], " vs ");
+        var sides = new List<string>();
+        int from = 0;
+        foreach (var cut in (cuts ?? []).Append(parts[1].Length))
+        {
+            sides.Add(string.Join(",", TagKey.SplitList(parts[1][from..cut]).Select(m => m.Trim()).Order(StringComparer.Ordinal)));
+            from = Math.Min(parts[1].Length, cut + " vs ".Length);
+        }
+        return string.Join("|", [head, string.Join(" vs ", sides.Order(StringComparer.Ordinal)), .. parts.Skip(2).Select(p => p.Trim())]);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^@(?<res>[^\s:|]+)\s*:\s*(?<limit>\S+)")]
+    private static partial System.Text.RegularExpressions.Regex BudgetHead();
 
     private int LastLineOf(string label)
     {
