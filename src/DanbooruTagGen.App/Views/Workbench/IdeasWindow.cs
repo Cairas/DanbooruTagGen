@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using DanbooruTagGen.App.Services;
 using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.App.Views.Workbench;
@@ -89,9 +90,16 @@ public sealed class IdeasWindow : Window
             if (cts.IsCancellationRequested) return;
             _status.Text = Show(call);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             // 창을 닫았다
+        }
+        catch (Exception ex)
+        {
+            // 문장 만들기 창과 같이: 기록하고 한 줄로 알린다(보인 제안은 그대로)
+            AppLog.Exception("표현 제안 오류", ex);
+            WriterLog.Append("ideas error: " + ex);
+            if (!cts.IsCancellationRequested) _status.Text = "알 수 없는 오류로 제안을 받지 못했습니다 — " + ex.Message;
         }
         finally
         {

@@ -83,6 +83,14 @@ internal static partial class Checks
         await Do("[이걸로] — 새 장면", () => Click(useCard), _window);
         Expect("고른 제안으로 닫힘", ideas.Chosen == cardIdea && !ideas.IsVisible);
 
+        var broken = OffScreen(new IdeasWindow((_, _) => Task.FromException<WriterCall<IdeasResult>>(new InvalidOperationException("점검 오류"))), 620, 520);
+        await Do("오류 나는 제안 창", broken.Show, broken);
+        await Do("제안 받기(오류)", () => Task.CompletedTask, broken, () => broken.Pending.IsCompleted);
+        Expect("예상 밖 오류도 한국어 한 줄 · 창은 그대로", broken.Pending.IsCompletedSuccessfully && broken.IsVisible
+            && Find<TextBlock>(broken).Any(t => t.Text.StartsWith("알 수 없는 오류로 제안을 받지 못했습니다", StringComparison.Ordinal)),
+            string.Join(" / ", Find<TextBlock>(broken).Select(t => t.Text)));
+        broken.Close();
+
         var writer = OffScreen(new SentenceWriterWindow(host, new WriteToNewAxis()), 800, 680);
         await Do("문장 만들기 열기", writer.Show, writer);
         Expect("[표현 제안…] 버튼", Find<Button>(writer).Any(b => Equals(b.Content, "표현 제안…") && b.IsEnabled));
