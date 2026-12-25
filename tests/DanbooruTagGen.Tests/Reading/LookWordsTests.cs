@@ -87,6 +87,9 @@ public class LookWordsTests
     [InlineData("She plays a fox with fluffy ears", true)]
     [InlineData("She rides a dragon with large wings and her long blonde hair streams behind her", true)]
     [InlineData("The dragon spreads its wings and her long blonde hair whips in the wind", true)]
+    [InlineData("Make the dragon's huge wings spread wide over her", false)]
+    [InlineData("The wolf’s bushy tail curls around her waist", false)]
+    [InlineData("The dragon's wings and her long blonde hair fill the frame", true)]
     [InlineData("She rides a dragon with a pair of large wings, her long blonde hair streaming", true)]
     public void Has_FindsWhatIsLeft(string en, bool has) => Assert.Equal(has, LookWords.Has(en));
 

@@ -141,7 +141,15 @@ public static partial class LookWords
     [GeneratedRegex(Role + Creature + @"\s+with\s+" + NotHers, RegexOptions.IgnoreCase)]
     private static partial Regex RoleCreatureWithBefore();
 
-    private static bool CreaturesWith(string before) => CreatureWithBefore().IsMatch(before) && !RoleCreatureWithBefore().IsMatch(before);
+    /// <summary>"the dragon's (huge) wings", "the wolves' tails": 짐승의 것이라고 써 있다.</summary>
+    [GeneratedRegex(@"\b" + Creature + @"(?:['’]s|['’])\s+(?:(?!(?:her|hers|she|herself)\b)[a-z-]+\s+){0,3}$", RegexOptions.IgnoreCase)]
+    private static partial Regex CreaturesBefore();
+
+    // 앞 낱말 몇 개만 보는 검사들 — 긴 글에서 매번 처음부터 훑지 않게 끝 부분만 넘긴다(낱말 다섯 · 역할 말 · 짐승 이름이 넉넉히 든다).
+    private static string Tail(string text, int end) => text[Math.Max(0, end - 160)..end];
+
+    private static bool CreaturesWith(string before) =>
+        CreaturesBefore().IsMatch(before) || CreatureWithBefore().IsMatch(before) && !RoleCreatureWithBefore().IsMatch(before);
 
     [GeneratedRegex(@"\b(?:(?<f>woman|women|lady|ladies|she|her|hers|herself)|(?<m>man|men|male|males|he|him|his|himself|guy|guys))\b(?!['’]s\b)", RegexOptions.IgnoreCase)]
     private static partial Regex Person();
@@ -217,7 +225,7 @@ public static partial class LookWords
     /// <summary>지우고도 남은 여자의 생김새 낱말들(나온 차례, <see cref="Has"/>와 같은 판단) — 자동 다듬기가 모델에게 짚어 준다.</summary>
     public static IReadOnlyList<string> Found(string en) =>
         string.IsNullOrWhiteSpace(en) ? []
-        : AnyLook().Matches(en).Where(m => !ItsRightBefore().IsMatch(en[..m.Index]) && !CreaturesWith(en[..m.Index])
+        : AnyLook().Matches(en).Where(m => !ItsRightBefore().IsMatch(Tail(en, m.Index)) && !CreaturesWith(Tail(en, m.Index))
                 && (!AboutMan(en, m.Index) || FemaleRightAfter().IsMatch(en[(m.Index + m.Length)..])))
             .Select(m => m.Value).ToList();
 
@@ -225,7 +233,7 @@ public static partial class LookWords
     {
         if (AboutMan(before, m.Groups["w"].Index)) return m.Value;
         string lead = m.Groups["lead"].Value, with = m.Groups["w"].Value;
-        if (lead.Length == 0 && CreatureRightBefore().IsMatch(before) && !RoleCreatureRightBefore().IsMatch(before)) return m.Value;
+        if (lead.Length == 0 && CreatureRightBefore().IsMatch(Tail(before, before.Length)) && !RoleCreatureRightBefore().IsMatch(Tail(before, before.Length))) return m.Value;
         if (m.Groups["and"].Success) return lead + with;
         string items = m.Groups["items"].Value.TrimEnd();
         var next = NextWord(m.Result("$'"));
