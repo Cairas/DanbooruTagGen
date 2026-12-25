@@ -9,11 +9,13 @@ namespace DanbooruTagGen.App.Views.Workbench;
 
 /// <summary>[표현 제안…](설계 2026-12-25, 부가 표현 — 앱 쪽): 모델이 이 컨셉에 아직 없는 표현을 이름 · 요청 · 자리로 제안하고,
 /// 사람이 하나를 고르면 문장 만들기가 그 요청과 자리로 채워진다. 넣는 것은 늘 후보를 보고 고른 문장이다(자율 정책 C).
-/// [다시 제안]은 이미 보인 이름을 빼고 새로 받는다. 못 읽은 답 · 모델 오류는 한국어 한 줄로 알리고 보인 제안은 그대로 둔다.</summary>
+/// [다시 제안]은 이미 보인 이름을 빼고 새로 받는다 — 새 제안은 위에, 앞서 받은 제안은 아래에 흐리게 남아 그것도 고를 수 있다.
+/// 못 읽은 답 · 모델 오류는 한국어 한 줄로 알리고 보인 제안은 그대로 둔다.</summary>
 public sealed class IdeasWindow : Window
 {
     internal const string AgainText = "다시 제안";
     internal const string UseText = "이걸로";
+    internal const string OlderText = "앞서 받은 제안";
 
     /// <param name="shown">이미 보인 제안 이름 — 다시 받을 때 빼라고 알린다.</param>
     public delegate Task<WriterCall<IdeasResult>> Fetch(IReadOnlyCollection<string> shown, CancellationToken ct);
@@ -22,8 +24,10 @@ public sealed class IdeasWindow : Window
     private readonly StackPanel _list = new();
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), MinHeight = 18 };
     private readonly Button _again = new() { Content = AgainText, Padding = new Thickness(12, 2, 12, 2), Margin = new Thickness(0, 0, 6, 0),
-        ToolTip = "지금 보이는 제안은 빼고 새로 받습니다." };
+        ToolTip = "지금 보이는 제안은 빼고 새로 받습니다. 앞서 받은 제안은 아래에 남습니다." };
     private readonly HashSet<string> _shown = new(StringComparer.Ordinal);
+    private readonly TextBlock _olderNote = new() { Text = OlderText + " — 이것도 고를 수 있습니다", Foreground = Brushes.Gray, FontSize = 11,
+        Margin = new Thickness(0, 12, 0, 2) };
     private CancellationTokenSource? _cts;
 
     public IdeasWindow(Fetch fetch)
@@ -118,13 +122,23 @@ public sealed class IdeasWindow : Window
         if (result.Failure != WriterFailure.None) return "모델의 답을 읽지 못했습니다 — [다시 제안]을 눌러 보세요.";
         string dropped = result.Dropped > 0 ? $" {result.Dropped}개는 이미 있는 이름이거나 생김새 · 나이 낱말이 들어 뺐습니다." : "";
         if (result.Ideas.Count == 0) return "보일 제안이 없습니다." + dropped + " [다시 제안]을 눌러 보세요.";
+        var older = _list.Children.OfType<UIElement>().Where(e => !ReferenceEquals(e, _olderNote)).ToList();
         _list.Children.Clear();
         foreach (var idea in result.Ideas)
         {
             _shown.Add(idea.Label);
             _list.Children.Add(RowOf(idea));
         }
-        return $"제안 {result.Ideas.Count}개 — 하나를 고르세요.{dropped}";
+        if (older.Count > 0)
+        {
+            _list.Children.Add(_olderNote);
+            foreach (var row in older)
+            {
+                row.Opacity = 0.7;
+                _list.Children.Add(row);
+            }
+        }
+        return $"제안 {result.Ideas.Count}개 — 하나를 고르세요.{dropped}" + (older.Count > 0 ? " 앞서 받은 제안은 아래에 있습니다." : "");
     }
 
     private Border RowOf(ExpressionIdea idea)

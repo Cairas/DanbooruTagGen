@@ -66,6 +66,8 @@ internal static partial class Checks
         var host = new IdeasHost(withBundle: true);
         host.Replies.Enqueue(new(new IdeasResult([axisIdea, cardIdea], 1, WriterFailure.None), null));
         host.Replies.Enqueue(new(new IdeasResult([], 0, WriterFailure.Unreadable), null));
+        var newIdea = new ExpressionIdea("거친 숨", "숨이 거칠어지고 입김이 보이게", IdeaPlace.Axis);
+        host.Replies.Enqueue(new(new IdeasResult([newIdea], 0, WriterFailure.None), null));
 
         var ideas = OffScreen(new IdeasWindow((shown, ct) => host.IdeasAsync(shown, ct)), 620, 520);
         await Do("제안 창 열기", ideas.Show, ideas);
@@ -80,6 +82,10 @@ internal static partial class Checks
         Expect("보인 이름을 빼라고 알림", host.Asked.Count == 2 && host.Asked[1].Contains("땀과 열기") && host.Asked[1].Contains("보물 더미 위"));
         Expect("못 읽으면 한국어 한 줄 · 보인 제안은 그대로", ideas.Shown.Count == 2
             && Find<TextBlock>(ideas).Any(t => t.Text.StartsWith("모델의 답을 읽지 못했습니다", StringComparison.Ordinal)));
+        await Do("다시 제안(새 제안)", () => Click(again), ideas, () => ideas.Pending.IsCompleted && host.Asked.Count == 3);
+        Expect("새 제안은 위 · 앞서 받은 제안은 아래에 남음", ideas.Shown.SequenceEqual([newIdea, axisIdea, cardIdea])
+            && Find<TextBlock>(ideas).Count(t => t.Text.StartsWith(IdeasWindow.OlderText, StringComparison.Ordinal)) == 1,
+            string.Join(" / ", ideas.Shown.Select(i => i.Label)));
         var useCard = Find<Button>(ideas).First(b => Equals(b.Content, IdeasWindow.UseText) && ReferenceEquals(b.Tag, cardIdea));
         await Do("[이걸로] — 새 장면", () => Click(useCard), _window);
         Expect("고른 제안으로 닫힘", ideas.Chosen == cardIdea && !ideas.IsVisible);
