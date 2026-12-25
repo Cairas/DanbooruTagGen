@@ -31,6 +31,23 @@ public sealed class ConceptRequestWindow : Window
         new("모든 문장", null), new("장면 카드", [ConceptPlace.Card]), new("변주 축", [ConceptPlace.Axis]), new("전제 · 고정 줄", [ConceptPlace.Premise, ConceptPlace.Fixed]),
     ];
 
+    /// <summary>'줄' 거르기 한 줄: 살펴볼 말(<see cref="LineIssues"/>)의 종류. <see cref="Request"/>: 고르면 비어 있는 요청 칸에 채울 말.</summary>
+    internal sealed record Problem(string Name, IssueKinds Kinds, string? Request)
+    {
+        public override string ToString() => Name;
+    }
+
+    // 이름은 [그림대로 보강]의 고칠 종류와 같다(ReadKindDialog).
+    internal static readonly IReadOnlyList<Problem> Problems =
+    [
+        new("모든 줄", IssueKinds.None, null),
+        new("살펴볼 말이 든 줄", IssueKinds.All, null),
+        new("남은 생김새", IssueKinds.Looks, "여자의 생김새(머리 · 눈 · 피부색 · 체형 · 동물 귀 · 꼬리 등)는 빼고 나머지는 그대로"),
+        new("애매한 말 · 돌려 말하기", IssueKinds.Vague, "추측 · 추상 · 돌려 말하기는 빼고, 보이는 몸과 행위를 바로 그 이름으로"),
+        new("없는 것(not · without)", IssueKinds.Absent, "없는 것을 말하는 부분은 빼고 보이는 것만"),
+        new("몸속 보기(x-ray 등)", IssueKinds.Inside, "몸속 보기(x-ray · 단면)는 빼고 겉에서 보이는 것만"),
+    ];
+
     internal const string SendText = "체크한 줄에 보내기";
     internal const string UnchangedText = "안 바뀐 줄만 체크";
 
@@ -38,6 +55,8 @@ public sealed class ConceptRequestWindow : Window
     private readonly FixSession? _session;
     private readonly ICollectionView _view;
     private readonly ComboBox _scope = new() { ItemsSource = Scopes, SelectedIndex = 0, MinWidth = 140, Margin = new Thickness(0, 0, 8, 0) };
+    private readonly ComboBox _problem = new() { ItemsSource = Problems, SelectedIndex = 0, MinWidth = 150, Margin = new Thickness(0, 0, 8, 0),
+        ToolTip = "생김새 · 애매한 말처럼 살펴볼 말이 든 줄만 보입니다. 고르면 그에 맞는 요청을 채웁니다(직접 쓴 요청은 그대로)." };
     private readonly TextBox _request = new() { MaxLength = WriterPrompts.MaxRequest, MinWidth = 320, TextWrapping = TextWrapping.Wrap,
         ToolTip = "예: 더 노골적으로 / 온몸이 땀에 젖게 / 카메라를 보게 (한국어로). 체크한 줄마다 이 말로 고칩니다." };
     private readonly Button _send = new() { Content = SendText, Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(6, 0, 0, 0) };
@@ -71,8 +90,13 @@ public sealed class ConceptRequestWindow : Window
         DockPanel.SetDock(_scope, Dock.Left);
         DockPanel.SetDock(_stop, Dock.Right);
         DockPanel.SetDock(_send, Dock.Right);
+        var problemLabel = new TextBlock { Text = "줄", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        DockPanel.SetDock(problemLabel, Dock.Left);
+        DockPanel.SetDock(_problem, Dock.Left);
         ask.Children.Add(scopeLabel);
         ask.Children.Add(_scope);
+        ask.Children.Add(problemLabel);
+        ask.Children.Add(_problem);
         ask.Children.Add(_stop);
         ask.Children.Add(_send);
         ask.Children.Add(_request);
@@ -88,7 +112,8 @@ public sealed class ConceptRequestWindow : Window
         top.Children.Add(_progress);
 
         _view = CollectionViewSource.GetDefaultView(rows);
-        _view.Filter = o => o is ConceptRequestRow r && (SelectedScope.Places is not { } places || places.Contains(r.Sentence.Place));
+        _view.Filter = o => o is ConceptRequestRow r && (SelectedScope.Places is not { } places || places.Contains(r.Sentence.Place))
+            && (SelectedProblem.Kinds == IssueKinds.None || LineIssues.Of(r.Fix.En).Only(SelectedProblem.Kinds).Any);
         var list = new ItemsControl { ItemsSource = _view, ItemTemplate = RowTemplate(), Template = FixRowList.Scrolling(), Margin = new Thickness(12, 0, 12, 0) };
         list.ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(VirtualizingStackPanel)));
         VirtualizingPanel.SetIsVirtualizing(list, true);
@@ -120,6 +145,7 @@ public sealed class ConceptRequestWindow : Window
         Content = root;
 
         _scope.SelectionChanged += (_, _) => { _view.Refresh(); Update(); };
+        _problem.SelectionChanged += (_, _) => ProblemChanged();
         _request.TextChanged += (_, _) => Update();
         _send.Click += (_, _) => _ = SendAsync();
         _stop.Click += (_, _) => StopBulk();
@@ -142,6 +168,24 @@ public sealed class ConceptRequestWindow : Window
     internal Task Pending => _pending;
 
     private Scope SelectedScope => _scope.SelectedItem as Scope ?? Scopes[0];
+
+    private Problem SelectedProblem => _problem.SelectedItem as Problem ?? Problems[0];
+
+    /// <summary>보이는 줄(화면 점검용).</summary>
+    internal IReadOnlyList<ConceptRequestRow> VisibleRows => Visible();
+
+    /// <summary>'줄'을 바꿨다: 다시 거르고, 요청 칸이 비었거나 앞서 채운 말 그대로면 이 종류의 말로 바꾼다. 몇 줄인지 알린다.</summary>
+    private void ProblemChanged()
+    {
+        var problem = SelectedProblem;
+        var request = _request.Text.Trim();
+        if (request.Length == 0 || Problems.Any(p => p.Request == request)) _request.Text = problem.Request ?? "";
+        _view.Refresh();
+        if (_bulk is null)
+            _progress.Text = problem.Kinds == IssueKinds.None ? ""
+                : $"{problem.Name}: {Visible().Count}줄" + (problem.Request is not null ? " — 고칠 말을 위 칸에 채웠습니다(고쳐 써도 됩니다)." : ".");
+        Update();
+    }
 
     private List<ConceptRequestRow> Visible() => _view.Cast<ConceptRequestRow>().ToList();
 
@@ -311,6 +355,14 @@ public sealed class ConceptRequestWindow : Window
         var fix = new FrameworkElementFactory(typeof(FixRowView));
         fix.SetBinding(DataContextProperty, new Binding(nameof(ConceptRequestRow.Fix)));
         body.AppendChild(fix);
+        var note = new FrameworkElementFactory(typeof(TextBlock));
+        note.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(0xA0, 0x60, 0x00)));
+        note.SetValue(TextBlock.FontSizeProperty, 11.0);
+        note.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+        note.SetValue(MarginProperty, new Thickness(0, 2, 0, 0));
+        note.SetBinding(TextBlock.TextProperty, new Binding(nameof(ConceptRequestRow.Note)));
+        note.SetBinding(VisibilityProperty, new Binding(nameof(ConceptRequestRow.HasNote)) { Converter = new BooleanToVisibilityConverter() });
+        body.AppendChild(note);
         dock.AppendChild(body);
         border.AppendChild(dock);
         return new DataTemplate { VisualTree = border };

@@ -115,6 +115,49 @@ internal static partial class Checks
             window.Close();
         }
         await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
+        await ProblemFilterAsync(workbench);
+    }
+
+    /// <summary>[모두에 요청]의 '줄' 거르기: 살펴볼 말(생김새 · 애매한 말 …)이 든 줄만 보이고, 그 종류에 맞는 요청을 채운다(사람이 쓴 요청은 두고).
+    /// 줄마다 살펴볼 말을 보인다.</summary>
+    private static async Task ProblemFilterAsync(WorkbenchViewModel workbench)
+    {
+        Section("모두에 요청: 살펴볼 말이 든 줄만");
+        string looks = "she flips her long blonde hair over one shoulder", vague = "she seems shy as she glances at the viewer", clean = "she bites her lower lip and looks at the camera";
+        var recipe = workbench.Document.Recipe;
+        var axis = new RandomPoolSlot { Label = "점검 거르기" };
+        foreach (var t in new[] { looks, vague, clean }) axis.Tags.Add($"({t}:1.2)");
+        recipe.Slots.Add(axis);
+        workbench.Commit("점검 거르기");
+        int slot = recipe.Slots.Count - 1;
+        await using (var session = new FixSession(workbench.Llm, () => _window, "점검") { ChatOverride = _ => new SlowChat(10) })
+        {
+            var rows = workbench.RequestRowsOf(session);
+            var mine = rows.Where(r => r.Sentence.At.SlotIndex == slot).ToList();
+            var window = OffScreen(new ConceptRequestWindow(rows, session), 940, 760);
+            await Do("창 열기", window.Show, window);
+            var problem = Find<ComboBox>(window).First(c => ReferenceEquals(c.ItemsSource, ConceptRequestWindow.Problems));
+            var request = Find<TextBox>(window).First(t => t.ToolTip is string tip && tip.StartsWith("예: 더 노골적으로", StringComparison.Ordinal));
+            List<string> Seen() => window.VisibleRows.Where(mine.Contains).Select(r => r.Fix.En).ToList();
+            Expect("처음에는 모든 줄", Seen().Count == 3 && request.Text.Length == 0);
+            Expect("줄마다 살펴볼 말", mine[0].Note.Contains("생김새 'long blonde hair'", StringComparison.Ordinal) && mine[1].Note.Contains("애매한 말 'seems'", StringComparison.Ordinal)
+                && mine[2].Note.Length == 0, string.Join(" / ", mine.Select(r => r.Note)));
+
+            var looksProblem = ConceptRequestWindow.Problems.First(p => p.Kinds == IssueKinds.Looks);
+            var vagueProblem = ConceptRequestWindow.Problems.First(p => p.Kinds == IssueKinds.Vague);
+            await Do("줄: 남은 생김새", () => problem.SelectedItem = looksProblem, window);
+            Expect("생김새가 든 줄만 · 맞는 요청을 채움", Seen().SequenceEqual([looks]) && request.Text == looksProblem.Request, string.Join(" / ", Seen()) + " | " + request.Text);
+            Expect("몇 줄인지 알림", Find<TextBlock>(window).Any(t => t.Text.StartsWith(looksProblem.Name + ": ", StringComparison.Ordinal)));
+            await Do("줄: 애매한 말", () => problem.SelectedItem = vagueProblem, window);
+            Expect("애매한 말이 든 줄만 · 채운 요청은 바뀜", Seen().SequenceEqual([vague]) && request.Text == vagueProblem.Request, string.Join(" / ", Seen()) + " | " + request.Text);
+            await Do("요청 고쳐 쓰기", () => request.Text = "보이는 것만 또렷하게", window);
+            await Do("줄: 살펴볼 말 모두", () => problem.SelectedItem = ConceptRequestWindow.Problems.First(p => p.Kinds == IssueKinds.All), window);
+            Expect("둘 다 보임 · 사람이 쓴 요청은 그대로", Seen().SequenceEqual([looks, vague]) && request.Text == "보이는 것만 또렷하게", string.Join(" / ", Seen()) + " | " + request.Text);
+            await Do("줄: 모든 줄", () => problem.SelectedIndex = 0, window);
+            Expect("다시 모든 줄", Seen().Count == 3);
+            window.Close();
+        }
+        await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
     }
 
     /// <summary>점검 축의 줄만 체크하고 범위를 변주 축으로 둔 창을 연다(말까지 써 둔다).</summary>
