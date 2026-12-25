@@ -71,13 +71,13 @@ public sealed partial class FixSession : ObservableObject, IAsyncDisposable
 
     private static readonly object Sent = new();
 
-    /// <summary>켜 둔 차림(<paramref name="have"/>)이 이 요청(<paramref name="want"/>)을 받는가: 글 요청은 글 · 그림 읽기 차림이(같은 모델),
-    /// 그림 읽기는 그림 읽기 차림만, 그림 묘사는 묘사 차림만(다른 모델).</summary>
     /// <summary>이 요청(<paramref name="want"/>)을 지금 켜 둔 모델이 바로 받는가 — 아니면 켜거나 바꾸는 시간이 든다(걸린 시간 문구에 밝힌다).
     /// 화면 점검의 가짜 모델은 늘 켜져 있다.</summary>
     public bool IsReadyFor(LlmPhase want) =>
         ChatOverride is not null || _session is { IsRunning: true } && Serves(_phase, want) && _model == LlmService.SpecFor(want, _llm.Writer).Id;
 
+    /// <summary>켜 둔 차림(<paramref name="have"/>)이 이 요청(<paramref name="want"/>)을 받는가: 글 요청은 글 · 그림 읽기 차림이(같은 모델),
+    /// 그림 읽기는 그림 읽기 차림만, 그림 묘사는 묘사 차림만(다른 모델).</summary>
     internal static bool Serves(LlmPhase have, LlmPhase want) => want == LlmPhase.Text ? have is LlmPhase.Text or LlmPhase.Pages : have == want;
 
     private async Task<WriterCall<T>> RunAsync<T>(LlmPhase phase, Func<ILlmChat, CancellationToken, Task<T>> work, CancellationToken ct) where T : class

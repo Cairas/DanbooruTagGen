@@ -210,6 +210,7 @@ public sealed class ConceptRequestWindow : Window
         _send.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
         _stop.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         _scope.IsEnabled = !busy;
+        _problem.IsEnabled = !busy;
     }
 
     /// <summary>보이고 체크한 줄에 위의 말을 보낸다(묶을 수 있으면 여러 줄 함께). [멈추기] · [넣기] · 닫기면 답이 안 온 줄은 그대로 멈춘다.</summary>

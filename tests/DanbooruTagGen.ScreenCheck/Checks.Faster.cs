@@ -83,6 +83,8 @@ internal static partial class Checks
         {
             var (window, mine) = await OpenFasterAsync(workbench, session, slot);
             await Do("보내기(답이 늦음)", () => Click(Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.SendText))), window, () => slow.Count >= 1);
+            Expect("보내는 동안 범위 · 줄 칸은 잠김", Find<ComboBox>(window).Where(c => ReferenceEquals(c.ItemsSource, ConceptRequestWindow.Scopes) || ReferenceEquals(c.ItemsSource, ConceptRequestWindow.Problems))
+                .Count(c => !c.IsEnabled) == 2);
             await Do("멈추기", () => Click(Find<Button>(window).First(b => Equals(b.Content, "멈추기"))), window, () => window.Pending.IsCompleted);
             Expect("멈추면 답 안 온 줄은 그대로 · 멈췄다고 알림", mine.All(r => !r.Changed && !r.Fix.IsBusy)
                 && Find<TextBlock>(window).Any(t => t.Text.StartsWith("멈췄습니다 — 6줄 중 0줄의 답을 받았고", StringComparison.Ordinal)),
