@@ -90,7 +90,9 @@ public class ReadingParserTests
                  })
             Assert.DoesNotContain("@", p);
         Assert.Contains("large breasts", ReadingPrompts.Page(hints));
-        Assert.Contains("about the man/men: -", ReadingPrompts.Page(hints));
+        Assert.DoesNotContain("about the man", ReadingPrompts.Page(hints));   // 남자 쪽 태그가 없으면 남자 줄을 꺼내지 않는다(설계 D)
+        Assert.Contains("about the man/men: penis", ReadingPrompts.Page(hints with { Men = new[] { "penis" } }));
+        Assert.Contains("about the man/men: -", ReadingPrompts.Page(hints with { Cast = WithMen }));
         Assert.DoesNotContain("tagger", ReadingPrompts.Page(null));
         Assert.Contains("descriptions", ReadingPrompts.Facts("[1] a", true));
     }
@@ -178,5 +180,74 @@ public class ReadingParserTests
     {
         foreach (var p in new[] { ReadingPrompts.Line("pr", "", "sc"), ReadingPrompts.Picture("sc") })
             Assert.Contains("make clear whose body part, clothing or action each detail is", p);
+    }
+
+    private static readonly PictureCast Alone = PictureCast.Of(TagJudgeTests.Image("p", ("1girl", .9f), ("solo", .9f)));
+    private static readonly PictureCast Women = PictureCast.Of(TagJudgeTests.Image("p", ("2girls", .9f), ("multiple_girls", .9f)));
+    private static readonly PictureCast WithMen = PictureCast.Of(TagJudgeTests.Image("p", ("1girl", .9f), ("1boy", .9f)));
+
+    private const string OldPeople = "Refer to the people as the woman and the man (the women, the men); never call anyone a girl or a boy, and do not mention anyone's age.";
+
+    /// <summary>설계 D: 묻는 글이 남자를 먼저 꺼내면 없는 남자를 지어낸다 — 태거가 확신할 때만 "여자 혼자"라고, 남자는 있을 때만.</summary>
+    [Fact]
+    public void LinePrompts_SayWhoIsInThePicture()
+    {
+        foreach (var p in new[] { ReadingPrompts.Line("pr", "", "sc", cast: Alone), ReadingPrompts.Picture("sc", cast: Alone) })
+        {
+            Assert.Contains("Only one person is in this picture: the woman. Describe only her; every hand you describe is hers.", p);
+            Assert.DoesNotContain("whose body part", p);
+            Assert.DoesNotContain("the man", p);
+            Assert.Contains("say woman, never girl", p);
+            Assert.DoesNotContain("@", p);
+        }
+        Assert.Contains("The people in this picture are women only (two women).", ReadingPrompts.Picture("sc", cast: Women));
+        var men = ReadingPrompts.Picture("sc", cast: WithMen);
+        Assert.Contains("People in this picture: one woman, one man.", men);
+        Assert.Contains("(the woman's, the man's)", men);
+        var unknown = ReadingPrompts.Picture("sc");
+        Assert.DoesNotContain("People in this picture", unknown);
+        Assert.DoesNotContain("(the woman's, the man's)", unknown);   // 모르면 남자를 예로 들지 않는다
+        Assert.Contains("make clear whose body part, clothing or action each detail is.", unknown);
+        Assert.Contains("toward the camera or the viewer", ReadingPrompts.Line("pr", "", "sc"));
+        Assert.DoesNotContain("the person watching", ReadingPrompts.Line("pr", "", "sc"));
+    }
+
+    [Fact]
+    public void PagePrompt_SaysWhoIsInThePicture()
+    {
+        var hints = new TagHintGroups(new[] { "one woman" }, new[] { "large breasts" }, Array.Empty<string>(), new[] { "bed" }) { Cast = Alone };
+        var page = ReadingPrompts.Page(hints);
+        Assert.Contains("people: one woman\nOnly one person is in this picture: the woman.", page);
+        Assert.DoesNotContain("about the man", page);
+        Assert.DoesNotContain("@", page);
+    }
+
+    /// <summary>JoyCaption: 혼자면 배운 옵션 꼴("you must refer to them as ..."), 남자가 있을 때만 지금 줄, 모르면 둘 다 있다고 전제하지 않는다.</summary>
+    [Fact]
+    public void CaptionPrompts_NameOnlyThePeopleThere()
+    {
+        foreach (var p in new[] { ReadingPrompts.Caption(cast: Alone), ReadingPrompts.CaptionLine(Alone) })
+        {
+            Assert.Contains("If there is a person/character in the image you must refer to them as the woman.", p);
+            Assert.Contains("She is the only person in the image; never call her a girl, and do not mention her age.", p);
+            Assert.DoesNotContain("the man", p);
+            Assert.DoesNotContain("@", p);
+        }
+        Assert.Contains("there are only women in the image", ReadingPrompts.Caption(cast: Women));
+        Assert.Contains(OldPeople, ReadingPrompts.Caption(cast: WithMen));
+        Assert.Contains(OldPeople, ReadingPrompts.CaptionLine(WithMen));
+        foreach (var p in new[] { ReadingPrompts.Caption(), ReadingPrompts.CaptionLine() })
+        {
+            Assert.Contains("Refer to each person as a woman or a man; never call anyone a girl or a boy, and do not mention anyone's age.", p);
+            Assert.DoesNotContain("the woman and the man", p);
+        }
+    }
+
+    [Fact]
+    public void FixPrompt_SaysWhoIsInThePicture()
+    {
+        var issues = LineIssues.Of("She lies on her back, not moving.");
+        Assert.Contains("Only one person is in this picture: the woman.", ReadingPrompts.Fix("sc", "She lies on her back, not moving.", issues, 60, Alone));
+        Assert.DoesNotContain("Only one person", ReadingPrompts.Fix("sc", "She lies on her back, not moving.", issues, 60));
     }
 }

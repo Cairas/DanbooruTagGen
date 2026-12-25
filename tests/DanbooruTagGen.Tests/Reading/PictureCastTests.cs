@@ -21,7 +21,7 @@ public class PictureCastTests
     {
         var cast = PictureCast.Of(TagJudgeTests.Image("p", ("2girls", .9f), ("multiple_girls", .9f), ("yuri", .7f)));
         Assert.Equal(CastKind.WomenOnly, cast.Kind);
-        Assert.Equal(new[] { "two women", "several women" }, cast.People);
+        Assert.Equal(new[] { "two women" }, cast.People);   // 2girls에 늘 따라붙는 multiple_girls는 말하지 않는다
         Assert.Equal(2, cast.Persons);
         Assert.True(cast.NoMan);
     }

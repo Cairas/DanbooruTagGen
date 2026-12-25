@@ -57,6 +57,9 @@ public sealed class SentenceReading(ILlmChat chat)
     /// <summary>그림 Id → 그 그림의 카드 · 고정 태그 낱말(<see cref="TagHints.Words"/>). 장면 문장은 이 태그에 맞춰 쓰게 한다. 없거나 비면 넣지 않는다.</summary>
     public Func<string, string>? TagsOf { get; init; }
 
+    /// <summary>그림 Id → 그 그림 속 사람(태거, <see cref="PictureCast.Of"/>). 장면 문장 · 다듬기 질문에 싣는다(설계 2026-12-25 D). 없으면 모른다고 본다.</summary>
+    public Func<string, PictureCast>? CastOf { get; init; }
+
     /// <summary>그림대로 보강(설계 2026-12-25): 켜면 Qwen 질문(JoyCaption 글 질문은 빼고)에 그림 먼저 · 후보 폭(<see cref="FaithfulTopP"/> · <see cref="FaithfulTopK"/>)을 싣고,
     /// 쪽 읽기 · JoyCaption 긴 묘사 요청 글에 "확실히 보이는 것만" 문장을 더한다. 끄면(처음 값) 질문은 지금과 같다.</summary>
     public bool Faithful { get; init; }
@@ -105,12 +108,13 @@ public sealed class SentenceReading(ILlmChat chat)
     /// <summary>그림 묘사 모델(JoyCaption)에게 그림 한 장의 긴 묘사를 받는다. JSON이 아니라 글 그대로 받는다(그 모델은 JSON 틀을 배우지 않았다).
     /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더. 끝까지 금지어가 남으면 문장마다 고쳐 쓰고(못 고친 문장만 뺀다) 표시한다.
     /// 두 번 다 비었거나 고친 결과가 비면 null — 부르는 쪽이 그 그림을 실패로 적는다.</summary>
-    public async Task<CaptionResult?> DescribeAsync(byte[] jpeg, CancellationToken ct)
+    /// <param name="cast">그 그림 속 사람(태거) — 사람 줄을 맞춘다(설계 2026-12-25 D). 없으면 모른다고 본다.</param>
+    public async Task<CaptionResult?> DescribeAsync(byte[] jpeg, CancellationToken ct, PictureCast? cast = null)
     {
         string? banned = null;
         foreach (var temperature in CaptionTemperatures)
         {
-            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.Caption(Faithful), jpeg, temperature, CaptionTokens, Plain: true) { TopP = CaptionTopP }, ct)
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.Caption(Faithful, cast), jpeg, temperature, CaptionTokens, Plain: true) { TopP = CaptionTopP }, ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("그림 묘사", reply); continue; }
@@ -126,13 +130,13 @@ public sealed class SentenceReading(ILlmChat chat)
     /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더. 끝까지 금지어면 문장마다 고치고 못 고친 문장만 뺀다. 넣기 전 다듬기는 Qwen 문장과 같다.
     /// 답이 하나도 없으면 null. <paramref name="again"/>: [다시 받기] — 더 뜨겁게, 앞 문장(<paramref name="previousEn"/>)과 같거나 많이 짧으면
     /// 한 번 더(<see cref="RetryAsync"/>와 같은 규칙).</summary>
-    public async Task<SceneLine?> CaptionLineAsync(byte[] jpeg, bool again, CancellationToken ct, string previousEn = "")
+    public async Task<SceneLine?> CaptionLineAsync(byte[] jpeg, bool again, CancellationToken ct, string previousEn = "", PictureCast? cast = null)
     {
         string? banned = null;
         SceneLine? first = null, fuller = null;
         foreach (var temperature in again ? RetryTemperatures : CaptionTemperatures)
         {
-            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.CaptionLine(), jpeg, temperature, CaptionLineTokens, Plain: true) { TopP = CaptionTopP }, ct)
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.CaptionLine(cast), jpeg, temperature, CaptionLineTokens, Plain: true) { TopP = CaptionTopP }, ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("JoyCaption 문장", reply); continue; }
@@ -162,7 +166,7 @@ public sealed class SentenceReading(ILlmChat chat)
             try
             {
                 var jpeg = await jpegOf(pages[i], ct).ConfigureAwait(false);
-                var line = jpeg is null ? null : await CaptionLineAsync(jpeg, again: false, ct).ConfigureAwait(false);
+                var line = jpeg is null ? null : await CaptionLineAsync(jpeg, again: false, ct, cast: Cast(pages[i])).ConfigureAwait(false);
                 lock (into.Gate) into.Answer(i, line);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -445,8 +449,8 @@ public sealed class SentenceReading(ILlmChat chat)
     /// <summary>고친 문장은 처음 낱말 수의 이만큼은 되어야 받는다 — 문제 낱말만 고치라고 했는데 많이 짧으면 자세한 것을 버린 것이다.</summary>
     private const double FixShare = 0.6;
 
-    private static string FixPrompt(PageNote page, string en, LineIssues issues, bool story) =>
-        ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, issues, story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords);
+    private string FixPrompt(PageNote page, string en, LineIssues issues, bool story) =>
+        ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, issues, story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords, Cast(page));
 
     /// <summary>문장 하나의 한국어 뜻(손으로 고친 문장 · 앱이 고친 문장 · JoyCaption이 쓴 글에 쓴다). 한글로 안 오면 빈 글.
     /// 답 길이는 글 길이에 맞춘다(<see cref="KoreanTokens"/> — 긴 장면 설명은 짧은 한도면 잘려 못 받았다).</summary>
@@ -603,11 +607,14 @@ public sealed class SentenceReading(ILlmChat chat)
 
     // 읽어 둔 설명에 생김새가 있으면 모델이 따라 쓴다 — 묻기 전에 덜어 낸다(이미 읽어 둔 그림에도 바로 듣는다).
     private string LinePrompt(string premise, PageNote page, bool seen = false) =>
-        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen);
+        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen, Cast(page));
 
-    private string PicturePrompt(PageNote page, bool seen = false) => ReadingPrompts.Picture(LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen);
+    private string PicturePrompt(PageNote page, bool seen = false) =>
+        ReadingPrompts.Picture(LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen, Cast(page));
 
     private string Tags(PageNote page) => TagsOf?.Invoke(page.ImageId) ?? "";
+
+    private PictureCast Cast(PageNote page) => CastOf?.Invoke(page.ImageId) ?? PictureCast.Unknown;
 
     private static bool HasBanned(params string[] texts) => texts.Any(t => SentenceGuard.FindBanned(t).Count > 0);
 }

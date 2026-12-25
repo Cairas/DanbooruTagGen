@@ -49,7 +49,7 @@ public sealed partial record PictureCast(CastKind Kind, IReadOnlyList<string> Pe
         bool manTagged = ManTagged(image);
         var women = sure.Where(c => !c.Man).ToList();
         var men = sure.Where(c => c.Man).ToList();
-        var people = sure.Select(c => c.Words).ToList();
+        var people = Said(women).Concat(Said(men)).ToList();
         if (!manTagged && women.Count > 0)
         {
             bool alone = Score(image, "solo") >= SureScore && women.Count == 1 && women[0].Count == 1;
@@ -60,6 +60,13 @@ public sealed partial record PictureCast(CastKind Kind, IReadOnlyList<string> Pe
     }
 
     private static float Score(AnalyzedImage image, string tag) => image.General.GetValueOrDefault(tag);
+
+    /// <summary>한쪽을 말로: 정확한 수 가운데 가장 큰 것, 없으면 "여럿"(six or more · several 중 앞의 것).</summary>
+    private static IEnumerable<string> Said(IReadOnlyList<(string Tag, string Words, int? Count, bool Man)> side)
+    {
+        if (side.Count == 0) yield break;
+        yield return side.Where(c => c.Count is not null).OrderByDescending(c => c.Count).Select(c => c.Words).FirstOrDefault() ?? side[0].Words;
+    }
 
     /// <summary>한쪽(여자 · 남자) 수: 정확한 수 태그 가운데 가장 큰 것(2girls에는 늘 multiple_girls가 따라붙는다), 정확한 수가 없으면 모름.</summary>
     private static int? Sum(IReadOnlyList<(string Tag, string Words, int? Count, bool Man)> side) =>

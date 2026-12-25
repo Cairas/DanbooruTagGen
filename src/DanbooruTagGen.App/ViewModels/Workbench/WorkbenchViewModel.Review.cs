@@ -168,8 +168,9 @@ public sealed partial class WorkbenchViewModel
         byte[] jpeg;
         try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(path), ct); }
         catch (ImageLoadException ex) { return FixReply.Failed($"{ex.Reason} — 원래 문장을 둡니다."); }
+        var cast = CastOf(imageId);
         var call = await session.CaptionAsync(async (chat, token) =>
-            new Answer(await NewReader(chat).CaptionLineAsync(jpeg, again: true, token, previous)), ct);
+            new Answer(await NewReader(chat).CaptionLineAsync(jpeg, again: true, token, previous, cast)), ct);
         return LineReply(call);
     }
 

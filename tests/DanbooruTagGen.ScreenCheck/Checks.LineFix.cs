@@ -37,8 +37,28 @@ internal static partial class Checks
             : $$"""{"line":"{{CleanLine}}","line_ko":"창가 침대에 무릎을 꿇고 웃는다"}""");
         using var job = _main.Progress.Begin(WorkKind.SentenceReading, "자동 다듬기");
         var composing = new WorkbenchViewModel.Composing(pages, pages);
-        await Do("서로 다른 그림 3장 분석(가짜 모델)", () => workbench.ComposePicturesAsync(chat, composing, job, default), _window);
+        // 남자 없는 그림 하나는 태거가 "여자 혼자"라고 본 것으로(점검 동안만) — 사람 문장이 실리는지 보려고
+        var savedGeneral = new Dictionary<string, float>(man.General, StringComparer.Ordinal);
+        man.General["1girl"] = .95f;
+        man.General["solo"] = .9f;
+        man.General.Remove("pov_hands");
+        List<PictureCast> casts;
+        try
+        {
+            casts = pages.Select(p => PictureCast.Of(images.First(i => i.Id == p.ImageId))).ToList();
+            await Do("서로 다른 그림 3장 분석(가짜 모델)", () => workbench.ComposePicturesAsync(chat, composing, job, default), _window);
+        }
+        finally
+        {
+            man.General.Clear();
+            foreach (var kv in savedGeneral) man.General[kv.Key] = kv.Value;
+        }
         var text = composing.Result();
+        bool CastCarried(int i) => chat.Asks.First(a => a.User.Contains($"scene-{i}:", StringComparison.Ordinal) && !a.User.Contains(FixMark, StringComparison.Ordinal)).User is var user
+            && (ReadingPrompts.CastLine(casts[i]) is { Length: > 0 } line ? user.Contains(line, StringComparison.Ordinal)
+                : !user.Contains("in this picture: ", StringComparison.Ordinal) && !user.Contains("women only", StringComparison.Ordinal));
+        Expect("장면 문장 질문에 그림 속 사람(태거)이 실림", casts[1].Kind == CastKind.WomanAlone && Enumerable.Range(0, pages.Count).All(CastCarried),
+            string.Join(" · ", casts.Select(c => c.Kind)));
         int fixes = chat.Asks.Count(a => a.User.Contains(FixMark, StringComparison.Ordinal));
         var meanings = chat.Asks.Where(a => a.User.Contains(KoreanMark, StringComparison.Ordinal)).ToList();
         Expect("고친 줄만 고친 영어의 뜻을 새로 받음", meanings.Count == 1 && meanings[0].User.Contains(LooksMended, StringComparison.Ordinal), $"{meanings.Count}번");

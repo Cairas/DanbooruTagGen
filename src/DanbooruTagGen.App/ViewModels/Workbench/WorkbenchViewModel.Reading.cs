@@ -558,7 +558,7 @@ public sealed partial class WorkbenchViewModel
             try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
             catch (ImageLoadException ex) { failures.Add($"{ex.FileName} — {ex.Reason}"); continue; }
             CaptionResult? caption;
-            try { caption = await reader.DescribeAsync(jpeg, ct); }
+            try { caption = await reader.DescribeAsync(jpeg, ct, PictureCast.Of(image)); }
             catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
             {
                 AppLog.Exception("그림 묘사 요청 실패", ex);
@@ -667,7 +667,19 @@ public sealed partial class WorkbenchViewModel
     /// <summary>앱에서 문장 분석(<see cref="SentenceReading"/>)을 만드는 유일한 곳: 읽지 못한 답을 남기고(<see cref="LogUnreadable"/>),
     /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>)을 싣는다. 장면 문장을 묻는 쪽은 <see cref="Reader"/>로 켜진 축 · 카드 태그도 함께.</summary>
     internal SentenceReading NewReader(ILlmChat chat, Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null) =>
-        new(chat) { Elsewhere = elsewhere, TagsOf = tagsOf, Log = LogUnreadable, Faithful = _llm.FaithfulReading, Mend = _llm.AutoMend };
+        new(chat) { Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = Casts(), Log = LogUnreadable, Faithful = _llm.FaithfulReading, Mend = _llm.AutoMend };
+
+    /// <summary>그림 Id → 그림 속 사람(태거, 설계 2026-12-25 D). 부를 때 한 번 모아 둔다 — 질문은 다른 스레드에서도 돈다.</summary>
+    private Func<string, PictureCast> Casts()
+    {
+        var casts = new Dictionary<string, PictureCast>(StringComparer.Ordinal);
+        foreach (var image in Document.Meta.Images) casts.TryAdd(image.Id, PictureCast.Of(image));
+        return id => casts.GetValueOrDefault(id, PictureCast.Unknown);
+    }
+
+    /// <summary>그 그림 속 사람(없는 그림이면 모름).</summary>
+    private PictureCast CastOf(string imageId) =>
+        Document.Meta.Images.FirstOrDefault(i => i.Id == imageId) is { } image ? PictureCast.Of(image) : PictureCast.Unknown;
 
     /// <summary>그 그림의 첫 장면 카드와 켜진 고정 슬롯의 태그를 낱말로(<see cref="TagHints.Words"/> — 장면 문장 · 생김새는 뺀다).</summary>
     internal string CardTagsOf(string imageId) => CardTags()(imageId);

@@ -49,7 +49,7 @@ public static class ReadingPrompts
         Describe what each visible person is doing, their body positions and where their hands are, each piece of clothing and how undressed they are, accessories, objects, the place and the background, and the camera angle and framing.
         If it is a manga page, describe the largest panel in detail and the other panels in a few words.@CLEAR@
         Do NOT use polite euphemisms—lean into blunt, casual phrasing. Do NOT use any ambiguous language.
-        Refer to the people as the woman and the man (the women, the men); never call anyone a girl or a boy, and do not mention anyone's age.
+        @PEOPLE@
         @NOLOOKS@
         @INSIDE@
         Do not mention the mood/feeling/etc of the image.
@@ -65,7 +65,7 @@ public static class ReadingPrompts
         Describe only what is visible: do not mention anything that is absent or missing, and do not guess.
         If it is a manga page, describe only the largest panel.
         Describe sexual content plainly, without euphemism. Do NOT use any ambiguous language.
-        Refer to the people as the woman and the man (the women, the men); never call anyone a girl or a boy, and do not mention anyone's age.
+        @PEOPLE@
         @NOLOOKS@
         @INSIDE@
         Do not mention the mood/feeling/etc of the image.
@@ -73,12 +73,12 @@ public static class ReadingPrompts
         Your response will be used by a text-to-image model, so avoid useless meta phrases like "This image shows…", "You are looking at...", etc.
         """;
 
+    // 남자 쪽 태그가 없으면 남자 줄을 꺼내지 않는다 — "about the man/men: -"만으로도 없는 남자를 지어냈다(설계 2026-12-25 D).
     private const string HintNote = """
 
         Tags from an image tagger for this image, grouped by whose feature they most likely are:
-        people: @PEOPLE@
-        about the woman/women: @WOMEN@
-        about the man/men: @MEN@
+        people: @PEOPLE@@CAST@
+        about the woman/women: @WOMEN@@MEN@
         other (anyone, or the setting): @OTHER@
         The tags are usually right about what is visible (clothing, accessories, body marks, setting) but cannot tell what is happening. Use them to get those details right in "scene", and keep each feature on the person it belongs to.
         """;
@@ -147,12 +147,12 @@ public static class ReadingPrompts
 
         One page of this story:
         dialogue/narration: @TEXT@
-        picture: @SCENE@@SEEN@@TAGS@
+        picture: @SCENE@@SEEN@@TAGS@@CAST@
 
         Reply with JSON only:
         {
          "nude_or_sex": true only if the main picture shows the woman's bare breasts or genitals, or a sexual act; a kiss, a clothed touch, or a page that is mostly other people talking is false,
-         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment. First what she is doing@POSE@ and where everyone's bodies are; then exactly where each hand is and what it touches; then what she wears as it is seen (name what is bare rather than what is missing), notable props and where,@EXPRESSION@@CAMERA@ and anything she does toward the camera or the person watching. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age. If false: empty string",
+         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment. First what she is doing@POSE@ and where everyone's bodies are; then exactly where each hand is and what it touches; then what she wears as it is seen (name what is bare rather than what is missing), notable props and where,@EXPRESSION@@CAMERA@ and anything she does toward the camera or the viewer. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. @ADULT@ If false: empty string",
          "line_ko": "the same sentence in Korean, or empty string"
         }
         """;
@@ -162,11 +162,11 @@ public static class ReadingPrompts
     // 혼자면 쓰지 말라고 하면 더 늘었다(15) — 보이는 사람 모두를 쓰라고만 한다(0).
     private const string PictureAsk = """
         The picture stands on its own; it has nothing to do with any other picture.
-        picture: @SCENE@@SEEN@@TAGS@
+        picture: @SCENE@@SEEN@@TAGS@@CAST@
 
         Reply with JSON only:
         {
-         "line": "@LENGTH@ telling an image generator what to draw. First who she is and what she is doing@POSE@, with everyone in the picture and what they do; then exactly where each hand is and what it touches, and where the bodies are; then what she wears as it is seen (name what is bare rather than what is missing) and how undressed she is, notable props,@EXPRESSION@@CAMERA@ and where. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. Everyone is an adult: say woman and man, never girl or boy, and never mention age.",
+         "line": "@LENGTH@ telling an image generator what to draw. First who she is and what she is doing@POSE@, with everyone in the picture and what they do; then exactly where each hand is and what it touches, and where the bodies are; then what she wears as it is seen (name what is bare rather than what is missing) and how undressed she is, notable props,@EXPRESSION@@CAMERA@ and where. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. @ADULT@",
          "line_ko": "the same sentence in Korean"
         }
         """;
@@ -183,7 +183,42 @@ public static class ReadingPrompts
         "and do not describe any hole or opening in the body that belongs to it.";
 
     // 여럿이면 옷 · 특징이 사람 사이로 번진다(Anima 안내, docs/picture-expression-research.md) — 누구의 것인지 밝히게.
-    private const string Whose = "When there are several people, make clear whose body part, clothing or action each detail is (the woman's, the man's).";
+    // 남자를 예로 드는 괄호는 남자가 있을 때만, 여자 혼자면 넣지 않는다(설계 2026-12-25 D — 예로 든 남자를 지어냈다).
+    private const string Whose = "When there are several people, make clear whose body part, clothing or action each detail is.";
+    private const string WhoseWithMen = " (the woman's, the man's)";
+
+    private static string WhoseFor(PictureCast? cast) => cast?.Kind switch
+    {
+        CastKind.WomanAlone => "",
+        CastKind.WithMen => " " + Whose.TrimEnd('.') + WhoseWithMen + ".",
+        _ => " " + Whose,
+    };
+
+    /// <summary>그림 속 사람 문장(설계 2026-12-25 D): 태거가 확신할 때만(<see cref="PictureCast"/>). 모르면 빈 글 — 아무 말도 하지 않는다.</summary>
+    public static string CastLine(PictureCast? cast) => cast?.Kind switch
+    {
+        CastKind.WomanAlone => "Only one person is in this picture: the woman. Describe only her; every hand you describe is hers.",
+        CastKind.WomenOnly => $"The people in this picture are women only ({string.Join(", ", cast.People)}). Describe only them; every hand you describe belongs to one of them.",
+        CastKind.WithMen => $"People in this picture: {string.Join(", ", cast.People)}.",
+        _ => "",
+    };
+
+    private static string CastNote(PictureCast? cast) => CastLine(cast) is { Length: > 0 } line ? "\n" + line : "";
+
+    // JoyCaption의 사람 줄: 혼자면 배운 옵션 꼴("If there is a person/character in the image you must refer to them as {name}."),
+    // 남자가 있을 때만 남자를 부르는 지금 줄, 모르면 둘 다 있다고 전제하지 않는다.
+    private const string PeopleWithMen = "Refer to the people as the woman and the man (the women, the men); never call anyone a girl or a boy, and do not mention anyone's age.";
+
+    private static string CaptionPeople(PictureCast? cast) => cast?.Kind switch
+    {
+        CastKind.WomanAlone => "If there is a person/character in the image you must refer to them as the woman. She is the only person in the image; never call her a girl, and do not mention her age.",
+        CastKind.WomenOnly => "Refer to the people as the woman or the women; there are only women in the image. Never call anyone a girl, and do not mention anyone's age.",
+        CastKind.WithMen => PeopleWithMen,
+        _ => "Refer to each person as a woman or a man; never call anyone a girl or a boy, and do not mention anyone's age.",
+    };
+
+    private const string AdultWords = "Everyone is an adult: say woman and man, never girl or boy, and never mention age.";
+    private const string AdultWomen = "Everyone is an adult: say woman, never girl, and never mention age.";
 
     private const string NoExpression = " Do not describe her facial expression; it is chosen separately.";
     private const string NoCamera = " Do not describe the camera angle or framing; it is chosen separately.";
@@ -219,12 +254,12 @@ public static class ReadingPrompts
         Fix only those problems and keep everything else as it is: the same people, actions, clothing, places and details, in the same order.
 
         picture: @SCENE@
-        text: @LINE@
+        text: @LINE@@CAST@
 
         Problems:
         @PROBLEMS@
         Do not add any person, object or action that the picture description does not show. Write @LENGTH@ in plain, concrete words.
-        Everyone is an adult: say woman and man, never girl or boy, and never mention age.
+        @ADULT@
         Reply with JSON only:
         {"line": "the fixed text"}
         """;
@@ -242,7 +277,7 @@ public static class ReadingPrompts
 
     /// <summary>자동 다듬기: <paramref name="line"/>의 문제 낱말(<paramref name="issues"/>)만 고치게 한다. 길이 규칙은 장면 문장과 같다(<paramref name="words"/>낱말).
     /// <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것) — 묘사에 없는 것을 더하지 않게.</summary>
-    public static string Fix(string scene, string line, LineIssues issues, int words)
+    public static string Fix(string scene, string line, LineIssues issues, int words, PictureCast? cast = null)
     {
         static string Quoted(IReadOnlyList<string> found) =>
             string.Join(", ", found.Distinct(StringComparer.OrdinalIgnoreCase).Select(w => "\"" + w + "\""));
@@ -251,7 +286,8 @@ public static class ReadingPrompts
         if (issues.Absent.Count > 0) problems.Add(FixAbsent.Replace("@WORDS@", Quoted(issues.Absent)));
         if (issues.Vague.Count > 0) problems.Add(FixVague.Replace("@WORDS@", Quoted(issues.Vague)));
         if (issues.Inside.Count > 0) problems.Add(FixInside.Replace("@WORDS@", Quoted(issues.Inside)));
-        return FixAsk
+        return Adult(FixAsk, cast)
+            .Replace("@CAST@", CastNote(cast))
             .Replace("@LENGTH@", Length(words))
             .Replace("@PROBLEMS@", string.Join("\n", problems))
             .Replace("@SCENE@", string.IsNullOrWhiteSpace(scene) ? "(none)" : scene.Trim())
@@ -280,20 +316,22 @@ public static class ReadingPrompts
         if (!string.IsNullOrWhiteSpace(note)) ask += "\n" + NoteLine + note.Trim();
         if (hints is null || textOnly) return ask;
         static string Join(IReadOnlyList<string> tags) => tags.Count == 0 ? "-" : string.Join(", ", tags);
+        bool men = hints.Men.Count > 0 || hints.Cast.Kind == CastKind.WithMen;
         return ask + HintNote
-            .Replace("@PEOPLE@", Join(hints.People)).Replace("@WOMEN@", Join(hints.Women))
-            .Replace("@MEN@", Join(hints.Men)).Replace("@OTHER@", Join(hints.Other))
+            .Replace("@PEOPLE@", Join(hints.People)).Replace("@CAST@", CastNote(hints.Cast)).Replace("@WOMEN@", Join(hints.Women))
+            .Replace("@MEN@", men ? "\nabout the man/men: " + Join(hints.Men) : "").Replace("@OTHER@", Join(hints.Other))
             + (faithful ? "\n" + FaithfulTags : "");
     }
 
     /// <summary>그림 묘사 모델(JoyCaption)에게: 길고 자세한 묘사 한 단락. 생김새 빼기와 나이 지시는 다른 질문과 같다.
     /// <paramref name="faithful"/>: 그림대로 보강 — 만화 쪽 줄 다음에 "확실히 보이는 것만"을 더한다.</summary>
-    public static string Caption(bool faithful = false) =>
-        CaptionAsk.Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "");
+    /// <paramref name="cast"/>: 그림 속 사람(태거) — 사람 줄을 거기에 맞춘다(설계 2026-12-25 D).</summary>
+    public static string Caption(bool faithful = false, PictureCast? cast = null) =>
+        CaptionAsk.Replace("@PEOPLE@", CaptionPeople(cast)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "");
 
     /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen의 서로 다른 그림 문장과 같은 <see cref="PictureWords"/>낱말 이하(같은 조건으로 비교 — 설계 2026-12-22 · 12-24).</summary>
-    public static string CaptionLine() => CaptionLineAsk.Replace("@WORDS@", PictureWords.ToString(global::System.Globalization.CultureInfo.InvariantCulture))
-        .Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside);
+    public static string CaptionLine(PictureCast? cast = null) => CaptionLineAsk.Replace("@WORDS@", PictureWords.ToString(global::System.Globalization.CultureInfo.InvariantCulture))
+        .Replace("@PEOPLE@", CaptionPeople(cast)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside);
 
     public static string Facts(string notes, bool pictureMode) => FactsAsk
         .Replace("@INTRO@", pictureMode ? PictureIntro : DialogueIntro)
@@ -311,28 +349,34 @@ public static class ReadingPrompts
     /// <paramref name="tags"/>: 그 그림의 카드 · 고정 태그 낱말(<see cref="TagHints.Words"/>) — 비면 넣지 않는다.
     /// <paramref name="elsewhere"/>: 레시피의 켜진 축이 고르는 칸 — 문장에 쓰지 않는다(한 줄에서 부딪힌다).
     /// <paramref name="seen"/>: 그 그림을 함께 싣는다 — 묘사와 다르면 그림을 따르라고 한다.</summary>
-    public static string Picture(string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false) =>
-        Fill(PictureAsk.Replace("@LENGTH@", Length(PictureWords)), tags, elsewhere, " and their pose", seen).Replace("@SCENE@", scene);
+    /// <paramref name="cast"/>: 그림 속 사람(태거, 설계 2026-12-25 D) — 확신할 때만 말하고, 남자를 예로 드는 말은 남자가 있을 때만.</summary>
+    public static string Picture(string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false, PictureCast? cast = null) =>
+        Fill(PictureAsk.Replace("@LENGTH@", Length(PictureWords)), tags, elsewhere, " and their pose", seen, cast).Replace("@SCENE@", scene);
 
     /// <summary>이어지는 작품 한 쪽의 문장. <paramref name="seen"/>은 <see cref="Picture"/>와 같다.</summary>
-    public static string Line(string premise, string text, string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false) =>
-        Fill(LineAsk.Replace("@LENGTH@", Length(StoryWords)), tags, elsewhere, " and her pose", seen)
+    public static string Line(string premise, string text, string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false,
+        PictureCast? cast = null) =>
+        Fill(LineAsk.Replace("@LENGTH@", Length(StoryWords)), tags, elsewhere, " and her pose", seen, cast)
             .Replace("@PREMISE@", premise)
             .Replace("@TEXT@", string.IsNullOrWhiteSpace(text) ? "(none)" : text)
             .Replace("@SCENE@", scene);
 
-    private static string Fill(string ask, string tags, Elsewhere elsewhere, string pose, bool seen)
+    /// <summary>나이 지시: 남자가 없다고 확신하면 남자를 부르지 않는다(girl 금지는 그대로).</summary>
+    private static string Adult(string ask, PictureCast? cast) => ask.Replace("@ADULT@", cast?.NoMan == true ? AdultWomen : AdultWords);
+
+    private static string Fill(string ask, string tags, Elsewhere elsewhere, string pose, bool seen, PictureCast? cast)
     {
         bool expression = elsewhere.HasFlag(Elsewhere.Expression), camera = elsewhere.HasFlag(Elsewhere.Viewpoint);
         bool posed = elsewhere.HasFlag(Elsewhere.Pose), position = elsewhere.HasFlag(Elsewhere.Position);
         var note = string.IsNullOrWhiteSpace(tags) ? ""
             : TagsNote.Replace("@TAGS@", tags.Trim()).Replace("@POSEDETAIL@", posed ? "" : " details of the pose,");
-        return ask
+        return Adult(ask, cast)
+            .Replace("@CAST@", CastNote(cast))
             .Replace("@SEEN@", seen ? Seen : "")
             .Replace("@SHOWN@", seen ? "the picture" : "the picture description")
             .Replace("@TAGS@", note)
             .Replace("@PLAIN@", Plain)
-            .Replace("@NOLOOKS@", NoLooks + " " + NoInside + " " + Whose)
+            .Replace("@NOLOOKS@", NoLooks + " " + NoInside + WhoseFor(cast))
             .Replace("@POSE@", posed ? "" : pose)
             .Replace("@EXPRESSION@", expression ? "" : " her expression,")
             .Replace("@CAMERA@", camera ? "" : " the camera angle,")

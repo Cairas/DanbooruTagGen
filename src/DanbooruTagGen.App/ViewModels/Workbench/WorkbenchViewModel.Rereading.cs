@@ -76,7 +76,8 @@ public sealed partial class WorkbenchViewModel
         /// <summary>JoyCaption이 장면만 다시 묘사한다. 대사 · 이야기 · 쪽 종류는 지금 기록 그대로.</summary>
         private async Task<FixReply> DescribeAsync(byte[] jpeg, CancellationToken ct)
         {
-            var call = await session.CaptionAsync(async (chat, token) => new CaptionAnswer(await owner.NewReader(chat).DescribeAsync(jpeg, token)), ct);
+            var cast = PictureCast.Of(image);
+            var call = await session.CaptionAsync(async (chat, token) => new CaptionAnswer(await owner.NewReader(chat).DescribeAsync(jpeg, token, cast)), ct);
             if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "묘사를 받지 못했습니다 — 지금 내용을 둡니다.");
             if (answer.Caption is not { } caption) return FixReply.Failed("그림 묘사 모델의 답을 받지 못했습니다 — 지금 내용을 둡니다.");
             var reading = image.Reading?.Copy() ?? new ImageReading();

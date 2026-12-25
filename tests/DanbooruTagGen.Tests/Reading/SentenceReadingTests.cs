@@ -1184,4 +1184,23 @@ public class SentenceReadingTests
         await new SentenceReading(joy).DescribeAsync(new byte[] { 1 }, CancellationToken.None);
         Assert.Equal(ReadingPrompts.Caption(), Assert.Single(joy.Asks).User);
     }
+
+    /// <summary>설계 D: 장면 문장 · 다듬기 · JoyCaption 질문에 그 그림의 사람(태거)을 싣는다.</summary>
+    [Fact]
+    public async Task Prompts_CarryWhoIsInThePicture()
+    {
+        var alone = PictureCast.Of(TagJudgeTests.Image("p", ("1girl", .9f), ("solo", .9f)));
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"line":"She kneels on the bed.","line_ko":"침대에 무릎을 꿇는다"}"""));
+        var reader = new SentenceReading(chat) { CastOf = id => id == "id-1" ? alone : PictureCast.Unknown };
+        await reader.RetryPictureLineAsync(Note("1", "scene"), "old", CancellationToken.None);
+        Assert.Contains("Only one person is in this picture", chat.Asks[0].User);
+        await reader.LineAsync("p", Note("2", "scene"), CancellationToken.None);
+        Assert.DoesNotContain("Only one person", chat.Asks[^1].User);
+
+        var caption = new ScriptedChat(ScriptedChat.Ok("A woman kneels on a bed."));
+        var joy = new SentenceReading(caption);
+        await joy.DescribeAsync(new byte[] { 1 }, CancellationToken.None, alone);
+        await joy.CaptionLineAsync(new byte[] { 1 }, again: false, CancellationToken.None, cast: alone);
+        Assert.All(caption.Asks, a => Assert.Contains("you must refer to them as the woman", a.User));
+    }
 }
