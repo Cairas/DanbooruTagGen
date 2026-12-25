@@ -69,4 +69,23 @@ public class PictureLineCheckTests
         Assert.Empty(PictureLineCheck.Find(new[] { (Image("a", ("1girl", 0.99f), ("dark-skinned_male", 0.3f)), en) }));
         Assert.Empty(PictureLineCheck.Find(new[] { (Image("a"), en) }));   // 점수가 없으면 판단하지 않는다
     }
+
+    /// <summary>설계 D: 한 사람에 손은 둘 — 사람 수를 아는 그림에서 문장의 손이 더 많으면 보인다(고치지는 않는다).</summary>
+    [Fact]
+    public void TooManyHands_FlaggedOnlyWhenThePeopleAreKnown()
+    {
+        const string three = "She grips the sheets with both hands while her hand spreads her pussy on the bed by the window";
+        Assert.Equal(new[] { PictureLineCheck.TooManyHands }, One(three, ("1girl", .95f), ("solo", .9f)));
+        const string four = "His hands hold her hips from behind while her hands grip the sheets of the bed by the window";
+        Assert.Empty(PictureLineCheck.Find(new[] { (Image("a", ("1girl", .95f), ("1boy", .9f)), four) }));
+        Assert.Empty(PictureLineCheck.Find(new[] { (Image("a"), three) }));                          // 모르는 그림은 세지 않는다
+        Assert.Empty(PictureLineCheck.Find(new[] { (Image("a", ("multiple_girls", .9f)), three) }));  // "여럿"도 수를 모른다
+        Assert.Empty(PictureLineCheck.Find(new[] { (Image("a", ("1girl", .95f), ("solo", .9f)), "She gives a handjob with one hand on the bed by the window today") }));
+    }
+
+    [Theory]
+    [InlineData("her hands rest on her knees", 2)]
+    [InlineData("one hand on her breast and the other hand on her thigh", 2)]
+    [InlineData("a handjob, hand-held camera", 0)]
+    public void Hands_CountsHandWords(string en, int hands) => Assert.Equal(hands, PictureLineCheck.Hands(en));
 }

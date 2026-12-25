@@ -38,7 +38,7 @@ public static class ReadingPrompts
 
     private const string Detail =
         "a detailed English description, one plain string of about 80 to 150 words: what each visible person is doing; " +
-        "their body positions and where their hands are; each piece of clothing and how undressed they are; " +
+        "their body positions and where their hands are (only hands you can see; each person has two); each piece of clothing and how undressed they are; " +
         "accessories, objects, the place and the background; the camera angle and framing. " +
         "On a manga page describe the largest panel in detail and the other panels in a few words";
 
@@ -152,7 +152,7 @@ public static class ReadingPrompts
         Reply with JSON only:
         {
          "nude_or_sex": true only if the main picture shows the woman's bare breasts or genitals, or a sexual act; a kiss, a clothed touch, or a page that is mostly other people talking is false,
-         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment. First what she is doing@POSE@ and where everyone's bodies are; then exactly where each hand is and what it touches; then what she wears as it is seen (name what is bare rather than what is missing), notable props and where,@EXPRESSION@@CAMERA@ and anything she does toward the camera or the viewer. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. @ADULT@ If false: empty string",
+         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment. First what she is doing@POSE@ and where everyone's bodies are; then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see); then what she wears as it is seen (name what is bare rather than what is missing), notable props and where,@EXPRESSION@@CAMERA@ and anything she does toward the camera or the viewer. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. @ADULT@ If false: empty string",
          "line_ko": "the same sentence in Korean, or empty string"
         }
         """;
@@ -166,7 +166,7 @@ public static class ReadingPrompts
 
         Reply with JSON only:
         {
-         "line": "@LENGTH@ telling an image generator what to draw. First who she is and what she is doing@POSE@, with everyone in the picture and what they do; then exactly where each hand is and what it touches, and where the bodies are; then what she wears as it is seen (name what is bare rather than what is missing) and how undressed she is, notable props,@EXPRESSION@@CAMERA@ and where. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. @ADULT@",
+         "line": "@LENGTH@ telling an image generator what to draw. First who she is and what she is doing@POSE@, with everyone in the picture and what they do; then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see), and where the bodies are; then what she wears as it is seen (name what is bare rather than what is missing) and how undressed she is, notable props,@EXPRESSION@@CAMERA@ and where. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. @ADULT@",
          "line_ko": "the same sentence in Korean"
         }
         """;

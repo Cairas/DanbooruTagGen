@@ -14,6 +14,7 @@ public static partial class PictureLineCheck
     public const string Absent = "없는 것을 말하는 말이 있음(not · without 등)";
     public const string Vague = "추측 · 추상적인 말이 있음(seems · maybe · taboo 등)";
     public const string Inside = "몸속 보기(x-ray · 단면 등)가 있음";
+    public const string TooManyHands = "손이 너무 많음(한 사람에 둘 넘게)";
 
     private const int FewestWords = 6;
 
@@ -22,6 +23,15 @@ public static partial class PictureLineCheck
 
     [GeneratedRegex(@"\b(?:man|men|male|males|his|him)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ManWords();
+
+    [GeneratedRegex(@"\bhands?\b(?!-)", RegexOptions.IgnoreCase)]
+    private static partial Regex HandWords();
+
+    /// <summary>문장이 말하는 손의 수: hands는 둘, hand는 하나(handjob · hand-held는 세지 않는다). 같은 손을 두 번 말하면 더 센다 — 표시일 뿐이다.</summary>
+    public static int Hands(string en) => HandWords().Matches(en).Sum(m => m.Value.Length == 5 ? 2 : 1);
+
+    /// <summary>문장에 남자 말이 있나(man · men · male · his · him).</summary>
+    public static bool MentionsMan(string en) => ManWords().IsMatch(en);
 
     /// <summary>이미지 Id → 확인할 까닭들. 걸리지 않은 그림은 들어 있지 않다.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> Find(IReadOnlyList<(AnalyzedImage Image, string En)> lines)
@@ -59,5 +69,7 @@ public static partial class PictureLineCheck
         if (issues.Inside.Count > 0) yield return Inside;
         // 태거도 남자가 없다고 본 그림(<see cref="PictureCast.NoManScore"/> — 애매하면 표시하지 않는다)
         if (ManWords().IsMatch(en) && image.General.Count > 0 && !PictureCast.ManTagged(image)) yield return ManNotTagged;
+        // 한 사람에 손은 둘(설계 2026-12-25 D) — 사람 수를 아는 그림만. 고치지 않고 보이기만 한다(정책 C).
+        if (PictureCast.Of(image).Persons is int persons && Hands(en) > persons * 2) yield return TooManyHands;
     }
 }

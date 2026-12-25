@@ -250,4 +250,16 @@ public class ReadingParserTests
         Assert.Contains("Only one person is in this picture: the woman.", ReadingPrompts.Fix("sc", "She lies on her back, not moving.", issues, 60, Alone));
         Assert.DoesNotContain("Only one person", ReadingPrompts.Fix("sc", "She lies on her back, not moving.", issues, 60));
     }
+
+    /// <summary>설계 D: "모든 손이 어디에" 하고 물으면 손을 지어낸다 — 보이는 손만, 한 사람에 둘.</summary>
+    [Fact]
+    public void Prompts_AskOnlyForVisibleHands()
+    {
+        foreach (var p in new[] { ReadingPrompts.Line("pr", "", "sc"), ReadingPrompts.Picture("sc") })
+        {
+            Assert.Contains("where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see)", p);
+            Assert.DoesNotContain("exactly where each hand is", p);
+        }
+        Assert.Contains("where their hands are (only hands you can see; each person has two)", ReadingPrompts.Page(null));
+    }
 }
