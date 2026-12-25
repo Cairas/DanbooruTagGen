@@ -23,6 +23,11 @@ public class LookWordsTests
     [InlineData("A dark-skinned woman dances, her pale skin glowing", "A woman dances, her skin glowing")]
     [InlineData("A woman in a black maid uniform with horns and bat wings bows", "A woman in a black maid uniform bows")]
     [InlineData("She rides a dragon, with green eyes and a curvy figure", "She rides a dragon")]
+    [InlineData("She is a pet with cat ears on a leash", "She is a pet on a leash")]
+    [InlineData("She poses as a living doll with blonde hair", "She poses as a living doll")]
+    [InlineData("She dresses as a bunny with bunny ears", "She dresses as a bunny")]
+    [InlineData("She acts like a cat with cat ears and a cat tail", "She acts like a cat")]
+    [InlineData("She turns into a fox with fluffy ears", "She turns into a fox")]
     public void Strip_RemovesHerLooks(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en));
 
     [Theory]
@@ -72,6 +77,9 @@ public class LookWordsTests
     [InlineData("A woman spreads her huge wings", true)]
     [InlineData("She rides a dragon with large wings over the city", false)]
     [InlineData("She hugs a fox with fluffy ears", false)]
+    [InlineData("She is a kitten with cat ears", true)]
+    [InlineData("She is a cow with cow horns", true)]
+    [InlineData("She plays a fox with fluffy ears", true)]
     [InlineData("She rides a dragon with a pair of large wings, her long blonde hair streaming", true)]
     public void Has_FindsWhatIsLeft(string en, bool has) => Assert.Equal(has, LookWords.Has(en));
 
