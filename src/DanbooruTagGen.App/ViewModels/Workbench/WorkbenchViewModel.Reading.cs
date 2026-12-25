@@ -872,7 +872,7 @@ public sealed partial class WorkbenchViewModel
         var parts = new List<string>();
         if (premises.Any(p => LookWords.Has(p.En))) parts.Add("전제");
         if (cards.Count > 0) parts.Add($"장면 카드 {cards.Count}장({string.Join(", ", cards.Take(3))}{(cards.Count > 3 ? " 외" : "")})");
-        return parts.Count == 0 ? "" : $" 생김새(머리 · 눈 · 몸 특징)가 남은 곳: {string.Join(" · ", parts)} — 확인해 주세요.";
+        return parts.Count == 0 ? "" : $" 생김새(머리 · 눈 · 몸 특징)가 남은 곳: {string.Join(" · ", parts)} — 확인해 주세요([모두에 요청…]의 줄: '남은 생김새'로 한꺼번에 고칠 수 있습니다).";
     }
 
     /// <summary>서로 다른 그림: 확인 창(기본 모두 넣기) → 그림마다 제 카드에(되돌리기 한 번). 전에 자동으로 넣은 전제는 걷어 낸다.</summary>
