@@ -110,6 +110,10 @@ public static partial class LookWords
     [GeneratedRegex(@"^\s+(?:[a-z-]+\s+)?" + FemaleNoun, RegexOptions.IgnoreCase)]
     private static partial Regex FemaleRightAfter();
 
+    /// <summary>"its (huge leathery) wings": 사람이 아닌 것(용 · 짐승)의 몸 — 앞의 her와 상관없이 여자의 생김새가 아니다(표현 제안 2026-12-25).</summary>
+    [GeneratedRegex(@"\bits\s+(?:[a-z-]+\s+){0,3}$", RegexOptions.IgnoreCase)]
+    private static partial Regex ItsRightBefore();
+
     [GeneratedRegex(@"\b(?:(?<f>woman|women|lady|ladies|she|her|hers|herself)|(?<m>man|men|male|males|he|him|his|himself|guy|guys))\b(?!['’]s\b)", RegexOptions.IgnoreCase)]
     private static partial Regex Person();
 
@@ -184,7 +188,8 @@ public static partial class LookWords
     /// <summary>지우고도 남은 여자의 생김새 낱말들(나온 차례, <see cref="Has"/>와 같은 판단) — 자동 다듬기가 모델에게 짚어 준다.</summary>
     public static IReadOnlyList<string> Found(string en) =>
         string.IsNullOrWhiteSpace(en) ? []
-        : AnyLook().Matches(en).Where(m => !AboutMan(en, m.Index) || FemaleRightAfter().IsMatch(en[(m.Index + m.Length)..])).Select(m => m.Value).ToList();
+        : AnyLook().Matches(en).Where(m => !ItsRightBefore().IsMatch(en[..m.Index]) && (!AboutMan(en, m.Index) || FemaleRightAfter().IsMatch(en[(m.Index + m.Length)..])))
+            .Select(m => m.Value).ToList();
 
     private static string WithReplacement(Match m, string before)
     {

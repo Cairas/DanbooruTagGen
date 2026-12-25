@@ -64,6 +64,8 @@ public class LookWordsTests
     [InlineData("A woman with wet hair and teary eyes kneels, eyes closed", false)]
     [InlineData("A woman ties her hair in front of a mirror", false)]
     [InlineData("A full body view of a woman on a bed", false)]
+    [InlineData("The dragon wraps her in its huge leathery wings", false)]
+    [InlineData("A woman spreads her huge wings", true)]
     public void Has_FindsWhatIsLeft(string en, bool has) => Assert.Equal(has, LookWords.Has(en));
 
     [Theory]

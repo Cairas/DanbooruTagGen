@@ -59,6 +59,16 @@ public class ExpressionIdeasTests
         Assert.Equal(1, dropped);
     }
 
+    [Theory]
+    [InlineData("날개로 감싸기", "용이 큰 날개로 그녀를 감싸 안게", "the dragon wraps her in its huge wings")]
+    [InlineData("꼬리 휘감기", "용의 꼬리가 그녀의 허벅지를 휘감게", "the dragon's tail coils around her thigh")]
+    public void Parse_KeepsTheOtherOnesWingsAndTail(string label, string request, string en)
+    {
+        var ideas = ExpressionIdeas.Parse(Ideas(Idea(label, request, en, "card")), Array.Empty<string>(), out int dropped);
+        Assert.Single(ideas!);
+        Assert.Equal(0, dropped);
+    }
+
     [Fact]
     public void Parse_EmptyRequest_IsDropped_AndEmptyLabel_ComesFromRequest()
     {
