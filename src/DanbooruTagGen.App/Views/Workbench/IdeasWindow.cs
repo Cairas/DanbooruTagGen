@@ -21,6 +21,7 @@ public sealed class IdeasWindow : Window
     public delegate Task<WriterCall<IdeasResult>> Fetch(IReadOnlyCollection<string> shown, CancellationToken ct);
 
     private readonly Fetch _fetch;
+    private readonly IReadOnlyList<ExpressionIdea> _earlier;
     private readonly StackPanel _list = new();
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), MinHeight = 18 };
     private readonly Button _again = new() { Content = AgainText, Padding = new Thickness(12, 2, 12, 2), Margin = new Thickness(0, 0, 6, 0),
@@ -30,9 +31,11 @@ public sealed class IdeasWindow : Window
         Margin = new Thickness(0, 12, 0, 2) };
     private CancellationTokenSource? _cts;
 
-    public IdeasWindow(Fetch fetch)
+    /// <param name="earlier">앞서 받고 아직 고르지 않은 제안(문장 만들기 창이 기억한다) — 있으면 모델에 묻지 않고 그것부터 보인다.</param>
+    public IdeasWindow(Fetch fetch, IReadOnlyList<ExpressionIdea>? earlier = null)
     {
         _fetch = fetch;
+        _earlier = earlier ?? [];
         Title = "표현 제안";
         Width = 620;
         Height = 520;
@@ -64,7 +67,11 @@ public sealed class IdeasWindow : Window
         Content = root;
 
         _again.Click += (_, _) => Again();
-        Loaded += (_, _) => Again();
+        Loaded += (_, _) =>
+        {
+            if (_earlier.Count > 0) ShowEarlier();
+            else Again();
+        };
         Closing += (_, _) => _cts?.Cancel();
     }
 
@@ -113,6 +120,16 @@ public sealed class IdeasWindow : Window
             cts.Dispose();
             _again.IsEnabled = true;
         }
+    }
+
+    private void ShowEarlier()
+    {
+        foreach (var idea in _earlier)
+        {
+            _shown.Add(idea.Label);
+            _list.Children.Add(RowOf(idea));
+        }
+        _status.Text = $"{OlderText} {_earlier.Count}개 — 하나를 고르거나 [다시 제안]으로 새로 받으세요.";
     }
 
     /// <summary>받은 것을 보이고 상태 줄 글을 돌려준다. 실패면 보인 제안은 그대로 둔다.</summary>

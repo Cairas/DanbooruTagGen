@@ -96,6 +96,7 @@ public sealed class SentenceWriterWindow : Window
     private readonly Dictionary<string, WriterTarget> _axisByRequest = new(StringComparer.Ordinal);
     /// <summary>[표현 제안…]에서 고른 요청과 그 제안 이름 — 그 요청으로 새 축 · 새 카드에 넣으면 이름이 된다(요청을 고쳐 쓰면 요청으로 짓는다).</summary>
     private readonly Dictionary<string, string> _ideaNames = new(StringComparer.Ordinal);
+    private List<ExpressionIdea> _keptIdeas = [];
     private readonly Button _ideas;
     private readonly TextBlock _count = new() { Foreground = Brushes.Gray, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
     private readonly StackPanel _list = new();
@@ -308,16 +309,26 @@ public sealed class SentenceWriterWindow : Window
     /// <summary>툴바 [표현 제안…]으로 열었다 — 창이 뜨면 바로 제안 창을 연다.</summary>
     public bool SuggestOnOpen { get; init; }
 
-    /// <summary>[표현 제안…]: 제안 창(같은 모델)을 띄우고, 고르면 요청과 자리를 채운다.</summary>
+    /// <summary>[표현 제안…]: 제안 창(같은 모델)을 띄우고, 고르면 요청과 자리를 채운다. 받은 제안은 이 창이 기억해 다시 열면 바로 보인다.</summary>
     private void OpenIdeas()
     {
         if (_busy || _closed) return;
-        var window = new IdeasWindow((shown, ct) => _host.IdeasAsync(shown, ct)) { Owner = this };
+        var window = NewIdeasWindow();
+        window.Owner = this;
         window.ShowDialog();
         Pending = window.Pending;   // 닫혀도 하던 받기가 멈출 때까지 — 그 뒤에 모델을 내린다
+        AfterIdeas(window);
         ShowModel();
         if (!_closed && window.Chosen is { } idea) UseIdea(idea);
     }
+
+    internal IdeasWindow NewIdeasWindow() => new((shown, ct) => _host.IdeasAsync(shown, ct), _keptIdeas);
+
+    /// <summary>제안 창이 닫힌 뒤: 보인 제안 중 고르지 않은 것을 기억한다(다음에 열면 모델 없이 바로).</summary>
+    internal void AfterIdeas(IdeasWindow window) => _keptIdeas = window.Shown.Where(i => !Equals(i, window.Chosen)).ToList();
+
+    /// <summary>기억한 제안(화면 점검용).</summary>
+    internal IReadOnlyList<ExpressionIdea> KeptIdeas => _keptIdeas;
 
     /// <summary>고른 제안을 채운다: 새 장면 카드면 첫 묶음의 새 카드(묶음이 없으면 새 변주 축), 아니면 새 변주 축. 요청은 고쳐 써도 된다.</summary>
     internal void UseIdea(ExpressionIdea idea)

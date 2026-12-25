@@ -117,6 +117,25 @@ internal static partial class Checks
         await Do("요청 고쳐 쓰기", () => request.Text = "온몸이 땀범벅", writer);
         await MakeAndInsertAsync(writer);
         Expect("고친 요청은 요청으로 이름", host.Inserted.LastOrDefault() is WriteToNewAxis { Label: "온몸이 땀범벅" }, $"{host.Inserted.LastOrDefault()}");
+
+        // 받은 제안은 글쓰기 창이 기억한다 — 다시 열면 고른 것을 뺀 나머지를 모델 없이 바로, [다시 제안]이면 그것도 빼고 새로.
+        await Do("앞의 제안 창(보물 더미 위를 고름)을 기억", () => writer.AfterIdeas(ideas), writer);
+        Expect("고른 것은 빼고 기억", writer.KeptIdeas.SequenceEqual([newIdea, axisIdea]), string.Join(" / ", writer.KeptIdeas.Select(i => i.Label)));
+        int asked = host.Asked.Count;
+        var reopened = OffScreen(writer.NewIdeasWindow(), 620, 520);
+        await Do("제안 창 다시 열기", reopened.Show, reopened);
+        Expect("다시 열면 남은 제안을 바로(모델에 묻지 않음)", host.Asked.Count == asked && reopened.Shown.SequenceEqual([newIdea, axisIdea])
+            && Find<TextBlock>(reopened).Any(t => t.Text.StartsWith("앞서 받은 제안 2개", StringComparison.Ordinal)),
+            string.Join(" / ", Find<TextBlock>(reopened).Select(t => t.Text).Take(4)));
+        var fresh = new ExpressionIdea("젖은 시트", "시트가 땀으로 젖어 몸에 붙게", IdeaPlace.Axis);
+        host.Replies.Enqueue(new(new IdeasResult([fresh], 0, WriterFailure.None), null));
+        await Do("다시 제안(기억한 것 빼고)", () => Click(Find<Button>(reopened).First(b => Equals(b.Content, IdeasWindow.AgainText))), reopened,
+            () => reopened.Pending.IsCompleted && host.Asked.Count == asked + 1);
+        Expect("기억한 이름도 빼라고 알림 · 새 것은 위", host.Asked[^1].Contains("거친 숨") && host.Asked[^1].Contains("땀과 열기")
+            && reopened.Shown.SequenceEqual([fresh, newIdea, axisIdea]), string.Join(" / ", reopened.Shown.Select(i => i.Label)));
+        reopened.Close();
+        writer.AfterIdeas(reopened);
+        Expect("닫아도 받은 것은 기억", writer.KeptIdeas.SequenceEqual([fresh, newIdea, axisIdea]));
         writer.Close();
 
         var lone = OffScreen(new SentenceWriterWindow(new IdeasHost(withBundle: false), new WriteToNewAxis()), 800, 680);
