@@ -355,7 +355,7 @@ public static class ReadingPrompts
     }
 
     /// <summary>그림 묘사 모델(JoyCaption)에게: 길고 자세한 묘사 한 단락. 생김새 빼기와 나이 지시는 다른 질문과 같다.
-    /// <paramref name="faithful"/>: 그림대로 보강 — 만화 쪽 줄 다음에 "확실히 보이는 것만"을 더한다.</summary>
+    /// <paramref name="faithful"/>: 그림대로 보강 — 만화 쪽 줄 다음에 "확실히 보이는 것만"을 더한다.
     /// <paramref name="cast"/>: 그림 속 사람(태거) — 사람 줄을 거기에 맞춘다(설계 2026-12-25 D).</summary>
     public static string Caption(bool faithful = false, PictureCast? cast = null) =>
         CaptionAsk.Replace("@PEOPLE@", CaptionPeople(cast)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "");
@@ -379,7 +379,7 @@ public static class ReadingPrompts
     /// <summary>서로 다른 그림 한 장의 문장. 다른 그림 · 전제 · 대사는 보이지 않는다.
     /// <paramref name="tags"/>: 그 그림의 카드 · 고정 태그 낱말(<see cref="TagHints.Words"/>) — 비면 넣지 않는다.
     /// <paramref name="elsewhere"/>: 레시피의 켜진 축이 고르는 칸 — 문장에 쓰지 않는다(한 줄에서 부딪힌다).
-    /// <paramref name="seen"/>: 그 그림을 함께 싣는다 — 묘사와 다르면 그림을 따르라고 한다.</summary>
+    /// <paramref name="seen"/>: 그 그림을 함께 싣는다 — 묘사와 다르면 그림을 따르라고 한다.
     /// <paramref name="cast"/>: 그림 속 사람(태거, 설계 2026-12-25 D) — 확신할 때만 말하고, 남자를 예로 드는 말은 남자가 있을 때만.</summary>
     public static string Picture(string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false, PictureCast? cast = null) =>
         Fill(PictureAsk.Replace("@LENGTH@", Length(PictureWords)), tags, elsewhere, " and their pose", seen, cast, scene).Replace("@SCENE@", scene);

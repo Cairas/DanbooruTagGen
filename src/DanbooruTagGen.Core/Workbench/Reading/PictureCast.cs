@@ -55,7 +55,8 @@ public sealed partial record PictureCast(CastKind Kind, IReadOnlyList<string> Pe
             bool alone = Score(image, "solo") >= SureScore && women.Count == 1 && women[0].Count == 1;
             return new(alone ? CastKind.WomanAlone : CastKind.WomenOnly, people) { Persons = Sum(women) };
         }
-        if (men.Count > 0) return new(CastKind.WithMen, people) { Persons = women.Count == 0 ? null : Sum(women) + Sum(men) };
+        // 남자 수만 말하면 여자를 지운다 — 여자 수도 확실할 때만
+        if (men.Count > 0 && women.Count > 0) return new(CastKind.WithMen, people) { Persons = Sum(women) + Sum(men) };
         return Unknown;
     }
 

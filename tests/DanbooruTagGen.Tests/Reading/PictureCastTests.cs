@@ -48,6 +48,15 @@ public class PictureCastTests
         Assert.Null(cast.Persons);
     }
 
+    /// <summary>남자 수만 확실하고 여자 수가 불확실하면 말하지 않는다 — "one man"만 말하면 여자를 지운다.</summary>
+    [Fact]
+    public void ManCountedButNoSureWoman_IsUnknown()
+    {
+        var cast = PictureCast.Of(TagJudgeTests.Image("p", ("1boy", .9f), ("1girl", .3f), ("penis", .9f)));
+        Assert.Equal(CastKind.Unknown, cast.Kind);
+        Assert.Equal("", ReadingPrompts.CastLine(cast));
+    }
+
     [Fact]
     public void UnsureCount_OrNoTags_IsUnknown()
     {
