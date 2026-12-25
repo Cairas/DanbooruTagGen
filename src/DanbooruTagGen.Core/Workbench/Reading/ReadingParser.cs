@@ -48,14 +48,14 @@ public static class ReadingParser
     public static string? Fix(string json) => Read(json, o => Str(o, "line"));
 
     /// <summary>그림과 맞대보기의 답(<see cref="PictureCheck"/>): 그림에 없다고 짚은 곳(문장에서 베낀 말). 그 칸이 없으면 못 읽은 것(null).</summary>
-    public static IReadOnlyList<string>? Unseen(string json) => Read(json, o => o.TryGetProperty("not_in_picture", out _) ? List(o, "not_in_picture") : null);
+    public static IReadOnlyList<string>? Unseen(string json) => Read<List<string>>(json, o => o.TryGetProperty("not_in_picture", out _) ? List(o, "not_in_picture") : null);
 
     public static string? Korean(string json) => Read(json, o => Str(o, "korean"));
 
     /// <summary>한글이 한 글자라도 있는가.</summary>
     public static bool HasHangul(string text) => text.Any(c => c is >= '가' and <= '힣');
 
-    private static T? Read<T>(string json, Func<JsonElement, T> map) where T : class
+    private static T? Read<T>(string json, Func<JsonElement, T?> map) where T : class
     {
         // 답이 ```json 울타리에 싸여 올 때가 있다 — 첫 '{'부터 마지막 '}'까지만 본다.
         int start = json.IndexOf('{'), end = json.LastIndexOf('}');
