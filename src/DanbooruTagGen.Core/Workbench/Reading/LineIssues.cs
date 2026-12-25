@@ -43,8 +43,14 @@ public sealed partial record LineIssues(IReadOnlyList<string> Looks, IReadOnlyLi
     private static partial Regex VagueWords();
 
     // 몸속 보기. 자궁 문신(womb tattoo · womb mark)은 겉에 있는 것이고, "inside her"만으로는 흔한 삽입 묘사라 넣지 않는다.
+    // 자연어로 쓴 것(설계 2026-12-25 D): 안쪽 벽 · 속 · 속살 · 관(canal) · 배를 뚫고 보임 · 안을 보임. 볼록한 배(stomach bulge)는 겉에서 본 것이라 넣지 않는다.
     [GeneratedRegex(
         @"\b(?:x-?rays?|cross-?sections?|cutaways?|internal\s+views?|inside\s+(?:her|his|the)\s+(?:womb|uterus|stomach|belly|abdomen)|" +
+        @"(?:inner|vaginal|anal|rectal|pussy)\s+walls?|walls?\s+of\s+(?:her|his|the)\s+(?:pussy|vagina|anus|rectum|asshole|womb)|insides|" +
+        @"(?:inner|internal)\s+(?:flesh|organs?|anatomy)|(?:interior|inside)\s+of\s+(?:her|his|the)\s+(?:pussy|vagina|anus|rectum|asshole|body|belly|stomach)|" +
+        @"(?:vaginal|rectal|anal|body)\s+(?:cavity|canal)|birth\s+canal|" +
+        @"(?:visible|seen|shown|outlined)\s+(?:through|beneath|under)\s+(?:her|his|the)\s+(?:skin|belly|stomach|abdomen)|" +
+        @"show(?:s|ing)?\s+the\s+inside|views?\s+inside\s+(?:her|his|the)\s+(?:body|belly|stomach|pussy|vagina|womb)|" +
         @"womb(?![\s-]+(?:tattoo|mark|crest|pattern))|uterus|ovar(?:y|ies)|cervix|sperm\s+cells?|ovum|egg\s+cells?|" +
         @"see-through\s+(?:body|belly|stomach|skin)|transparent\s+(?:body|belly|stomach|skin))\b",
         RegexOptions.IgnoreCase)]

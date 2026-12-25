@@ -852,6 +852,7 @@ public sealed partial class WorkbenchViewModel
         if (issues.Looks.Count > 0) what.Add("생김새");
         if (issues.Absent.Count > 0) what.Add("없는 것을 말하는 말");
         if (issues.Vague.Count > 0) what.Add("추측 · 추상 말");
+        if (issues.Inside.Count > 0) what.Add("몸속 보기");
         return $"앱이 고쳤습니다{(what.Count > 0 ? $"({string.Join(" · ", what)})" : "")} — 처음 문장은 ↶로 돌아갑니다." + (noMeaning ? " 뜻은 [뜻 받기]로." : "");
     }
 

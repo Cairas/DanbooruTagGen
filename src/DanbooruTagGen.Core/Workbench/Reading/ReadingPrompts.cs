@@ -180,7 +180,9 @@ public static class ReadingPrompts
     // 묘사가 몸속을 말하면 그림 모델이 몸에 뚫린 구멍처럼 그린다(사용자가 본 "가슴에 구멍") — 겉에서 본 몸만.
     private const string NoInside =
         "Describe the bodies from the outside: if the picture has an x-ray, cross-section or cutaway view of the inside of a body, leave that view out, " +
-        "and do not describe any hole or opening in the body that belongs to it.";
+        "and do not describe any hole or opening in the body that belongs to it. " +
+        // 벌어진 구멍의 안쪽을 말하면 그것도 몸속 보기가 된다(설계 2026-12-25 D)
+        "If a hole is open (gaping or held open), describe only how its opening looks from the outside, not what is inside it.";
 
     // 여럿이면 옷 · 특징이 사람 사이로 번진다(Anima 안내, docs/picture-expression-research.md) — 누구의 것인지 밝히게.
     // 남자를 예로 드는 괄호는 남자가 있을 때만, 여자 혼자면 넣지 않는다(설계 2026-12-25 D — 예로 든 남자를 지어냈다).

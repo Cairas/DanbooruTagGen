@@ -49,6 +49,14 @@ public class LineIssuesTests
     [InlineData("A cross-section view of her belly", new[] { "cross-section" })]
     [InlineData("A cutaway reveals sperm cells reaching an egg cell", new[] { "cutaway", "sperm cells", "egg cell" })]
     [InlineData("The tip presses against her cervix", new[] { "cervix" })]
+    // 설계 D: 자연어로 쓴 몸속 보기
+    [InlineData("Her inner walls clench around his penis", new[] { "inner walls" })]
+    [InlineData("The walls of her pussy stretch around the toy", new[] { "walls of her pussy" })]
+    [InlineData("His penis is visible through her belly", new[] { "visible through her belly" })]
+    [InlineData("The interior of her pussy glistens", new[] { "interior of her pussy" })]
+    [InlineData("Cum fills her insides", new[] { "insides" })]
+    [InlineData("Her gaping hole shows the inside, deep into the vaginal canal", new[] { "shows the inside", "vaginal canal" })]
+    [InlineData("A view inside her body shows his penis", new[] { "view inside her body" })]
     public void Of_InsideViews_AreInside(string en, string[] inside) => Assert.Equal(inside, LineIssues.Of(en).Inside);
 
     // 겉에 있는 것 · 흔한 삽입 묘사는 몸속 보기가 아니다
@@ -56,6 +64,9 @@ public class LineIssuesTests
     [InlineData("A womb tattoo glows on her lower belly")]
     [InlineData("His penis is deep inside her and cum drips down her thigh")]
     [InlineData("She wears a see-through blouse")]
+    [InlineData("Her stomach bulges outward from his thrusts")]
+    [InlineData("She leans on the inside wall of the shower")]
+    [InlineData("Her gaping pussy drips cum onto the sheets")]
     public void Of_OutsideThings_AreNotInside(string en) => Assert.Empty(LineIssues.Of(en).Inside);
 
     [Fact]

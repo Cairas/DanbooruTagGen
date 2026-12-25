@@ -262,4 +262,13 @@ public class ReadingParserTests
         }
         Assert.Contains("where their hands are (only hands you can see; each person has two)", ReadingPrompts.Page(null));
     }
+
+    /// <summary>설계 D: 벌어진 구멍은 겉에서 본 입구 모양만 — 안쪽을 말하면 몸속 보기가 된다.</summary>
+    [Fact]
+    public void DescribePrompts_KeepOpenHolesToTheirOutside()
+    {
+        const string outside = "If a hole is open (gaping or held open), describe only how its opening looks from the outside, not what is inside it.";
+        foreach (var p in new[] { ReadingPrompts.Page(null), ReadingPrompts.Caption(), ReadingPrompts.CaptionLine(), ReadingPrompts.Line("pr", "", "sc"), ReadingPrompts.Picture("sc") })
+            Assert.Contains(outside, p);
+    }
 }
