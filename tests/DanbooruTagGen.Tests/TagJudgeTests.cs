@@ -433,6 +433,8 @@ public class TagJudgeTests
     [InlineData("uterus")]
     [InlineData("sperm_cell")]
     [InlineData("impregnation")]
+    [InlineData("internal_cumshot")]   // 단부루 위키: "cross-sectional or x-ray view" (D 작업 조사)
+    [InlineData("anal_cross-section")]
     public void InsideViewTags_AreExcludedWithTheReason(string tag)
     {
         var p = One(Judge(new(), Image("a", (tag, .9f)), Image("b", (tag, .9f))), tag);

@@ -26,9 +26,9 @@ public static class TagJudge
 
     /// <summary>몸속을 보이는 태그(설계 2026-12-25). x-ray · cross-section은 프로젝트에서 쓰지 않기로 했다(concept-creation-workflow 2026-08-02):
     /// 자주 뽑히면 그림이 이상해지고, 문장이 몸속을 말하면 몸에 구멍처럼 그려진다. 기본은 제외 칸 — 까닭이 보이고, 옮기면 쓸 수 있다.
-    /// internal_cumshot은 뜻이 겉 · 속 어느 쪽인지 확실하지 않아 넣지 않는다.</summary>
+    /// internal_cumshot은 단부루 위키가 "cross-sectional or x-ray view"로 정의한다(D 작업 조사, docs/picture-expression-research.md 5절).</summary>
     public static readonly IReadOnlySet<string> InsideViewKeys = new HashSet<string>(StringComparer.Ordinal)
-        { "x-ray", "cross-section", "uterus", "ovaries", "cervix", "sperm_cell", "ovum", "fertilization", "impregnation" };
+        { "x-ray", "cross-section", "anal_cross-section", "internal_cumshot", "uterus", "ovaries", "cervix", "sperm_cell", "ovum", "fertilization", "impregnation" };
     private const string NoGroupText = "기타";
 
     public static TagClass Classify(string tag, ITagLookup lookup, IReadOnlySet<string> appearanceKeys)

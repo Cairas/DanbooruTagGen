@@ -20,14 +20,8 @@ public static partial class PictureLineCheck
     /// <summary>이보다 길면 표시한다. 장면 문장은 50~60낱말까지 쓰라고 묻는다(<see cref="ReadingPrompts.PictureWords"/>) — 말로 고치기도 이만큼까지 받는다.</summary>
     public const int MostWords = 80;
 
-    /// <summary>이보다 낮으면 태거도 남자가 없다고 본 것으로 친다(태그로 칠 기준보다 훨씬 낮게 잡아, 애매하면 표시하지 않는다).</summary>
-    private const float ManScore = 0.1f;
-
     [GeneratedRegex(@"\b(?:man|men|male|males|his|him)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ManWords();
-
-    [GeneratedRegex(@"boys?\b|\bmales?\b|\bm[ae]n\b|penis|testic|erection")]
-    private static partial Regex ManTags();
 
     /// <summary>이미지 Id → 확인할 까닭들. 걸리지 않은 그림은 들어 있지 않다.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> Find(IReadOnlyList<(AnalyzedImage Image, string En)> lines)
@@ -63,7 +57,7 @@ public static partial class PictureLineCheck
         if (issues.Absent.Count > 0) yield return Absent;
         if (issues.Vague.Count > 0) yield return Vague;
         if (issues.Inside.Count > 0) yield return Inside;
-        if (ManWords().IsMatch(en) && image.General.Count > 0
-            && !image.General.Any(kv => kv.Value >= ManScore && ManTags().IsMatch(kv.Key.Replace('_', ' ')))) yield return ManNotTagged;
+        // 태거도 남자가 없다고 본 그림(<see cref="PictureCast.NoManScore"/> — 애매하면 표시하지 않는다)
+        if (ManWords().IsMatch(en) && image.General.Count > 0 && !PictureCast.ManTagged(image)) yield return ManNotTagged;
     }
 }

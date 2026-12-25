@@ -3,7 +3,11 @@ using System.Text.RegularExpressions;
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
 /// <summary>태거 점수를 모델이 잘못 읽지 않을 힌트로 바꾼 것. 사람 수, 여자 쪽 특징, 남자 쪽 특징, 그 밖.</summary>
-public sealed record TagHintGroups(IReadOnlyList<string> People, IReadOnlyList<string> Women, IReadOnlyList<string> Men, IReadOnlyList<string> Other);
+public sealed record TagHintGroups(IReadOnlyList<string> People, IReadOnlyList<string> Women, IReadOnlyList<string> Men, IReadOnlyList<string> Other)
+{
+    /// <summary>그림 속 사람(<see cref="PictureCast.Of"/> — 태그 기준값과 따로 판단한다).</summary>
+    public PictureCast Cast { get; init; } = PictureCast.Unknown;
+}
 
 /// <summary>태거 결과를 그림 읽기용 힌트로 만든다. 그대로 주면 모델이 <c>1girl</c>을 "소녀"로 읽고(성인 규칙 위반),
 /// 피부색·신체 특징을 엉뚱한 사람에게 붙인다. 그래서 세는 태그는 사람 수로, girl/boy는 woman/man으로 바꾸고,
@@ -44,7 +48,7 @@ public static partial class TagHints
             var side = Side(t, rest);
             (side == 'w' ? women : side == 'm' ? men : other).Add(t);
         }
-        return new TagHintGroups(people, women, men, other);
+        return new TagHintGroups(people, women, men, other) { Cast = PictureCast.Of(image) };
     }
 
     /// <summary>장면 문장 질문에 줄 카드 · 고정 태그를 낱말로(<see cref="From"/>와 같은 변환): 가중치를 벗기고, 세는 태그는 사람 수로,

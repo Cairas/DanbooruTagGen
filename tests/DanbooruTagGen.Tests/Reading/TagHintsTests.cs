@@ -57,6 +57,14 @@ public class TagHintsTests
         Assert.Contains("navel", all);
     }
 
+    /// <summary>사람 수(설계 2026-12-25 D)는 태그 기준값과 따로 판단해 힌트에 함께 싣는다.</summary>
+    [Fact]
+    public void From_CarriesWhoIsInThePicture()
+    {
+        Assert.Equal(CastKind.WomanAlone, TagHints.From(TagJudgeTests.Image("p", ("1girl", .9f), ("solo", .9f)), 0.95f).Cast.Kind);
+        Assert.Equal(CastKind.Unknown, new TagHintGroups([], [], [], []).Cast.Kind);
+    }
+
     [Fact]
     public void From_DarkSkinWithoutMale_IsOther()
     {
