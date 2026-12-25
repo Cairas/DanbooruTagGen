@@ -1,8 +1,5 @@
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
-/// <summary>문장 분석의 질문 순서: 쪽 읽기(그림) → 사실 묻기(글) → 전제 후보 → 장면 문장. 서로 다른 그림이면 쪽 읽기 → 그림마다 한 문장.
-/// 한 번에 전제를 물으면 흔들려서(실험) 작게 나눠 묻는다. 모델은 <see cref="ILlmChat"/> 뒤에 있어 가짜로 시험한다.
-/// 금지어는 지시로 막고, 나오면 한 번 다시 묻고, 그래도 있으면 고치거나(<see cref="SentenceGuard.Repair"/>) 그 문장을 버린다.</summary>
 /// <summary>장면 문장을 줄마다 받은 것. 도중에 멈춰도 그때까지 받은 것이 남는다. 질문이 오류로 끝난 줄(서버 오류 · 제한 시간)은 비워 두고
 /// 다른 줄은 계속 묻는다 — 연달아 <see cref="SentenceReading.ErrorStreak"/>번 오류면(서버가 멎은 것) 나머지는 묻지 않는다(<see cref="GaveUp"/>).</summary>
 public sealed class LineAnswers(int count)
@@ -41,6 +38,9 @@ public sealed class LineAnswers(int count)
 /// <summary>그림 묘사 모델이 준 묘사 한 장. <see cref="AdultFixed"/>: 금지어를 고치거나 그 문장을 뺐다.</summary>
 public sealed record CaptionResult(string Scene, bool AdultFixed);
 
+/// <summary>문장 분석의 질문 순서: 쪽 읽기(그림) → 사실 묻기(글) → 전제 후보 → 장면 문장. 서로 다른 그림이면 쪽 읽기 → 그림마다 한 문장.
+/// 한 번에 전제를 물으면 흔들려서(실험) 작게 나눠 묻는다. 모델은 <see cref="ILlmChat"/> 뒤에 있어 가짜로 시험한다.
+/// 금지어는 지시로 막고, 나오면 한 번 다시 묻고, 그래도 있으면 고치거나(<see cref="SentenceGuard.Repair"/>) 그 문장을 버린다.</summary>
 public sealed class SentenceReading(ILlmChat chat)
 {
     private const string LengthFinish = "length";

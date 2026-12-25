@@ -88,4 +88,16 @@ public class PictureLineCheckTests
     [InlineData("one hand on her breast and the other hand on her thigh", 2)]
     [InlineData("a handjob, hand-held camera", 0)]
     public void Hands_CountsHandWords(string en, int hands) => Assert.Equal(hands, PictureLineCheck.Hands(en));
+
+    /// <summary>설계 E: 같은 손을 두 번 말하면 한 번만 센다(누구의 · 어느 쪽 손인지로 묶는다). 다른 말로 더한 손은 그대로 — 셋째 손일 수 있다.</summary>
+    [Theory]
+    [InlineData("She cups her breasts with both hands, her hands squeezing them together", 2)]
+    [InlineData("Her hands grip the sheets while her hands pull them tight", 2)]
+    [InlineData("Her left hand rests on her thigh and her right hand on her breast", 2)]
+    [InlineData("Her hands rest on her knees and her left hand grips the edge", 2)]
+    [InlineData("The woman's hands rest on the bed while her hands grip the sheets", 2)]
+    [InlineData("His hand holds her hip, his other hand grips her hair, and her hands press on the bed", 4)]
+    [InlineData("She grips the sheets with both hands while her hand spreads her pussy", 3)]
+    [InlineData("His hands hold her waist while her hands grip the sheets", 4)]
+    public void Hands_SameHandTwice_CountsOnce(string en, int hands) => Assert.Equal(hands, PictureLineCheck.Hands(en));
 }

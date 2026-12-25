@@ -596,8 +596,8 @@ public sealed partial class WorkbenchViewModel
             .Select(x => new PageNote(x.Image.Id, x.Image.DisplayName, x.Reading!))
             .ToList();
 
-    /// <summary>2단계: 사실 → 전제 후보 → 카드에 연결된 쪽마다 장면 문장. 장면 문장의 맥락에는 첫 후보를 준다(고르기 전이라).</summary>
-    /// <summary>줄거리 정리가 오류면 전제 없이 장면 문장만 받는다(<see cref="Composing.FactsError"/>).</summary>
+    /// <summary>2단계: 사실 → 전제 후보 → 카드에 연결된 쪽마다 장면 문장. 장면 문장의 맥락에는 첫 후보를 준다(고르기 전이라).
+    /// 줄거리 정리가 오류면 전제 없이 장면 문장만 받는다(<see cref="Composing.FactsError"/>).</summary>
     internal async Task ComposeAsync(ILlmChat chat, Composing into, WorkJobViewModel job, CancellationToken ct)
     {
         var reader = Reader(chat);

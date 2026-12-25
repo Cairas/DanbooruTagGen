@@ -24,11 +24,45 @@ public static partial class PictureLineCheck
     [GeneratedRegex(@"\b(?:man|men|male|males|his|him)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ManWords();
 
-    [GeneratedRegex(@"\bhands?\b(?!-)", RegexOptions.IgnoreCase)]
+    // 손 하나의 말: 누구의(her · his · the woman's …) + 꾸밈말 둘까지(both · left · other …) + hand(s). handjob · hand-held는 아니다.
+    // 꾸밈말에 다른 사람 · 전치사가 끼면 주인이 바뀌어("her with his hand") 그 앞에서 끊는다.
+    [GeneratedRegex(@"\b(?:(?<owner>her|his|their|my|your|its|(?:the\s+)?(?:woman|man|women|men|viewer)'s)\s+)?" +
+                    @"(?<mods>(?:(?!(?:her|his|their|my|your|its|with|and|or|on|in|of|to|while|the|a|an|by|from|at|as)\b)[\w'-]+\s+){0,2}?)(?<hand>hands?)\b(?!-)",
+        RegexOptions.IgnoreCase)]
     private static partial Regex HandWords();
 
-    /// <summary>문장이 말하는 손의 수: hands는 둘, hand는 하나(handjob · hand-held는 세지 않는다). 같은 손을 두 번 말하면 더 센다 — 표시일 뿐이다.</summary>
-    public static int Hands(string en) => HandWords().Matches(en).Sum(m => m.Value.Length == 5 ? 2 : 1);
+    [GeneratedRegex(@"\b(?:left|right|other|free|another|second)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex HandSide();
+
+    [GeneratedRegex(@"\bboth\b", RegexOptions.IgnoreCase)]
+    private static partial Regex BothWord();
+
+    /// <summary>손 말 하나: 주인(her · his · their … — 모르면 빈 글, 주인 없는 "both hands"는 *), 어느 쪽(left · right · other — 없으면 빈 글), 두 손인가.</summary>
+    private readonly record struct HandMention(string Owner, string Side, bool Pair);
+
+    /// <summary>문장이 말하는 손의 수: hands는 둘, hand는 하나(handjob · hand-held는 세지 않는다).
+    /// 같은 손을 두 번 말하면 한 번만(설계 2026-12-26 E): 누구의 · 어느 쪽 손인지가 같으면 하나로 보고, 주인 없는 "both hands"는 누군가의 "hands"가 있으면 그것,
+    /// 같은 사람의 "hands"가 있으면 그 사람의 left · right · other 한 손은 그 둘 가운데 하나. 다른 말로 더한 손(her hands + her hand)은 더한다 — 셋째 손일 수 있다.</summary>
+    public static int Hands(string en)
+    {
+        var mentions = HandWords().Matches(en).Select(Mention).ToHashSet();
+        var pairs = mentions.Where(m => m.Pair && m.Owner is not ("" or "*")).Select(m => m.Owner).ToHashSet(StringComparer.Ordinal);
+        return mentions.Where(m => !(m.Owner == "*" && pairs.Count > 0) && !(!m.Pair && m.Side.Length > 0 && pairs.Contains(m.Owner)))
+            .Sum(m => m.Pair ? 2 : 1);
+    }
+
+    private static HandMention Mention(Match m)
+    {
+        var owner = m.Groups["owner"].Value.ToLowerInvariant();
+        owner = owner.EndsWith("woman's", StringComparison.Ordinal) ? "her" : owner.EndsWith("man's", StringComparison.Ordinal) ? "his"
+            : owner.EndsWith("women's", StringComparison.Ordinal) || owner.EndsWith("men's", StringComparison.Ordinal) ? "their"
+            : owner.EndsWith("viewer's", StringComparison.Ordinal) ? "my" : owner;
+        var mods = m.Groups["mods"].Value;
+        bool pair = m.Groups["hand"].Value.Length == 5;
+        if (owner.Length == 0 && pair && BothWord().IsMatch(mods)) owner = "*";
+        var side = HandSide().Match(mods) is { Success: true } s ? s.Value.ToLowerInvariant() switch { "another" or "second" => "other", var v => v } : "";
+        return new HandMention(owner, side, pair);
+    }
 
     /// <summary>문장에 남자 말이 있나(man · men · male · his · him).</summary>
     public static bool MentionsMan(string en) => ManWords().IsMatch(en);
