@@ -754,6 +754,22 @@ public class SentenceReadingTests
         Assert.Equal(new[] { 1, 2, 3 }, done);
     }
 
+    /// <summary>JoyCaption 질문에 그 그림의 태그(설계 2026-12-26 E): 그림마다 제 것, 없으면 태그 줄이 없다. 긴 묘사도 받은 태그를 싣는다.</summary>
+    [Fact]
+    public async Task CaptionLines_CarryEachPicturesTags()
+    {
+        var pages = new[] { Note("a", ""), Note("b", "") };
+        var chat = new ScriptedChat(new ChatReply("The woman sits.", "stop"));
+        var reader = new SentenceReading(chat) { CaptionTagsOf = id => id == "id-a" ? "sitting, spread legs" : "" };
+        await reader.CaptionLinesAsync(pages, (_, _) => Task.FromResult<byte[]?>(new byte[] { 1 }), new LineAnswers(2), null, CancellationToken.None);
+        Assert.Contains("match what you see): sitting, spread legs.", chat.Asks[0].User);
+        Assert.DoesNotContain("Booru tags", chat.Asks[1].User);
+
+        var describe = new ScriptedChat(new ChatReply("The woman sits on a bed.", "stop"));
+        await new SentenceReading(describe).DescribeAsync(new byte[] { 1 }, CancellationToken.None, tags: "sitting");
+        Assert.Contains("match what you see): sitting.", describe.Asks[0].User);
+    }
+
     private sealed class SyncReport(List<int> into) : IProgress<int>
     {
         public void Report(int value) => into.Add(value);

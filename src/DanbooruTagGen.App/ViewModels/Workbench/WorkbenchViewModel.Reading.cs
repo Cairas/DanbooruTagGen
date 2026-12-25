@@ -122,7 +122,8 @@ public sealed partial class WorkbenchViewModel
         }
         var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) { Direct = l.Text.Direct } : null;
         Func<Window, bool>? clear = Document.Meta.Images.Any(i => i.Reading is not null) || Document.Meta.LastAnalysis is not null ? AskClearReadings : null;
-        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear, _llm.LinesSeePicture, _llm.FaithfulReading, _llm.AutoMend) is not { } start) return;
+        if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear, _llm.LinesSeePicture, _llm.FaithfulReading, _llm.AutoMend,
+                _llm.CaptionTags) is not { } start) return;
         if (start.Reopen && last is { } reopen)
         {
             await ReopenAsync(reopen);
@@ -132,6 +133,7 @@ public sealed partial class WorkbenchViewModel
         _llm.LinesSeePicture = start.SeePicture;
         _llm.FaithfulReading = start.Faithful;
         _llm.AutoMend = start.Mend;
+        _llm.CaptionTags = start.CaptionTags;
         if (start.Mode.Direct)
         {
             await DirectCoreAsync();
@@ -558,7 +560,7 @@ public sealed partial class WorkbenchViewModel
             try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
             catch (ImageLoadException ex) { failures.Add($"{ex.FileName} — {ex.Reason}"); continue; }
             CaptionResult? caption;
-            try { caption = await reader.DescribeAsync(jpeg, ct, PictureCast.Of(image)); }
+            try { caption = await reader.DescribeAsync(jpeg, ct, PictureCast.Of(image), reader.CaptionTagsFor(image.Id)); }
             catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
             {
                 AppLog.Exception("그림 묘사 요청 실패", ex);
@@ -665,9 +667,25 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>앱에서 문장 분석(<see cref="SentenceReading"/>)을 만드는 유일한 곳: 읽지 못한 답을 남기고(<see cref="LogUnreadable"/>),
-    /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>)을 싣는다. 장면 문장을 묻는 쪽은 <see cref="Reader"/>로 켜진 축 · 카드 태그도 함께.</summary>
+    /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>) · JoyCaption 태그(<see cref="LlmService.CaptionTags"/>)를 싣는다.
+    /// 장면 문장을 묻는 쪽은 <see cref="Reader"/>로 켜진 축 · 카드 태그도 함께.</summary>
     internal SentenceReading NewReader(ILlmChat chat, Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null) =>
-        new(chat) { Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = Casts(), Log = LogUnreadable, Faithful = _llm.FaithfulReading, Mend = _llm.AutoMend };
+        new(chat)
+        {
+            Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = Casts(), Log = LogUnreadable, Faithful = _llm.FaithfulReading, Mend = _llm.AutoMend,
+            CaptionTagsOf = _llm.CaptionTags ? CaptionTags() : null,
+        };
+
+    /// <summary>그림 Id → JoyCaption에 줄 태그 낱말(<see cref="TagHints.ForCaption"/>, 생김새는 뺀다). 그림 · 기준값 · 생김새 판단은 부를 때 한 번 잡아 두고
+    /// 낱말은 물을 때 만든다 — 대부분의 질문은 JoyCaption이 아니고, 질문은 다른 스레드에서도 돈다(잡아 둔 것은 읽기만 한다).</summary>
+    private Func<string, string> CaptionTags()
+    {
+        var ctx = Context;
+        float threshold = Document.Meta.Settings.Threshold;
+        var images = new Dictionary<string, AnalyzedImage>(StringComparer.Ordinal);
+        foreach (var image in Document.Meta.Images) images.TryAdd(image.Id, image);
+        return id => images.TryGetValue(id, out var image) ? TagHints.ForCaption(image, threshold, tag => TagJudge.IsCharacterLook(tag, ctx.Lookup, ctx.AppearanceKeys)) : "";
+    }
 
     /// <summary>그림 Id → 그림 속 사람(태거, 설계 2026-12-25 D). 부를 때 한 번 모아 둔다 — 질문은 다른 스레드에서도 돈다.</summary>
     private Func<string, PictureCast> Casts()
@@ -680,6 +698,9 @@ public sealed partial class WorkbenchViewModel
     /// <summary>그 그림 속 사람(없는 그림이면 모름).</summary>
     private PictureCast CastOf(string imageId) =>
         Document.Meta.Images.FirstOrDefault(i => i.Id == imageId) is { } image ? PictureCast.Of(image) : PictureCast.Unknown;
+
+    /// <summary>그 그림의 JoyCaption 태그 낱말(화면 점검이 요청과 견준다).</summary>
+    internal string CaptionTagsOf(string imageId) => CaptionTags()(imageId);
 
     /// <summary>그 그림의 첫 장면 카드와 켜진 고정 슬롯의 태그를 낱말로(<see cref="TagHints.Words"/> — 장면 문장 · 생김새는 뺀다).</summary>
     internal string CardTagsOf(string imageId) => CardTags()(imageId);

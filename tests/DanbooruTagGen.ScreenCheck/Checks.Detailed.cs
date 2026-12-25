@@ -89,6 +89,7 @@ internal static partial class Checks
         await RewriteWayAsync(workbench, job);
         await FaithfulAsync(workbench, job);
         await MendKindsAsync(workbench);
+        await CaptionTagsAsync(workbench, job);
         await ConceptRequestAsync(workbench);
         await IdeasAsync(workbench);
         await FasterRequestAsync(workbench);

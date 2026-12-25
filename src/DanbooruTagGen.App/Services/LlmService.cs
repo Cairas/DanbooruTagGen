@@ -102,6 +102,18 @@ public sealed class LlmService : IDisposable
         }
     }
 
+    /// <summary>JoyCaption에 태그도 주기(저장된다, <see cref="Settings.CaptionTags"/>).</summary>
+    public bool CaptionTags
+    {
+        get => _settings.CaptionTags;
+        set
+        {
+            if (_settings.CaptionTags == value) return;
+            _settings.CaptionTags = value;
+            SettingsStore.Save(_settings);
+        }
+    }
+
     /// <summary>자동 다듬기가 고칠 문제 종류(저장된다, <see cref="Settings.AutoMendKinds"/>).</summary>
     public IssueKinds AutoMend
     {

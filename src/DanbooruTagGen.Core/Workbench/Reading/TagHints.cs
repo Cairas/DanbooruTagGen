@@ -71,6 +71,15 @@ public static partial class TagHints
         return string.Join(", ", words);
     }
 
+    /// <summary>JoyCaption에 줄 태그(설계 2026-12-26 E): 기준 이상을 점수순으로, 낱말로(girl/boy는 woman/man, 밑줄은 띄어쓰기). 사람 수(사람 줄이 따로 말한다) ·
+    /// 메타 · 어린 쪽 · 생김새(주면 그대로 옮겨 적는다) · 몸속 보기(<see cref="TagJudge.InsideViewKeys"/> — 묘사가 몸속을 말하면 몸에 구멍이 그려진다)는 뺀다.
+    /// 같은 낱말은 한 번, 많아야 <paramref name="most"/>개를 ", "로 잇는다. 남는 것이 없으면 빈 글.</summary>
+    public static string ForCaption(AnalyzedImage image, float threshold, Func<string, bool>? isLook, int most = 30) =>
+        string.Join(", ", image.General
+            .Where(kv => kv.Value >= threshold && !Counts.ContainsKey(kv.Key) && !Drop().IsMatch(kv.Key) && !TagJudge.InsideViewKeys.Contains(kv.Key) && isLook?.Invoke(kv.Key) != true)
+            .OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => Plain(kv.Key)).Distinct(StringComparer.Ordinal).Take(most));
+
     private static string Plain(string tag) =>
         YouthWord().Replace(tag.Replace('_', ' '), m => (m.Groups[1].Value == "girl" ? "wom" : "m") + (m.Groups[2].Value.Length > 0 ? "en" : "an"));
 

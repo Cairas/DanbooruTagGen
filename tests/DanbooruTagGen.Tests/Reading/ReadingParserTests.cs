@@ -163,6 +163,32 @@ public class ReadingParserTests
         Assert.Contains("in a formal tone", line60);
     }
 
+    private const string CaptionTagLine = "Booru tags from an automatic tagger for this image (they can be wrong: use only the ones that match what you see): spread legs, sitting.";
+
+    /// <summary>JoyCaption에 태그 · 풀이(설계 2026-12-26 E): 사람 줄 다음에, 풀이는 그 아래. 태그가 없으면 요청은 전과 같다.</summary>
+    [Fact]
+    public void Caption_WithTags_ListsThemAfterThePeopleLine()
+    {
+        var cast = PictureCast.Of(TagJudgeTests.Image("p", ("1girl", .9f), ("solo", .9f)));
+        foreach (var (ask, plain) in new[] { (ReadingPrompts.Caption(true, cast, "spread legs, sitting"), ReadingPrompts.Caption(true, cast)),
+                     (ReadingPrompts.CaptionLine(cast, "spread legs, sitting"), ReadingPrompts.CaptionLine(cast)) })
+        {
+            Assert.Contains(CaptionTagLine, ask);
+            Assert.Contains("\nWhat some of these words mean here: spread legs = the legs are wide apart", ask);
+            int people = ask.IndexOf("you must refer to them as the woman", StringComparison.Ordinal), tags = ask.IndexOf(CaptionTagLine, StringComparison.Ordinal);
+            Assert.True(people >= 0 && tags > people);
+            Assert.Equal(plain, ask.Replace("\n" + CaptionTagLine, "").Replace(TagGlossary.Note(["spread legs", "sitting"]), ""));
+        }
+    }
+
+    [Fact]
+    public void Caption_NoTags_Unchanged()
+    {
+        Assert.Equal(ReadingPrompts.Caption(), ReadingPrompts.Caption(tags: ""));
+        Assert.Equal(ReadingPrompts.CaptionLine(), ReadingPrompts.CaptionLine(tags: "  "));
+        Assert.DoesNotContain("Booru tags", ReadingPrompts.Caption() + ReadingPrompts.CaptionLine());
+    }
+
     private const string Inside = "Describe the bodies from the outside: if the picture has an x-ray, cross-section or cutaway view of the inside of a body, leave that view out";
 
     /// <summary>몸속 보기(x-ray · 단면)는 프로젝트에서 쓰지 않기로 했다(2026-08-02) — 묘사가 몸속을 말하면 그림 모델이 몸에 구멍을 그린다.</summary>

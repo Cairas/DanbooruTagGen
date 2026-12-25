@@ -60,6 +60,12 @@ public sealed class SentenceReading(ILlmChat chat)
     /// <summary>그림 Id → 그 그림 속 사람(태거, <see cref="PictureCast.Of"/>). 장면 문장 · 다듬기 질문에 싣는다(설계 2026-12-25 D). 없으면 모른다고 본다.</summary>
     public Func<string, PictureCast>? CastOf { get; init; }
 
+    /// <summary>그림 Id → JoyCaption에 줄 그 그림의 태거 태그 낱말(<see cref="TagHints.ForCaption"/>, 설계 2026-12-26 E). 없거나 비면 태그 줄을 싣지 않는다.</summary>
+    public Func<string, string>? CaptionTagsOf { get; init; }
+
+    /// <summary>그 그림의 JoyCaption 태그(<see cref="CaptionTagsOf"/>, 없으면 빈 글).</summary>
+    public string CaptionTagsFor(string imageId) => CaptionTagsOf?.Invoke(imageId) ?? "";
+
     /// <summary>그림대로 보강(설계 2026-12-25): 켜면 Qwen 질문(JoyCaption 글 질문은 빼고)에 그림 먼저 · 후보 폭(<see cref="FaithfulTopP"/> · <see cref="FaithfulTopK"/>)을 싣고,
     /// 쪽 읽기 · JoyCaption 긴 묘사 요청 글에 "확실히 보이는 것만" 문장을 더한다. 끄면(처음 값) 질문은 지금과 같다.</summary>
     public bool Faithful { get; init; }
@@ -109,12 +115,13 @@ public sealed class SentenceReading(ILlmChat chat)
     /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더. 끝까지 금지어가 남으면 문장마다 고쳐 쓰고(못 고친 문장만 뺀다) 표시한다.
     /// 두 번 다 비었거나 고친 결과가 비면 null — 부르는 쪽이 그 그림을 실패로 적는다.</summary>
     /// <param name="cast">그 그림 속 사람(태거) — 사람 줄을 맞춘다(설계 2026-12-25 D). 없으면 모른다고 본다.</param>
-    public async Task<CaptionResult?> DescribeAsync(byte[] jpeg, CancellationToken ct, PictureCast? cast = null)
+    /// <param name="tags">그 그림의 태그 낱말(<see cref="CaptionTagsFor"/>) — 비면 싣지 않는다.</param>
+    public async Task<CaptionResult?> DescribeAsync(byte[] jpeg, CancellationToken ct, PictureCast? cast = null, string tags = "")
     {
         string? banned = null;
         foreach (var temperature in CaptionTemperatures)
         {
-            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.Caption(Faithful, cast), jpeg, temperature, CaptionTokens, Plain: true) { TopP = CaptionTopP }, ct)
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.Caption(Faithful, cast, tags), jpeg, temperature, CaptionTokens, Plain: true) { TopP = CaptionTopP }, ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("그림 묘사", reply); continue; }
@@ -130,13 +137,13 @@ public sealed class SentenceReading(ILlmChat chat)
     /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더. 끝까지 금지어면 문장마다 고치고 못 고친 문장만 뺀다. 넣기 전 다듬기는 Qwen 문장과 같다.
     /// 답이 하나도 없으면 null. <paramref name="again"/>: [다시 받기] — 더 뜨겁게, 앞 문장(<paramref name="previousEn"/>)과 같거나 많이 짧으면
     /// 한 번 더(<see cref="RetryAsync"/>와 같은 규칙).</summary>
-    public async Task<SceneLine?> CaptionLineAsync(byte[] jpeg, bool again, CancellationToken ct, string previousEn = "", PictureCast? cast = null)
+    public async Task<SceneLine?> CaptionLineAsync(byte[] jpeg, bool again, CancellationToken ct, string previousEn = "", PictureCast? cast = null, string tags = "")
     {
         string? banned = null;
         SceneLine? first = null, fuller = null;
         foreach (var temperature in again ? RetryTemperatures : CaptionTemperatures)
         {
-            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.CaptionLine(cast), jpeg, temperature, CaptionLineTokens, Plain: true) { TopP = CaptionTopP }, ct)
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.CaptionLine(cast, tags), jpeg, temperature, CaptionLineTokens, Plain: true) { TopP = CaptionTopP }, ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("JoyCaption 문장", reply); continue; }
@@ -166,7 +173,7 @@ public sealed class SentenceReading(ILlmChat chat)
             try
             {
                 var jpeg = await jpegOf(pages[i], ct).ConfigureAwait(false);
-                var line = jpeg is null ? null : await CaptionLineAsync(jpeg, again: false, ct, cast: Cast(pages[i])).ConfigureAwait(false);
+                var line = jpeg is null ? null : await CaptionLineAsync(jpeg, again: false, ct, cast: Cast(pages[i]), tags: CaptionTagsFor(pages[i].ImageId)).ConfigureAwait(false);
                 lock (into.Gate) into.Answer(i, line);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)

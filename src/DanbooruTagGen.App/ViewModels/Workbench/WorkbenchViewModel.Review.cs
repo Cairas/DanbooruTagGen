@@ -196,7 +196,10 @@ public sealed partial class WorkbenchViewModel
         catch (ImageLoadException ex) { return FixReply.Failed($"{ex.Reason} — 원래 문장을 둡니다."); }
         var cast = CastOf(imageId);
         var call = await session.CaptionAsync(async (chat, token) =>
-            new Answer(await NewReader(chat).CaptionLineAsync(jpeg, again: true, token, previous, cast)), ct);
+        {
+            var reader = NewReader(chat);
+            return new Answer(await reader.CaptionLineAsync(jpeg, again: true, token, previous, cast, reader.CaptionTagsFor(imageId)));
+        }, ct);
         return LineReply(call);
     }
 

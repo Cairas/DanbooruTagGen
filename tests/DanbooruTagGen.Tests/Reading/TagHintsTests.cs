@@ -130,4 +130,23 @@ public class SentenceGuardTests
         Assert.Equal("she smiles at camera, waving", SentenceGuard.Clean("(she smiles: at \"camera\"),\n waving.  "));
         Assert.Equal("", SentenceGuard.Clean(" ( ) . "));
     }
+
+    /// <summary>JoyCaption에 줄 태그(설계 2026-12-26 E): 점수순 낱말, 사람 수 · 생김새 · 몸속 보기 · 메타 · 기준 아래는 뺀다.</summary>
+    [Fact]
+    public void ForCaption_PlainWordsByScore_WithoutCountsLooksInsideOrMeta()
+    {
+        var image = TagJudgeTests.Image("p", ("1girl", .99f), ("sitting", .95f), ("long_hair", .9f), ("censored", .85f), ("x-ray", .8f), ("spread_legs", .7f),
+            ("girl_on_top", .6f), ("internal_cumshot", .5f), ("bed", .2f));
+        Assert.Equal("sitting, spread legs, woman on top", TagHints.ForCaption(image, 0.35f, t => t == "long_hair"));
+    }
+
+    [Fact]
+    public void ForCaption_KeepsTheMost_AndEmptyWhenNothing()
+    {
+        var image = TagJudgeTests.Image("p", Enumerable.Range(0, 40).Select(i => ($"tag_{i:00}", 0.9f - i * 0.01f)).ToArray());
+        var words = TagHints.ForCaption(image, 0.35f, null, most: 30).Split(", ");
+        Assert.Equal(30, words.Length);
+        Assert.Equal("tag 00", words[0]);
+        Assert.Equal("", TagHints.ForCaption(TagJudgeTests.Image("p", ("1girl", .9f), ("solo", .2f)), 0.35f, null));
+    }
 }

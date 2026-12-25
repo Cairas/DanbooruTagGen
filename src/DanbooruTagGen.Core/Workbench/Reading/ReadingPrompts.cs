@@ -219,6 +219,13 @@ public static class ReadingPrompts
         _ => "Refer to each person as a woman or a man; never call anyone a girl or a boy, and do not mention anyone's age.",
     };
 
+    // JoyCaption Beta One은 태그를 함께 받도록 배웠지만 공식 질문 틀은 찾지 못했다(docs/picture-expression-research.md 5절) — 이 글은 앱이 정한 것이라 첫 창에서 끌 수 있다.
+    private const string CaptionTagsLine = "Booru tags from an automatic tagger for this image (they can be wrong: use only the ones that match what you see): ";
+
+    /// <summary>사람 줄과, 태그가 있으면 그 아래 태그 줄 · 헷갈리는 낱말의 풀이(<see cref="TagGlossary.Note"/>). 태그가 비면 사람 줄만 — 요청은 전과 같다.</summary>
+    private static string CaptionPeopleAndTags(PictureCast? cast, string tags) =>
+        CaptionPeople(cast) + (string.IsNullOrWhiteSpace(tags) ? "" : "\n" + CaptionTagsLine + tags.Trim() + "." + TagGlossary.Note(TagGlossary.Split(tags)));
+
     private const string AdultWords = "Everyone is an adult: say woman and man, never girl or boy, and never mention age.";
     private const string AdultWomen = "Everyone is an adult: say woman, never girl, and never mention age.";
 
@@ -356,13 +363,14 @@ public static class ReadingPrompts
 
     /// <summary>그림 묘사 모델(JoyCaption)에게: 길고 자세한 묘사 한 단락. 생김새 빼기와 나이 지시는 다른 질문과 같다.
     /// <paramref name="faithful"/>: 그림대로 보강 — 만화 쪽 줄 다음에 "확실히 보이는 것만"을 더한다.
-    /// <paramref name="cast"/>: 그림 속 사람(태거) — 사람 줄을 거기에 맞춘다(설계 2026-12-25 D).</summary>
-    public static string Caption(bool faithful = false, PictureCast? cast = null) =>
-        CaptionAsk.Replace("@PEOPLE@", CaptionPeople(cast)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "");
+    /// <paramref name="cast"/>: 그림 속 사람(태거) — 사람 줄을 거기에 맞춘다(설계 2026-12-25 D).
+    /// <paramref name="tags"/>: 그 그림의 태그 낱말(<see cref="TagHints.ForCaption"/>) — 비지 않으면 사람 줄 다음에 싣는다(설계 2026-12-26 E).</summary>
+    public static string Caption(bool faithful = false, PictureCast? cast = null, string tags = "") =>
+        CaptionAsk.Replace("@PEOPLE@", CaptionPeopleAndTags(cast, tags)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "");
 
     /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen의 서로 다른 그림 문장과 같은 <see cref="PictureWords"/>낱말 이하(같은 조건으로 비교 — 설계 2026-12-22 · 12-24).</summary>
-    public static string CaptionLine(PictureCast? cast = null) => CaptionLineAsk.Replace("@WORDS@", PictureWords.ToString(global::System.Globalization.CultureInfo.InvariantCulture))
-        .Replace("@PEOPLE@", CaptionPeople(cast)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside);
+    public static string CaptionLine(PictureCast? cast = null, string tags = "") => CaptionLineAsk.Replace("@WORDS@", PictureWords.ToString(global::System.Globalization.CultureInfo.InvariantCulture))
+        .Replace("@PEOPLE@", CaptionPeopleAndTags(cast, tags)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside);
 
     public static string Facts(string notes, bool pictureMode) => FactsAsk
         .Replace("@INTRO@", pictureMode ? PictureIntro : DialogueIntro)

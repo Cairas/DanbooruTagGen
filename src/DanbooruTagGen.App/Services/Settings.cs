@@ -135,6 +135,9 @@ public sealed class Settings
     /// 그림 묘사 · 태그 힌트에 "확실히 보이는 것만"을 더한다. 끄면 예전 방식(견주기용). 처음 값은 참 — 예전 설정 파일에 없으면 참으로 읽힌다.</summary>
     public bool FaithfulReading { get; set; } = true;
 
+    /// <summary>JoyCaption에 그 그림의 태거 태그와 헷갈리는 낱말 풀이를 함께 준다(설계 2026-12-26 E). 처음 값은 참 — 예전 설정 파일에 없으면 참으로 읽힌다.</summary>
+    public bool CaptionTags { get; set; } = true;
+
     /// <summary>문장 분석의 자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25 — 생김새 · 없는 것 · 애매한 말 · 몸속 보기). 처음 값은 모두 —
     /// 예전 설정 파일에 없으면 모두로 읽힌다(이전 동작 + 몸속 보기).</summary>
     public IssueKinds AutoMendKinds { get; set; } = IssueKinds.All;

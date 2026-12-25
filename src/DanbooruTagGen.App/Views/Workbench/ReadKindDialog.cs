@@ -10,7 +10,8 @@ namespace DanbooruTagGen.App.Views.Workbench;
 /// <summary>문장 분석을 어떻게 시작할지. <see cref="Reread"/>면 이미 읽은 그림도 다시 읽는다. <see cref="Reopen"/>이면 모델을 돌리지 않고 지난 결과로 창만 연다.
 /// <see cref="Mode"/>: 고른 언어 모델과 JoyCaption 켜기. <see cref="RereadDifferent"/>: 다르게 읽은 그림(다른 모델 · 예전 방식)도 다시 읽는다.
 /// <see cref="SeePicture"/>: 장면 문장을 쓸 때 그 그림도 모델에 보인다(칸에 고른 그대로 — JoyCaption만이면 쓰지 않을 뿐 고른 것은 남긴다).
-/// <see cref="Faithful"/>: 그림대로 보강(<see cref="DanbooruTagGen.App.Services.Settings.FaithfulReading"/>, 칸에 고른 그대로 — 처음 값은 참).</summary>
+/// <see cref="Faithful"/>: 그림대로 보강(<see cref="DanbooruTagGen.App.Services.Settings.FaithfulReading"/>, 칸에 고른 그대로 — 처음 값은 참).
+/// <see cref="CaptionTags"/>: JoyCaption에 태그도 주기(<see cref="DanbooruTagGen.App.Services.Settings.CaptionTags"/>, 칸에 고른 그대로 — JoyCaption을 안 쓰면 고른 것만 남는다).</summary>
 public sealed record ReadStart(ImagesKind Kind, bool Reread)
 {
     public bool Reopen { get; init; }
@@ -20,6 +21,7 @@ public sealed record ReadStart(ImagesKind Kind, bool Reread)
     public bool Faithful { get; init; } = true;
     /// <summary>자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25).</summary>
     public IssueKinds Mend { get; init; } = IssueKinds.All;
+    public bool CaptionTags { get; init; } = true;
 }
 
 /// <summary>첫 창에 보일 수: 새로 읽을 그림, 이미 읽은 그림, 그 가운데 지금 고른 방식과 다르게 읽은 그림(원본이 있어 다시 읽을 수 있는 것).</summary>
@@ -38,7 +40,7 @@ public sealed class ReadKindDialog : Window
 {
     private readonly RadioButton _story, _separate;
     private readonly ComboBox _model;
-    private readonly CheckBox _caption, _seePicture, _faithful;
+    private readonly CheckBox _caption, _captionTags, _seePicture, _faithful;
     /// <summary>앱이 바로 고칠 문제 종류(<see cref="MendKinds"/> 차례).</summary>
     private readonly List<(CheckBox Box, IssueKinds Kind)> _mend = new();
     private readonly TextBlock _counts;
@@ -55,8 +57,9 @@ public sealed class ReadKindDialog : Window
     /// <param name="seePicture">[문장 쓸 때 그림도 보기]에 골라 둘 것(지난번에 고른 것).</param>
     /// <param name="faithful">[그림대로 보강]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
     /// <param name="mend">[앱이 바로 고칠 것]에 골라 둘 종류(지난번에 고른 것, 처음에는 모두).</param>
+    /// <param name="captionTags">[JoyCaption에 태그도 주기]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
     internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last, Func<Window, bool>? clear = null,
-        bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All)
+        bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All, bool captionTags = true)
     {
         _count = counts;
         _remembered = remembered;
@@ -93,6 +96,15 @@ public sealed class ReadKindDialog : Window
             },
         };
         panel.Children.Add(_caption);
+        _captionTags = new CheckBox
+        {
+            IsChecked = captionTags,
+            Margin = new Thickness(18, 0, 0, 4),
+            Content = new TextBlock { Text = CaptionTagsText, TextWrapping = TextWrapping.Wrap },
+            ToolTip = "JoyCaption 요청에 그 그림의 태거 태그(사람 수 · 생김새 · 몸속 보기 · 메타는 빼고 점수 높은 30개)와 헷갈리는 낱말(gaping 등)의 뜻을 함께 줍니다.\n" +
+                      "태그는 틀릴 수 있어 그림과 맞는 것만 쓰라고 합니다. JoyCaption이 배운 공식 질문 틀은 찾지 못해 앱이 정한 글입니다 — 끄면 예전 방식(견주기용).",
+        };
+        panel.Children.Add(_captionTags);
         _seePicture = new CheckBox
         {
             IsChecked = seePicture,
@@ -131,6 +143,8 @@ public sealed class ReadKindDialog : Window
 
     private const string DirectText = "JoyCaption만 — 그림을 보고 바로 문장(대사 · 줄거리 · 카드 태그는 쓰지 않음)";
 
+    internal const string CaptionTagsText = "JoyCaption에 태그도 주기 — 태거 태그와 헷갈리는 낱말의 뜻을 함께(틀린 태그는 그림대로 고르게)";
+
     internal const string SeePictureText = "문장 쓸 때 그림도 보기 — 그림대로 쓰기 쉽지만 문장마다 그림을 다시 봐서 느림";
 
     internal const string FaithfulText = "그림대로 보강 — 확실히 보이는 것만 쓰게 묻기(끄면 예전 방식, 비교용)";
@@ -166,9 +180,9 @@ public sealed class ReadKindDialog : Window
 
     /// <summary>고른 것, 취소면 null. <paramref name="counts"/>: 종류 · 방식으로 읽을 그림 수를 센다(고를 때마다 부른다).</summary>
     public static ReadStart? Ask(Window? owner, ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last = null,
-        Func<Window, bool>? clear = null, bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All)
+        Func<Window, bool>? clear = null, bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All, bool captionTags = true)
     {
-        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture, faithful, mend) { Owner = owner ?? Application.Current.MainWindow };
+        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture, faithful, mend, captionTags) { Owner = owner ?? Application.Current.MainWindow };
         dialog.ShowDialog();
         return dialog._result;
     }
@@ -188,6 +202,7 @@ public sealed class ReadKindDialog : Window
         var mode = Mode;
         var c = _count(Kind, mode);
         _caption.IsEnabled = !mode.Direct;
+        _captionTags.IsEnabled = mode.Direct || mode.Caption;   // JoyCaption을 쓸 때만(고른 것은 남는다)
         _seePicture.IsEnabled = !mode.Direct;   // JoyCaption만은 그림을 보고 바로 쓴다
         _faithful.IsEnabled = !mode.Direct;     // JoyCaption만은 고른 것을 남길 뿐(뜻 옮기기의 후보 폭만 바뀐다)
         foreach (var (box, _) in _mend) box.IsEnabled = !mode.Direct;   // JoyCaption만은 다듬기 단계가 없다(고른 것은 남는다)
@@ -248,7 +263,8 @@ public sealed class ReadKindDialog : Window
         var b = new Button { Content = text, IsDefault = isDefault, Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(6, 0, 0, 0) };
         b.Click += (_, _) =>
         {
-            _result = shape(new ReadStart(Kind, Reread: false) { Mode = Mode, SeePicture = _seePicture.IsChecked == true, Faithful = _faithful.IsChecked == true, Mend = Mend });
+            _result = shape(new ReadStart(Kind, Reread: false) { Mode = Mode, SeePicture = _seePicture.IsChecked == true, Faithful = _faithful.IsChecked == true, Mend = Mend,
+                CaptionTags = _captionTags.IsChecked == true });
             Close();
         };
         _starts.Add(b);
