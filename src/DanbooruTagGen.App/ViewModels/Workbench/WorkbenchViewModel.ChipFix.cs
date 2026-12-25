@@ -98,8 +98,9 @@ public sealed partial class WorkbenchViewModel
         chip.Location is { } at && ApplyFixAt(chip.Raw, at, picked, chip.Column, "문장 고치기");
 
     /// <summary>고친 문장을 그 자리 문장 <paramref name="raw"/>에 넣는다(<see cref="ApplyChipFix"/>와 같다). <paramref name="column"/>이 있으면 넣은 칩을 고른다.
-    /// <paramref name="what"/>은 되돌리기 기록의 이름. 넣지 않았으면 false — 까닭은 <see cref="StatusText"/>에.</summary>
-    internal bool ApplyFixAt(string raw, TagLocation at, FixVersion picked, WorkbenchColumn? column, string what)
+    /// <paramref name="what"/>은 되돌리기 기록의 이름. 넣지 않았으면 false — 까닭은 <see cref="StatusText"/>에.
+    /// <paramref name="commit"/>이 false면 기록 · 상태 줄은 부르는 쪽이 한 번에(여러 자리를 되돌리기 한 번으로).</summary>
+    internal bool ApplyFixAt(string raw, TagLocation at, FixVersion picked, WorkbenchColumn? column, string what, bool commit = true)
     {
         if (_closed || SentenceStrength.TextOf(raw) is not { } text) return false;
         var en = SentenceGuard.Clean(picked.En);
@@ -125,6 +126,7 @@ public sealed partial class WorkbenchViewModel
         Document.Meta.Pin(edited);
         Document.Meta.AutoPlaced.RemoveAll(a => a.Tag == raw);
         if (column is { } shown) _selected = (shown, at, edited);
+        if (!commit) return true;
         Commit(what);
         StatusText = $"문장을 고쳤습니다(세기 {StrengthTextOf(raw)} 그대로 · 다시 분석해도 덮지 않습니다).";
         return true;

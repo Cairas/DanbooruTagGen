@@ -1,5 +1,6 @@
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
+using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Llm;
 using static DanbooruTagGen.ScreenCheck.Probe;
 
@@ -73,6 +74,59 @@ internal static partial class Checks
             Expect("문장 분석이 고른 종류를 실음", workbench.NewReader(new RecordingChat(_ => "{}")).Mend == IssueKinds.Vague);
         }
         finally { llm.AutoMend = was; }
+    }
+
+    /// <summary>[모두에 요청…]: 컨셉의 문장이 자리와 함께 줄로 나오고, 범위 고르기가 줄을 거르고, 체크한 줄에만 차례로 보내고,
+    /// [넣기]는 바뀌고 체크한 줄만 그 자리에(세기 그대로) 되돌리기 한 번. 모델은 가짜 — 받은 문장 뒤에 말을 붙여 돌려준다.</summary>
+    private static async Task ConceptRequestAsync(WorkbenchViewModel workbench)
+    {
+        Section("모두에 요청");
+        const string axisText = "she looks over her shoulder at the viewer with a soft blush";
+        const string axisTwo = "she bites her lower lip and looks straight into the camera";
+        var recipe = workbench.Document.Recipe;
+        recipe.Slots.Add(new RandomPoolSlot { Label = "점검 표정", Tags = { $"({axisText}:1.2)", $"({axisTwo}:1.1)", "smile" } });
+        workbench.Commit("점검 문장");
+        int axisSlot = recipe.Slots.Count - 1;
+
+        var chat = new RecordingChat(ask =>
+        {
+            var original = ask.User.Split('\n').FirstOrDefault(l => l.StartsWith("Original sentence: ", StringComparison.Ordinal))?["Original sentence: ".Length..].Trim() ?? "";
+            return System.Text.Json.JsonSerializer.Serialize(new { change = "wet with sweat", en = original + ", her skin wet with sweat", ko = "땀에 젖은" });
+        });
+        await using var session = new FixSession(workbench.Llm, () => _window, "점검") { ChatOverride = _ => chat };
+        var rows = workbench.RequestRowsOf(session);
+        var axisRows = rows.Where(r => r.Sentence.At.SlotIndex == axisSlot).ToList();
+        Expect("축의 문장 둘이 자리 이름과 함께(태그는 뺌)", axisRows.Count == 2 && axisRows.All(r => r.Where == "변주 축 '점검 표정'") && axisRows[0].Fix.En == axisText,
+            string.Join(" / ", axisRows.Select(r => r.Where + ": " + r.Fix.En)));
+
+        var window = OffScreen(new ConceptRequestWindow(rows, session), 940, 760);
+        await Do("창 열기", window.Show, window);
+        var scope = Find<ComboBox>(window).First(c => ReferenceEquals(c.ItemsSource, ConceptRequestWindow.Scopes));
+        await Do("범위: 변주 축", () => scope.SelectedIndex = 2, window);
+        var send = Find<Button>(window).First(b => Equals(b.Content, ConceptRequestWindow.SendText));
+        Expect("말이 없으면 보내기 꺼짐", !send.IsEnabled);
+        Find<TextBox>(window).First(t => t.ToolTip is string tip && tip.StartsWith("예: 더 노골적으로", StringComparison.Ordinal)).Text = "온몸이 땀에 젖게";
+        await Do("두 번째 줄 끄기", () => axisRows[1].Use = false, window);
+        int asksBefore = chat.Asks.Count;
+        await Do("체크한 줄에 보내기", () => Click(send), window, () => window.Pending.IsCompleted);
+        Expect("보이고 체크한 줄에만 보냄", chat.Asks.Count - asksBefore == rows.Count(r => r.Sentence.Place == ConceptPlace.Axis && r.Use),
+            $"{chat.Asks.Count - asksBefore}번");
+        Expect("보낸 줄이 바뀜 · 끈 줄은 그대로", axisRows[0].Changed && axisRows[0].Fix.En.EndsWith("wet with sweat", StringComparison.Ordinal) && !axisRows[1].Changed, axisRows[0].Fix.En);
+        Expect("요청에 말이 실림", chat.Asks.Count > 0 && chat.Asks[^1].User.Contains("온몸이 땀에 젖게", StringComparison.Ordinal));
+        await Do("두 번째 줄 다시 켜기", () => axisRows[1].Use = true, window);
+        int steps = workbench.Document.ChangeCount;
+        await Do("[넣기]", () => window.Finish(), _window);
+        Expect("넣을 줄은 바뀐 것만", window.Chosen is { Count: var n } && n == rows.Count(r => r.Use && r.Changed) && window.Chosen.Contains(axisRows[0]) && !window.Chosen.Contains(axisRows[1]),
+            $"{window.Chosen?.Count}");
+        int placed = 0;
+        await Do("그 자리에 넣기", () => placed = workbench.ApplyRequested(window.Chosen!), _window);
+        var axis = (RandomPoolSlot)workbench.Document.Recipe.Slots[axisSlot];
+        Expect("세기 그대로 그 자리에 · 되돌리기 한 단계", placed >= 1 && axis.Tags[0] == $"({axisText}, her skin wet with sweat:1.2)" && axis.Tags[1] == $"({axisTwo}:1.1)"
+            && workbench.Document.ChangeCount == steps + 1, string.Join(" | ", axis.Tags));
+        await Do("되돌리기", () => workbench.UndoCommand.Execute(null), _window);
+        var back = (RandomPoolSlot)workbench.Document.Recipe.Slots[axisSlot];
+        Expect("되돌리기 한 번에 원래 문장", back.Tags[0] == $"({axisText}:1.2)", back.Tags[0]);
+        await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
     }
 
     private static async Task WriterNotesAsync()
