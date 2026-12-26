@@ -6,7 +6,7 @@ namespace DanbooruTagGen.ScreenCheck;
 internal sealed class FakeData
 {
     public const int Recipes = 500, Pools = 200, Cards = 300, BigPool = 3000;
-    public const string CardsId = "check-cards", BigId = "check-big", TyposId = "check-typos";
+    public const string CardsId = "check-cards", BigId = "check-big", TyposId = "check-typos", TinyId = "check-tiny";
 
     private readonly Random _random = new(7);
     private readonly List<string> _names;
@@ -51,6 +51,7 @@ internal sealed class FakeData
         recipes.Add(Big());
         recipes.Add(Typos());
         recipes.Add(CardsRecipe(pools));
+        recipes.Add(Tiny());
         RecipeLibraryStore.Save(recipes, AppPaths.RecipesFile);
     }
 
@@ -62,6 +63,21 @@ internal sealed class FakeData
         for (int g = 0; g < 6; g++) scenes.Groups.Add(Group("장면 " + g, 10));
         recipe.Slots.Add(scenes);
         for (int k = 0; k < 4; k++) recipe.Slots.Add(new RandomPoolSlot { Label = "축 " + k, MinCount = 1, MaxCount = 1, PoolId = "pool" + _random.Next(1, Pools) });
+        return recipe;
+    }
+
+    /// <summary>나올 수 있는 줄이 셋뿐인 레시피(다시 뽑기가 목록에 있는 줄을 피하는지 보려고).</summary>
+    private static Recipe Tiny()
+    {
+        var recipe = new Recipe { Id = TinyId, Name = "줄이 셋뿐인 가짜 레시피" };
+        var scenes = new AlternativeSlot { Label = "장면" };
+        foreach (var tag in new[] { "standing", "sitting", "lying" })
+        {
+            var group = new AlternativeGroup { Label = tag, Weight = 1 };
+            group.Tags.Add(tag);
+            scenes.Groups.Add(group);
+        }
+        recipe.Slots.Add(scenes);
         return recipe;
     }
 

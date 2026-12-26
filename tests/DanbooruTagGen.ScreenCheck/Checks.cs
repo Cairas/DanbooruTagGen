@@ -49,6 +49,7 @@ internal static partial class Checks
         await Do("찾기", () => gen.BatchSearchText = "1", _window);
         await Do("찾기 지우기", () => gen.BatchSearchText = "", _window);
         await ResultLineAsync(gen);
+        await ManyLinesAsync(gen);
     }
 
     /// <summary>결과 한 줄만 다시 뽑기 · 고치기 · ↶: 그 자리만 바뀌고 잠기며, 다른 레시피의 줄과 순서는 그대로.</summary>

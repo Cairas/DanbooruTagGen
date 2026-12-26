@@ -18,9 +18,33 @@
         <TextBlock DockPanel.Dock="Top" Text="{Binding ResultSummaryText}" Foreground="#1B5E20" Margin="0,0,0,4"
                    Visibility="{Binding ResultSummaryText, Converter={StaticResource NonEmptyToVis}}"/>
 
+        <!-- 여러 줄 한 번에(설계 2026-12-26 K): 고른 줄(Shift · Ctrl) · 모순 있는 줄 · 토큰 넘는 줄을 한 번에 다시 뽑기, 고른 줄 잠그기 · 복사,
+             마지막 여러 줄 일을 한 번에 되돌리기. 모순 · 토큰 줄은 찾기로 가려진 줄까지. -->
+        <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0" Visibility="{Binding ResultCountText, Converter={StaticResource NonEmptyToVis}}">
+            <Button Content="{Binding RerollPickedText}" Command="{Binding RerollPickedCommand}" Padding="8,1" Margin="0,0,4,0"
+                    Visibility="{Binding HasManyPicked, Converter={StaticResource BoolToVis}}"
+                    ToolTip="고른 줄을 같은 레시피에서 새로 뽑습니다(목록에 있는 줄은 피함, 레시피마다 한 번에). 📌 잠깁니다."/>
+            <Button Content="{Binding LockPickedText}" Command="{Binding LockPickedCommand}" Padding="8,1" Margin="0,0,4,0"
+                    Visibility="{Binding HasManyPicked, Converter={StaticResource BoolToVis}}"
+                    ToolTip="고른 줄을 모두 📌 잠급니다(모두 잠겨 있으면 풉니다). 잠근 줄은 다음 미리보기 · 생성에 그대로 남습니다."/>
+            <Button Content="{Binding CopyPickedText}" Command="{Binding CopyPickedCommand}" Padding="8,1" Margin="0,0,14,0"
+                    Visibility="{Binding HasManyPicked, Converter={StaticResource BoolToVis}}" ToolTip="고른 줄을 목록 순서대로 복사합니다(Ctrl+C)."/>
+            <Button Content="{Binding RerollConflictsText}" Command="{Binding RerollConflictsCommand}" Padding="8,1" Margin="0,0,4,0"
+                    Visibility="{Binding HasConflictLines, Converter={StaticResource BoolToVis}}"
+                    ToolTip="모순 규칙에 걸린 줄(빨간 줄)을 모두 새로 뽑습니다 — 찾기로 가려진 줄까지. 📌 잠깁니다. 남은 줄이 있으면 한 번 더 누르면 그 줄만 다시 뽑습니다."/>
+            <Button Content="{Binding RerollOverText}" Command="{Binding RerollOverCommand}" Padding="8,1" Margin="0,0,4,0"
+                    Visibility="{Binding HasOverLines, Converter={StaticResource BoolToVis}}"
+                    ToolTip="토큰 기준을 넘는 줄을 모두 새로 뽑습니다 — 찾기로 가려진 줄까지. 📌 잠깁니다."/>
+            <Button Content="{Binding UndoLinesText}" Command="{Binding UndoLinesCommand}" Padding="8,1" Margin="10,0,4,0"
+                    Visibility="{Binding HasUndoLines, Converter={StaticResource BoolToVis}}"
+                    ToolTip="마지막 여러 줄 다시 뽑기가 바꾼 줄을 한 번에 앞 줄로 돌립니다. 그 뒤로 다시 뽑았거나 고쳤거나 ↶한 줄은 그대로입니다. 잠금은 그대로입니다."/>
+            <TextBlock Text="Shift · Ctrl로 여러 줄을 고릅니다." Foreground="#888" VerticalAlignment="Center" Margin="6,0,0,0"
+                       Visibility="{Binding HasManyPicked, Converter={StaticResource InverseBoolToVis}}"/>
+        </WrapPanel>
+
         <!-- 고른 줄 하나만: 다시 뽑기 · 고치기 · 되돌리기(고친 줄은 📌 잠긴다). -->
         <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,6,0,0"
-                    Visibility="{Binding SelectedOriginText, Converter={StaticResource NonEmptyToVis}}">
+                    Visibility="{Binding ShowLineButtons, Converter={StaticResource BoolToVis}}">
             <Button Content="이 줄만 다시 뽑기" Command="{Binding RerollLineCommand}" CommandParameter="{Binding SelectedResultLine}" Padding="8,1" Margin="0,0,4,0"
                     ToolTip="같은 레시피에서 이 자리의 줄만 새로 뽑습니다(목록에 있는 줄은 피함). 📌 잠깁니다."/>
             <Button Content="이 줄 고치기…" Command="{Binding EditLineCommand}" CommandParameter="{Binding SelectedResultLine}" Padding="8,1" Margin="0,0,4,0"
@@ -38,7 +62,8 @@
                      VerticalScrollBarVisibility="Auto"/>
         </Border>
 
-        <ListBox ItemsSource="{Binding ResultLines}" SelectedItem="{Binding SelectedResultLine}"
+        <ListBox x:Name="Lines" ItemsSource="{Binding ResultLines}" SelectedItem="{Binding SelectedResultLine}"
+                 SelectionMode="Extended" SelectionChanged="Lines_SelectionChanged"
                  HorizontalContentAlignment="Stretch" FontFamily="Consolas, Malgun Gothic"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -54,7 +79,11 @@
                               ToolTip="이 줄을 손으로 고칩니다. 📌 잠깁니다 — 다음 생성과 출력 파일에 들어갑니다."/>
                     <MenuItem Header="↶ 이 줄 되돌리기" Command="{Binding UndoLineCommand}" CommandParameter="{Binding SelectedResultLine}"/>
                     <Separator/>
-                    <MenuItem Header="이 줄 복사 (Ctrl+C)" Command="{Binding CopySelectedLineCommand}"/>
+                    <MenuItem Header="{Binding RerollPickedText}" Command="{Binding RerollPickedCommand}"
+                              Visibility="{Binding HasManyPicked, Converter={StaticResource BoolToVis}}"/>
+                    <MenuItem Header="{Binding LockPickedText}" Command="{Binding LockPickedCommand}"
+                              Visibility="{Binding HasManyPicked, Converter={StaticResource BoolToVis}}"/>
+                    <MenuItem Header="이 줄 복사 (Ctrl+C · 여러 줄이면 고른 줄 모두)" Command="{Binding CopySelectedLineCommand}"/>
                     <MenuItem Header="전체 복사 (Ctrl+Shift+C)" Command="{Binding CopyPreviewCommand}"/>
                     <Separator/>
                     <MenuItem Header="잠금 모두 해제" Command="{Binding UnlockAllCommand}"/>

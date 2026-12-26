@@ -354,8 +354,11 @@ public sealed partial class GenerationViewModel : ObservableObject
 
     public WriteMode[] Modes { get; } = { WriteMode.New, WriteMode.Overwrite, WriteMode.Append };
 
-    partial void OnSelectedResultLineChanged(ResultLineItem? value) =>
+    partial void OnSelectedResultLineChanged(ResultLineItem? value)
+    {
         SelectedOriginText = value is null ? "" : BuildOriginText(value);
+        ShowLineButtons = value is not null && _pickedLines.Count <= 1;
+    }
 
     private static string BuildOriginText(ResultLineItem item)
     {
@@ -393,18 +396,23 @@ public sealed partial class GenerationViewModel : ObservableObject
         int n = _allResults.Count(r => r.IsLocked);
         LockedCountText = n == 0 ? "" : $"📌 {n}줄 잠김";
         if (SelectedResultLine is { } s) SelectedOriginText = BuildOriginText(s);
+        RefreshLineBulk();
     }
 
     [RelayCommand]
     private void UnlockAll()
     {
-        foreach (var r in _allResults) r.IsLocked = false;
+        _bulkLocking = true;
+        try { foreach (var r in _allResults) r.IsLocked = false; }
+        finally { _bulkLocking = false; }
+        RefreshLockedCount();
     }
 
     /// <summary>선택한 줄 하나만 클립보드로(품질 태그 붙은 그대로).</summary>
     [RelayCommand]
     private void CopySelectedLine()
     {
+        if (_pickedLines.Count > 1) { CopyPicked(); return; }
         if (SelectedResultLine is not { } line) { _main.Status = "복사할 줄을 먼저 고르세요."; return; }
         try
         {
@@ -440,12 +448,14 @@ public sealed partial class GenerationViewModel : ObservableObject
                     overLimit: o.Tokens[j] > limit);
                 item.PropertyChanged += (_, e) =>
                 {
-                    if (e.PropertyName == nameof(ResultLineItem.IsLocked)) RefreshLockedCount();
+                    if (e.PropertyName == nameof(ResultLineItem.IsLocked) && !_bulkLocking) RefreshLockedCount();
                 };
                 items.Add(item);
             }
         }
         _allResults = items;
+        _lastLineJob = new();
+        _pickedLines = Array.Empty<ResultLineItem>();
         SelectedResultLine = null;
         ApplyResultFilter();
         _lastOutputs = outputs;
