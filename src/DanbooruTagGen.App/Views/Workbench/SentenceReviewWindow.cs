@@ -644,7 +644,8 @@ public sealed class SentenceReviewWindow : Window
         fixProblems.SetValue(Control.PaddingProperty, new Thickness(6, 0, 6, 0));
         fixProblems.SetValue(MarginProperty, new Thickness(8, 0, 0, 0));
         fixProblems.SetValue(ToolTipProperty, "⚠의 문제(생김새 · not/without · 추측 말 · 몸속 보기 · 그림과 다른 곳 · 남자 · 손 개수 · 너무 김)를 모델에게 알려 주고 그 곳만 고칩니다.\n" +
-            "그림 설명과 함께, 원본 그림이 있으면 그림도 봅니다. 문제가 줄지 않았거나 다른 문제가 생긴 답은 받지 않습니다. 앞 문장은 ↶로 돌아갑니다.");
+            "그림 설명과 함께, 원본 그림이 있으면 그림도 봅니다. 문제가 줄지 않았거나 다른 문제가 생긴 답은 받지 않습니다.\n" +
+            "일부만 고쳐지면 한 번 누름 안에서 이어 고칩니다(많아야 " + SentenceReading.ProblemAsks + "번 물음). 앞 문장은 ↶로 한 번에 돌아갑니다.");
         fixProblems.SetBinding(ButtonBase.CommandProperty, new Binding(nameof(ReviewRow.FixProblemsCommand)));
         fixProblems.SetBinding(VisibilityProperty, new Binding(nameof(ReviewRow.HasFixable)) { Converter = new BooleanToVisibilityConverter() });
         title.AppendChild(fixProblems);

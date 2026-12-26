@@ -24,6 +24,14 @@ internal static partial class Checks
 
     private static bool IsProblemFix(ChatAsk a) => a.User.Contains("Problems:", StringComparison.Ordinal);
 
+    /// <summary>생김새만 뺀 답(베개는 남음) — 일부 고침.</summary>
+    private const string PartLine = "She kneels on the bed, rests her head on the pillow and smiles at the camera";
+
+    /// <summary>못 쓰는 낱말이 든 답 — 통째로 버린다.</summary>
+    private const string BlockedLine = "She kneels on the bed in a school uniform and smiles at the camera";
+
+    private const string AvoidMark = "could not be used";
+
     /// <summary>[다시 받기](설계 2026-12-26 F): 글 모델로 받은 줄은 처음 분석처럼 고른 종류를 앱이 바로 고치고, 고칠 수 없는 것이 남으면 알린다.
     /// JoyCaption이 받은 줄은 고치지 않고 남은 것만 알린다.</summary>
     private static async Task RetryMendAsync(SentenceReviewWindow window, ReviewRow row, FixSession session)
@@ -148,8 +156,32 @@ internal static partial class Checks
             Expect("문제를 모두 짚어 그림 설명과 함께 물음(그림 없이)", asked.Count > 0 && asked.All(a => a.Jpeg is null && a.User.Contains("picture: scene-0", StringComparison.Ordinal)
                     && a.User.Contains("It describes the woman's looks", StringComparison.Ordinal) && a.User.Contains($"\"{PillowPhrase}\"", StringComparison.Ordinal)),
                 $"{asked.Count}번");
-            Expect("다른 문제가 생긴 답은 받지 않음 · 원래 문장 그대로", row.Fix.En == LineFinish.En(LooksLine) && row.Fix.Message.Contains("문제를 줄인 답을 받지 못했습니다", StringComparison.Ordinal)
-                && asked.Count == 2, $"{asked.Count}번 · {row.Fix.Message}");
+            Expect("다른 문제가 생긴 답은 받지 않음 · 원래 문장 그대로 · 물은 수와 까닭", row.Fix.En == LineFinish.En(LooksLine)
+                && row.Fix.Message.StartsWith("문제를 줄인 답을 받지 못했습니다(3번 물음 · 문제가 줄지 않거나 다른 문제가 생김)", StringComparison.Ordinal)
+                && asked.Count == 3 && asked.Select(a => a.Temperature).SequenceEqual([0.3, 0.6, 0.9]), $"{asked.Count}번 · {row.Fix.Message}");
+
+            // 사용자가 본 "[문제 고치기]를 여러 번 눌러야 했다"(2026-12-27): 일부만 고친 답 · 못 쓰는 낱말이 든 답이 와도 한 번 누름 안에서 이어 고친다
+            var stepwise = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"뜻"}"""
+                : ask.User.Contains(AvoidMark, StringComparison.Ordinal) ? $$"""{"line":"{{BetterLine}}"}"""
+                : ask.User.Contains("text: " + LineFinish.En(PartLine), StringComparison.Ordinal) ? $$"""{"line":"{{BlockedLine}}"}""" : $$"""{"line":"{{PartLine}}"}""");
+            session.ChatOverride = _ => stepwise;
+            await Do("[문제 고치기] — 일부 고친 답 → 못 쓰는 낱말 → 나은 답(가짜 모델)", () => { row.FixProblemsCommand.Execute(null); return Task.CompletedTask; }, window,
+                until: () => !row.Fix.IsBusy && stepwise.Asks.Count > 0);
+            var steps = stepwise.Asks.Where(IsProblemFix).ToList();
+            Expect("한 번 눌러 끝까지 고침 · 둘째는 고친 글로 · 셋째는 그 낱말을 짚어 · 뜻은 한 번",
+                row.Fix.En == LineFinish.En(BetterLine) && row.Fix.Message.StartsWith("문제를 고쳤습니다", StringComparison.Ordinal) && steps.Count == 3
+                && steps[1].User.Contains("text: " + LineFinish.En(PartLine), StringComparison.Ordinal) && !steps[1].User.Contains(AvoidMark, StringComparison.Ordinal)
+                && steps[2].User.Contains("\"school uniform\"", StringComparison.Ordinal) && stepwise.Asks.Count(a => a.User.Contains(KoreanMark, StringComparison.Ordinal)) == 1,
+                $"{steps.Count}번 · {row.Fix.En} · {row.Fix.Message}");
+            await Do("↶ 한 번에 처음 문장", () => { row.Fix.UndoCommand.Execute(null); return Task.CompletedTask; }, window, until: () => row.HasFixable);
+            Expect("이어 고친 것도 판 하나", row.Fix.En == LineFinish.En(LooksLine), row.Fix.En);
+
+            var stuck = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"뜻"}""" : $$"""{"line":"{{BlockedLine}}"}""");
+            session.ChatOverride = _ => stuck;
+            await Do("[문제 고치기] — 답마다 못 쓰는 낱말(가짜 모델)", () => { row.FixProblemsCommand.Execute(null); return Task.CompletedTask; }, window,
+                until: () => !row.Fix.IsBusy && stuck.Asks.Count > 0);
+            Expect("원래 문장 그대로 · 그 낱말을 알림", row.Fix.En == LineFinish.En(LooksLine)
+                && row.Fix.Message.StartsWith("문제를 줄인 답을 받지 못했습니다(3번 물음 · 못 쓰는 낱말 'school uniform')", StringComparison.Ordinal), row.Fix.Message);
 
             var better = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? $$"""{"korean":"{{BetterKo}}"}""" : $$"""{"line":"{{BetterLine}}"}""");
             session.ChatOverride = _ => better;

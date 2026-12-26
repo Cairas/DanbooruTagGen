@@ -252,6 +252,25 @@ public class SentenceReadingTests
         var banned = new ScriptedChat(ScriptedChat.Ok("""{"line":"A young woman reads","line_ko":"읽는다"}"""));
         Assert.Equal(new SceneLine(true, "", ""), Assert.Single(await new SentenceReading(banned).PictureLinesAsync(new[] { Note("1", "scene") }, null, CancellationToken.None)));
         Assert.Equal(2, banned.Asks.Count);
+        Assert.DoesNotContain("could not be used", banned.Asks[0].User);   // 미리 늘어놓지 않는다
+        Assert.Contains("these words: \"young\".", banned.Asks[1].User);   // 버린 뒤에 그 낱말을 짚는다(설계 2026-12-27)
+    }
+
+    /// <summary>뜻만 못 쓰는 낱말이라 한 번 더 물었는데 둘째 답의 영어가 못 쓰는 것이면 첫 답을 둔다 — 쓸 수 있던 답을 버리고 빈 문장이 되던 것(2026-12-27).</summary>
+    [Fact]
+    public async Task Line_KeepsTheUsableAnswer_OverABlockedRetry()
+    {
+        var chat = new ScriptedChat(
+            ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a woman kneels on the bed","line_ko":"교복 입은 여자"}"""),
+            ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a young woman kneels","line_ko":"여자"}"""));
+        Assert.Equal(new SceneLine(true, "a woman kneels on the bed", ""), await new SentenceReading(chat).LineAsync("p", Note("1", "s"), CancellationToken.None));
+        Assert.Equal(2, chat.Asks.Count);
+
+        var picture = new ScriptedChat(
+            ScriptedChat.Ok("""{"line":"A woman reads a letter","line_ko":"교복 입은 여자"}"""),
+            ScriptedChat.Ok("""{"line":"A young woman reads","line_ko":"여자"}"""));
+        Assert.Equal(new SceneLine(true, "A woman reads a letter", ""),
+            Assert.Single(await new SentenceReading(picture).PictureLinesAsync(new[] { Note("1", "scene") }, null, CancellationToken.None)));
     }
 
     // 읽은 설명이 비면(못 쓰는 낱말뿐이라 버림) 물어도 지어낼 뿐이다
@@ -576,6 +595,16 @@ public class SentenceReadingTests
             var longer = new PageNote("p", "p", new ImageReading { Scene = string.Concat(Enumerable.Repeat("a woman lies on a bed by a window, ", 40)) });
             Assert.True(Reader(cut).RetryCost(longer, story, "p", vague) > cost);
         }
+        // 못 쓰는 낱말을 짚어 다시 묻는 질문까지 덮는다(설계 2026-12-27)
+        foreach (bool story in new[] { false, true })
+        {
+            var blocked = new ScriptedChat(ScriptedChat.Ok(BlockedRetry), new ChatReply("{", "length"), ScriptedChat.Ok(BlockedRetry));   // 짚은 질문이 잘려 늘려 묻는 때까지
+            if (story) await Reader(blocked).RetryLineAsync("A wife cooks for her husband", note, FullBefore, CancellationToken.None);
+            else await Reader(blocked).RetryPictureLineAsync(note, FullBefore, CancellationToken.None);
+            Assert.Equal(3, blocked.Asks.Count);
+            int cost = Reader(blocked).RetryCost(note, story, "A wife cooks for her husband", FullBefore);
+            Assert.All(blocked.Asks, a => Assert.True(cost >= ChatParallel.Cost(a), $"{cost} < {ChatParallel.Cost(a)}"));
+        }
         var korean = new ScriptedChat(ScriptedChat.Ok("""{"korean": "뜻"}"""));
         await new SentenceReading(korean).KoreanAsync(FullBefore, CancellationToken.None);
         Assert.Equal(ChatParallel.Cost(Assert.Single(korean.Asks)), SentenceReading.KoreanCost(FullBefore));
@@ -587,6 +616,34 @@ public class SentenceReadingTests
         var chat = new ScriptedChat(new ChatReply("이 이 이", "length"));
         Assert.Null(await new SentenceReading(chat).RetryPictureLineAsync(Note("1", "scene"), "old", CancellationToken.None));
         Assert.Equal(2, chat.Asks.Count);
+    }
+
+    private const string BlockedRetry = """{"nude_or_sex":true,"line":"A woman in a school uniform reads a letter by the window","line_ko":"편지"}""";
+    private const string GoodRetry = """{"nude_or_sex":true,"line":"A woman in a sailor-collar blouse reads a letter by the window","line_ko":"편지"}""";
+
+    /// <summary>사용자가 본 "문장을 받지 못했습니다"(2026-12-27): 다시 받은 답마다 못 쓰는 낱말이 들어 버려졌다. 버린 뒤의 질문에 그 낱말을 짚고,
+    /// 두 번 다 버렸으면 한 번 더(0.8) 묻는다. 그래도 못 쓰면 빈 문장(알림은 부르는 쪽이).</summary>
+    [Fact]
+    public async Task RetryLine_Blocked_NamesTheWord_AndAsksOnceMore()
+    {
+        const string good = "A woman in a sailor-collar blouse reads a letter by the window";
+        var chat = new ScriptedChat(ScriptedChat.Ok(BlockedRetry), ScriptedChat.Ok(BlockedRetry), ScriptedChat.Ok(GoodRetry));
+        Assert.Equal(good, (await new SentenceReading(chat).RetryPictureLineAsync(Note("1", "A woman reads"), "A woman reads a book", CancellationToken.None))?.En);
+        Assert.Equal(new[] { 0.8, 1.0, 0.8 }, chat.Asks.Select(a => a.Temperature));
+        Assert.DoesNotContain("could not be used", chat.Asks[0].User);
+        Assert.All(chat.Asks.Skip(1), a => Assert.Contains("these words: \"school uniform\".", a.User));
+
+        var once = new ScriptedChat(ScriptedChat.Ok(BlockedRetry), ScriptedChat.Ok(GoodRetry));
+        Assert.Equal(good, (await new SentenceReading(once).RetryLineAsync("p", Note("1", "s"), "A woman reads a book", CancellationToken.None))?.En);
+        Assert.Equal(2, once.Asks.Count);
+
+        var stuck = new ScriptedChat(ScriptedChat.Ok(BlockedRetry));
+        Assert.Equal(new SceneLine(true, "", ""), await new SentenceReading(stuck).RetryPictureLineAsync(Note("1", "A woman reads"), "A woman reads a book", CancellationToken.None));
+        Assert.Equal(3, stuck.Asks.Count);
+
+        // 못 쓰는 답 뒤에 앞 문장과 같은 답이면 같은 문장을 돌려준다(빈 문장보다 알림이 맞다 — "같은 문장이 나왔습니다")
+        var same = new ScriptedChat(ScriptedChat.Ok(BlockedRetry), ScriptedChat.Ok("""{"line":"A woman reads a book","line_ko":"책"}"""));
+        Assert.Equal("A woman reads a book", (await new SentenceReading(same).RetryPictureLineAsync(Note("1", "A woman reads"), "A woman reads a book", CancellationToken.None))?.En);
     }
 
     [Fact]

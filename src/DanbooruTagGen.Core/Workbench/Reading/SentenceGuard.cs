@@ -40,6 +40,15 @@ public static partial class SentenceGuard
     /// 고친 뒤에도 금지어가 남으면 null — 그 문장은 쓰지 않는다.</summary>
     public static string? Repair(string text)
     {
+        var fixedText = Swap(text);
+        return FindBanned(fixedText).Count == 0 ? fixedText : null;
+    }
+
+    /// <summary>고쳐도 남는 금지어(<see cref="Repair"/>가 그 글을 버리게 하는 낱말) — 버린 답을 다시 물을 때 모델에게 짚어 준다(설계 2026-12-27). 없으면 빈 목록.</summary>
+    public static IReadOnlyList<string> Blocking(string text) => FindBanned(Swap(text));
+
+    private static string Swap(string text)
+    {
         var fixedText = Swappable().Replace(text, m =>
         {
             bool girl = m.Groups[1].Value.Equals("girl", StringComparison.OrdinalIgnoreCase);
@@ -47,7 +56,7 @@ public static partial class SentenceGuard
             return MatchCase(m.Value, word);
         });
         foreach (var (pattern, replacement) in KoreanSwaps) fixedText = pattern.Replace(fixedText, replacement);
-        return FindBanned(fixedText).Count == 0 ? fixedText : null;
+        return fixedText;
     }
 
     /// <summary>긴 묘사용 <see cref="Repair"/>: 문장마다 고치고, 고쳐도 금지어가 남는 문장만 뺀다 — 낱말 하나로 묘사 전체를 버리지 않는다.

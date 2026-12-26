@@ -51,5 +51,22 @@ public sealed record LineProblems(LineIssues Issues, IReadOnlyList<string> Unsee
         && Unseen.Count <= before.Unseen.Count && (!Man || before.Man) && HandsOver <= before.HandsOver && (!TooLong || before.TooLong);
 }
 
-/// <summary>[문제 고치기]의 답: 고친 줄(뜻을 못 받았으면 빈 뜻)과 아직 남은 문제.</summary>
-public sealed record ProblemFix(SceneLine Line, LineProblems Left);
+/// <summary>[문제 고치기]의 답: 고친 줄(뜻을 못 받았으면 빈 뜻)과 아직 남은 문제 · 물은 수. 받을 답이 하나도 없었으면 <see cref="Line"/>은 null(<see cref="Left"/>는 처음 문제).
+/// <see cref="Miss"/>: 마지막에 더 고치지 못한 까닭(다 고쳤으면 <see cref="FixMiss.None"/>), <see cref="Blocked"/>: 버린 답의 못 쓰는 낱말.</summary>
+public sealed record ProblemFix(SceneLine? Line, LineProblems Left, int Asks, FixMiss Miss = FixMiss.None, IReadOnlyList<string>? Blocked = null);
+
+/// <summary>고친 답을 받지 않은 까닭(설계 2026-12-27 — 알림에 밝힌다).</summary>
+public enum FixMiss
+{
+    None,
+    /// <summary>답을 읽지 못했다(JSON이 아님 · 잘림).</summary>
+    Unreadable,
+    /// <summary>못 쓰는 낱말(<see cref="SentenceGuard"/>)이 들어 버렸다.</summary>
+    Blocked,
+    /// <summary>앞 문장을 그대로 돌려줬다.</summary>
+    Same,
+    /// <summary>처음보다 너무 짧아졌다.</summary>
+    Short,
+    /// <summary>문제가 줄지 않았거나 다른 종류의 문제가 생겼다.</summary>
+    NotFewer,
+}

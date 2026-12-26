@@ -103,10 +103,16 @@ public class LineProblemsTests
             ? ScriptedChat.Ok("""{"korean": "뜻"}""") : new ChatReply("{", "length"));
         await new SentenceReading(chat) { CastOf = _ => PictureCast.Of(Alone()) }.FixProblemsAsync(Note(), Messy, MessyProblems(), Alone(), false, null, CancellationToken.None);
         var asks = chat.Asks.Where(a => a.User.Contains("Problems:", StringComparison.Ordinal)).ToList();
-        Assert.Equal(2, asks.Count);
+        Assert.Equal(3, asks.Count);
         int cost = SentenceReading.FixProblemsCost(Note(), Messy, MessyProblems(), story: false, PictureCast.Of(Alone()));
         Assert.All(asks, a => Assert.True(cost >= ChatParallel.Cost(a), $"{cost} < {ChatParallel.Cost(a)}"));
         Assert.True(ChatParallel.Degree(cost) >= 2, $"{cost}");
+        // 못 쓰는 낱말을 짚은 질문이 잘려 늘려 묻는 때까지(설계 2026-12-27)
+        var blocked = new ScriptedChat((ask, i) => ask.User.Contains("Translate", StringComparison.Ordinal) ? ScriptedChat.Ok("""{"korean": "뜻"}""")
+            : i == 0 ? ScriptedChat.Ok($$"""{"line": "{{Blocked}}"}""") : new ChatReply("{", "length"));
+        await new SentenceReading(blocked).FixProblemsAsync(Note(), Messy, MessyProblems(), Alone(), false, null, CancellationToken.None);
+        Assert.True(blocked.Asks[2].MaxTokens > blocked.Asks[0].MaxTokens && blocked.Asks[2].User.Contains("could not be used", StringComparison.Ordinal));
+        Assert.All(blocked.Asks, a => Assert.True(cost >= ChatParallel.Cost(a), $"{cost} < {ChatParallel.Cost(a)}"));
         var longer = new PageNote("p", "p", new ImageReading { Scene = string.Concat(Enumerable.Repeat("a woman lies on a bed by a window, ", 40)) });
         Assert.True(SentenceReading.FixProblemsCost(longer, Messy, MessyProblems(), false, PictureCast.Of(Alone())) > cost);
     }
@@ -117,42 +123,100 @@ public class LineProblemsTests
         var chat = new ScriptedChat((ask, _) => ask.User.Contains("Translate", StringComparison.Ordinal)
             ? ScriptedChat.Ok("""{"korean": "침대에 누운 여자"}""") : ScriptedChat.Ok($$"""{"line": "{{Clean}}"}"""));
         var fixedLine = await new SentenceReading(chat).FixProblemsAsync(Note(), Messy, MessyProblems(), Alone(), story: false, Picture, CancellationToken.None);
-        Assert.NotNull(fixedLine);
+        Assert.NotNull(fixedLine?.Line);
         Assert.Equal(LineFinish.En(Clean), fixedLine.Line.En);
         Assert.Equal("침대에 누운 여자", fixedLine.Line.Ko);
         Assert.False(fixedLine.Left.Any);
+        Assert.Equal((1, FixMiss.None), (fixedLine.Asks, fixedLine.Miss));
         var fix = Assert.Single(chat.Asks, a => a.User.Contains("Problems:", StringComparison.Ordinal));
         Assert.Equal(Picture, fix.Jpeg);
         Assert.Equal(0.3, fix.Temperature);
     }
 
+    /// <summary>받을 답이 없으면 원래 문장 그대로 — 0.3 → 0.6 → 0.9로 세 번 묻고, 못 받은 까닭을 돌려준다(알림에 밝힌다, 설계 2026-12-27).</summary>
     [Fact]
-    public async Task FixProblems_RefusesTheSameShorterOrWorse()
+    public async Task FixProblems_RefusesTheSameShorterOrWorse_AndSaysWhy()
     {
         // 몸속 보기 · 그림에 없는 곳은 뺐지만 추측 말이 늘었다 — 합은 줄어도 받지 않는다
         const string worse = "She seems shy on the bed by the window while his hand grips her hip and maybe his cock pushes in, both hands spread her pussy and her hand rubs her clit.";
-        foreach (var reply in new[] { Messy, "She lies on the bed by the window.", worse })
+        foreach (var (reply, why) in new[] { (Messy, FixMiss.Same), ("She lies on the bed by the window.", FixMiss.Short), (worse, FixMiss.NotFewer), (Blocked, FixMiss.Blocked) })
         {
             var chat = new ScriptedChat(ScriptedChat.Ok($$"""{"line": "{{reply}}"}"""));
-            Assert.Null(await new SentenceReading(chat).FixProblemsAsync(Note(), Messy, MessyProblems(), Alone(), false, null, CancellationToken.None));
-            Assert.Equal(2, chat.Asks.Count);   // 0.3 → 0.6
+            var got = await new SentenceReading(chat).FixProblemsAsync(Note(), Messy, MessyProblems(), Alone(), false, null, CancellationToken.None);
+            Assert.NotNull(got);
+            Assert.Null(got.Line);
+            Assert.Equal((3, why), (got.Asks, got.Miss));
+            Assert.Equal(MessyProblems().Count, got.Left.Count);
+            Assert.Equal(new[] { 0.3, 0.6, 0.9 }, chat.Asks.Select(a => a.Temperature));
             Assert.All(chat.Asks, a => Assert.Null(a.Jpeg));
         }
+        var unreadable = new ScriptedChat(new ChatReply("{", "length"));
+        Assert.Equal(FixMiss.Unreadable, (await new SentenceReading(unreadable).FixProblemsAsync(Note(), Messy, MessyProblems(), Alone(), false, null, CancellationToken.None))?.Miss);
         var none = new ScriptedChat(ScriptedChat.Ok("{}"));
         Assert.Null(await new SentenceReading(none).FixProblemsAsync(Note(), Clean, LineProblems.Of(Clean, Alone(), null), Alone(), false, null, CancellationToken.None));
         Assert.Empty(none.Asks);   // 고칠 것이 없으면 묻지 않는다
     }
 
+    /// <summary>일부만 고친 답이 오면 그 글로 이어 고친다(한 번 누름 안에서) — 더 줄인 답이 세 번 연달아 없으면 그때까지 고친 것.</summary>
     [Fact]
-    public async Task FixProblems_KeepsTheBetterOfTwo_AndSaysWhatIsLeft()
+    public async Task FixProblems_KeepsTheBetter_AndSaysWhatIsLeft()
     {
         const string one = "She seems shy on the bed by the window while his hand grips her hip and his cock pushes into her, both hands spread her pussy and her hand rubs her clit, a red pillow behind her.";
         const string two = "She lies shyly on the bed by the window while his hand grips her hip and his cock pushes into her, both hands spread her pussy and her hand rubs her clit, a red pillow behind her.";
         var chat = new ScriptedChat((ask, _) => ask.User.Contains("Translate", StringComparison.Ordinal) ? ScriptedChat.Ok("""{"korean": "뜻"}""")
             : ScriptedChat.Ok($$"""{"line": "{{(ask.Temperature < 0.5 ? one : two)}}"}"""));
         var fixedLine = await new SentenceReading(chat).FixProblemsAsync(Note(), Messy, MessyProblems(), Alone(), false, null, CancellationToken.None);
-        Assert.Equal(LineFinish.En(two), fixedLine?.Line.En);
+        Assert.Equal(LineFinish.En(two), fixedLine?.Line?.En);
         Assert.Equal(["그림에 없는 것", "남자", "손 개수"], fixedLine!.Left.Names);
+        Assert.Equal(SentenceReading.ProblemAsks, fixedLine.Asks);
+        Assert.NotEqual(FixMiss.None, fixedLine.Miss);
+    }
+
+    // 일부만 고친 답 — 추측 말 · 몸속 보기만 뺐다(그림에 없는 곳 · 남자 · 손은 남음)
+    private const string Part =
+        "She lies shyly on the bed by the window while his hand grips her hip and his cock pushes into her, both hands spread her pussy and her hand rubs her clit, a red pillow behind her.";
+
+    /// <summary>사용자가 본 "[문제 고치기]를 여러 번 눌러야 했다"(2026-12-27): 한 번에 일부만 고쳐지면 거기서 끝났다. 이제 고친 글과 남은 문제로 이어 묻는다 —
+    /// 나아지면 다시 처음 온도(0.3)부터.</summary>
+    [Fact]
+    public async Task FixProblems_PartlyFixed_KeepsFixingInOnePress()
+    {
+        var chat = new ScriptedChat((ask, _) => ask.User.Contains("Translate", StringComparison.Ordinal) ? ScriptedChat.Ok("""{"korean": "뜻"}""")
+            : ScriptedChat.Ok($$"""{"line": "{{(ask.User.Contains("text: " + Messy, StringComparison.Ordinal) ? Part : Clean)}}"}"""));
+        var got = await new SentenceReading(chat).FixProblemsAsync(Note(), Messy, MessyProblems(), Alone(), false, null, CancellationToken.None);
+        Assert.Equal(LineFinish.En(Clean), got?.Line?.En);
+        Assert.Equal("뜻", got!.Line!.Ko);
+        Assert.False(got.Left.Any);
+        Assert.Equal((2, FixMiss.None), (got.Asks, got.Miss));
+        var fixes = chat.Asks.Where(a => a.User.Contains("Problems:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, fixes.Count);
+        Assert.Contains("text: " + LineFinish.En(Part), fixes[1].User);   // 둘째는 고친 글로
+        Assert.DoesNotContain("seems", fixes[1].User.Split("Problems:")[1]);   // 고친 문제는 다시 짚지 않는다
+        Assert.Equal(new[] { 0.3, 0.3 }, fixes.Select(a => a.Temperature));
+        Assert.Single(chat.Asks, a => a.User.Contains("Translate", StringComparison.Ordinal));   // 뜻은 끝에 한 번
+    }
+
+    // 못 쓰는 낱말(school uniform)이 든 답 — 통째로 버린다
+    private const string Blocked =
+        "She lies on her back on the bed by the window in a school uniform, both hands spreading her pussy wide while she presses her fingers on her clit and arches her back.";
+
+    /// <summary>사용자가 본 "문장을 받지 못했습니다"(2026-12-27): 못 쓰는 낱말이 든 답을 버리고도 다음 질문에 그 낱말을 짚지 않아 거듭 버려졌다.
+    /// 버린 뒤의 질문에만 그 낱말을 짚는다(미리 늘어놓으면 따라 쓴다).</summary>
+    [Fact]
+    public async Task FixProblems_BlockedWord_IsNamedOnTheNextAsk()
+    {
+        var chat = new ScriptedChat((ask, _) => ask.User.Contains("Translate", StringComparison.Ordinal) ? ScriptedChat.Ok("""{"korean": "뜻"}""")
+            : ScriptedChat.Ok($$"""{"line": "{{(ask.User.Contains("could not be used", StringComparison.Ordinal) ? Clean : Blocked)}}"}"""));
+        var got = await new SentenceReading(chat).FixProblemsAsync(Note(), Messy, MessyProblems(), Alone(), false, null, CancellationToken.None);
+        Assert.Equal(LineFinish.En(Clean), got?.Line?.En);
+        var fixes = chat.Asks.Where(a => a.User.Contains("Problems:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, fixes.Count);
+        Assert.DoesNotContain("could not be used", fixes[0].User);
+        Assert.Contains("these words: \"school uniform\".", fixes[1].User);
+
+        var stuck = new ScriptedChat(ScriptedChat.Ok($$"""{"line": "{{Blocked}}"}"""));
+        var none = await new SentenceReading(stuck).FixProblemsAsync(Note(), Messy, MessyProblems(), Alone(), false, null, CancellationToken.None);
+        Assert.Equal(["school uniform"], none?.Blocked);
     }
 
     [Fact]

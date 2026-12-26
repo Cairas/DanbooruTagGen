@@ -251,14 +251,16 @@ public sealed class SentenceReading(ILlmChat chat)
     {
         var prompt = LinePrompt(premise, page, seen: jpeg is not null);
         SceneLine? line = null;
+        IReadOnlyList<string> blocked = [];
         int tokens = LineTokens;
         foreach (var temperature in new[] { 0.3, 0.6 })
         {
-            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt + ReadingPrompts.Avoid(blocked), jpeg, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, LineTokens);
             if (ReadingParser.Line(reply.Content) is not { } parsed) { Unreadable("장면 문장", reply); continue; }
-            line = parsed;
+            if (line is null || !Usable(line) || Usable(parsed)) line = parsed;   // 쓸 수 있던 답(뜻만 못 쓰는 낱말)을 못 쓰는 답으로 바꾸지 않는다
             if (!parsed.NudeOrSex || !HasBanned(parsed.En, parsed.Ko)) break;
+            blocked = Join(blocked, BlockedIn(parsed.En));
         }
         return line is null ? null : Finished(line);
     }
@@ -305,14 +307,16 @@ public sealed class SentenceReading(ILlmChat chat)
         var jpeg = pictureOf is null ? null : await pictureOf(page, ct).ConfigureAwait(false);
         var prompt = PicturePrompt(page, seen: jpeg is not null);
         SceneLine? line = null;
+        IReadOnlyList<string> blocked = [];
         int tokens = PictureTokens;
         foreach (var temperature in new[] { 0.3, 0.6 })
         {
-            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt + ReadingPrompts.Avoid(blocked), jpeg, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, PictureTokens);
             if (ReadingParser.Picture(reply.Content) is not { } parsed) { Unreadable("장면 문장", reply); continue; }
-            if (line is null || parsed.En.Length > 0) line = parsed;
+            if (line is null || parsed.En.Length > 0 && (Usable(parsed) || !Usable(line))) line = parsed;   // 쓸 수 있던 답을 못 쓰는 답으로 바꾸지 않는다
             if (parsed.En.Length > 0 && !HasBanned(parsed.En, parsed.Ko)) break;
+            blocked = Join(blocked, BlockedIn(parsed.En));
         }
         return line is null ? null : Finished(line);
     }
@@ -330,13 +334,17 @@ public sealed class SentenceReading(ILlmChat chat)
     public Task<SceneLine?> RetryLineAsync(string premise, PageNote page, string previousEn, CancellationToken ct, byte[]? jpeg = null) =>
         RetryAsync(LinePrompt(premise, page, seen: jpeg is not null), jpeg, LineTokens, ReadingParser.Line, previousEn, ct);
 
+    /// <remarks>못 쓰는 낱말로 버린 답이 있으면 다음 질문에 그 낱말을 짚고(<see cref="ReadingPrompts.Avoid"/>), 두 번 다 쓸 답이 없었으면 한 번 더(0.8) 묻는다 —
+    /// 사용자가 본 "문장을 받지 못했습니다"(2026-12-27). 못 쓰는 답(빈 문장) 뒤에 앞 문장과 같은 답이 오면 같은 답을 돌려준다(알림이 그쪽이 맞다).</remarks>
     private async Task<SceneLine?> RetryAsync(string prompt, byte[]? jpeg, int tokens, Func<string, SceneLine?> parse, string previousEn, CancellationToken ct)
     {
         SceneLine? first = null, fuller = null;
+        IReadOnlyList<string> blocked = [];
         int room = tokens;
-        foreach (var temperature in RetryTemperatures)
+        bool OnceMore() => fuller is null && blocked.Count > 0;
+        for (int i = 0; i < RetryTemperatures.Length || i == RetryTemperatures.Length && OnceMore(); i++)
         {
-            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, room), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt + ReadingPrompts.Avoid(blocked), jpeg, RetryTemperatures[i % RetryTemperatures.Length], room), ct).ConfigureAwait(false);
             room = More(reply, tokens);
             if (parse(reply.Content) is not { } parsed) { Unreadable("장면 문장 다시 받기", reply); continue; }
             var line = Finished(parsed);
@@ -345,7 +353,8 @@ public sealed class SentenceReading(ILlmChat chat)
                 if (FullAgainst(line.En, previousEn)) return line;
                 fuller = Fuller(fuller, line);
             }
-            first ??= line;
+            if (line is { NudeOrSex: true, En.Length: 0 }) blocked = Join(blocked, BlockedIn(parsed.En));
+            if (first is null || first is { NudeOrSex: true, En.Length: 0 } && line.En.Length > 0) first = line;
         }
         return fuller ?? first;
     }
@@ -378,13 +387,15 @@ public sealed class SentenceReading(ILlmChat chat)
         var issues = LineIssues.Of(en).Only(Mend);
         if (!issues.Any) return null;
         var prompt = FixPrompt(page, en, issues, story);
+        IReadOnlyList<string> blocked = [];
         int tokens = FixTokens;
         foreach (var temperature in FirstTemperatures)
         {
-            var reply = await AskAsync(new ChatAsk(null, prompt, null, temperature, tokens), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt + ReadingPrompts.Avoid(blocked), null, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, FixTokens);
             if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("문장 다듬기", reply); continue; }
-            if (LineFinish.En(raw) is { Length: > 0 } mended && Better(mended, en, issues, Mend)) return mended;
+            if (LineFinish.En(raw) is not { } mended) { blocked = Join(blocked, BlockedIn(raw)); continue; }
+            if (mended.Length > 0 && Better(mended, en, issues, Mend)) return mended;
         }
         return null;
     }
@@ -396,13 +407,15 @@ public sealed class SentenceReading(ILlmChat chat)
     {
         var prompt = ReadingPrompts.DropMan(LookWords.Strip(page.Reading.Scene), en, story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords, Cast(page), jpeg is not null);
         string? kept = null;
+        IReadOnlyList<string> blocked = [];
         int tokens = FixTokens;
         foreach (var temperature in FirstTemperatures)
         {
-            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt + ReadingPrompts.Avoid(blocked), jpeg, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, FixTokens);
             if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("남자 빼기", reply); continue; }
-            if (LineFinish.En(raw) is not { Length: > 0 } dropped || PictureLineCheck.MentionsMan(dropped) || Same(dropped, en)) continue;
+            if (LineFinish.En(raw) is not { } finished) { blocked = Join(blocked, BlockedIn(raw)); continue; }
+            if (finished is not { Length: > 0 } dropped || PictureLineCheck.MentionsMan(dropped) || Same(dropped, en)) continue;
             if (Words(dropped) >= Math.Ceiling(Words(en) * DropShare)) { kept = dropped; break; }
             if (kept is null || Words(dropped) > Words(kept)) kept = dropped;
         }
@@ -478,13 +491,15 @@ public sealed class SentenceReading(ILlmChat chat)
         var before = LineIssues.Of(en).Only(Mend);
         var prompt = ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, before.Only(IssueKinds.None), story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords,
             Cast(page), unseen, seen: true);
+        IReadOnlyList<string> blocked = [];
         int tokens = FixTokens;
         foreach (var temperature in FirstTemperatures)
         {
-            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(null, prompt + ReadingPrompts.Avoid(blocked), jpeg, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, FixTokens);
             if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("그림에 없는 것 고치기", reply); continue; }
-            if (LineFinish.En(raw) is { Length: > 0 } mended && !Same(mended, en) && PictureCheck.Remaining(mended, unseen).Count < unseen.Count
+            if (LineFinish.En(raw) is not { } finished) { blocked = Join(blocked, BlockedIn(raw)); continue; }
+            if (finished is { Length: > 0 } mended && !Same(mended, en) && PictureCheck.Remaining(mended, unseen).Count < unseen.Count
                 && LineIssues.Of(mended).Only(Mend).Count <= before.Count && Words(mended) >= Math.Ceiling(Words(en) * FixShare))
                 return new SceneLine(true, mended, await MeaningAsync(mended, ct).ConfigureAwait(false));
         }
@@ -493,30 +508,64 @@ public sealed class SentenceReading(ILlmChat chat)
 
     private static readonly double[] CheckTemperatures = [0.2, 0.4];
 
-    /// <summary>[문제 고치기](설계 2026-12-26 F): 줄의 지금 문제(<paramref name="problems"/>)를 모두 짚어 그 곳만 고치게 한다 — 그 그림의 설명과,
-    /// <paramref name="jpeg"/>가 있으면 그림도(설명과 다르면 그림을 따르게). 0.3 → 0.6. 처음과 다르고, 처음 낱말 수의 <see cref="FixShare"/> 이상이고,
-    /// 어느 종류도 늘지 않고(<see cref="LineProblems.NoWorseThan"/>) 문제의 합이 줄어든 답만 받는다. 모두 고친 답이 오면 바로, 아니면 덜 남은 쪽.
-    /// <paramref name="image"/>: 남자 · 손을 다시 셀 태거 점수. 받을 답이 없으면 null(원래 문장 그대로). 받으면 뜻도 새로 받는다(못 받으면 빈 뜻).</summary>
+    /// <summary>[문제 고치기](설계 2026-12-26 F · 2026-12-27): 줄의 지금 문제(<paramref name="problems"/>)를 모두 짚어 그 곳만 고치게 한다 — 그 그림의 설명과,
+    /// <paramref name="jpeg"/>가 있으면 그림도(설명과 다르면 그림을 따르게). 받는 답: 지금 글과 다르고, 처음 낱말 수의 <see cref="FixShare"/> 이상이고,
+    /// 처음보다 어느 종류도 늘지 않고(<see cref="LineProblems.NoWorseThan"/>) 지금보다 문제의 합이 줄었다.
+    /// 일부만 고친 답이면 그 글과 남은 문제로 이어 묻는다(사용자가 여러 번 눌러야 했다, 2026-12-27) — 받으면 다시 0.3부터, 못 받으면 0.6 → 0.9.
+    /// 다 고쳤거나, 연달아 <see cref="ProblemTemperatures"/>의 수만큼 못 받았거나, <see cref="ProblemAsks"/>번 물었으면 멈춘다.
+    /// 못 쓰는 낱말로 버린 답이 있으면 다음 질문에 그 낱말을 짚는다(<see cref="ReadingPrompts.Avoid"/>).
+    /// <paramref name="image"/>: 남자 · 손을 다시 셀 태거 점수. 고칠 것이 없으면 묻지 않고 null. 받은 답이 없으면 <see cref="ProblemFix.Line"/>이 null(원래 문장 그대로) —
+    /// 까닭은 <see cref="ProblemFix.Miss"/>. 받았으면 끝에 뜻을 한 번 새로 받는다(못 받으면 빈 뜻).</summary>
     public async Task<ProblemFix?> FixProblemsAsync(PageNote page, string en, LineProblems problems, AnalyzedImage? image, bool story, byte[]? jpeg,
         CancellationToken ct)
     {
         if (!problems.Any) return null;
-        var prompt = FixProblemsPrompt(page, en, problems, story, Cast(page), jpeg is not null);
-        (string En, LineProblems Left)? best = null;
-        int tokens = FixTokens;
-        foreach (var temperature in FirstTemperatures)
+        var cast = Cast(page);
+        string current = en;
+        var left = problems;
+        bool took = false;
+        var misses = new List<FixMiss>();
+        IReadOnlyList<string> blocked = [];
+        int asks = 0, tokens = FixTokens;
+        bool Unchanged(string mended) => Same(mended, current) || LineFinish.En(current) is { } finished && Same(mended, finished);
+        while (left.Any && asks < ProblemAsks && misses.Count < ProblemTemperatures.Length)
         {
-            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            var prompt = FixProblemsPrompt(page, current, left, story, cast, jpeg is not null) + ReadingPrompts.Avoid(blocked);
+            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, ProblemTemperatures[misses.Count], tokens), ct).ConfigureAwait(false);
+            asks++;
             tokens = More(reply, FixTokens);
-            if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("문제 고치기", reply); continue; }
-            if (LineFinish.En(raw) is not { Length: > 0 } mended || Same(mended, en) || Words(mended) < Math.Ceiling(Words(en) * FixShare)) continue;
-            var left = LineProblems.Of(mended, image, problems.Unseen);
-            if (left.Count >= problems.Count || !left.NoWorseThan(problems)) continue;
-            if (best is null || left.Count < best.Value.Left.Count) best = (mended, left);
-            if (!left.Any) break;
+            var raw = ReadingParser.Fix(reply.Content);
+            if (raw is null) Unreadable("문제 고치기", reply);
+            var mended = raw is null ? null : LineFinish.En(raw);   // null이면 못 쓰는 낱말이 남았다
+            if (raw is not null && mended is null) blocked = Join(blocked, BlockedIn(raw));
+            var now = mended is { Length: > 0 } ? LineProblems.Of(mended, image, problems.Unseen) : null;
+            var miss = raw is null ? FixMiss.Unreadable
+                : mended is null ? FixMiss.Blocked
+                : mended.Length == 0 ? FixMiss.Short
+                : Unchanged(mended) ? FixMiss.Same
+                : Words(mended) < Math.Ceiling(Words(en) * FixShare) ? FixMiss.Short
+                : now!.Count >= left.Count || !now.NoWorseThan(problems) ? FixMiss.NotFewer
+                : FixMiss.None;
+            if (miss != FixMiss.None)
+            {
+                misses.Add(miss);
+                continue;
+            }
+            (current, left, took) = (mended!, now!, true);
+            misses.Clear();
         }
-        return best is not { } got ? null : new ProblemFix(new SceneLine(true, got.En, await MeaningAsync(got.En, ct).ConfigureAwait(false)), got.Left);
+        // 더 고치지 못한 까닭: 못 쓰는 낱말이 섞였으면 그것(손쓸 수 있는 까닭), 아니면 마지막 것. 다 고쳤으면 없음
+        var why = !left.Any ? FixMiss.None : misses.Contains(FixMiss.Blocked) ? FixMiss.Blocked : misses.LastOrDefault();
+        var words = blocked.Count > 0 ? blocked : null;
+        if (!took) return new ProblemFix(null, problems, asks, why, words);
+        return new ProblemFix(new SceneLine(true, current, await MeaningAsync(current, ct).ConfigureAwait(false)), left, asks, why, words);
     }
+
+    /// <summary>[문제 고치기] 한 번에 묻는 가장 많은 수 — 일부만 고친 답을 이어 고치는 것까지(설계 2026-12-27).</summary>
+    public const int ProblemAsks = 6;
+
+    /// <summary>[문제 고치기]의 온도: 받으면 처음부터, 연달아 못 받으면 다음 것 — 다 쓰면 멈춘다. 다시 눌러도 0.3이라 같은 답이 나오던 것에 0.9를 더했다.</summary>
+    private static readonly double[] ProblemTemperatures = [0.3, 0.6, 0.9];
 
     private static string FixProblemsPrompt(PageNote page, string en, LineProblems problems, bool story, PictureCast cast, bool seen) =>
         ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, problems, story ? ReadingPrompts.StoryWords : ReadingPrompts.PictureWords, cast, seen);
@@ -524,7 +573,7 @@ public sealed class SentenceReading(ILlmChat chat)
     /// <summary>그림 없이 묻는 [문제 고치기] 하나가 문맥에서 차지할 어림 토큰 — 여러 줄을 함께 보낼 때 동시 개수를 정한다(설계 2026-12-26 G).
     /// 답이 잘려 늘려 묻는 때(<see cref="More"/>)까지 덮는다. 뜻 받기는 그 뒤에 따로 묻는다(더 작다).</summary>
     public static int FixProblemsCost(PageNote page, string en, LineProblems problems, bool story, PictureCast cast) =>
-        ChatParallel.Cost(new ChatAsk(null, FixProblemsPrompt(page, en, problems, story, cast, seen: false), null, FirstTemperatures[0], FixTokens * 2));
+        ChatParallel.Cost(new ChatAsk(null, FixProblemsPrompt(page, en, problems, story, cast, seen: false) + ReadingPrompts.AvoidReserve, null, ProblemTemperatures[0], FixTokens * 2));
 
     /// <summary>그림 없이 묻는 [다시 받기] 하나(<see cref="RetryPictureLineAsync"/> · 이어지는 작품이면 <see cref="RetryLineAsync"/>)가 문맥에서 차지할 어림 토큰 —
     /// 여러 줄을 함께 보낼 때 동시 개수를 정한다(설계 2026-12-26 H). 답이 잘려 늘려 묻는 때(<see cref="More"/>)와, 받은 줄을 바로 고치는
@@ -532,8 +581,8 @@ public sealed class SentenceReading(ILlmChat chat)
     public int RetryCost(PageNote page, bool story, string premise, string previousEn)
     {
         var (prompt, tokens) = story ? (LinePrompt(premise, page), LineTokens) : (PicturePrompt(page), PictureTokens);
-        int retry = ChatParallel.Cost(new ChatAsk(null, prompt, null, RetryTemperatures[0], tokens * 2));
-        int mend = ChatParallel.Cost(new ChatAsk(null, FixPrompt(page, previousEn, LineIssues.Of(previousEn), story), null, FirstTemperatures[0], FixTokens * 2));
+        int retry = ChatParallel.Cost(new ChatAsk(null, prompt + ReadingPrompts.AvoidReserve, null, RetryTemperatures[0], tokens * 2));
+        int mend = ChatParallel.Cost(new ChatAsk(null, FixPrompt(page, previousEn, LineIssues.Of(previousEn), story) + ReadingPrompts.AvoidReserve, null, FirstTemperatures[0], FixTokens * 2));
         return Math.Max(retry, Math.Max(mend, KoreanCost(previousEn)));
     }
 
@@ -568,7 +617,7 @@ public sealed class SentenceReading(ILlmChat chat)
         var todo = Enumerable.Range(0, Math.Min(pages.Count, lines.Count)).Where(i => NeedsFix(lines[i], Mend)).ToList();
         if (todo.Count == 0) return result;
         int degree = oneAtATime ? 1
-            : ChatParallel.Degree(todo.Select(i => new ChatAsk(null, FixPrompt(pages[i], lines[i]!.En, LineIssues.Of(lines[i]!.En).Only(Mend), story), null, 0, FixTokens)));
+            : ChatParallel.Degree(todo.Select(i => new ChatAsk(null, FixPrompt(pages[i], lines[i]!.En, LineIssues.Of(lines[i]!.En).Only(Mend), story) + ReadingPrompts.AvoidReserve, null, 0, FixTokens)));
         var gate = new object();
         int finished = 0, streak = 0;
         await ChatParallel.MapAsync(todo, degree, async (i, _, token) =>
@@ -722,6 +771,15 @@ public sealed class SentenceReading(ILlmChat chat)
         return meant;
     }
 
+    /// <summary>넣을 수 있는 답인가(<see cref="Finished"/> 뒤에 영어가 남는다).</summary>
+    private static bool Usable(SceneLine line) => Finished(line).En.Length > 0;
+
+    /// <summary>답의 영어를 버리게 한 못 쓰는 낱말(<see cref="SentenceGuard.Blocking"/>) — 다음 질문에 짚어 준다(설계 2026-12-27). 없으면 빈 목록.</summary>
+    private static IReadOnlyList<string> BlockedIn(string en) => SentenceGuard.Blocking(SentenceGuard.Clean(en));
+
+    private static IReadOnlyList<string> Join(IReadOnlyList<string> kept, IReadOnlyList<string> found) =>
+        found.Count == 0 ? kept : kept.Concat(found).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
     /// <summary>받은 답을 넣을 꼴로: 이야기 쪽이면 빈 문장, 금지어를 못 고치면 참 + 빈 문장.</summary>
     private static SceneLine Finished(SceneLine line)
     {
@@ -736,7 +794,7 @@ public sealed class SentenceReading(ILlmChat chat)
     {
         // 가장 큰 쪽의 질문으로 동시 개수를 정한다(재시도는 그 요청 안에서 차례로).
         int degree = oneAtATime ? 1
-            : ChatParallel.Degree(pages.Select(p => ChatParallel.Cost(new ChatAsk(null, prompt(p), null, 0, tokens))).DefaultIfEmpty(0).Max());
+            : ChatParallel.Degree(pages.Select(p => ChatParallel.Cost(new ChatAsk(null, prompt(p) + ReadingPrompts.AvoidReserve, null, 0, tokens))).DefaultIfEmpty(0).Max());
         int finished = 0;
         await ChatParallel.MapAsync(pages, degree, async (page, index, token) =>
         {

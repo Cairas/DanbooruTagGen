@@ -207,17 +207,30 @@ public sealed partial class WorkbenchViewModel
         return new PreparedFix(SentenceReading.FixProblemsCost(page, job.En, job.Problems, story, cast), (chat, token) => job.RunAsync(chat, null, missed, token));
     }
 
+    /// <summary>[문제 고치기]의 답을 줄에(설계 2026-12-26 F · 2026-12-27): 다 고침 · 일부 고침(남은 것과 더 줄이지 못한 까닭) · 못 받음(물은 수와 까닭).</summary>
     private static FixReply ProblemReply(ProblemFix? done, bool picture, IReadOnlyList<string> missed)
     {
-        if (done is null)
-            return FixReply.Failed("문제를 줄인 답을 받지 못했습니다 — 원래 문장을 둡니다. [읽은 내용]에서 그림 설명을 고치거나 말로 고쳐 보세요.");
+        if (done is null) return FixReply.Failed(NothingToFix);
+        if (done.Line is not { } line)
+            return FixReply.Failed($"문제를 줄인 답을 받지 못했습니다({done.Asks}번 물음 · {MissText(done)}) — 원래 문장을 둡니다. [읽은 내용]에서 그림 설명을 고치거나 말로 고쳐 보세요.");
         var notes = new List<string>();
-        if (done.Left.Any) notes.Add("아직 남음: " + string.Join(" · ", done.Left.Names));
+        if (done.Left.Any) notes.Add($"아직 남음: {string.Join(" · ", done.Left.Names)}({done.Asks}번 물어 더 줄이지 못함{(done.Miss == FixMiss.None ? "" : " · " + MissText(done))})");
         if (!picture) notes.Add(missed.Count > 0 ? $"그림을 싣지 못해 설명만으로 고쳤습니다({missed[0]})" : "그림 없이 설명만으로 고쳤습니다");
-        if (done.Line.Ko.Length == 0) notes.Add("뜻은 [뜻 받기]로");
-        return new FixReply(done.Line.En, done.Line.Ko,
+        if (line.Ko.Length == 0) notes.Add("뜻은 [뜻 받기]로");
+        return new FixReply(line.En, line.Ko,
             $"{(done.Left.Any ? "일부 고쳤습니다" : "문제를 고쳤습니다")}{(notes.Count > 0 ? " — " + string.Join(", ", notes) : "")}. 앞 문장은 ↶로 돌아갑니다.");
     }
+
+    /// <summary>고친 답을 받지 않은 까닭(<see cref="FixMiss"/>)의 짧은 말.</summary>
+    private static string MissText(ProblemFix done) => done.Miss switch
+    {
+        FixMiss.Unreadable => "답을 읽지 못함",
+        FixMiss.Blocked => "못 쓰는 낱말 " + string.Join(", ", (done.Blocked ?? []).Select(w => $"'{w}'")),
+        FixMiss.Same => "같은 문장을 돌려줌",
+        FixMiss.Short => "너무 짧아짐",
+        FixMiss.NotFewer => "문제가 줄지 않거나 다른 문제가 생김",
+        _ => "더 줄인 답이 없음",
+    };
 
     /// <summary>[문제 고치기]가 고칠 것이 없을 때의 알림.</summary>
     internal const string NothingToFix = "고칠 문제가 없습니다 — '문장을 만들지 못함 · 너무 짧음 · 똑같음'은 [다시 받기]로 받으세요.";

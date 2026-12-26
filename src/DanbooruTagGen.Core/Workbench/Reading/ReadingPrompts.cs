@@ -343,10 +343,22 @@ public static class ReadingPrompts
         return FixWith(scene, line, lines, words, cast, seen);
     }
 
+    private static string Quoted(IReadOnlyList<string> found) =>
+        string.Join(", ", found.Distinct(StringComparer.OrdinalIgnoreCase).Select(w => "\"" + w + "\""));
+
+    // 못 쓰는 낱말(SentenceGuard)이 든 답은 통째로 버린다 — 짚어 주지 않으면 같은 그림에서 거듭 같은 낱말을 써 "문장을 받지 못했습니다"가 되풀이됐다(사용자, 2026-12-27).
+    // 미리 늘어놓지 않는다(따라 쓴다) — 버린 뒤의 질문에만, 그 답에 나온 낱말만 질문 끝에 붙인다.
+    private const string AvoidAsk =
+        "\nYour last answer could not be used because it had these words: @WORDS@. Write it again without them, in other plain words: say woman or man for a person, and name clothing by its garments.";
+
+    /// <summary>버린 답의 못 쓰는 낱말(<see cref="SentenceGuard.Blocking"/>)을 짚어 다음 질문 끝에 붙일 줄. 낱말이 없으면 빈 글(질문은 전과 같다).</summary>
+    public static string Avoid(IReadOnlyList<string> words) => words.Count == 0 ? "" : AvoidAsk.Replace("@WORDS@", Quoted(words));
+
+    /// <summary>여러 줄을 함께 보낼 때의 크기 어림에 더할 몫 — 버린 답을 짚어 다시 묻는 질문(<see cref="Avoid"/>)까지 덮는다.</summary>
+    public static readonly string AvoidReserve = Avoid(["school uniforms", "schoolgirls", "teenagers", "students", "younger"]);
+
     private static List<string> ProblemLines(LineIssues issues, IReadOnlyList<string>? unseen)
     {
-        static string Quoted(IReadOnlyList<string> found) =>
-            string.Join(", ", found.Distinct(StringComparer.OrdinalIgnoreCase).Select(w => "\"" + w + "\""));
         var problems = new List<string>();
         if (issues.Looks.Count > 0) problems.Add(FixLooks.Replace("@WORDS@", Quoted(issues.Looks)));
         if (issues.Absent.Count > 0) problems.Add(FixAbsent.Replace("@WORDS@", Quoted(issues.Absent)));
