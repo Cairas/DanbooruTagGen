@@ -55,6 +55,7 @@ internal static partial class Checks
 
         await Do("저장", () => workbench.SaveCommand.Execute(null), _window);
         Expect("저장됨", workbench.Document.ChangeCount == 0);
+        await NavigateAsync(workbench);
 
         await Do("비슷한 그림 찾기", async () => _similar = await workbench.SearchSimilarAsync(workbench.Document.Meta.KeptTogether), _window);
         Expect("두 장씩 묶음", _similar!.Count == FakeData.Cards / 2, $"{_similar.Count}묶음");

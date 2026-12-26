@@ -105,6 +105,57 @@ public class ReadablePagesTests
         Assert.False(ReadablePages.Unfinished(new ImageReading { Scene = "s" }));   // 이 기능 전에 읽은 것은 끝난 것
     }
 
+    // 묘사 길이(설계 2026-12-27 N): 고른 길이와 다른 길이로 물은 묘사는 다르게 읽은 것 — 묘사 단계만 다시. 표시 전에 읽은 것은 그때 묻던 짧게로 본다.
+    // 길이를 주지 않으면 길이는 보지 않는다(예전 부름 그대로).
+    [Fact]
+    public void Needs_DescribedAtAnotherLength_RedoesOnlyTheDescription()
+    {
+        var caption = new ReadMode("qwen3.5-9b", Caption: true);
+        var joy = Read("qwen3.5-9b", ReadMode.CaptionId);
+        Assert.Equal(new ReadNeeds(Qwen: false, Caption: true), ReadablePages.Needs(joy, caption, ImagesKind.Story, SceneLength.Detailed));
+        Assert.False(ReadablePages.Needs(joy, caption, ImagesKind.Story, SceneLength.Short).Any);
+        Assert.False(ReadablePages.Needs(joy, caption, ImagesKind.Story).Any);
+        joy.DescribedAs = SceneLength.Detailed;
+        Assert.False(ReadablePages.Needs(joy, caption, ImagesKind.Story, SceneLength.Detailed).Any);
+        Assert.Equal(new ReadNeeds(Qwen: false, Caption: true), ReadablePages.Needs(joy, caption, ImagesKind.Separate, SceneLength.Full));
+
+        var qwen = Read("qwen3-vl-8b", "qwen3-vl-8b");
+        qwen.DescribedAs = SceneLength.Short;
+        Assert.Equal(new ReadNeeds(Qwen: true, Caption: false), ReadablePages.Needs(qwen, Mode, ImagesKind.Story, SceneLength.Detailed));
+        Assert.Equal(new ReadNeeds(Qwen: true, Caption: false), ReadablePages.Needs(qwen, Mode, ImagesKind.Separate, SceneLength.Detailed));
+        Assert.False(ReadablePages.Needs(qwen, Mode, ImagesKind.Story, SceneLength.Short).Any);
+        Assert.Equal(default, ReadablePages.Needs(qwen, ReadMode.JoyCaptionOnly, ImagesKind.Story, SceneLength.Full));
+        // 이어지는 작품 + JoyCaption: 대사는 읽은 모델 그대로면 다시 읽지 않는다 — 길이는 묘사만의 일
+        Assert.Equal(new ReadNeeds(Qwen: false, Caption: true), ReadablePages.Needs(Read("qwen3.5-9b", ReadMode.CaptionId), caption, ImagesKind.Story, SceneLength.Full));
+    }
+
+    [Fact]
+    public void Plan_AnotherLength_IsDifferent_AndRereadOnlyWhenAsked()
+    {
+        var shortly = Img("short", @"C:\x\short.png");
+        shortly.Reading = Read("qwen3-vl-8b", "qwen3-vl-8b");
+        var detailed = Img("detailed", @"C:\x\detailed.png");
+        detailed.Reading = Read("qwen3-vl-8b", "qwen3-vl-8b");
+        detailed.Reading.DescribedAs = SceneLength.Detailed;
+        var meta = new WorkbenchMeta { Images = { shortly, detailed } };
+        var plan = ReadablePages.Plan(meta, _ => true, rereadAll: false, Mode, ImagesKind.Story, size: SceneLength.Detailed);
+        Assert.Equal(new[] { "detailed", "short" }, plan.AlreadyRead.Select(i => i.DisplayName));
+        Assert.Equal(new[] { "short" }, plan.Different.Select(i => i.DisplayName));
+        var again = ReadablePages.Plan(meta, _ => true, rereadAll: false, Mode, ImagesKind.Story, rereadDifferent: true, size: SceneLength.Detailed);
+        Assert.Equal(new[] { "short" }, again.ToRead.Select(i => i.DisplayName));
+        Assert.Empty(ReadablePages.Plan(meta, _ => true, rereadAll: false, Mode, ImagesKind.Story).Different);
+
+        // 기록에 남는다(작업대 부가 파일) — 계산한 길이는 쓰지 않는다
+        var json = System.Text.Json.JsonSerializer.Serialize(detailed.Reading, DanbooruTagGen.Core.Persistence.JsonStore.Options);
+        Assert.DoesNotContain("describedLength", json);
+        var back = System.Text.Json.JsonSerializer.Deserialize<ImageReading>(json, DanbooruTagGen.Core.Persistence.JsonStore.Options)!;
+        Assert.Equal(SceneLength.Detailed, back.DescribedAs);
+        Assert.Equal(SceneLength.Detailed, back.Copy().DescribedLength);
+        var old = System.Text.Json.JsonSerializer.Deserialize<ImageReading>("{\"scene\":\"s\"}", DanbooruTagGen.Core.Persistence.JsonStore.Options)!;
+        Assert.Null(old.DescribedAs);
+        Assert.Equal(SceneLength.Short, old.DescribedLength);
+    }
+
     private static AnalyzedImage Img(string name, string? path, bool read = false)
     {
         var img = TagJudgeTests.Image(name);

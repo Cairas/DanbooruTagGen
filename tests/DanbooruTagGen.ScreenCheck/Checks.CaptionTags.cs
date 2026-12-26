@@ -18,7 +18,7 @@ internal static partial class Checks
     private static async Task CaptionTagsAsync(WorkbenchViewModel workbench, WorkJobViewModel job)
     {
         Section("JoyCaption에 태그: 첫 창");
-        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: true), null), 560, 760);
+        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, _, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: true), null), 560, 760);
         await Do("창 열기", dialog.Show, dialog);
         CheckBox Box(string text) => Find<CheckBox>(dialog).Single(c => c.Content is TextBlock t && t.Text.StartsWith(text, StringComparison.Ordinal));
         var tags = Box(ReadKindDialog.CaptionTagsText);
@@ -26,12 +26,12 @@ internal static partial class Checks
         Expect("JoyCaption을 쓰면 켜져 있고 누를 수 있음", tags is { IsChecked: true, IsEnabled: true });
         await Do("JoyCaption 끄기", () => joy.IsChecked = false, dialog);
         Expect("JoyCaption을 안 쓰면 회색(고른 것은 남음)", tags is { IsChecked: true, IsEnabled: false });
-        await Do("JoyCaption만 고르기", () => Find<ComboBox>(dialog).Single().SelectedIndex = LlmModels.Writers.Count, dialog);
+        await Do("JoyCaption만 고르기", () => ModelBox(dialog).SelectedIndex = LlmModels.Writers.Count, dialog);
         Expect("JoyCaption만이면 누를 수 있음", tags.IsEnabled);
-        await Do("글 모델 + JoyCaption · 태그 끄기", () => { Find<ComboBox>(dialog).Single().SelectedIndex = 0; joy.IsChecked = true; tags.IsChecked = false; }, dialog);
+        await Do("글 모델 + JoyCaption · 태그 끄기", () => { ModelBox(dialog).SelectedIndex = 0; joy.IsChecked = true; tags.IsChecked = false; }, dialog);
         await Do("[시작]", () => Find<Button>(dialog).Single(b => b.Content as string == "시작").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), _window);
         Expect("[시작]에 실림", dialog.Result is { CaptionTags: false }, $"{dialog.Result?.CaptionTags}");
-        var off = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: true), null, captionTags: false), 560, 760);
+        var off = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, _, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: true), null, captionTags: false), 560, 760);
         await Do("지난번에 끈 창", off.Show, off);
         Expect("끈 것이 남음", Find<CheckBox>(off).Single(c => c.Content is TextBlock t && t.Text == ReadKindDialog.CaptionTagsText).IsChecked == false);
         off.Close();

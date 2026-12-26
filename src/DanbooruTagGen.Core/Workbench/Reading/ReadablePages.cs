@@ -42,27 +42,31 @@ public static class ReadablePages
     public static bool Unfinished(ImageReading reading) =>
         reading.ReadBy.Length > 0 && reading.DescribedBy != reading.ReadBy && reading.DescribedBy != ReadMode.CaptionId;
 
-    /// <summary>그 그림을 <paramref name="mode"/>로 읽으려면 모자란 단계. 서로 다른 그림은 그림 속 글 · 줄거리를 쓰지 않으므로 장면을 누가 썼는지만 본다.</summary>
-    public static ReadNeeds Needs(ImageReading? reading, ReadMode mode, ImagesKind kind)
+    /// <summary>그 그림을 <paramref name="mode"/>로 읽으려면 모자란 단계. 서로 다른 그림은 그림 속 글 · 줄거리를 쓰지 않으므로 장면을 누가 썼는지만 본다.
+    /// <paramref name="size"/>(설계 2026-12-27 N): 주면 묘사를 그와 다른 길이로 물었을 때도 묘사 단계가 모자란다(대사 · 줄거리는 그대로). null이면 길이는 보지 않는다.</summary>
+    public static ReadNeeds Needs(ImageReading? reading, ReadMode mode, ImagesKind kind, SceneLength? size = null)
     {
         if (mode.Direct) return default;   // 문장 단계가 그림을 바로 본다
-        bool caption = mode.Caption && reading?.DescribedBy != ReadMode.CaptionId;
+        bool resized = reading is not null && size is { } want && reading.DescribedLength != SceneLengths.Known(want);
+        bool caption = mode.Caption && (reading?.DescribedBy != ReadMode.CaptionId || resized);
         bool qwen = kind == ImagesKind.Separate
-            ? !mode.Caption && reading?.DescribedBy != mode.Model
-            : reading is null || reading.ReadBy != mode.Model || (!mode.Caption && reading.DescribedBy != mode.Model);
+            ? !mode.Caption && (reading?.DescribedBy != mode.Model || resized)
+            : reading is null || reading.ReadBy != mode.Model || (!mode.Caption && (reading.DescribedBy != mode.Model || resized));
         return new ReadNeeds(qwen, caption);
     }
 
     /// <summary><paramref name="rereadAll"/>이면 읽은 것도 원본이 있으면 다시 읽는다. <paramref name="rereadDifferent"/>면 다르게 읽은 것만 원본이 있으면 다시 읽는다.
-    /// 읽다 만 그림(<see cref="Unfinished"/>)은 원본이 있으면 늘 이어 읽는다. 원본이 없어진 읽은 이미지는 기록을 그대로 쓴다. 카드에 연결됐는지는 보지 않는다(줄거리에는 모든 쪽이 필요하다).</summary>
-    public static ReadablePlan Plan(WorkbenchMeta meta, Func<string, bool> fileExists, bool rereadAll, ReadMode mode, ImagesKind kind, bool rereadDifferent = false)
+    /// 읽다 만 그림(<see cref="Unfinished"/>)은 원본이 있으면 늘 이어 읽는다. 원본이 없어진 읽은 이미지는 기록을 그대로 쓴다. 카드에 연결됐는지는 보지 않는다(줄거리에는 모든 쪽이 필요하다).
+    /// <paramref name="size"/>: 묘사 길이도 견준다(<see cref="Needs"/>).</summary>
+    public static ReadablePlan Plan(WorkbenchMeta meta, Func<string, bool> fileExists, bool rereadAll, ReadMode mode, ImagesKind kind, bool rereadDifferent = false,
+        SceneLength? size = null)
     {
         var ordered = meta.Images.OrderBy(i => i.DisplayName, Comparer<string>.Create(PageOrder.Compare)).ToList();
         List<AnalyzedImage> toRead = new(), read = new(), missing = new(), different = new();
         foreach (var image in ordered)
         {
             bool available = !string.IsNullOrEmpty(image.SourcePath) && fileExists(image.SourcePath);
-            bool differs = image.Reading is not null && Needs(image.Reading, mode, kind).Any;
+            bool differs = image.Reading is not null && Needs(image.Reading, mode, kind, size).Any;
             if (image.Reading is not null && !(available && (rereadAll || Unfinished(image.Reading) || (rereadDifferent && differs))))
             {
                 read.Add(image);

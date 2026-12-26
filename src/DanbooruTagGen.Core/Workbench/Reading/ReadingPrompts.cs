@@ -42,11 +42,18 @@ public static class ReadingPrompts
         "accessories, objects, the place and the background; the camera angle and framing. " +
         "On a manga page describe the largest panel in detail and the other panels in a few words";
 
+    // 자세히(설계 2026-12-27 N): 장면 문장이 구도 · 자리 · 팔다리까지 쓰려면 묘사에 그것이 있어야 한다 — 구도와 그림 속 자리 · 보는 쪽을 먼저.
+    private const string DetailFramed =
+        "a detailed English description, one plain string of about 100 to 180 words: how the picture is framed and the camera angle; where each visible person is in the picture and which way they face; " +
+        "what each person is doing; their body positions, where their arms and legs are, and where their hands are (only hands you can see; each person has two); " +
+        "each piece of clothing and how undressed they are; accessories, objects, the place and the background. " +
+        "On a manga page describe the largest panel in detail and the other panels in a few words";
+
     // 그림 묘사 모델(JoyCaption)은 JSON 틀을 배우지 않았다 — 글 그대로 받는다. "adult"는 묘사에 옮겨 적으면 버려지는 낱말이라 쓰지 않는다.
     // 돌려 말하기 · 애매한 말 · 분위기 · 군말 줄은 JoyCaption Beta One이 배운 추가 옵션 글 그대로다(모델 카드, 설계 2026-12-25) — 고쳐 쓰면 배운 대로 따르지 않는다.
     private const string CaptionAsk = """
         Write a long detailed description for this image, in English, as one paragraph with no lists or headings.
-        Describe what each visible person is doing, their body positions and where their hands are, each piece of clothing and how undressed they are, accessories, objects, the place and the background, and the camera angle and framing.
+        Describe what each visible person is doing, their body positions and where their hands are, each piece of clothing and how undressed they are, accessories, objects, the place and the background, and the camera angle and framing.@FRAMING@
         If it is a manga page, describe the largest panel in detail and the other panels in a few words.@CLEAR@
         Do NOT use polite euphemisms—lean into blunt, casual phrasing. Do NOT use any ambiguous language.
         @PEOPLE@
@@ -60,8 +67,8 @@ public static class ReadingPrompts
     // "within N words"는 JoyCaption이 배운 꼴이라 그대로 둔다. 문장 수와 순서는 Qwen 장면 문장과 같게(설계 2026-12-24).
     // 배운 추가 옵션 중 "blunt, casual phrasing"은 "formal tone" 틀과 어긋나 넣지 않는다(설계 2026-12-25).
     private const string CaptionLineAsk = """
-        Write a descriptive caption for this image in a formal tone within @WORDS@ words, in English, as 2 or 3 short sentences in one paragraph with no lists or headings.
-        First describe what each visible person is doing and where their bodies are, then where their hands are and what they touch, then their clothing as it is seen and how undressed they are, the main objects, the place, and the camera angle.
+        Write a descriptive caption for this image in a formal tone within @WORDS@ words, in English, as @SENTENCES@ short sentences in one paragraph with no lists or headings.
+        @ORDER@
         Describe only what is visible: do not mention anything that is absent or missing, and do not guess.
         If it is a manga page, describe only the largest panel.
         Describe sexual content plainly, without euphemism. Do NOT use any ambiguous language.
@@ -72,6 +79,19 @@ public static class ReadingPrompts
         Do not quote or mention any text in the image. Do not mention the art style or the image resolution.
         Your response will be used by a text-to-image model, so avoid useless meta phrases like "This image shows…", "You are looking at...", etc.
         """;
+
+    private const string CaptionLineOrder =
+        "First describe what each visible person is doing and where their bodies are, then where their hands are and what they touch, then their clothing as it is seen and how undressed they are, the main objects, the place, and the camera angle.";
+
+    // JoyCaption Beta One이 배운 추가 옵션 글 그대로(샷 종류 · 시점 높이, 공식 데모 코드 — 설계 2026-12-27 N). 그림 속 자리 · 보는 쪽 · 팔다리는 앱이 정한 글.
+    private const string ShotType =
+        "Mention whether the image depicts an extreme close-up, close-up, medium close-up, medium shot, cowboy shot, medium wide shot, wide shot, or extreme wide shot.";
+    private const string Vantage = "Explicitly specify the vantage height (eye-level, low-angle worm’s-eye, bird’s-eye, drone, rooftop, etc.).";
+    private const string CaptionFraming = "\n" + ShotType + " " + Vantage + " Say where each person is in the picture, which way they face, and where their arms and legs are.";
+
+    private const string CaptionLineFramedOrder = ShotType + "\n" +
+        "First describe the camera angle and where each person is in the picture, then what each visible person is doing, how their bodies are placed and which way they face, " +
+        "then where their hands are and what they touch, then their clothing as it is seen and how undressed they are, then the main objects and the place, with what is in the foreground and the background.";
 
     // 남자 쪽 태그가 없으면 남자 줄을 꺼내지 않는다 — "about the man/men: -"만으로도 없는 남자를 지어냈다(설계 2026-12-25 D).
     private const string HintNote = """
@@ -171,6 +191,44 @@ public static class ReadingPrompts
         }
         """;
 
+    // 자세히 · 아주 자세히(설계 2026-12-27 N — 사용자: "글이 너무 짧고 그림을 60%쯤만 따른다"): 차례를 못 박는다 — 구도 · 그림 속 자리 → 그녀의 몸 놓임 · 보는 쪽 · 팔다리
+    // → 다른 사람마다 한 문장(자리와 하는 일) → 손 → 옷 → 소품 → 장소(앞 · 뒤). Anima 안내: 첫 문장은 사람을 그림 안에 두고, 사람마다 한 문장, 위치 말(left · right · foreground)이 통한다.
+    // 켜진 축이 고르는 칸은 뺀다(@FRAME@ · @BODY@ · @PLACES@ — Fill). 혼자인 그림이면 다른 사람 문장을 꺼내지 않는다(@OTHERS@).
+    private const string LineFramedAsk = """
+        Story premise (it is already in every prompt, do not repeat it): @PREMISE@
+
+        One page of this story:
+        dialogue/narration: @TEXT@
+        picture: @SCENE@@SEEN@@TAGS@@CAST@@GLOSS@
+
+        Reply with JSON only:
+        {
+         "nude_or_sex": true only if the main picture shows the woman's bare breasts or genitals, or a sexual act; a kiss, a clothed touch, or a page that is mostly other people talking is false,
+         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment, in this order. @FRAME@what she is doing@BODY@.@OTHERS@ Then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see). Then what she wears as it is seen (name what is bare rather than what is missing),@EXPRESSION@ notable props and where they are, and anything she does toward the camera or the viewer. Last, the place: what is around her, in front of her and behind her. Use plain, concrete words, and @PLACES@. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. @ADULT@ If false: empty string",
+         "line_ko": "the same sentence in Korean, or empty string"
+        }
+        """;
+
+    private const string PictureFramedAsk = """
+        The picture stands on its own; it has nothing to do with any other picture.
+        picture: @SCENE@@SEEN@@TAGS@@CAST@@GLOSS@
+
+        Reply with JSON only:
+        {
+         "line": "@LENGTH@ telling an image generator what to draw, in this order. @FRAME@who she is and what she is doing@BODY@.@OTHERS@ Then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see). Then what she wears as it is seen (name what is bare rather than what is missing) and how undressed she is,@EXPRESSION@ and notable props. Last, the place: what is around her, in front of her and behind her. Use plain, concrete words, and @PLACES@. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. @ADULT@",
+         "line_ko": "the same sentence in Korean"
+        }
+        """;
+
+    private const string Framed =
+        "First how the picture is framed (close-up, upper body, cowboy shot, full body or a wide view), the camera angle, and where she is in the picture. Next, ";
+    private const string BodyPlaced =
+        ": how her body is placed (standing, sitting, kneeling, lying on her back, front or side, bent over), which way she faces, and where her arms and legs are";
+    private const string OthersOwn =
+        " Then give each other person who is in the picture a sentence of their own: where they are in relation to her and what they do to her.";
+    private const string InPicture = "say where things are in the picture (left, right, center, foreground, background)";
+    private const string ToHer = "say where things are in relation to her";
+
     // 남자 쪽 생김새는 막지 않는다(상대가 어떤 사람인지가 컨셉일 수 있다).
     private const string NoLooks =
         "Do not describe the woman's looks - hair colour or style, eye colour, skin colour, body type, or non-human features " +
@@ -244,18 +302,23 @@ public static class ReadingPrompts
     private const string Seen =
         "\nThe picture itself is attached. This description was written by another model and can be wrong: where the two disagree, follow the picture.";
 
-    /// <summary>장면 문장 길이(사용자 결정 2026-12-24): 짧은 문장 2~3개, 한 문장 <see cref="SentenceWords"/>낱말 이하,
-    /// 합쳐 이어지는 작품 <see cref="StoryWords"/> · 서로 다른 그림과 JoyCaption만 <see cref="PictureWords"/>낱말(전제가 따로 없어 더 담는다).</summary>
-    public const int StoryWords = 50, PictureWords = 60, SentenceWords = 25;
+    /// <summary>한 문장의 낱말 한도. 문장 수와 합친 한도는 고른 길이(<see cref="SceneLength"/>)가 정한다 — 짧게는 예전(사용자 결정 2026-12-24) 그대로
+    /// 2~3문장, 이어지는 작품 50 · 서로 다른 그림과 JoyCaption만 60낱말(전제가 따로 없어 더 담는다).</summary>
+    public const int SentenceWords = 25;
 
     // 없는 것을 말하면 그림 모델이 그것을 그려 넣는다(docs/tagqna-tips.md) — 보이는 것만, 추측 없이.
     private const string Plain = "Do not say what is absent (not, no, without, nothing) and do not guess (seems, appears, maybe, possibly).";
 
-    private static string Length(int words) => $"2 or 3 short English sentences (each at most {SentenceWords} words, at most {words} words in total)";
+    private static string Length(SceneLength size, bool story) =>
+        $"{size.Sentences()} short English sentences (each at most {SentenceWords} words, at most {size.Words(story)} words in total)";
 
     /// <summary>말로 고치기에 줄 "무엇을 쓰는 글인지"(장면 문장의 꼴과 길이). <paramref name="story"/>: 이어지는 작품.</summary>
-    public static string SceneRequest(bool story) =>
-        $"this picture's scene, as 2 or 3 short sentences of at most {(story ? StoryWords : PictureWords)} words in total"; 
+    public static string SceneRequest(bool story, SceneLength size = SceneLengths.Default) =>
+        $"this picture's scene, as {size.Sentences()} short sentences of at most {size.Words(story)} words in total";
+
+    internal static int Words(string text) => text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+
+    private static string Count(string text) => Words(text).ToString(global::System.Globalization.CultureInfo.InvariantCulture);
 
     // 자동 다듬기(설계 2026-12-24): 문제 낱말을 짚어 주고 그것만 고치게 한다 — 통째로 다시 쓰면 처음 문장의 자세한 것을 잃는다.
     private const string FixAsk = """
@@ -267,14 +330,31 @@ public static class ReadingPrompts
 
         Problems:
         @PROBLEMS@
-        Do not add any person, object or action that the picture description does not show. Write @LENGTH@ in plain, concrete words.
+        Do not add any person, object or action that the picture description does not show. @KEEP@Write @LENGTH@ in plain, concrete words.
         @ADULT@
         Reply with JSON only:
         {"line": "the fixed text"}
         """;
 
+    // 고치기는 문제 낱말만 고치라고 해도 문장째 줄여 왔다 — 사용자가 본 "고치면 글이 너무 짧다"(2026-12-27). 지금 낱말 수를 짚고, 뺀 자리는 그림의 것으로 채우게 한다.
+    // 너무 길어 줄이라고 할 때는 넣지 않는다.
+    private const string KeepLength =
+        "Keep the text about as long as it is now (about @COUNT@ words): where you take something out, use those words to say more exactly what the picture shows there. ";
+
+    // 짧게 온 답을 버린 뒤의 질문에만 붙인다(못 쓰는 낱말을 짚는 것과 같은 때에 — Avoid).
+    private const string LongerAsk =
+        "\nYour last answer was too short (@GOT@ words). Write about @WANT@ words: keep every detail of the text that the picture shows, and describe what is there instead of leaving parts out.";
+
+    /// <summary>짧아서 버린 답(<paramref name="got"/>낱말) 뒤의 질문 끝에 붙일 줄 — <paramref name="want"/>낱말쯤 쓰게.</summary>
+    public static string Longer(int got, int want) => LongerAsk
+        .Replace("@GOT@", got.ToString(global::System.Globalization.CultureInfo.InvariantCulture))
+        .Replace("@WANT@", want.ToString(global::System.Globalization.CultureInfo.InvariantCulture));
+
+    /// <summary>여러 줄을 함께 보낼 때의 크기 어림에 더할 몫 — 짧아서 다시 묻는 질문(<see cref="Longer"/>)까지 덮는다.</summary>
+    public static readonly string LongerReserve = Longer(999, 999);
+
     // [남자 빼고 고치기](설계 2026-12-25 D): 문장만 보고 다듬으면 남는 것이 적어 짧아지고 표현이 바뀌었다 — 그림 설명(그림도 보고 받은 줄이면 그림)과 함께,
-    // 남자 몫만 빼고 나머지는 같은 순서 · 같은 말로, 빈 낱말은 그녀가 하는 일 · 몸의 자리에 쓰게 한다.
+    // 남자 몫만 빼고 나머지는 같은 순서 · 같은 말로, 빈 낱말은 그녀가 하는 일 · 몸의 자리에 쓰게 한다(지금 낱말 수를 짚는다 — 설계 2026-12-27 N).
     private const string DropManAsk = """
         Below is the description of one picture and the English text written from it for an image generator.
         There is no man in this picture: the text, and maybe the description too, wrongly describe one.@SEEN@
@@ -284,7 +364,7 @@ public static class ReadingPrompts
 
         Rewrite the text without the man: take out the man, his body and hands, and everything only he does.
         Keep everything else as it is - her action, pose, clothing, props, the place and the camera - in the same order and with the same words where you can.
-        Use the words you free up to describe more exactly what she does and how her body is placed, as the picture shows, so the text stays about as long.
+        Use the words you free up to describe more exactly what she does and how her body is placed, as the picture shows, so the text stays about as long (about @COUNT@ words).
         Do not add any person or object that the picture does not show. Write @LENGTH@ in plain, concrete words.
         @ADULT@
         Reply with JSON only:
@@ -292,12 +372,13 @@ public static class ReadingPrompts
         """;
 
     /// <summary>[남자 빼고 고치기]: <paramref name="line"/>에서 남자만 빼게 한다. <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것),
-    /// <paramref name="seen"/>: 그림을 함께 싣는다(설명과 다르면 그림을 따르게). 길이 규칙은 장면 문장과 같다(<paramref name="words"/>낱말).</summary>
-    public static string DropMan(string scene, string line, int words, PictureCast? cast = null, bool seen = false) => DropManAsk
+    /// <paramref name="seen"/>: 그림을 함께 싣는다(설명과 다르면 그림을 따르게). 길이 규칙은 장면 문장과 같다(<paramref name="size"/>, <paramref name="story"/>).</summary>
+    public static string DropMan(string scene, string line, SceneLength size, bool story, PictureCast? cast = null, bool seen = false) => DropManAsk
         .Replace("@SEEN@", seen ? Seen : "")
         .Replace("@CAST@", CastNote(cast))
         .Replace("@ADULT@", AdultWomen)
-        .Replace("@LENGTH@", Length(words))
+        .Replace("@LENGTH@", Length(size, story))
+        .Replace("@COUNT@", Count(line))
         .Replace("@SCENE@", string.IsNullOrWhiteSpace(scene) ? "(none)" : scene.Trim())
         .Replace("@LINE@", line.Trim());
 
@@ -315,12 +396,13 @@ public static class ReadingPrompts
     // 그림과 맞대보기(설계 2026-12-26 E)가 짚은 곳 — 그림을 함께 싣는다(seen).
     private const string FixUnseen = "- It describes things the picture does not show: @WORDS@. Take them out, or change them to what the picture shows.";
 
-    /// <summary>자동 다듬기: <paramref name="line"/>의 문제 낱말(<paramref name="issues"/>)만 고치게 한다. 길이 규칙은 장면 문장과 같다(<paramref name="words"/>낱말).
+    /// <summary>자동 다듬기: <paramref name="line"/>의 문제 낱말(<paramref name="issues"/>)만 고치게 한다. 길이 규칙은 장면 문장과 같다(<paramref name="size"/>, <paramref name="story"/>) —
+    /// 너무 길지 않으면 지금 낱말 수를 지키게 한다.
     /// <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것) — 묘사에 없는 것을 더하지 않게.
     /// <paramref name="unseen"/>: 그림과 맞대보기가 짚은 곳(문장에서 베낀 말), <paramref name="seen"/>: 그림을 함께 싣는다(설명과 다르면 그림을 따르게).
     /// 둘 다 없으면 질문은 전과 같다.</summary>
-    public static string Fix(string scene, string line, LineIssues issues, int words, PictureCast? cast = null, IReadOnlyList<string>? unseen = null, bool seen = false) =>
-        FixWith(scene, line, ProblemLines(issues, unseen), words, cast, seen);
+    public static string Fix(string scene, string line, LineIssues issues, SceneLength size, bool story, PictureCast? cast = null, IReadOnlyList<string>? unseen = null, bool seen = false) =>
+        FixWith(scene, line, ProblemLines(issues, unseen), size, story, cast, seen);
 
     // [문제 고치기](설계 2026-12-26 F)만 쓰는 줄 — 태거에 없는 남자 · 사람 수보다 많은 손 · 너무 긴 글.
     private const string FixMan =
@@ -333,14 +415,14 @@ public static class ReadingPrompts
 
     /// <summary>[문제 고치기](설계 2026-12-26 F): 줄의 지금 문제(<paramref name="problems"/>)를 모두 짚어 그것만 고치게 한다. 질문의 틀은 자동 다듬기와 같다 —
     /// 문제 낱말 · 그림에 없는 곳뿐이면 그 질문과 똑같다.</summary>
-    public static string Fix(string scene, string line, LineProblems problems, int words, PictureCast? cast = null, bool seen = false)
+    public static string Fix(string scene, string line, LineProblems problems, SceneLength size, bool story, PictureCast? cast = null, bool seen = false)
     {
         var lines = ProblemLines(problems.Issues, problems.Unseen);
         if (problems.Man) lines.Add(FixMan);
         if (problems is { HandsOver: > 0, Persons: int persons })
             lines.Add(FixHands.Replace("@PEOPLE@", persons == 1 ? "the one person" : $"the {persons} people").Replace("@HANDS@", problems.Hands.ToString()));
         if (problems.TooLong) lines.Add(FixLong.Replace("@COUNT@", problems.Words.ToString()));
-        return FixWith(scene, line, lines, words, cast, seen);
+        return FixWith(scene, line, lines, size, story, cast, seen);
     }
 
     private static string Quoted(IReadOnlyList<string> found) =>
@@ -374,12 +456,13 @@ public static class ReadingPrompts
         return problems;
     }
 
-    private static string FixWith(string scene, string line, List<string> problems, int words, PictureCast? cast, bool seen)
+    private static string FixWith(string scene, string line, List<string> problems, SceneLength size, bool story, PictureCast? cast, bool seen)
     {
         return Adult(FixAsk, cast)
             .Replace("@SEEN@", seen ? Seen : "")
             .Replace("@CAST@", CastNote(cast))
-            .Replace("@LENGTH@", Length(words))
+            .Replace("@KEEP@", Words(line) > size.MostWords() ? "" : KeepLength.Replace("@COUNT@", Count(line)))
+            .Replace("@LENGTH@", Length(size, story))
             .Replace("@PROBLEMS@", string.Join("\n", problems))
             .Replace("@SCENE@", string.IsNullOrWhiteSpace(scene) ? "(none)" : scene.Trim())
             .Replace("@LINE@", line.Trim());
@@ -399,10 +482,11 @@ public static class ReadingPrompts
     /// <param name="note">다시 읽을 때 사람이 적은 메모. 비면 넣지 않는다.</param>
     /// <param name="textOnly">대사 · 쪽 종류 · 줄거리만 묻는다(그림 묘사는 그림 묘사 모델이 한다). 태그 힌트는 묘사에만 쓰여 넣지 않는다.</param>
     /// <param name="faithful">그림대로 보강: 장면 묘사에 "확실히 보이는 것만", 태그 힌트에 "안 맞는 태그는 빼라"를 더한다. 대사만 읽기는 그대로.</param>
-    public static string Page(TagHintGroups? hints, string? note = null, bool textOnly = false, bool faithful = false)
+    /// <param name="size">장면 문장 길이 — 짧게가 아니면 구도 · 그림 속 자리 · 보는 쪽 · 팔다리까지 더 길게 묻는다(설계 2026-12-27 N).</param>
+    public static string Page(TagHintGroups? hints, string? note = null, bool textOnly = false, bool faithful = false, SceneLength size = SceneLengths.Default)
     {
         var ask = textOnly ? PageTextAsk
-            : PageAsk.Replace("@DETAIL@", Detail).Replace("@NOLOOKS@", NoLooks.Replace("Do not describe", "In \"scene\" do not describe"))
+            : PageAsk.Replace("@DETAIL@", Framing(size) ? DetailFramed : Detail).Replace("@NOLOOKS@", NoLooks.Replace("Do not describe", "In \"scene\" do not describe"))
                 .Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulScene : "");
         if (!string.IsNullOrWhiteSpace(note)) ask += "\n" + NoteLine + note.Trim();
         if (hints is null || textOnly) return ask;
@@ -418,12 +502,21 @@ public static class ReadingPrompts
     /// <summary>그림 묘사 모델(JoyCaption)에게: 길고 자세한 묘사 한 단락. 생김새 빼기와 나이 지시는 다른 질문과 같다.
     /// <paramref name="faithful"/>: 그림대로 보강 — 만화 쪽 줄 다음에 "확실히 보이는 것만"을 더한다.
     /// <paramref name="cast"/>: 그림 속 사람(태거) — 사람 줄을 거기에 맞춘다(설계 2026-12-25 D).
-    /// <paramref name="tags"/>: 그 그림의 태그 낱말(<see cref="TagHints.ForCaption"/>) — 비지 않으면 사람 줄 다음에 싣는다(설계 2026-12-26 E).</summary>
-    public static string Caption(bool faithful = false, PictureCast? cast = null, string tags = "") =>
-        CaptionAsk.Replace("@PEOPLE@", CaptionPeopleAndTags(cast, tags)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "");
+    /// <paramref name="tags"/>: 그 그림의 태그 낱말(<see cref="TagHints.ForCaption"/>) — 비지 않으면 사람 줄 다음에 싣는다(설계 2026-12-26 E).
+    /// <paramref name="size"/>: 짧게가 아니면 배운 옵션 글로 샷 종류 · 시점 높이를, 앱 글로 그림 속 자리 · 보는 쪽 · 팔다리를 더 묻는다(설계 2026-12-27 N).</summary>
+    public static string Caption(bool faithful = false, PictureCast? cast = null, string tags = "", SceneLength size = SceneLengths.Default) =>
+        CaptionAsk.Replace("@PEOPLE@", CaptionPeopleAndTags(cast, tags)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "")
+            .Replace("@FRAMING@", Framing(size) ? CaptionFraming : "");
 
-    /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen의 서로 다른 그림 문장과 같은 <see cref="PictureWords"/>낱말 이하(같은 조건으로 비교 — 설계 2026-12-22 · 12-24).</summary>
-    public static string CaptionLine(PictureCast? cast = null, string tags = "") => CaptionLineAsk.Replace("@WORDS@", PictureWords.ToString(global::System.Globalization.CultureInfo.InvariantCulture))
+    /// <summary>짧게(예전 질문 그대로)가 아닌가.</summary>
+    private static bool Framing(SceneLength size) => SceneLengths.Known(size) != SceneLength.Short;
+
+    /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen의 서로 다른 그림 문장과 같다(같은 조건으로 비교 — 설계 2026-12-22 · 12-24).
+    /// 짧게가 아니면 배운 샷 종류 옵션과 구도 · 자리부터의 차례로 묻는다(설계 2026-12-27 N).</summary>
+    public static string CaptionLine(PictureCast? cast = null, string tags = "", SceneLength size = SceneLengths.Default) => CaptionLineAsk
+        .Replace("@WORDS@", size.Words(story: false).ToString(global::System.Globalization.CultureInfo.InvariantCulture))
+        .Replace("@SENTENCES@", size.Sentences())
+        .Replace("@ORDER@", Framing(size) ? CaptionLineFramedOrder : CaptionLineOrder)
         .Replace("@PEOPLE@", CaptionPeopleAndTags(cast, tags)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside);
 
     public static string Facts(string notes, bool pictureMode) => FactsAsk
@@ -442,14 +535,16 @@ public static class ReadingPrompts
     /// <paramref name="tags"/>: 그 그림의 카드 · 고정 태그 낱말(<see cref="TagHints.Words"/>) — 비면 넣지 않는다.
     /// <paramref name="elsewhere"/>: 레시피의 켜진 축이 고르는 칸 — 문장에 쓰지 않는다(한 줄에서 부딪힌다).
     /// <paramref name="seen"/>: 그 그림을 함께 싣는다 — 묘사와 다르면 그림을 따르라고 한다.
-    /// <paramref name="cast"/>: 그림 속 사람(태거, 설계 2026-12-25 D) — 확신할 때만 말하고, 남자를 예로 드는 말은 남자가 있을 때만.</summary>
-    public static string Picture(string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false, PictureCast? cast = null) =>
-        Fill(PictureAsk.Replace("@LENGTH@", Length(PictureWords)), tags, elsewhere, " and their pose", seen, cast, scene).Replace("@SCENE@", scene);
+    /// <paramref name="cast"/>: 그림 속 사람(태거, 설계 2026-12-25 D) — 확신할 때만 말하고, 남자를 예로 드는 말은 남자가 있을 때만.
+    /// <paramref name="size"/>: 문장 길이 — 짧게는 예전 질문 그대로, 아니면 구도부터 차례를 정해 묻는다(설계 2026-12-27 N).</summary>
+    public static string Picture(string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false, PictureCast? cast = null,
+        SceneLength size = SceneLengths.Default) =>
+        Fill((Framing(size) ? PictureFramedAsk : PictureAsk).Replace("@LENGTH@", Length(size, story: false)), tags, elsewhere, " and their pose", seen, cast, scene).Replace("@SCENE@", scene);
 
-    /// <summary>이어지는 작품 한 쪽의 문장. <paramref name="seen"/>은 <see cref="Picture"/>와 같다.</summary>
+    /// <summary>이어지는 작품 한 쪽의 문장. <paramref name="seen"/> · <paramref name="size"/>는 <see cref="Picture"/>와 같다.</summary>
     public static string Line(string premise, string text, string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false,
-        PictureCast? cast = null) =>
-        Fill(LineAsk.Replace("@LENGTH@", Length(StoryWords)), tags, elsewhere, " and her pose", seen, cast, scene)
+        PictureCast? cast = null, SceneLength size = SceneLengths.Default) =>
+        Fill((Framing(size) ? LineFramedAsk : LineAsk).Replace("@LENGTH@", Length(size, story: true)), tags, elsewhere, " and her pose", seen, cast, scene)
             .Replace("@PREMISE@", premise)
             .Replace("@TEXT@", string.IsNullOrWhiteSpace(text) ? "(none)" : text)
             .Replace("@SCENE@", scene);
@@ -473,6 +568,11 @@ public static class ReadingPrompts
             .Replace("@PLAIN@", Plain)
             .Replace("@NOLOOKS@", NoLooks + " " + NoInside + WhoseFor(cast))
             .Replace("@POSE@", posed ? "" : pose)
+            // 자세히(설계 2026-12-27 N): 구도 축이면 구도 · 그림 속 자리를, 자세 · 체위 축이면 몸 놓임을 뺀다 — 한 줄에 둘이 되면 부딪힌다
+            .Replace("@FRAME@", camera ? "First " : Framed)
+            .Replace("@BODY@", posed || position ? "" : BodyPlaced)
+            .Replace("@OTHERS@", cast?.Kind == CastKind.WomanAlone ? "" : OthersOwn)
+            .Replace("@PLACES@", camera ? ToHer : InPicture)
             .Replace("@EXPRESSION@", expression ? "" : " her expression,")
             .Replace("@CAMERA@", camera ? "" : " the camera angle,")
             .Replace("@ELSEWHERE@", (expression ? NoExpression : "") + (camera ? NoCamera : "") + (posed ? NoPose : "") + (position ? NoPosition : ""));

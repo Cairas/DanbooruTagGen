@@ -104,15 +104,18 @@ public class ReadingParserTests
         foreach (var p in new[] { ReadingPrompts.Page(null), ReadingPrompts.Premise("{}"), ReadingPrompts.Line("pr", "", "sc"), ReadingPrompts.Picture("sc"), ReadingPrompts.Caption() })
             Assert.Contains("the woman's looks - hair colour or style, eye colour, skin colour, body type", p);
         Assert.Contains("In \"scene\" do not describe the woman's looks", ReadingPrompts.Page(null));
-        Assert.Contains("where, her expression, the camera angle, and anything", ReadingPrompts.Line("pr", "", "sc"));
-        Assert.Contains("notable props, her expression, the camera angle, and where.", ReadingPrompts.Picture("sc"));
-        foreach (var p in new[] { ReadingPrompts.Line("pr", "", "sc", "", Elsewhere.Expression), ReadingPrompts.Picture("sc", "", Elsewhere.Expression) })
-        {
-            Assert.DoesNotContain("her expression", p);
-            Assert.Contains("Do not describe her facial expression; it is chosen separately.", p);
-        }
-        Assert.Contains("where, the camera angle, and anything", ReadingPrompts.Line("pr", "", "sc", "", Elsewhere.Expression));
-        Assert.Contains("notable props, the camera angle, and where.", ReadingPrompts.Picture("sc", "", Elsewhere.Expression));
+        Assert.Contains("where, her expression, the camera angle, and anything", ReadingPrompts.Line("pr", "", "sc", size: SceneLength.Short));
+        Assert.Contains("notable props, her expression, the camera angle, and where.", ReadingPrompts.Picture("sc", size: SceneLength.Short));
+        Assert.Contains("(name what is bare rather than what is missing), her expression, notable props", ReadingPrompts.Line("pr", "", "sc"));
+        Assert.Contains("how undressed she is, her expression, and notable props.", ReadingPrompts.Picture("sc"));
+        foreach (var size in new[] { SceneLength.Short, SceneLength.Detailed })
+            foreach (var p in new[] { ReadingPrompts.Line("pr", "", "sc", "", Elsewhere.Expression, size: size), ReadingPrompts.Picture("sc", "", Elsewhere.Expression, size: size) })
+            {
+                Assert.DoesNotContain("her expression", p);
+                Assert.Contains("Do not describe her facial expression; it is chosen separately.", p);
+            }
+        Assert.Contains("where, the camera angle, and anything", ReadingPrompts.Line("pr", "", "sc", "", Elsewhere.Expression, size: SceneLength.Short));
+        Assert.Contains("notable props, the camera angle, and where.", ReadingPrompts.Picture("sc", "", Elsewhere.Expression, size: SceneLength.Short));
     }
 
     [Fact]
@@ -273,8 +276,8 @@ public class ReadingParserTests
     public void FixPrompt_SaysWhoIsInThePicture()
     {
         var issues = LineIssues.Of("She lies on her back, not moving.");
-        Assert.Contains("Only one person is in this picture: the woman.", ReadingPrompts.Fix("sc", "She lies on her back, not moving.", issues, 60, Alone));
-        Assert.DoesNotContain("Only one person", ReadingPrompts.Fix("sc", "She lies on her back, not moving.", issues, 60));
+        Assert.Contains("Only one person is in this picture: the woman.", ReadingPrompts.Fix("sc", "She lies on her back, not moving.", issues, SceneLength.Short, false, Alone));
+        Assert.DoesNotContain("Only one person", ReadingPrompts.Fix("sc", "She lies on her back, not moving.", issues, SceneLength.Short, false));
     }
 
     /// <summary>설계 D: "모든 손이 어디에" 하고 물으면 손을 지어낸다 — 보이는 손만, 한 사람에 둘.</summary>

@@ -70,6 +70,7 @@ public sealed partial class WorkbenchViewModel
             if (answer.Reading is not { } reading) return FixReply.Failed("모델의 답을 읽지 못했습니다 — 지금 내용을 둡니다.");
             if (reading.Scene.Trim().Length == 0) return FixReply.Failed("장면 설명 없이 답했습니다(표지 · 글만 있는 쪽 등) — 지금 내용을 둡니다.");
             reading.ReadBy = reading.DescribedBy = model;
+            reading.DescribedAs = owner._llm.SceneLength;
             return new FixReply(reading.Scene, "", reading.AdultFixed ? "새로 읽었습니다 — 못 쓰는 낱말은 고쳐 넣었습니다. 앞 판은 ↶로." : null, reading);
         }
 
@@ -87,6 +88,7 @@ public sealed partial class WorkbenchViewModel
             reading.Scene = caption.Scene;
             reading.SceneKo = "";
             reading.DescribedBy = ReadMode.CaptionId;
+            reading.DescribedAs = owner._llm.SceneLength;
             reading.AdultFixed = caption.AdultFixed;
             return new FixReply(caption.Scene, "", caption.AdultFixed ? "새로 묘사했습니다 — 못 쓰는 낱말이 든 문장은 고치거나 뺐습니다. 앞 판은 ↶로." : null, reading);
         }

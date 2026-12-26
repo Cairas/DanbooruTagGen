@@ -137,6 +137,7 @@ public sealed class ReadingWindow : Window
             AdultFixed = basis?.AdultFixed ?? false,
             ReadBy = basis?.ReadBy ?? "",
             DescribedBy = basis?.DescribedBy ?? "",
+            DescribedAs = basis?.DescribedAs,
         };
     }
 

@@ -146,7 +146,7 @@ public sealed partial class WorkbenchViewModel
         var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) { Direct = l.Text.Direct } : null;
         Func<Window, bool>? clear = Document.Meta.Images.Any(i => i.Reading is not null) || Document.Meta.LastAnalysis is not null ? AskClearReadings : null;
         if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear, _llm.LinesSeePicture, _llm.FaithfulReading, _llm.AutoMend,
-                _llm.CaptionTags, _llm.CheckWithPicture) is not { } start) return;
+                _llm.CaptionTags, _llm.CheckWithPicture, _llm.SceneLength) is not { } start) return;
         if (start.Reopen && last is { } reopen)
         {
             await ReopenAsync(reopen);
@@ -158,6 +158,7 @@ public sealed partial class WorkbenchViewModel
         _llm.AutoMend = start.Mend;
         _llm.CaptionTags = start.CaptionTags;
         _llm.CheckWithPicture = start.Check;
+        _llm.SceneLength = start.Length;
         if (start.Mode.Direct)
         {
             await DirectCoreAsync();
@@ -166,7 +167,7 @@ public sealed partial class WorkbenchViewModel
         _llm.UseWriter(start.Mode.Model);
         _llm.Caption = start.Mode.Caption;
         if (!LlmSetupDialog.EnsureReadyForReading(OwnerWindow, _llm, start.Mode.Caption)) { StatusText = "언어 모델이 준비되지 않아 문장 분석을 하지 않았습니다."; return; }
-        plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: start.Reread, start.Mode, start.Kind, start.RereadDifferent);
+        plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: start.Reread, start.Mode, start.Kind, start.RereadDifferent, start.Length);
         bool separate = start.Kind == ImagesKind.Separate;
         var missingNote = MissingNote(plan.Missing);
 
@@ -185,7 +186,7 @@ public sealed partial class WorkbenchViewModel
         try
         {
             if (plan.ToRead.Count > 0)
-                stopped = await ReadImagesAsync(plan.ToRead, start.Mode, start.Kind, again: start.Reread, readings, failures, job, status, cts.Token);
+                stopped = await ReadImagesAsync(plan.ToRead, start.Mode, start.Kind, again: start.Reread, readings, failures, job, status, cts.Token, start.Length);
             if (stopped is null)
             {
                 var pages = Pages(plan, readings);
@@ -248,16 +249,16 @@ public sealed partial class WorkbenchViewModel
     /// <summary>첫 창에 골라 둘 방식: JoyCaption만을 골라 두었으면 그것.</summary>
     internal ReadMode DialogMode() => _llm.Direct ? ReadMode.JoyCaptionOnly : CurrentMode();
 
-    /// <summary>첫 창의 수: 그 종류 · 방식으로 새로 읽을 그림, 이미 읽은 그림, 그 가운데 다르게 읽어 다시 읽을 수 있는 그림.
+    /// <summary>첫 창의 수: 그 종류 · 방식으로 새로 읽을 그림, 이미 읽은 그림, 그 가운데 다르게(다른 모델 · 예전 방식 · 다른 묘사 길이로) 읽어 다시 읽을 수 있는 그림.
     /// JoyCaption만이면 문장을 쓸 그림(카드에 이어진 것)과 나머지.</summary>
-    private ReadCounts CountReadable(ImagesKind kind, ReadMode mode)
+    private ReadCounts CountReadable(ImagesKind kind, ReadMode mode, SceneLength size)
     {
         if (mode.Direct)
         {
             int direct = DirectPages().Count;
             return new ReadCounts(direct, Document.Meta.Images.Count - direct, 0);
         }
-        var plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: false, mode, kind);
+        var plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: false, mode, kind, size: size);
         return new ReadCounts(plan.ToRead.Count, plan.AlreadyRead.Count, plan.Different.Count(i => i.SourcePath is { } p && File.Exists(p)));
     }
 
@@ -267,11 +268,11 @@ public sealed partial class WorkbenchViewModel
     /// <summary>그림 읽기(1단계): 그림마다 <paramref name="mode"/>에 모자란 단계(<see cref="ReadablePages.Needs"/>)만 — 고른 모델로 읽을 것을 먼저 다 읽고,
     /// 그다음 JoyCaption으로 묘사할 것을 묘사한다(모델은 한 번에 하나). JoyCaption을 켜면 고른 모델은 대사만 읽는다(장면은 묘사가 쓴다).
     /// 앞 단계가 멈추면 뒤 단계는 하지 않는다. <paramref name="again"/>: 모자란 것과 상관없이 모든 단계를 다시(전에 읽은 그림은 더 뜨겁게).
-    /// 멈춘 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 올린다.</summary>
+    /// 멈춘 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 올린다. <paramref name="size"/>: 묘사 길이도 견준다(다른 길이로 묘사한 그림은 묘사만 다시).</summary>
     internal async Task<string?> ReadImagesAsync(IReadOnlyList<AnalyzedImage> images, ReadMode mode, ImagesKind kind, bool again,
-        Dictionary<string, ImageReading> readings, List<string> failures, WorkJobViewModel job, IProgress<string> status, CancellationToken ct)
+        Dictionary<string, ImageReading> readings, List<string> failures, WorkJobViewModel job, IProgress<string> status, CancellationToken ct, SceneLength? size = null)
     {
-        var needs = images.Select(i => (Image: i, Needs: ReadablePages.Needs(again ? null : i.Reading, mode, kind))).ToList();
+        var needs = images.Select(i => (Image: i, Needs: ReadablePages.Needs(again ? null : i.Reading, mode, kind, size))).ToList();
         var read = needs.Where(n => n.Needs.Qwen).Select(n => n.Image).ToList();
         var describe = needs.Where(n => n.Needs.Caption).Select(n => n.Image).ToList();
         var threshold = Document.Meta.Settings.Threshold;
@@ -590,12 +591,17 @@ public sealed partial class WorkbenchViewModel
             streak = 0;
             if (reading is null) { failures.Add($"{image.DisplayName} — 모델의 답을 읽지 못했습니다"); continue; }
             reading.ReadBy = mode.Model;
-            if (!textOnly) reading.DescribedBy = mode.Model;
+            if (!textOnly)
+            {
+                reading.DescribedBy = mode.Model;
+                reading.DescribedAs = reader.Size;
+            }
             else if ((readings.TryGetValue(image.Id, out var had) ? had : image.Reading) is { } before)
             {
                 reading.Scene = before.Scene;
                 reading.SceneKo = before.SceneKo;
                 reading.DescribedBy = before.DescribedBy;
+                reading.DescribedAs = before.DescribedAs;
                 reading.AdultFixed |= before.AdultFixed;
             }
             readings[image.Id] = reading;
@@ -637,6 +643,7 @@ public sealed partial class WorkbenchViewModel
             reading.Scene = caption.Scene;
             reading.SceneKo = "";
             reading.DescribedBy = ReadMode.CaptionId;
+            reading.DescribedAs = reader.Size;
             reading.AdultFixed |= caption.AdultFixed;
             readings[image.Id] = reading;
         }
@@ -730,7 +737,7 @@ public sealed partial class WorkbenchViewModel
     private Func<ILlmChat, SentenceReading> LineReaderOf() => ReaderOf(WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context), CardTags());
 
     /// <summary>앱에서 문장 분석(<see cref="SentenceReading"/>)을 만드는 유일한 곳: 읽지 못한 답을 남기고(<see cref="LogUnreadable"/>),
-    /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>) · JoyCaption 태그(<see cref="LlmService.CaptionTags"/>)를 싣는다.
+    /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>) · JoyCaption 태그(<see cref="LlmService.CaptionTags"/>) · 장면 문장 길이(<see cref="LlmService.SceneLength"/>)를 싣는다.
     /// 장면 문장을 묻는 쪽은 <see cref="Reader"/>로 켜진 축 · 카드 태그도 함께.</summary>
     /// <param name="mend">고칠 문제 종류(없으면 첫 창에서 고른 것, <see cref="LlmService.AutoMend"/>).</param>
     internal SentenceReading NewReader(ILlmChat chat, Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null, IssueKinds? mend = null) =>
@@ -744,9 +751,10 @@ public sealed partial class WorkbenchViewModel
         var captionTags = _llm.CaptionTags ? CaptionTags() : null;
         bool faithful = _llm.FaithfulReading;
         var kinds = mend ?? _llm.AutoMend;
+        var size = _llm.SceneLength;
         return chat => new(chat)
         {
-            Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = casts, Log = LogUnreadable, Faithful = faithful, Mend = kinds, CaptionTagsOf = captionTags,
+            Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = casts, Log = LogUnreadable, Faithful = faithful, Mend = kinds, CaptionTagsOf = captionTags, Size = size,
         };
     }
 
@@ -981,7 +989,7 @@ public sealed partial class WorkbenchViewModel
     private IReadOnlyDictionary<string, IReadOnlyList<string>> Doubts(IReadOnlyList<ReviewRow> rows, IReadOnlyDictionary<string, IReadOnlyList<string>>? unseen)
     {
         var images = Document.Meta.Images.ToDictionary(i => i.Id, StringComparer.Ordinal);
-        var found = PictureLineCheck.Find(rows.Where(r => images.ContainsKey(r.ImageId)).Select(r => (images[r.ImageId], r.Fix.En)).ToList());
+        var found = PictureLineCheck.Find(rows.Where(r => images.ContainsKey(r.ImageId)).Select(r => (images[r.ImageId], r.Fix.En)).ToList(), _llm.SceneLength);
         var auto = rows.Where(r => r.Fix.Current.Source == FixSource.Auto).Select(r => r.ImageId).ToList();
         var left = unseen is not { Count: > 0 } ? []
             : rows.Select(r => (r.ImageId, Left: unseen.TryGetValue(r.ImageId, out var said) ? PictureCheck.Remaining(r.Fix.En, said) : []))

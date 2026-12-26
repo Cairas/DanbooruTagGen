@@ -113,7 +113,8 @@ public sealed partial class WorkbenchViewModel
         {
             bool premise = ReferenceEquals(row.Key, PremiseKey);
             WriterTarget target = premise ? new WriteToPremise() : owner.CardOf(row.Key as string) is { } card ? new WriteToCard(card) : new WriteToNewAxis();
-            return (target, premise ? "the premise of the story, one sentence" : ReadingPrompts.SceneRequest(story), premise ? PremiseMostWords : PictureLineCheck.MostWords);
+            var size = owner._llm.SceneLength;
+            return (target, premise ? "the premise of the story, one sentence" : ReadingPrompts.SceneRequest(story, size), premise ? PremiseMostWords : size.MostWords());
         }
 
         /// <summary>글 모델로 받는 줄이고 그림을 싣지 않는다(그림도 보고 받은 줄은 원본이 없을 때만 — 그때는 묘사만으로 받고 알린다).</summary>
@@ -182,7 +183,7 @@ public sealed partial class WorkbenchViewModel
     private ProblemJob? ProblemJobOf(PageNote page, bool story, IReadOnlyList<string>? unseen, string en)
     {
         var image = Document.Meta.Images.FirstOrDefault(i => i.Id == page.ImageId);
-        var problems = LineProblems.Of(en, image, unseen);
+        var problems = LineProblems.Of(en, image, unseen, _llm.SceneLength);
         return problems.Any ? new ProblemJob(page, en, problems, image, story, ReaderOf()) : null;
     }
 
@@ -204,7 +205,7 @@ public sealed partial class WorkbenchViewModel
         if (ProblemJobOf(page, story, unseen, en) is not { } job) return null;
         IReadOnlyList<string> missed = [MissingSource(page.Name)];
         var cast = job.Image is { } image ? PictureCast.Of(image) : PictureCast.Unknown;
-        return new PreparedFix(SentenceReading.FixProblemsCost(page, job.En, job.Problems, story, cast), (chat, token) => job.RunAsync(chat, null, missed, token));
+        return new PreparedFix(SentenceReading.FixProblemsCost(page, job.En, job.Problems, story, cast, _llm.SceneLength), (chat, token) => job.RunAsync(chat, null, missed, token));
     }
 
     /// <summary>[문제 고치기]의 답을 줄에(설계 2026-12-26 F · 2026-12-27): 다 고침 · 일부 고침(남은 것과 더 줄이지 못한 까닭) · 못 받음(물은 수와 까닭).</summary>
@@ -215,6 +216,7 @@ public sealed partial class WorkbenchViewModel
             return FixReply.Failed($"문제를 줄인 답을 받지 못했습니다({done.Asks}번 물음 · {MissText(done)}) — 원래 문장을 둡니다. [읽은 내용]에서 그림 설명을 고치거나 말로 고쳐 보세요.");
         var notes = new List<string>();
         if (done.Left.Any) notes.Add($"아직 남음: {string.Join(" · ", done.Left.Names)}({done.Asks}번 물어 더 줄이지 못함{(done.Miss == FixMiss.None ? "" : " · " + MissText(done))})");
+        if (done.Shrunk is { } shrunk) notes.Add($"글이 {shrunk.From}→{shrunk.To}낱말로 짧아졌습니다(길게 쓴 답을 받지 못함 — [다시 받기] · 말로 고치기로 늘릴 수 있음)");
         if (!picture) notes.Add(missed.Count > 0 ? $"그림을 싣지 못해 설명만으로 고쳤습니다({missed[0]})" : "그림 없이 설명만으로 고쳤습니다");
         if (line.Ko.Length == 0) notes.Add("뜻은 [뜻 받기]로");
         return new FixReply(line.En, line.Ko,
@@ -304,11 +306,12 @@ public sealed partial class WorkbenchViewModel
     {
         var readerOf = LineReaderOf();
         var image = Document.Meta.Images.FirstOrDefault(i => i.Id == page.ImageId);
+        var size = _llm.SceneLength;
         var work = RetryWork(readerOf, page, story, premise, previous, jpeg: null, mend);
         return new PreparedFix(readerOf(CostOnly.Chat).RetryCost(page, story, premise, previous), async (chat, token) =>
         {
             var reply = AnswerReply(await work(chat, token).ConfigureAwait(false));
-            return WithLeft(missing is null ? reply : WithMissed(reply, missing), image, unseen);
+            return WithLeft(missing is null ? reply : WithMissed(reply, missing), image, unseen, size);
         });
     }
 
@@ -330,13 +333,14 @@ public sealed partial class WorkbenchViewModel
     /// <summary>다시 받은 줄에 아직 남은 문제(<see cref="LineProblems"/> — ⚠와 같은 판단)를 알림 끝에 붙인다: [문제 고치기]로 그 곳만 고칠 수 있다고.
     /// 받지 못한 답 · 남은 것이 없는 답은 그대로.</summary>
     private FixReply WithLeft(FixReply reply, string imageId, IReadOnlyList<string>? unseen) =>
-        WithLeft(reply, Document.Meta.Images.FirstOrDefault(i => i.Id == imageId), unseen);
+        WithLeft(reply, Document.Meta.Images.FirstOrDefault(i => i.Id == imageId), unseen, _llm.SceneLength);
 
     /// <inheritdoc cref="WithLeft(FixReply, string, IReadOnlyList{string}?)"/>
-    private static FixReply WithLeft(FixReply reply, AnalyzedImage? image, IReadOnlyList<string>? unseen)
+    /// <param name="size">장면 문장 길이(너무 긴 글의 한도 — 화면 스레드에서 잡아 둔 것).</param>
+    private static FixReply WithLeft(FixReply reply, AnalyzedImage? image, IReadOnlyList<string>? unseen, SceneLength size)
     {
         if (reply.En is not { Length: > 0 } en) return reply;
-        var left = LineProblems.Of(en, image, unseen);
+        var left = LineProblems.Of(en, image, unseen, size);
         if (!left.Any) return reply;
         return reply with { Message = $"{reply.Message ?? FixRowViewModel.RetriedMessage} 아직 남음: {string.Join(" · ", left.Names)} — [문제 고치기]로 그 곳만 고칠 수 있습니다." };
     }
@@ -401,7 +405,7 @@ public sealed partial class WorkbenchViewModel
         return $"새로 받아 앱이 고쳤습니다{(what.Count > 0 ? $"({string.Join(" · ", what)})" : "")} — 앞 문장은 ↶로 돌아갑니다." + (noMeaning ? " 뜻은 [뜻 받기]로." : "");
     }
 
-    /// <summary>말로 고치기가 받는 전제의 낱말 한도 — 전제는 40낱말까지 묻는다(<see cref="ReadingPrompts"/>). 장면 문장은 <see cref="PictureLineCheck.MostWords"/>.</summary>
+    /// <summary>말로 고치기가 받는 전제의 낱말 한도 — 전제는 40낱말까지 묻는다(<see cref="ReadingPrompts"/>). 장면 문장은 고른 길이의 한도(<see cref="SceneLengths.MostWords"/>).</summary>
     internal const int PremiseMostWords = 50;
 
     /// <summary>말로 고치기 공통: 문장 만들기의 다듬기(<paramref name="target"/>의 맥락으로). 그림에서 나온 문장이면(<paramref name="stripLooks"/>)

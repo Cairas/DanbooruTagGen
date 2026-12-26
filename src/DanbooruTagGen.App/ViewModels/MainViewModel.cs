@@ -29,6 +29,7 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnSelectedTabIndexChanged(int value)
     {
         if (Characters is { } characters) characters.IsShown = value == CharactersTabIndex;
+        if (value == WorkbenchTabIndex) Workbench?.RefreshPlace();   // 라이브러리에서 지우거나 더했으면 앞뒤 버튼 · 차례를 맞춘다
         if (Generation is not { } g) return;
         g.IsMultiRecipeMode = value == 0;
         g.RefreshTarget();

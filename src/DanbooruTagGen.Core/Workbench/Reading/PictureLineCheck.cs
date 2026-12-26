@@ -18,9 +18,6 @@ public static partial class PictureLineCheck
 
     private const int FewestWords = 6;
 
-    /// <summary>이보다 길면 표시한다. 장면 문장은 50~60낱말까지 쓰라고 묻는다(<see cref="ReadingPrompts.PictureWords"/>) — 말로 고치기도 이만큼까지 받는다.</summary>
-    public const int MostWords = 80;
-
     [GeneratedRegex(@"\b(?:man|men|male|males|his|him)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ManWords();
 
@@ -67,9 +64,11 @@ public static partial class PictureLineCheck
     /// <summary>문장에 남자 말이 있나(man · men · male · his · him).</summary>
     public static bool MentionsMan(string en) => ManWords().IsMatch(en);
 
-    /// <summary>이미지 Id → 확인할 까닭들. 걸리지 않은 그림은 들어 있지 않다.</summary>
-    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Find(IReadOnlyList<(AnalyzedImage Image, string En)> lines)
+    /// <summary>이미지 Id → 확인할 까닭들. 걸리지 않은 그림은 들어 있지 않다.
+    /// <paramref name="size"/>: 장면 문장 길이 — 그 한도(<see cref="SceneLengths.MostWords"/>)보다 길면 너무 김.</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Find(IReadOnlyList<(AnalyzedImage Image, string En)> lines, SceneLength size = SceneLengths.Default)
     {
+        int most = size.MostWords();
         var same = lines.Where(l => l.En.Trim().Length > 0)
             .GroupBy(l => l.En.Trim(), StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Count() > 1)
@@ -77,13 +76,13 @@ public static partial class PictureLineCheck
         var found = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         foreach (var (image, raw) in lines)
         {
-            var reasons = Reasons(image, raw.Trim(), same).ToList();
+            var reasons = Reasons(image, raw.Trim(), same, most).ToList();
             if (reasons.Count > 0) found[image.Id] = reasons;
         }
         return found;
     }
 
-    private static IEnumerable<string> Reasons(AnalyzedImage image, string en, IReadOnlyDictionary<string, List<AnalyzedImage>> same)
+    private static IEnumerable<string> Reasons(AnalyzedImage image, string en, IReadOnlyDictionary<string, List<AnalyzedImage>> same, int most)
     {
         if (en.Length == 0) { yield return NoLine; yield break; }
         if (same.TryGetValue(en, out var group))
@@ -95,7 +94,7 @@ public static partial class PictureLineCheck
         }
         int words = en.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
         if (words < FewestWords) yield return TooShort;
-        else if (words > MostWords) yield return TooLong;
+        else if (words > most) yield return TooLong;
         var issues = LineIssues.Of(en);
         if (issues.Looks.Count > 0) yield return Looks;
         if (issues.Absent.Count > 0) yield return Absent;

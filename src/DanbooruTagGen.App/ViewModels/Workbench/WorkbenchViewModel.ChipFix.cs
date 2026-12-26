@@ -82,10 +82,11 @@ public sealed partial class WorkbenchViewModel
             };
         var link = card is null ? null : LinkOf(card);
         bool story = Document.Meta.ImagesKind == ImagesKind.Story;
-        // 그림에 이어진 카드의 문장은 분석이 쓴 장면 문장(2~3문장) — 같은 꼴 · 길이로 고친다
+        // 그림에 이어진 카드의 문장은 분석이 쓴 장면 문장 — 고른 길이(설계 2026-12-27 N)의 같은 꼴로 고친다
+        var size = _llm.SceneLength;
         var (request, maxWords) = target switch
         {
-            WriteToCard when link is not null => (ReadingPrompts.SceneRequest(story), PictureLineCheck.MostWords),
+            WriteToCard when link is not null => (ReadingPrompts.SceneRequest(story, size), size.MostWords()),
             WriteToCard => ("one sentence describing this scene", WriterFilter.MaxWords),
             WriteToAxis => ("one short sentence for this variation axis that fits any scene", WriterFilter.MaxWords),
             _ => ("the premise of the concept, one sentence", PremiseMostWords),

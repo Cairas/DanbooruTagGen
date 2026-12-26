@@ -11,12 +11,12 @@ internal static partial class Checks
     private static async Task DirectAsync(WorkbenchViewModel workbench, WorkJobViewModel job)
     {
         Section("JoyCaption만");
-        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, m) => m.Direct ? new ReadCounts(4, 2, 0) : new ReadCounts(0, 6, 0),
+        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, m, _) => m.Direct ? new ReadCounts(4, 2, 0) : new ReadCounts(0, 6, 0),
             new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null), 560, 640);
         await Do("창 열기", dialog.Show, dialog);
         string Texts() => string.Join(" | ", Find<TextBlock>(dialog).Select(t => t.Text));
         bool HasButton(string text) => Find<Button>(dialog).Any(b => b.Content as string == text && b.IsVisible && b.IsEnabled);
-        var models = Find<ComboBox>(dialog).Single();
+        var models = ModelBox(dialog);
         var joy = JoyBox(dialog);
         int directAt = LlmModels.Writers.Count;   // 글 모델들 다음 맨 끝
         Expect("모델 목록에 JoyCaption만", models.Items.Count == directAt + 1 && models.Items[directAt] is string direct && direct.StartsWith("JoyCaption만", StringComparison.Ordinal));
@@ -25,9 +25,9 @@ internal static partial class Checks
             && Texts().Contains("JoyCaption이 그림을 보고 문장을 쓸 그림 4장", StringComparison.Ordinal), Texts());
         dialog.Close();
 
-        var fresh = OffScreen(new ReadKindDialog(null, (_, _) => new ReadCounts(4, 2, 0), ReadMode.JoyCaptionOnly, null), 560, 640);
+        var fresh = OffScreen(new ReadKindDialog(null, (_, _, _) => new ReadCounts(4, 2, 0), ReadMode.JoyCaptionOnly, null), 560, 640);
         await Do("JoyCaption만으로 연 창", fresh.Show, fresh);
-        Expect("고른 것이 남고 종류를 안 골라도 [시작]", Find<ComboBox>(fresh).Single().SelectedIndex == directAt
+        Expect("고른 것이 남고 종류를 안 골라도 [시작]", ModelBox(fresh).SelectedIndex == directAt
             && Find<Button>(fresh).Any(b => b.Content as string == "시작" && b.IsEnabled));
         fresh.Close();
 

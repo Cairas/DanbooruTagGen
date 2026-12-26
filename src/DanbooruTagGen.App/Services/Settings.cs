@@ -146,6 +146,10 @@ public sealed class Settings
     /// <summary>장면 문장을 다 쓴 뒤 그림과 맞대보기(설계 2026-12-26 E): 그림을 싣는 차림에서 줄마다 그림에 없는 곳을 짚어 확인 창에 보인다. 처음 값은 참.</summary>
     public bool CheckWithPicture { get; set; } = true;
 
+    /// <summary>장면 문장 길이(설계 2026-12-27 N — <see cref="SceneLengths"/>): 짧게는 예전 그대로, 자세히부터는 구도 · 위치 · 자세를 먼저 쓰게 묻고 묘사도 길게.
+    /// 처음 값은 자세히 — 예전 설정 파일에 없으면 자세히로 읽힌다(이미 읽은 그림은 '다르게 읽은 그림'으로 세어 고르면 다시 묘사한다).</summary>
+    public SceneLength SceneLength { get; set; } = SceneLengths.Default;
+
     /// <summary>문장 분석 전에 생성이 끝나길 기다리고 모델을 내리게 할 ComfyUI 주소.</summary>
     public string ComfyUiUrl { get; set; } = "http://127.0.0.1:8188";
 }

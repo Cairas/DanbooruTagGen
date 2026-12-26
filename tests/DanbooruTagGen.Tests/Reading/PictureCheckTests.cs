@@ -59,10 +59,10 @@ public class PictureCheckTests
     public void FixPrompt_WithUnseen_AttachesThePictureNote_AndWithoutIsUnchanged()
     {
         var none = new LineIssues([], [], [], []);
-        var plain = ReadingPrompts.Fix("scene", Line, none, 50);
-        Assert.Equal(plain, ReadingPrompts.Fix("scene", Line, none, 50, unseen: [], seen: false));
+        var plain = ReadingPrompts.Fix("scene", Line, none, SceneLength.Short, true);
+        Assert.Equal(plain, ReadingPrompts.Fix("scene", Line, none, SceneLength.Short, true, unseen: [], seen: false));
         Assert.DoesNotContain("The picture itself is attached", plain);
-        var fix = ReadingPrompts.Fix("scene", Line, none, 50, unseen: ["his hand on her breast"], seen: true);
+        var fix = ReadingPrompts.Fix("scene", Line, none, SceneLength.Short, true, unseen: ["his hand on her breast"], seen: true);
         Assert.Contains("- It describes things the picture does not show: \"his hand on her breast\". Take them out, or change them to what the picture shows.", fix);
         Assert.Contains("The picture itself is attached", fix);
     }

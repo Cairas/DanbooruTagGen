@@ -47,7 +47,7 @@ internal static partial class Checks
         }
 
         int asked = 0;
-        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, _) => new ReadCounts(0, 5, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false),
+        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, _, _) => new ReadCounts(0, 5, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false),
             new LastRun(ImagesKind.Story, 3, DateTime.Now), _ => { asked++; return true; }), 560, 640);
         await Do("지우기가 있는 첫 창", dialog.Show, dialog);
         string Texts() => string.Join(" | ", Find<TextBlock>(dialog).Select(t => t.Text));
@@ -58,7 +58,7 @@ internal static partial class Checks
             && !Texts().Contains("지난 결과가 있습니다", StringComparison.Ordinal), Texts());
         dialog.Close();
 
-        var plain = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, _) => new ReadCounts(0, 5, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null), 560, 640);
+        var plain = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, _, _) => new ReadCounts(0, 5, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null), 560, 640);
         await Do("지우기 없는 첫 창", plain.Show, plain);
         Expect("넘기지 않으면 지우기 없음", !Find<Button>(plain).Any(b => b.Content as string == "읽은 내용 지우기…"));
         plain.Close();

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
 /// <summary>언어 모델이 그림 한 장(만화 한 쪽·CG 한 장)을 읽은 결과. 작업대 부가 파일에 이미지와 함께 남아
@@ -26,6 +28,13 @@ public sealed class ImageReading
 
     /// <summary>장면 묘사(<see cref="Scene"/>)를 쓴 모델 — 글 모델이거나 <see cref="ReadMode.CaptionId"/>. 빈 값은 이 표시 전에 읽은 것.</summary>
     public string DescribedBy { get; set; } = "";
+
+    /// <summary>장면 묘사를 물은 길이(설계 2026-12-27 N — <see cref="SceneLengths"/>). null은 이 표시 전에 읽은 것 — 그때 묻던 길이는 <see cref="SceneLength.Short"/>와 같다.</summary>
+    public SceneLength? DescribedAs { get; set; }
+
+    /// <summary>묘사를 물은 길이(표시 전에 읽은 것은 짧게). 저장하지 않는다.</summary>
+    [JsonIgnore]
+    public SceneLength DescribedLength => DescribedAs is { } size ? SceneLengths.Known(size) : SceneLength.Short;
 
     /// <summary>고쳐 쓸 사본(그림 속 글 목록도 새로) — 기록의 것은 되돌리기를 위해 제자리에서 바꾸지 않는다.</summary>
     public ImageReading Copy()

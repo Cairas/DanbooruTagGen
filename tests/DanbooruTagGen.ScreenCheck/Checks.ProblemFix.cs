@@ -108,14 +108,19 @@ internal static partial class Checks
         Expect("두 줄을 셈", Equals(button.Content, SentenceReviewWindow.FixAllLabel(2)) && button.IsEnabled, $"{button.Content}");
         await Do("누르기(가짜 모델)", () => Click(button), window, until: () => BulkLine(window).Length > 0);
         var asks = chat.Asks.Where(IsProblemFix).ToList();
+        var plain = asks.TakeWhile(a => a.Jpeg is null).ToList();
+        var seen = asks.Skip(plain.Count).ToList();
         Expect("원본이 없는 줄은 먼저 그림 없이(글 차림) · 있는 줄은 그 뒤에 그림과 함께(그림 읽기 차림)",
-            asks.Count == 2 && asks[0].Jpeg is null && asks[0].User.Contains("picture: scene-1", StringComparison.Ordinal)
-            && asks[1].Jpeg is { Length: > 0 } && asks[1].User.Contains("picture: scene-0", StringComparison.Ordinal)
+            plain.Count > 0 && plain.All(a => a.User.Contains("picture: scene-1", StringComparison.Ordinal))
+            && seen.Count > 0 && seen.All(a => a.Jpeg is { Length: > 0 } && a.User.Contains("picture: scene-0", StringComparison.Ordinal))
             && phases.IndexOf(LlmPhase.Text) >= 0 && phases.IndexOf(LlmPhase.Text) < phases.IndexOf(LlmPhase.Pages) && session.Serving == LlmPhase.Pages,
-            $"{asks.Count}번 · {string.Join(",", phases)}");
+            $"{plain.Count}+{seen.Count}번 · {string.Join(",", phases)}");
         Expect("알림은 한 줄씩 고칠 때와 같음", other.Fix.En == LineFinish.En(BetterLine) && other.Fix.Message.Contains("설명만으로", StringComparison.Ordinal)
             && other.Fix.Message.Contains("원본 파일이 없습니다", StringComparison.Ordinal) && row.Fix.En == LineFinish.En(BetterLine)
             && !row.Fix.Message.Contains("설명만으로", StringComparison.Ordinal), $"{other.Fix.Message} / {row.Fix.Message}");
+        // 생김새만 빼라 했는데 글이 크게 줄었다(설계 2026-12-27 N): 길게 다시 물어도 짧게만 오면 그 답을 쓰고 줄었다고 알린다 — 문제를 남기지 않는다
+        Expect("짧게만 오면 길이를 짚어 다시 묻고, 끝내 짧으면 쓰되 줄었다고 알림", plain.Count == 3 && plain.Skip(1).All(a => a.User.Contains("Your last answer was too short (", StringComparison.Ordinal))
+            && other.Fix.Message.Contains("낱말로 짧아졌습니다", StringComparison.Ordinal) && !row.Fix.Message.Contains("짧아졌습니다", StringComparison.Ordinal), other.Fix.Message);
         Expect("끝 글", BulkLine(window).StartsWith("문제 있는 2줄 중 ", StringComparison.Ordinal), BulkLine(window));
         window.Finish();
     }

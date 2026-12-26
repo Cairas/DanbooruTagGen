@@ -114,6 +114,18 @@ public sealed class LlmService : IDisposable
         }
     }
 
+    /// <summary>장면 문장 길이(저장된다, <see cref="Settings.SceneLength"/> — 모르는 값은 기본으로 읽는다).</summary>
+    public SceneLength SceneLength
+    {
+        get => SceneLengths.Known(_settings.SceneLength);
+        set
+        {
+            if (_settings.SceneLength == value) return;
+            _settings.SceneLength = value;
+            SettingsStore.Save(_settings);
+        }
+    }
+
     /// <summary>JoyCaption에 태그도 주기(저장된다, <see cref="Settings.CaptionTags"/>).</summary>
     public bool CaptionTags
     {

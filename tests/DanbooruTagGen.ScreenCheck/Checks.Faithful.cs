@@ -14,11 +14,11 @@ internal static partial class Checks
     private static async Task FaithfulAsync(WorkbenchViewModel workbench, WorkJobViewModel job)
     {
         Section("그림대로 보강: 첫 창");
-        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, m) => m.Direct ? new ReadCounts(4, 2, 0) : new ReadCounts(3, 0, 0),
+        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, m, _) => m.Direct ? new ReadCounts(4, 2, 0) : new ReadCounts(3, 0, 0),
             new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: true), null), 560, 720);
         await Do("창 열기", dialog.Show, dialog);
         var faithful = BoxStarting(dialog, "그림대로 보강");
-        var models = Find<ComboBox>(dialog).Single();
+        var models = ModelBox(dialog);
         Expect("처음에는 켜짐", faithful is { IsChecked: true, IsEnabled: true });
         Expect("풀이에 견주는 법([모두 다시 읽기])", faithful.ToolTip is string tip && tip.Contains("[모두 다시 읽기]", StringComparison.Ordinal), $"{faithful.ToolTip}");
         await Do("JoyCaption만 고르기", () => models.SelectedIndex = LlmModels.Writers.Count, dialog);
@@ -29,7 +29,7 @@ internal static partial class Checks
         await Do("[시작]", () => Find<Button>(dialog).Single(b => b.Content as string == "시작").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), _window);
         Expect("[시작]에 실림", dialog.Result is { Faithful: false }, $"{dialog.Result}");
 
-        var off = OffScreen(new ReadKindDialog(ImagesKind.Separate, (_, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null,
+        var off = OffScreen(new ReadKindDialog(ImagesKind.Separate, (_, _, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null,
             faithful: false), 560, 720);
         await Do("지난번에 끈 창", off.Show, off);
         Expect("끈 것이 남음", BoxStarting(off, "그림대로 보강").IsChecked == false);

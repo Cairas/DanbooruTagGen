@@ -56,7 +56,7 @@ public class LineProblemsTests
     [Fact]
     public void Of_TooLong_IsOne()
     {
-        var p = LineProblems.Of(string.Join(' ', Enumerable.Repeat("word", PictureLineCheck.MostWords + 1)), null, null);
+        var p = LineProblems.Of(string.Join(' ', Enumerable.Repeat("word", SceneLengths.Default.MostWords() + 1)), null, null);
         Assert.True(p.TooLong);
         Assert.Equal(1, p.Count);
         Assert.Equal(["너무 김"], p.Names);
@@ -76,7 +76,7 @@ public class LineProblemsTests
     public void FixPrompt_NamesEveryProblem_AndOnlyWordsStayAsBefore()
     {
         var cast = PictureCast.Of(Alone());
-        var ask = ReadingPrompts.Fix("a woman lies on a bed", Messy, MessyProblems(), 50, cast, seen: true);
+        var ask = ReadingPrompts.Fix("a woman lies on a bed", Messy, MessyProblems(), SceneLength.Short, story: true, cast, seen: true);
         Assert.Contains("- It guesses or uses vague, abstract or euphemistic words: \"seems\".", ask);
         Assert.Contains("- It describes the inside of a body (an x-ray, cross-section or cutaway view): \"x-ray\".", ask);
         Assert.Contains("- It describes things the picture does not show: \"a red pillow\".", ask);
@@ -86,12 +86,12 @@ public class LineProblemsTests
         Assert.DoesNotContain("too long", ask);
 
         var words = LineProblems.Of(Messy, null, null);
-        Assert.Equal(ReadingPrompts.Fix("scene", Messy, words.Issues, 50, cast), ReadingPrompts.Fix("scene", Messy, words, 50, cast));
+        Assert.Equal(ReadingPrompts.Fix("scene", Messy, words.Issues, SceneLength.Short, true, cast), ReadingPrompts.Fix("scene", Messy, words, SceneLength.Short, true, cast));
         var two = LineProblems.Of("His hands hold her hips while her hands grip the sheets and her hand pulls his hair.",
             TagJudgeTests.Image("b", ("1girl", .95f), ("1boy", .9f)), null);
         Assert.False(two.Man);   // 태거도 남자를 봤다
-        Assert.Contains("- It gives the 2 people in the picture 5 hands; a person has at most two.", ReadingPrompts.Fix("scene", "x", two, 50));
-        Assert.Contains("- It is too long", ReadingPrompts.Fix("s", "x", LineProblems.Of(string.Join(' ', Enumerable.Repeat("word", 90)), null, null), 50));
+        Assert.Contains("- It gives the 2 people in the picture 5 hands; a person has at most two.", ReadingPrompts.Fix("scene", "x", two, SceneLength.Short, true));
+        Assert.Contains("- It is too long", ReadingPrompts.Fix("s", "x", LineProblems.Of(string.Join(' ', Enumerable.Repeat("word", 130)), null, null), SceneLength.Short, true));
     }
 
     /// <summary>여러 줄을 함께 보낼 때(설계 2026-12-26 G): 어림 크기가 그림 없이 묻는 실제 질문(답이 잘려 늘려 묻는 때까지)을 덮고,

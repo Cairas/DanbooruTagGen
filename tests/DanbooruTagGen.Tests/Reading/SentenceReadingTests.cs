@@ -446,7 +446,7 @@ public class SentenceReadingTests
         var ask = Assert.Single(chat.Asks);
         Assert.Contains("premise", ask.User);
         Assert.Contains("scene", ask.User);
-        Assert.Equal(400, ask.MaxTokens);
+        Assert.Equal(640, ask.MaxTokens);   // 자세히(90낱말 + 뜻) — 길이마다는 SceneLengthTests
     }
 
     [Fact]
@@ -766,7 +766,7 @@ public class SentenceReadingTests
         var ask = Assert.Single(chat.Asks).User;
         Assert.DoesNotContain("\"scene_ko\"", ask);
         Assert.Contains("camera angle", ask);
-        Assert.Contains("80 to 150 words", ask);
+        Assert.Contains("100 to 180 words", ask);   // 자세히 — 짧게는 예전 80~150(SceneLengthTests)
 
         var textOnly = new ScriptedChat(ScriptedChat.Ok("""{"text":["대사"],"page_type":"sex scene","story_ko":"줄거리"}"""));
         var r = await new SentenceReading(textOnly).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None, textOnly: true);
@@ -809,7 +809,7 @@ public class SentenceReadingTests
     }
 
     [Fact]
-    public async Task CaptionLine_PlainWithPicture_Within60Words()
+    public async Task CaptionLine_PlainWithPicture_WithinTheLength()
     {
         var jpeg = new byte[] { 1, 2 };
         var chat = new ScriptedChat(new ChatReply("The woman kneels by the counter.", "stop"));
@@ -821,8 +821,8 @@ public class SentenceReadingTests
         Assert.Equal(ReadingPrompts.CaptionSystem, ask.System);
         Assert.Equal(0.6, ask.Temperature);
         Assert.Equal(0.9, ask.TopP);   // JoyCaption 권장값(모델 카드: temperature 0.6, top_p 0.9)
-        Assert.Contains("within 60 words", ask.User, StringComparison.Ordinal);
-        Assert.Contains("as 2 or 3 short sentences", ask.User, StringComparison.Ordinal);
+        Assert.Contains("within 100 words", ask.User, StringComparison.Ordinal);   // 자세히 — 짧게는 60낱말 2~3문장(SceneLengthTests)
+        Assert.Contains("as 3 to 5 short sentences", ask.User, StringComparison.Ordinal);
         Assert.Contains("the woman", ask.User, StringComparison.Ordinal);
     }
 
@@ -956,52 +956,54 @@ public class SentenceReadingTests
         await new SentenceReading(chat) { TagsOf = _ => "one woman, kneeling, office" }.LineAsync("p", Note("1", "s"), CancellationToken.None);
         var ask = Assert.Single(chat.Asks);
         Assert.Contains("Already in the prompt as tags: one woman, kneeling, office.", ask.User);
-        Assert.Contains("at most 50 words in total", ask.User);
-        Assert.Equal(400, ask.MaxTokens);
+        Assert.Contains("at most 90 words in total", ask.User);   // 자세히 — 길이마다는 SceneLengthTests
+        Assert.Equal(640, ask.MaxTokens);
 
         var picture = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman reads","line_ko":"읽는다"}"""));
         await new SentenceReading(picture) { TagsOf = id => id == "id-1" ? "office" : "" }
             .PictureLinesAsync(new[] { Note("1", "scene") }, null, CancellationToken.None);
         var p = Assert.Single(picture.Asks);
         Assert.Contains("Already in the prompt as tags: office.", p.User);
-        Assert.Contains("at most 60 words in total", p.User);
-        Assert.Equal(520, p.MaxTokens);
+        Assert.Contains("at most 100 words in total", p.User);
+        Assert.Equal(760, p.MaxTokens);
 
         var none = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman reads","line_ko":"읽는다"}"""));
         await new SentenceReading(none) { TagsOf = _ => " " }.RetryPictureLineAsync(Note("1", "scene"), "old", CancellationToken.None);
         Assert.DoesNotContain("Already in the prompt", Assert.Single(none.Asks).User);
     }
 
-    // 영어 우선(사용자 2026-12-24): 짧은 문장 2~3개, 주된 행동 · 손 먼저, 묘사에 없는 사람은 더하지 않기, 없는 것 · 추측은 말하지 않기
+    // 영어 우선(사용자 2026-12-24): 짧은 문장, 주된 행동 · 손, 묘사에 없는 사람은 더하지 않기, 없는 것 · 추측은 말하지 않기 — 어느 길이든(설계 2026-12-27 N)
     [Fact]
     public void ScenePrompts_ShortConcreteSentences_AddNoOne()
     {
-        var line = ReadingPrompts.Line("premise", "", "scene", "office");
-        var picture = ReadingPrompts.Picture("scene", "office");
-        foreach (var ask in new[] { line, picture })
+        foreach (var (size, sentences, plain) in new[] { (SceneLength.Short, "2 or 3", "Use plain, concrete words."), (SceneLength.Detailed, "3 to 5", "Use plain, concrete words, and ") })
         {
-            Assert.Contains("2 or 3 short English sentences", ask);
-            Assert.Contains("each at most 25 words", ask);
-            Assert.Contains("what it touches", ask);
-            Assert.Contains("Mention only people, objects and actions that the picture description shows", ask);
-            Assert.Contains("Do not say what is absent (not, no, without, nothing) and do not guess (seems, appears, maybe, possibly).", ask);
-            Assert.Contains("Use plain, concrete words.", ask);
-            Assert.DoesNotContain("does not wear", ask);
-            Assert.DoesNotContain("ONE English sentence", ask);
-            Assert.Contains("Do not contradict them", ask);
-            Assert.DoesNotContain("must agree with them", ask);
+            var line = ReadingPrompts.Line("premise", "", "scene", "office", size: size);
+            var picture = ReadingPrompts.Picture("scene", "office", size: size);
+            foreach (var ask in new[] { line, picture })
+            {
+                Assert.Contains(sentences + " short English sentences", ask);
+                Assert.Contains("each at most 25 words", ask);
+                Assert.Contains("what it touches", ask);
+                Assert.Contains("Mention only people, objects and actions that the picture description shows", ask);
+                Assert.Contains("Do not say what is absent (not, no, without, nothing) and do not guess (seems, appears, maybe, possibly).", ask);
+                Assert.Contains(plain, ask);
+                Assert.DoesNotContain("does not wear", ask);
+                Assert.DoesNotContain("ONE English sentence", ask);
+                Assert.Contains("Do not contradict them", ask);
+                Assert.DoesNotContain("must agree with them", ask);
+                Assert.DoesNotContain("@", ask);   // 채우지 않은 자리가 없다
+            }
+            Assert.Contains($"at most {size.Words(story: true)} words in total", line);
+            Assert.Contains($"at most {size.Words(story: false)} words in total", picture);
+            Assert.Contains("the premise and the tags do not add anyone to this picture", line);
+            Assert.Contains($"at most {size.Words(story: true)} words", ReadingPrompts.SceneRequest(story: true, size));
+            Assert.Contains(sentences + " short sentences", ReadingPrompts.SceneRequest(story: false, size));
         }
-        Assert.Contains("at most 50 words in total", line);
-        Assert.Contains("at most 60 words in total", picture);
-        Assert.Contains("the premise and the tags do not add anyone to this picture", line);
 
         var premise = ReadingPrompts.Premise("{}");
         Assert.DoesNotContain("does not wear", premise);
         Assert.Contains("max 40 words", premise);   // 전제는 그대로 한 문장 40낱말
-
-        Assert.Contains("at most 50 words", ReadingPrompts.SceneRequest(story: true));
-        Assert.Contains("at most 60 words", ReadingPrompts.SceneRequest(story: false));
-        Assert.Contains("2 or 3 short sentences", ReadingPrompts.SceneRequest(story: false));
     }
 
     [Fact]
@@ -1020,7 +1022,7 @@ public class SentenceReadingTests
         var plain = Assert.Single(none.Asks).User;
         Assert.DoesNotContain(NoCamera, plain);
         Assert.Contains("the camera angle,", plain);
-        Assert.Contains("and her pose", plain);
+        Assert.Contains("which way she faces", plain);   // 자세히: 몸 놓임(짧게는 "and her pose")
 
         var all = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman reads","line_ko":"읽는다"}"""));
         await new SentenceReading(all) { Elsewhere = Elsewhere.Expression | Elsewhere.Viewpoint | Elsewhere.Pose | Elsewhere.Position }
@@ -1031,6 +1033,8 @@ public class SentenceReadingTests
         Assert.Contains("Do not name the sex position; it is chosen separately.", every);
         Assert.Contains("Do not describe her facial expression; it is chosen separately.", every);
         Assert.DoesNotContain("their pose", every);
+        Assert.DoesNotContain("which way she faces", every);
+        Assert.DoesNotContain("how the picture is framed", every);
         Assert.DoesNotContain("her expression,", every);
     }
 
@@ -1068,7 +1072,8 @@ public class SentenceReadingTests
         Assert.DoesNotContain("blonde", ask.User);   // 묘사의 생김새는 덜고 준다 — 따라 쓰지 않게
         Assert.Contains("keep everything else as it is", ask.User);
         Assert.Contains("Do not add any person, object or action", ask.User);
-        Assert.Contains("at most 50 words in total", ask.User);   // 이어지는 작품의 길이 규칙
+        Assert.Contains("at most 90 words in total", ask.User);   // 이어지는 작품의 길이 규칙(자세히)
+        Assert.Contains("Keep the text about as long as it is now (about 20 words)", ask.User);
         Assert.DoesNotContain("the woman's looks", ask.User);   // 없는 문제는 말하지 않는다
     }
 
@@ -1114,11 +1119,11 @@ public class SentenceReadingTests
         var ask = Assert.Single(chat.Asks).User;
         Assert.Contains("the woman's looks", ask);
         Assert.Contains("\"long blonde hair\"", ask);
-        Assert.Contains("at most 60 words in total", ask);
+        Assert.Contains("at most 100 words in total", ask);
         Assert.DoesNotContain("what is absent", ask);
     }
 
-    // 받지 않는 답: 그대로 · 처음 낱말 수의 60%보다 짧음 · 문제가 줄지 않음 · 못 읽음 — 더 뜨겁게(0.6) 한 번 더
+    // 받지 않는 답: 그대로 · 처음 낱말 수의 85%보다 짧음 · 문제가 줄지 않음 · 못 읽음 — 더 뜨겁게(0.6) 한 번 더
     [Theory]
     [InlineData(Flawed)]
     [InlineData("A woman kneels on the bed")]

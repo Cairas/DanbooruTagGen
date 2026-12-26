@@ -36,12 +36,12 @@ internal static partial class Checks
     private static async Task PictureCheckAsync(WorkbenchViewModel workbench, WorkJobViewModel job)
     {
         Section("그림과 맞대보기: 첫 창");
-        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Separate, (_, m) => m.Direct ? new ReadCounts(2, 0, 0) : new ReadCounts(3, 0, 0),
+        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Separate, (_, m, _) => m.Direct ? new ReadCounts(2, 0, 0) : new ReadCounts(3, 0, 0),
             new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null), 560, 820);
         await Do("창 열기", dialog.Show, dialog);
         var check = Find<CheckBox>(dialog).Single(c => c.Content is TextBlock t && t.Text == ReadKindDialog.CheckText);
         var unseen = Find<CheckBox>(dialog).Single(c => Equals(c.Content, "그림에 없는 것"));
-        var models = Find<ComboBox>(dialog).Single();
+        var models = ModelBox(dialog);
         Expect("처음에는 맞대보기 · 고칠 것 '그림에 없는 것' 모두 켜짐", check is { IsChecked: true, IsEnabled: true } && unseen is { IsChecked: true, IsEnabled: true });
         await Do("맞대보기 끄기", () => check.IsChecked = false, dialog);
         Expect("맞대보지 않으면 '그림에 없는 것'은 회색(고른 것은 남음)", unseen is { IsEnabled: false, IsChecked: true });
@@ -50,7 +50,7 @@ internal static partial class Checks
         await Do("글 모델 다시 고르기", () => models.SelectedIndex = 0, dialog);
         await Do("[시작]", () => Find<Button>(dialog).Single(b => b.Content as string == "시작").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), _window);
         Expect("[시작]에 실림", dialog.Result is { Check: true } r && r.Mend.HasFlag(IssueKinds.Unseen), $"{dialog.Result?.Check} · {dialog.Result?.Mend}");
-        var off = OffScreen(new ReadKindDialog(ImagesKind.Separate, (_, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null,
+        var off = OffScreen(new ReadKindDialog(ImagesKind.Separate, (_, _, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null,
             mend: IssueKinds.All, check: false), 560, 820);
         await Do("지난번에 끈 창", off.Show, off);
         Expect("끈 것이 남음", Find<CheckBox>(off).Single(c => c.Content is TextBlock t && t.Text == ReadKindDialog.CheckText).IsChecked == false

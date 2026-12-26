@@ -152,7 +152,7 @@ public sealed partial class WorkbenchViewModel
         return Task.CompletedTask;
     }
 
-    /// <summary>분석하는 동안 문서를 떠나려 할 때([새로] · [열기] · 앱 닫기): 멈추고 끝난 것까지 넣을지 묻는다. 예전엔 묻지 않고 떠나서
+    /// <summary>분석하는 동안 문서를 떠나려 할 때([＋ 새 컨셉] · [열기…] · [◀ 이전] · [다음 ▶] · 앱 닫기): 멈추고 끝난 것까지 넣을지 묻는다. 예전엔 묻지 않고 떠나서
     /// 그때까지 분석한 것이 모두 사라졌다. 떠나도 되면 true — 그때는 분석이 끝나 있고 결과도 문서에 들어가 있다.</summary>
     internal async Task<bool> FinishAnalysisAsync()
     {

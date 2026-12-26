@@ -124,6 +124,15 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
         DeleteCommand.NotifyCanExecuteChanged();
+        RefreshPlace();
+    }
+
+    /// <summary>라이브러리 차례 표시와 [◀ 이전] · [다음 ▶]을 지금 라이브러리에 맞춘다 — 저장 · 열기 뒤, 탭에 돌아올 때(라이브러리는 다른 곳에서도 바뀐다).</summary>
+    internal void RefreshPlace()
+    {
+        OnPropertyChanged(nameof(PlaceText));
+        OpenPreviousCommand.NotifyCanExecuteChanged();
+        OpenNextCommand.NotifyCanExecuteChanged();
     }
 
     private void Load(WorkbenchDocument document)
@@ -159,6 +168,39 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         if (ListPickerWindow.Pick(OwnerWindow, _main.SavedRecipes,
                 r => string.IsNullOrWhiteSpace(r.Category) ? r.Name : $"{r.Name}  ·  {r.Category}", "레시피 열기", "열기") is { } recipe)
             await OpenStoredAsync(recipe);
+    }
+
+    /// <summary>지금 컨셉이 라이브러리(<see cref="MainViewModel.SavedRecipes"/> — [열기…] 목록과 같은 차례)에서 몇 번째인가. 없으면(새 컨셉 · 지워진 것) -1.</summary>
+    private int Place() => _main.SavedRecipes.FindIndex(r => r.Id == Document.Recipe.Id);
+
+    /// <summary>제목줄의 차례("12 / 240"). 라이브러리에 없는 컨셉은 빈 글.</summary>
+    public string PlaceText => Place() is var at and >= 0 ? $"{at + 1} / {_main.SavedRecipes.Count}" : "";
+
+    /// <summary>[◀ 이전](사용자 요청 2026-12-27): 라이브러리 차례로 앞 레시피를 연다.</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenPrevious))]
+    private Task OpenPrevious() => OpenNeighborAsync(-1);
+
+    /// <summary>[다음 ▶]: 라이브러리 차례로 뒤 레시피를 연다.</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenNext))]
+    private Task OpenNext() => OpenNeighborAsync(+1);
+
+    private bool CanOpenPrevious() => Place() > 0;
+
+    private bool CanOpenNext() => Place() is var at and >= 0 && at < _main.SavedRecipes.Count - 1;
+
+    /// <summary>앞 · 뒤 레시피를 연다. 저장 안 된 변경은 [열기…]처럼 먼저 묻는다. 그 사이 라이브러리가 바뀌어 갈 곳이 없으면 열지 않고 알린다.</summary>
+    private async Task OpenNeighborAsync(int step)
+    {
+        int at = Place(), to = at + step;
+        if (at < 0 || to < 0 || to >= _main.SavedRecipes.Count)
+        {
+            StatusText = at < 0 ? "이 컨셉은 레시피 라이브러리에 없습니다 — 저장하거나 [열기…]로 고르세요." : step < 0 ? "첫 레시피입니다." : "마지막 레시피입니다.";
+            RefreshPlace();
+            return;
+        }
+        var target = _main.SavedRecipes[to];
+        if (!await ReadyToLeaveAsync()) return;
+        await OpenStoredAsync(target);
     }
 
     /// <summary>바깥(라이브러리 [작업대에서 열기])에서 연다. 저장 안 된 변경이 있으면 먼저 묻는다.</summary>
@@ -336,7 +378,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         StatusText = $"'{target.Name}'을(를) 삭제했습니다. 새 컨셉을 시작합니다.";
     }
 
-    /// <summary>저장한 적 없는 새 컨셉은 지울 것이 없다([새로]로 버린다).</summary>
+    /// <summary>저장한 적 없는 새 컨셉은 지울 것이 없다([＋ 새 컨셉]으로 버린다).</summary>
     private bool CanDelete() => _main.SavedRecipes.Any(r => r.Id == Document.Recipe.Id);
 
     /// <summary>저장 직후: 임시 저장은 이제 필요 없다.</summary>

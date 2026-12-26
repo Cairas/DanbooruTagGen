@@ -12,7 +12,8 @@ namespace DanbooruTagGen.App.Views.Workbench;
 /// <see cref="SeePicture"/>: 장면 문장을 쓸 때 그 그림도 모델에 보인다(칸에 고른 그대로 — JoyCaption만이면 쓰지 않을 뿐 고른 것은 남긴다).
 /// <see cref="Faithful"/>: 그림대로 보강(<see cref="DanbooruTagGen.App.Services.Settings.FaithfulReading"/>, 칸에 고른 그대로 — 처음 값은 참).
 /// <see cref="Check"/>: 다 쓴 뒤 그림과 맞대보기(<see cref="DanbooruTagGen.App.Services.Settings.CheckWithPicture"/>, 칸에 고른 그대로 — 처음 값은 참).
-/// <see cref="CaptionTags"/>: JoyCaption에 태그도 주기(<see cref="DanbooruTagGen.App.Services.Settings.CaptionTags"/>, 칸에 고른 그대로 — JoyCaption을 안 쓰면 고른 것만 남는다).</summary>
+/// <see cref="CaptionTags"/>: JoyCaption에 태그도 주기(<see cref="DanbooruTagGen.App.Services.Settings.CaptionTags"/>, 칸에 고른 그대로 — JoyCaption을 안 쓰면 고른 것만 남는다).
+/// <see cref="Length"/>: 장면 문장 길이(<see cref="DanbooruTagGen.App.Services.Settings.SceneLength"/>, 설계 2026-12-27 N — 처음 값은 자세히).</summary>
 public sealed record ReadStart(ImagesKind Kind, bool Reread)
 {
     public bool Reopen { get; init; }
@@ -24,6 +25,7 @@ public sealed record ReadStart(ImagesKind Kind, bool Reread)
     public IssueKinds Mend { get; init; } = IssueKinds.All | IssueKinds.Unseen;
     public bool CaptionTags { get; init; } = true;
     public bool Check { get; init; } = true;
+    public SceneLength Length { get; init; } = SceneLengths.Default;
 }
 
 /// <summary>첫 창에 보일 수: 새로 읽을 그림, 이미 읽은 그림, 그 가운데 지금 고른 방식과 다르게 읽은 그림(원본이 있어 다시 읽을 수 있는 것).</summary>
@@ -37,17 +39,17 @@ public sealed record LastRun(ImagesKind Kind, int Lines, DateTime At)
 
 /// <summary>[문장 분석]을 누르면 먼저 묻는다: 이어지는 작품인가, 서로 다른 그림인가. 앱이 짐작하지 않는다 — 잘못 짚으면 몇 장의 특징이
 /// 전제가 되어 모든 그림에 붙는다. 그래서 처음에는 아무것도 골라 두지 않고, 한 번 고르면 그 컨셉에서는 그것을 골라 둔다.
-/// 언어 모델과 JoyCaption 켜기도 여기서 고른다(앱 전체에 남는다). 종류 · 모델 · 켜기가 바뀌면 읽을 그림 수를 다시 센다.</summary>
+/// 언어 모델과 JoyCaption 켜기도 여기서 고른다(앱 전체에 남는다). 종류 · 모델 · 켜기 · 길이가 바뀌면 읽을 그림 수를 다시 센다(다른 길이로 묘사한 그림은 다르게 읽은 것).</summary>
 public sealed class ReadKindDialog : Window
 {
     private readonly RadioButton _story, _separate;
-    private readonly ComboBox _model;
+    private readonly ComboBox _model, _length;
     private readonly CheckBox _caption, _captionTags, _seePicture, _faithful, _check;
     /// <summary>앱이 바로 고칠 문제 종류(<see cref="MendKinds"/> 차례).</summary>
     private readonly List<(CheckBox Box, IssueKinds Kind)> _mend = new();
     private readonly TextBlock _counts;
     private readonly StackPanel _buttons;
-    private readonly Func<ImagesKind, ReadMode, ReadCounts> _count;
+    private readonly Func<ImagesKind, ReadMode, SceneLength, ReadCounts> _count;
     private readonly ImagesKind? _remembered;
     private readonly List<Button> _starts = new();
     private readonly StackPanel _panel;
@@ -61,8 +63,10 @@ public sealed class ReadKindDialog : Window
     /// <param name="mend">[앱이 바로 고칠 것]에 골라 둘 종류(지난번에 고른 것, 처음에는 모두).</param>
     /// <param name="captionTags">[JoyCaption에 태그도 주기]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
     /// <param name="check">[다 쓴 뒤 그림과 맞대보기]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
-    internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last, Func<Window, bool>? clear = null,
-        bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All | IssueKinds.Unseen, bool captionTags = true, bool check = true)
+    /// <param name="length">[장면 문장 길이]에 골라 둘 것(지난번에 고른 것, 처음에는 자세히).</param>
+    internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, SceneLength, ReadCounts> counts, ReadMode mode, LastRun? last, Func<Window, bool>? clear = null,
+        bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All | IssueKinds.Unseen, bool captionTags = true, bool check = true,
+        SceneLength length = SceneLengths.Default)
     {
         _count = counts;
         _remembered = remembered;
@@ -73,7 +77,7 @@ public sealed class ReadKindDialog : Window
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        var first = counts(remembered ?? ImagesKind.Story, mode);
+        var first = counts(remembered ?? ImagesKind.Story, mode, SceneLengths.Known(length));
         var panel = _panel = new StackPanel { Margin = new Thickness(14) };
         if (last is not null) panel.Children.Add(_lastPanel = LastPanel(last));
         panel.Children.Add(new TextBlock { Text = $"참고 이미지 {first.ToRead + first.AlreadyRead}장", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
@@ -108,6 +112,7 @@ public sealed class ReadKindDialog : Window
                       "태그는 틀릴 수 있어 그림과 맞는 것만 쓰라고 합니다. JoyCaption이 배운 공식 질문 틀은 찾지 못해 앱이 정한 글입니다 — 끄면 예전 방식(견주기용).",
         };
         panel.Children.Add(_captionTags);
+        panel.Children.Add(LengthRow(_length = new ComboBox { MinWidth = 300 }, length));
         _seePicture = new CheckBox
         {
             IsChecked = seePicture,
@@ -149,6 +154,7 @@ public sealed class ReadKindDialog : Window
         _story.Checked += (_, _) => Recount();
         _separate.Checked += (_, _) => Recount();
         _model.SelectionChanged += (_, _) => Recount();
+        _length.SelectionChanged += (_, _) => Recount();
         _caption.Checked += (_, _) => Recount();
         _caption.Unchecked += (_, _) => Recount();
         _check.Checked += (_, _) => Recount();
@@ -167,6 +173,40 @@ public sealed class ReadKindDialog : Window
     internal const string CheckText = "다 쓴 뒤 그림과 맞대보기 — 그림에 없는 곳을 짚어 확인 창에 보임(그림을 한 번 더 봐서 느림)";
 
     internal const string MendText = "앱이 바로 고칠 것:";
+
+    internal const string LengthLabel = "장면 문장 길이:";
+
+    /// <summary>[장면 문장 길이]의 칸 차례(<see cref="SceneLength"/> 값 차례와 같다).</summary>
+    internal static readonly IReadOnlyList<SceneLength> Lengths = [SceneLength.Short, SceneLength.Detailed, SceneLength.Full];
+
+    /// <summary>길이 칸의 글: 문장 수와 낱말 수는 실제로 묻는 값(<see cref="SceneLengths"/>)에서 — 서로 다른 그림 기준, 이어지는 작품은 10낱말 적게.</summary>
+    internal static string LengthText(SceneLength size) => SceneLengths.Known(size) switch
+    {
+        SceneLength.Short => $"짧게 — {Korean(size)} · {size.Words(story: false)}낱말까지(예전 방식)",
+        SceneLength.Full => $"아주 자세히 — {Korean(size)} · {size.Words(story: false)}낱말까지(프롬프트가 더 길어짐)",
+        _ => $"자세히 — {Korean(size)} · {size.Words(story: false)}낱말까지, 구도 · 위치 · 자세부터(권장)",
+    };
+
+    private static string Korean(SceneLength size) => size.Sentences().Replace(" or ", "~").Replace(" to ", "~") + "문장";
+
+    /// <summary>[장면 문장 길이]: 고르는 칸과 이름. 자세히부터는 묻는 차례도 바뀐다(구도 → 사람마다 자세 · 위치 → 손 → 옷 → 곳).</summary>
+    private static DockPanel LengthRow(ComboBox box, SceneLength chosen)
+    {
+        foreach (var size in Lengths) box.Items.Add(LengthText(size));
+        box.SelectedIndex = Math.Max(0, Lengths.ToList().IndexOf(SceneLengths.Known(chosen)));
+        var row = new DockPanel { Margin = new Thickness(0, 2, 0, 6),
+            ToolTip = "장면 문장을 얼마나 자세히 쓸지. 자세히부터는 구도 · 카메라 각도 · 사람마다의 위치와 자세를 먼저 쓰게 묻고, 그림 묘사(Qwen · JoyCaption)도 그만큼 자세히 묻습니다.\n" +
+                      "[문제 고치기] · 다듬기 · 다시 받기도 이 길이를 지킵니다(고친 글이 줄어들면 다시 묻습니다).\n" +
+                      "다른 길이로 묘사한 그림은 '다르게 읽은 그림'으로 세어 [다르게 읽은 것도 다시 읽기]로 다시 묘사합니다. 길수록 Anima 프롬프트가 길어집니다." };
+        var label = new TextBlock { Text = LengthLabel, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(label, Dock.Left);
+        row.Children.Add(label);
+        row.Children.Add(box);
+        return row;
+    }
+
+    /// <summary>지금 고른 길이.</summary>
+    private SceneLength Length => Lengths[Math.Clamp(_length.SelectedIndex, 0, Lengths.Count - 1)];
 
     /// <summary>[앱이 바로 고칠 것]의 칸: 종류와 이름(자율 정책 C, 설계 2026-12-25).</summary>
     internal static readonly IReadOnlyList<(IssueKinds Kind, string Name)> MendKinds =
@@ -197,11 +237,11 @@ public sealed class ReadKindDialog : Window
     private static string ModelText(LlmModelSpec spec) => $"{spec.Name} — {LlmSetupDialog.About(spec)} ({spec.ApproxDownloadText})";
 
     /// <summary>고른 것, 취소면 null. <paramref name="counts"/>: 종류 · 방식으로 읽을 그림 수를 센다(고를 때마다 부른다).</summary>
-    public static ReadStart? Ask(Window? owner, ImagesKind? remembered, Func<ImagesKind, ReadMode, ReadCounts> counts, ReadMode mode, LastRun? last = null,
+    public static ReadStart? Ask(Window? owner, ImagesKind? remembered, Func<ImagesKind, ReadMode, SceneLength, ReadCounts> counts, ReadMode mode, LastRun? last = null,
         Func<Window, bool>? clear = null, bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All | IssueKinds.Unseen, bool captionTags = true,
-        bool check = true)
+        bool check = true, SceneLength length = SceneLengths.Default)
     {
-        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture, faithful, mend, captionTags, check) { Owner = owner ?? Application.Current.MainWindow };
+        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture, faithful, mend, captionTags, check, length) { Owner = owner ?? Application.Current.MainWindow };
         dialog.ShowDialog();
         return dialog._result;
     }
@@ -219,7 +259,7 @@ public sealed class ReadKindDialog : Window
     private void Recount()
     {
         var mode = Mode;
-        var c = _count(Kind, mode);
+        var c = _count(Kind, mode, Length);
         _caption.IsEnabled = !mode.Direct;
         _captionTags.IsEnabled = mode.Direct || mode.Caption;   // JoyCaption을 쓸 때만(고른 것은 남는다)
         _seePicture.IsEnabled = !mode.Direct;   // JoyCaption만은 그림을 보고 바로 쓴다
@@ -244,7 +284,7 @@ public sealed class ReadKindDialog : Window
             lines.Add("읽을 수 있는 이미지가 없습니다 — 원본 파일이 없거나 이 기능 전에 분석한 이미지입니다. 지난 결과로 창만 열 수 있습니다.");
         if (c.ToRead > 0) lines.Add($"새로 읽을 그림 {c.ToRead}장(한 장에 10초 안팎{(Mode.Caption ? ", 그림 묘사까지 하면 더" : "")})");
         if (c.AlreadyRead > 0) lines.Add($"이미 읽은 그림 {c.AlreadyRead}장" + (c.ToRead > 0 ? "은 다시 읽지 않습니다" : ""));
-        if (c.Different > 0) lines.Add($"다르게(다른 모델이나 예전 방식으로) 읽은 그림 {c.Different}장 — 다시 읽지 않으면 그때 읽은 내용으로 문장을 씁니다");
+        if (c.Different > 0) lines.Add($"다르게(다른 모델 · 예전 방식 · 다른 묘사 길이로) 읽은 그림 {c.Different}장 — 다시 읽지 않으면 그때 읽은 내용으로 문장을 씁니다");
         if (c.ToRead == 0 && c.AlreadyRead > 0 && c.Different == 0) lines.Add("그림은 이미 다 읽었습니다. 읽은 것으로 문장만 다시 만들면 훨씬 빠릅니다.");
         _counts.Text = string.Join("\n", lines);
 
@@ -284,7 +324,7 @@ public sealed class ReadKindDialog : Window
         b.Click += (_, _) =>
         {
             _result = shape(new ReadStart(Kind, Reread: false) { Mode = Mode, SeePicture = _seePicture.IsChecked == true, Faithful = _faithful.IsChecked == true, Mend = Mend,
-                CaptionTags = _captionTags.IsChecked == true, Check = _check.IsChecked == true });
+                CaptionTags = _captionTags.IsChecked == true, Check = _check.IsChecked == true, Length = Length });
             Close();
         };
         _starts.Add(b);

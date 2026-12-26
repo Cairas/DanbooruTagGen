@@ -23,11 +23,11 @@ internal static partial class Checks
     private static async Task SeePictureAsync(WorkbenchViewModel workbench, WorkJobViewModel job)
     {
         Section("문장 쓸 때 그림도 보기: 첫 창");
-        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, m) => m.Direct ? new ReadCounts(4, 2, 0) : new ReadCounts(3, 0, 0),
+        var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, m, _) => m.Direct ? new ReadCounts(4, 2, 0) : new ReadCounts(3, 0, 0),
             new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: true), null, seePicture: true), 560, 680);
         await Do("창 열기", dialog.Show, dialog);
         var see = BoxStarting(dialog, "문장 쓸 때 그림도 보기");
-        var models = Find<ComboBox>(dialog).Single();
+        var models = ModelBox(dialog);
         Expect("지난번에 고른 것이 남음", see is { IsChecked: true, IsEnabled: true });
         await Do("JoyCaption만 고르기", () => models.SelectedIndex = LlmModels.Writers.Count, dialog);
         Expect("JoyCaption만이면 회색(고른 것은 남음)", see is { IsEnabled: false, IsChecked: true });
@@ -36,7 +36,7 @@ internal static partial class Checks
         await Do("[시작]", () => Find<Button>(dialog).Single(b => b.Content as string == "시작").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), _window);
         Expect("[시작]에 실림", dialog.Result is { SeePicture: true, Kind: ImagesKind.Story, Mode.Caption: true }, $"{dialog.Result}");
 
-        var plain = OffScreen(new ReadKindDialog(ImagesKind.Separate, (_, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null), 560, 680);
+        var plain = OffScreen(new ReadKindDialog(ImagesKind.Separate, (_, _, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null), 560, 680);
         await Do("처음 연 창", plain.Show, plain);
         Expect("처음에는 꺼짐", BoxStarting(plain, "문장 쓸 때 그림도 보기").IsChecked == false);
         await Do("[시작]", () => Find<Button>(plain).Single(b => b.Content as string == "시작").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), _window);
