@@ -250,7 +250,10 @@ public class SentenceReadingTests
         Assert.Equal(new[] { 0.3, 0.6 }, chat.Asks.Select(a => a.Temperature));
 
         var banned = new ScriptedChat(ScriptedChat.Ok("""{"line":"A young woman reads","line_ko":"읽는다"}"""));
-        Assert.Equal(new SceneLine(true, "", ""), Assert.Single(await new SentenceReading(banned).PictureLinesAsync(new[] { Note("1", "scene") }, null, CancellationToken.None)));
+        var blank = Assert.Single(await new SentenceReading(banned).PictureLinesAsync(new[] { Note("1", "scene") }, null, CancellationToken.None));
+        Assert.Equal(new SceneLine(true, "", ""), blank);
+        Assert.Equal(new[] { "young" }, blank!.Blocked);   // 왜 비었는지 — 확인 창 알림에 보인다
+        Assert.Empty(line!.Blocked);
         Assert.Equal(2, banned.Asks.Count);
         Assert.DoesNotContain("could not be used", banned.Asks[0].User);   // 미리 늘어놓지 않는다
         Assert.Contains("these words: \"young\".", banned.Asks[1].User);   // 버린 뒤에 그 낱말을 짚는다(설계 2026-12-27)
@@ -459,7 +462,26 @@ public class SentenceReadingTests
         Assert.Equal(new[] { 0.3, 0.6 }, girl.Asks.Select(a => a.Temperature));
 
         var young = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"a young woman kneels","line_ko":"여자"}"""));
-        Assert.Equal(new SceneLine(true, "", ""), await new SentenceReading(young).LineAsync("p", Note("1", "s"), CancellationToken.None));
+        var blank = await new SentenceReading(young).LineAsync("p", Note("1", "s"), CancellationToken.None);
+        Assert.Equal(new SceneLine(true, "", ""), blank);
+        Assert.Equal(new[] { "young" }, blank!.Blocked);
+
+        // 빈 답(낱말 탓이 아님)은 까닭 낱말이 없다
+        var empty = new ScriptedChat(ScriptedChat.Ok("""{"nude_or_sex":true,"line":"","line_ko":""}"""));
+        Assert.Empty((await new SentenceReading(empty).LineAsync("p", Note("1", "s"), CancellationToken.None))!.Blocked);
+    }
+
+    /// <summary>빈 줄의 까닭 낱말(<see cref="SceneLine.Blocked"/>)은 알림용 — 같은 줄인지 볼 때 보지 않고, 지난 결과로 저장하지 않는다.</summary>
+    [Fact]
+    public void SceneLine_Blocked_IsNeitherComparedNorSaved()
+    {
+        var blocked = new SceneLine(true, "", "") { Blocked = ["young"] };
+        Assert.Equal(new SceneLine(true, "", ""), blocked);
+        Assert.Equal(new SceneLine(true, "", "").GetHashCode(), blocked.GetHashCode());
+        Assert.NotEqual(new SceneLine(true, "a", ""), new SceneLine(true, "b", ""));
+        var json = System.Text.Json.JsonSerializer.Serialize(blocked, DanbooruTagGen.Core.Persistence.JsonStore.Options);
+        Assert.DoesNotContain("young", json);
+        Assert.Equal(blocked, System.Text.Json.JsonSerializer.Deserialize<SceneLine>(json, DanbooruTagGen.Core.Persistence.JsonStore.Options));
     }
 
     /// <summary>사용자 결정(2026-12-22): 여자의 생김새는 넣기 전에 지우고, 묻는 글의 그림 설명에서도 뺀다. 표정 칸이 있으면 표정을 묻지 않는다.</summary>
@@ -638,8 +660,12 @@ public class SentenceReadingTests
         Assert.Equal(2, once.Asks.Count);
 
         var stuck = new ScriptedChat(ScriptedChat.Ok(BlockedRetry));
-        Assert.Equal(new SceneLine(true, "", ""), await new SentenceReading(stuck).RetryPictureLineAsync(Note("1", "A woman reads"), "A woman reads a book", CancellationToken.None));
+        var blank = await new SentenceReading(stuck).RetryPictureLineAsync(Note("1", "A woman reads"), "A woman reads a book", CancellationToken.None);
+        Assert.Equal(new SceneLine(true, "", ""), blank);
+        Assert.Equal(new[] { "school uniform" }, blank!.Blocked);   // 알림이 그 낱말을 말한다(사용자, 2026-12-27)
         Assert.Equal(3, stuck.Asks.Count);
+        var story = new ScriptedChat(ScriptedChat.Ok(BlockedRetry));
+        Assert.Equal(new[] { "school uniform" }, (await new SentenceReading(story).RetryLineAsync("p", Note("1", "s"), "A woman reads a book", CancellationToken.None))!.Blocked);
 
         // 못 쓰는 답 뒤에 앞 문장과 같은 답이면 같은 문장을 돌려준다(빈 문장보다 알림이 맞다 — "같은 문장이 나왔습니다")
         var same = new ScriptedChat(ScriptedChat.Ok(BlockedRetry), ScriptedChat.Ok("""{"line":"A woman reads a book","line_ko":"책"}"""));
@@ -820,6 +846,58 @@ public class SentenceReadingTests
         var empty = new ScriptedChat(new ChatReply(" ", "stop"));
         Assert.Null(await new SentenceReading(empty).CaptionLineAsync(new byte[] { 1 }, again: false, CancellationToken.None));
         Assert.Equal(new[] { 0.6, 0.8 }, empty.Asks.Select(a => a.Temperature));
+    }
+
+    private const string BlockedCaption = "The woman in a school uniform kneels on the tiled kitchen floor holding a tray while a man stands behind her.";
+    private const string GoodCaption = "The woman in a sailor-collar blouse kneels on the tiled kitchen floor holding a tray while a man stands behind her.";
+
+    /// <summary>JoyCaption도 Qwen과 같다(사용자가 본 "문장을 받지 못했습니다", 2026-12-27): 못 쓰는 낱말로 버린 뒤의 질문에 그 낱말을 짚고(JoyCaption이 배운 "Do NOT" 꼴),
+    /// [다시 받기]는 두 번 다 버렸으면 한 번 더(0.8). 그래도 못 쓰면 빈 문장과 그 낱말. 처음 받기는 두 번까지.</summary>
+    [Fact]
+    public async Task CaptionLine_Blocked_NamesTheWord_AndAsksOnceMoreOnRetry()
+    {
+        var chat = new ScriptedChat(new ChatReply(BlockedCaption, "stop"), new ChatReply(BlockedCaption, "stop"), new ChatReply(GoodCaption, "stop"));
+        Assert.Equal(GoodCaption.TrimEnd('.'), (await new SentenceReading(chat).CaptionLineAsync(new byte[] { 1 }, again: true, CancellationToken.None, FullBefore))?.En);
+        Assert.Equal(new[] { 0.8, 1.0, 0.8 }, chat.Asks.Select(a => a.Temperature));
+        Assert.DoesNotContain("Do NOT use these words", chat.Asks[0].User);
+        Assert.All(chat.Asks.Skip(1), a => Assert.Contains("Do NOT use these words: \"school uniform\".", a.User));
+
+        var stuck = new ScriptedChat(new ChatReply(BlockedCaption, "stop"));
+        var blank = await new SentenceReading(stuck).CaptionLineAsync(new byte[] { 1 }, again: true, CancellationToken.None, FullBefore);
+        Assert.Equal(new SceneLine(true, "", ""), blank);
+        Assert.Equal(new[] { "school uniform" }, blank!.Blocked);
+        Assert.Equal(3, stuck.Asks.Count);
+
+        var first = new ScriptedChat(new ChatReply(BlockedCaption, "stop"));
+        Assert.Equal(new[] { "school uniform" }, (await new SentenceReading(first).CaptionLineAsync(new byte[] { 1 }, again: false, CancellationToken.None))!.Blocked);
+        Assert.Equal(2, first.Asks.Count);
+        Assert.Contains("Do NOT use these words: \"school uniform\".", first.Asks[1].User);
+
+        // girl만이면 바꿔 쓰면 되니 짚지 않는다(전처럼 한 번 더 묻고 고친다)
+        var girl = new ScriptedChat(new ChatReply("A girl sits.", "stop"));
+        await new SentenceReading(girl).CaptionLineAsync(new byte[] { 1 }, again: true, CancellationToken.None, FullBefore);
+        Assert.Equal(2, girl.Asks.Count);
+        Assert.All(girl.Asks, a => Assert.DoesNotContain("Do NOT use these words", a.User));
+    }
+
+    /// <summary>긴 묘사 · 그림 읽기도 버린 뒤의 질문에 그 낱말을 짚는다 — 끝까지 남으면 그 문장이 빠져 묘사가 줄었다(2026-12-27).</summary>
+    [Fact]
+    public async Task Describe_AndReadPage_NameTheBlockedWordOnTheSecondAsk()
+    {
+        var describe = new ScriptedChat(new ChatReply("A young woman sits on a bench. A lamp is on.", "stop"), new ChatReply("The woman sits on a bench. A lamp is on.", "stop"));
+        Assert.Equal(new CaptionResult("The woman sits on a bench. A lamp is on.", false), await new SentenceReading(describe).DescribeAsync(new byte[] { 1 }, CancellationToken.None));
+        Assert.DoesNotContain("Do NOT use these words", describe.Asks[0].User);
+        Assert.Contains("Do NOT use these words: \"young\".", describe.Asks[1].User);
+
+        var page = new ScriptedChat(ScriptedChat.Ok(PageJson("A woman in a school uniform kneels.")), ScriptedChat.Ok(PageJson("A woman in a sailor blouse kneels.")));
+        Assert.Equal("A woman in a sailor blouse kneels.", (await new SentenceReading(page).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None))?.Scene);
+        Assert.DoesNotContain("could not be used", page.Asks[0].User);
+        Assert.Contains("these words: \"school uniform\".", page.Asks[1].User);
+
+        // girl만이면 짚지 않는다
+        var girl = new ScriptedChat(ScriptedChat.Ok(PageJson("a nude girl", "벗은 소녀")));
+        await new SentenceReading(girl).ReadPageAsync(new byte[] { 1 }, null, CancellationToken.None);
+        Assert.All(girl.Asks, a => Assert.DoesNotContain("could not be used", a.User));
     }
 
     [Fact]

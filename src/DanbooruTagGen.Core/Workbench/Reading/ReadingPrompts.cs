@@ -354,6 +354,12 @@ public static class ReadingPrompts
     /// <summary>버린 답의 못 쓰는 낱말(<see cref="SentenceGuard.Blocking"/>)을 짚어 다음 질문 끝에 붙일 줄. 낱말이 없으면 빈 글(질문은 전과 같다).</summary>
     public static string Avoid(IReadOnlyList<string> words) => words.Count == 0 ? "" : AvoidAsk.Replace("@WORDS@", Quoted(words));
 
+    // JoyCaption은 대화가 아니라 묘사 모델이다 — 배운 추가 옵션 꼴("Do NOT …")로 짚는다(설계 2026-12-27).
+    private const string CaptionAvoidAsk = "\nDo NOT use these words: @WORDS@. Call each person a woman or a man, and name each piece of clothing by what it is.";
+
+    /// <summary>JoyCaption에게 버린 답의 못 쓰는 낱말을 짚는 줄(<see cref="Avoid"/>와 같은 때에). 낱말이 없으면 빈 글.</summary>
+    public static string CaptionAvoid(IReadOnlyList<string> words) => words.Count == 0 ? "" : CaptionAvoidAsk.Replace("@WORDS@", Quoted(words));
+
     /// <summary>여러 줄을 함께 보낼 때의 크기 어림에 더할 몫 — 버린 답을 짚어 다시 묻는 질문(<see cref="Avoid"/>)까지 덮는다.</summary>
     public static readonly string AvoidReserve = Avoid(["school uniforms", "schoolgirls", "teenagers", "students", "younger"]);
 

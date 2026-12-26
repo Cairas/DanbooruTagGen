@@ -11,7 +11,9 @@ public sealed record TagHintGroups(IReadOnlyList<string> People, IReadOnlyList<s
 
 /// <summary>태거 결과를 그림 읽기용 힌트로 만든다. 그대로 주면 모델이 <c>1girl</c>을 "소녀"로 읽고(성인 규칙 위반),
 /// 피부색·신체 특징을 엉뚱한 사람에게 붙인다. 그래서 세는 태그는 사람 수로, girl/boy는 woman/man으로 바꾸고,
-/// 어린 쪽·메타·검열 태그는 빼고, 남은 것을 누구 특징인지로 나눈다.</summary>
+/// 어린 쪽·메타·검열 태그는 빼고, 남은 것을 누구 특징인지로 나눈다.
+/// 못 쓰는 낱말(<see cref="SentenceGuard.Blocking"/> — school uniform · mature …)이 든 태그는 어디에도 주지 않는다: 주면 모델이 그대로 옮겨 적어 답이 통째로 버려졌다
+/// (사용자가 본 "문장을 받지 못했습니다", 2026-12-27). 옷은 다른 태그(세일러복 · 주름치마)가 말한다.</summary>
 public static partial class TagHints
 {
     private static readonly Dictionary<string, string> Counts = new(StringComparer.Ordinal)
@@ -41,7 +43,7 @@ public static partial class TagHints
             .OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal)
             .Select(kv => kv.Key).ToList();
         var people = raw.Where(Counts.ContainsKey).Select(t => Counts[t]).ToList();
-        var rest = raw.Where(t => !Counts.ContainsKey(t) && !Drop().IsMatch(t)).Select(Plain).ToList();
+        var rest = raw.Where(t => !Counts.ContainsKey(t) && !Drop().IsMatch(t)).Select(Plain).Where(Speakable).ToList();
         List<string> women = new(), men = new(), other = new();
         foreach (var t in rest)
         {
@@ -65,7 +67,7 @@ public static partial class TagHints
             {
                 if (isLook?.Invoke(key) == true) continue;
                 string? word = Counts.TryGetValue(key, out var people) ? people : Drop().IsMatch(key) ? null : Plain(key);
-                if (word is { Length: > 0 } && seen.Add(word)) words.Add(word);
+                if (word is { Length: > 0 } && Speakable(word) && seen.Add(word)) words.Add(word);
             }
         }
         return string.Join(", ", words);
@@ -78,7 +80,10 @@ public static partial class TagHints
         string.Join(", ", image.General
             .Where(kv => kv.Value >= threshold && !Counts.ContainsKey(kv.Key) && !Drop().IsMatch(kv.Key) && !TagJudge.InsideViewKeys.Contains(kv.Key) && isLook?.Invoke(kv.Key) != true)
             .OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal)
-            .Select(kv => Plain(kv.Key)).Distinct(StringComparer.Ordinal).Take(most));
+            .Select(kv => Plain(kv.Key)).Where(Speakable).Distinct(StringComparer.Ordinal).Take(most));
+
+    /// <summary>문장에 써도 되는 낱말인가(고쳐도 남는 못 쓰는 낱말이 없다 — girl/boy는 <see cref="Plain"/>이 이미 바꿨다).</summary>
+    private static bool Speakable(string word) => SentenceGuard.Blocking(word).Count == 0;
 
     private static string Plain(string tag) =>
         YouthWord().Replace(tag.Replace('_', ' '), m => (m.Groups[1].Value == "girl" ? "wom" : "m") + (m.Groups[2].Value.Length > 0 ? "en" : "an"));

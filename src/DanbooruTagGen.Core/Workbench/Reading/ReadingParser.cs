@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
@@ -10,7 +11,17 @@ public sealed record StoryFacts(IReadOnlyDictionary<string, string> Values, stri
 public sealed record PremiseCandidate(string En, string Ko);
 
 /// <summary>쪽 하나의 장면 문장. <see cref="NudeOrSex"/>가 거짓이면 이야기 쪽(넣지 않고 카드를 끌 후보). 서로 다른 그림은 늘 참이다.</summary>
-public sealed record SceneLine(bool NudeOrSex, string En, string Ko);
+public sealed record SceneLine(bool NudeOrSex, string En, string Ko)
+{
+    /// <summary>쓸 문장이 없는(빈 <see cref="En"/>) 까닭이 못 쓰는 낱말이면 답에 나온 그 낱말(<see cref="SentenceGuard.Blocking"/>) — 확인 창 알림에 보인다
+    /// (사용자가 본 "알림에 못 쓰는 낱말이 안 나왔다", 2026-12-27). 알림용이라 지난 결과로 저장하지 않고, 같은 줄인지 볼 때도 보지 않는다(글이 같으면 같은 줄).</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> Blocked { get; init; } = [];
+
+    public bool Equals(SceneLine? other) => other is not null && NudeOrSex == other.NudeOrSex && En == other.En && Ko == other.Ko;
+
+    public override int GetHashCode() => HashCode.Combine(NudeOrSex, En, Ko);
+}
 
 /// <summary>모델의 JSON 답을 읽는다. 작은 모델이라 모양이 흔들린다 — 문자열 자리에 배열이 오면 "; "로 잇고,
 /// 빠진 키는 빈 값, 잘리거나 JSON이 아니면 null(부른 쪽이 다시 묻는다).</summary>

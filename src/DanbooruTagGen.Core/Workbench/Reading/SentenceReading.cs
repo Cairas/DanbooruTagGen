@@ -83,7 +83,7 @@ public sealed class SentenceReading(ILlmChat chat)
     private Task<ChatReply> AskAsync(ChatAsk ask, CancellationToken ct) =>
         chat.AskAsync(Faithful && !ask.Plain ? ask with { TopP = FaithfulTopP, TopK = FaithfulTopK, ImageFirst = true } : ask, ct);
 
-    /// <summary>그림 한 장을 읽는다. 잘리거나 JSON이 아니거나 금지어가 있으면 조금 더 따뜻하게 한 번 다시 묻는다.
+    /// <summary>그림 한 장을 읽는다. 잘리거나 JSON이 아니거나 금지어가 있으면 조금 더 따뜻하게 한 번 다시 묻는다(못 쓰는 낱말이면 그 낱말을 짚어 — <see cref="ReadingPrompts.Avoid"/>).
     /// 두 번 다 못 읽으면 null. <paramref name="note"/>: 다시 읽을 때 사람이 적은 메모(한국어일 수 있다) — 태그보다 믿으라고 한다.
     /// <paramref name="again"/>: [다시 읽기] — 처음 온도로 물으면 같은 답이 나오니 더 뜨겁게 묻는다.
     /// <paramref name="textOnly"/>: 대사 · 쪽 종류 · 줄거리만 묻는다(그림 묘사는 <see cref="DescribeAsync"/>가 한다) — 돌려주는 <see cref="ImageReading.Scene"/>은 비어 있다.</summary>
@@ -91,14 +91,16 @@ public sealed class SentenceReading(ILlmChat chat)
     {
         var prompt = ReadingPrompts.Page(hints, note, textOnly, Faithful);
         ImageReading? best = null;
+        IReadOnlyList<string> blocked = [];
         foreach (var temperature in again ? AgainTemperatures : FirstTemperatures)
         {
-            var reply = await AskAsync(new ChatAsk(ReadingPrompts.System, prompt, jpeg, temperature, PageTokens), ct).ConfigureAwait(false);
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.System, prompt + ReadingPrompts.Avoid(blocked), jpeg, temperature, PageTokens), ct).ConfigureAwait(false);
             var page = ReadingParser.Page(reply.Content);
             if (page is null) { Unreadable("그림 읽기", reply); continue; }
             bool complete = reply.FinishReason != LengthFinish;
             if (complete && !HasBanned(page.Scene)) return page;
             if (best is null || complete) best = page;
+            blocked = Join(blocked, BlockedIn(page.Scene));
         }
         if (best is null) return null;
         if (HasBanned(best.Scene, best.SceneKo, best.StoryKo))
@@ -112,21 +114,23 @@ public sealed class SentenceReading(ILlmChat chat)
     }
 
     /// <summary>그림 묘사 모델(JoyCaption)에게 그림 한 장의 긴 묘사를 받는다. JSON이 아니라 글 그대로 받는다(그 모델은 JSON 틀을 배우지 않았다).
-    /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더. 끝까지 금지어가 남으면 문장마다 고쳐 쓰고(못 고친 문장만 뺀다) 표시한다.
+    /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더(못 쓰는 낱말이면 그 낱말을 짚어 — <see cref="ReadingPrompts.CaptionAvoid"/>). 끝까지 금지어가 남으면 문장마다 고쳐 쓰고(못 고친 문장만 뺀다) 표시한다.
     /// 두 번 다 비었거나 고친 결과가 비면 null — 부르는 쪽이 그 그림을 실패로 적는다.</summary>
     /// <param name="cast">그 그림 속 사람(태거) — 사람 줄을 맞춘다(설계 2026-12-25 D). 없으면 모른다고 본다.</param>
     /// <param name="tags">그 그림의 태그 낱말(<see cref="CaptionTagsFor"/>) — 비면 싣지 않는다.</param>
     public async Task<CaptionResult?> DescribeAsync(byte[] jpeg, CancellationToken ct, PictureCast? cast = null, string tags = "")
     {
         string? banned = null;
+        IReadOnlyList<string> blocked = [];
         foreach (var temperature in CaptionTemperatures)
         {
-            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.Caption(Faithful, cast, tags), jpeg, temperature, CaptionTokens, Plain: true) { TopP = CaptionTopP }, ct)
-                .ConfigureAwait(false);
+            var ask = ReadingPrompts.Caption(Faithful, cast, tags) + ReadingPrompts.CaptionAvoid(blocked);
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ask, jpeg, temperature, CaptionTokens, Plain: true) { TopP = CaptionTopP }, ct).ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("그림 묘사", reply); continue; }
             if (!HasBanned(text)) return new CaptionResult(text, false);
             banned = text;
+            blocked = Join(blocked, BlockedIn(text));
         }
         if (banned is null) return null;
         var repaired = SentenceGuard.RepairLong(banned);
@@ -134,20 +138,25 @@ public sealed class SentenceReading(ILlmChat chat)
     }
 
     /// <summary>JoyCaption만: 그림 한 장을 보고 카드 문장(짧은 문장 2~3개, <see cref="ReadingPrompts.PictureWords"/>낱말 이하)을 받는다. 글 그대로 받는다(JSON 아님).
-    /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더. 끝까지 금지어면 문장마다 고치고 못 고친 문장만 뺀다. 넣기 전 다듬기는 Qwen 문장과 같다.
+    /// 비었거나 금지어가 있으면 조금 더 뜨겁게 한 번 더(못 쓰는 낱말이면 그 낱말을 짚어 — <see cref="ReadingPrompts.CaptionAvoid"/>). 끝까지 금지어면 문장마다 고치고
+    /// 못 고친 문장만 뺀다 — 남는 것이 없으면 빈 문장과 그 낱말(<see cref="SceneLine.Blocked"/>). 넣기 전 다듬기는 Qwen 문장과 같다.
     /// 답이 하나도 없으면 null. <paramref name="again"/>: [다시 받기] — 더 뜨겁게, 앞 문장(<paramref name="previousEn"/>)과 같거나 많이 짧으면
-    /// 한 번 더(<see cref="RetryAsync"/>와 같은 규칙).</summary>
+    /// 한 번 더, 두 번 다 못 쓰는 낱말로 버렸으면 한 번 더(0.8 — <see cref="RetryAsync"/>와 같은 규칙, 사용자가 본 "문장을 받지 못했습니다" 2026-12-27).</summary>
     public async Task<SceneLine?> CaptionLineAsync(byte[] jpeg, bool again, CancellationToken ct, string previousEn = "", PictureCast? cast = null, string tags = "")
     {
         string? banned = null;
         SceneLine? first = null, fuller = null;
-        foreach (var temperature in again ? RetryTemperatures : CaptionTemperatures)
+        IReadOnlyList<string> blocked = [];
+        var temperatures = again ? RetryTemperatures : CaptionTemperatures;
+        bool OnceMore() => again && fuller is null && blocked.Count > 0;
+        for (int i = 0; i < temperatures.Length || i == temperatures.Length && OnceMore(); i++)
         {
-            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ReadingPrompts.CaptionLine(cast, tags), jpeg, temperature, CaptionLineTokens, Plain: true) { TopP = CaptionTopP }, ct)
+            var ask = ReadingPrompts.CaptionLine(cast, tags) + ReadingPrompts.CaptionAvoid(blocked);
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ask, jpeg, temperatures[i % temperatures.Length], CaptionLineTokens, Plain: true) { TopP = CaptionTopP }, ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("JoyCaption 문장", reply); continue; }
-            if (HasBanned(text)) { banned = text; continue; }
+            if (HasBanned(text)) { banned = text; blocked = Join(blocked, BlockedIn(text)); continue; }
             var line = Finished(new SceneLine(true, text, ""));
             if (!again) return line;
             if (line.En.Length > 0 && !Same(line.En, previousEn))
@@ -160,7 +169,7 @@ public sealed class SentenceReading(ILlmChat chat)
         if ((fuller ?? first) is { } got) return got;
         if (banned is null) return null;
         var repaired = SentenceGuard.RepairLong(banned);
-        return repaired.Length == 0 ? new SceneLine(true, "", "") : Finished(new SceneLine(true, repaired, ""));
+        return repaired.Length == 0 ? new SceneLine(true, "", "") { Blocked = blocked } : Finished(new SceneLine(true, repaired, ""));
     }
 
     /// <summary>JoyCaption만: 그림마다 차례로 카드 문장(모델은 그림 하나씩). <paramref name="jpegOf"/>가 null이면 그 줄은 받지 못한 것으로(부르는 쪽이 까닭을 적는다).
@@ -262,7 +271,7 @@ public sealed class SentenceReading(ILlmChat chat)
             if (!parsed.NudeOrSex || !HasBanned(parsed.En, parsed.Ko)) break;
             blocked = Join(blocked, BlockedIn(parsed.En));
         }
-        return line is null ? null : Finished(line);
+        return line is null ? null : WithBlocked(Finished(line), blocked);
     }
 
     /// <summary>쪽마다 장면 문장(<see cref="LineAsync(string, PageNote, CancellationToken)"/>)을 한꺼번에 묻는다 — 쪽끼리는 기대지 않는다. 결과는 <paramref name="pages"/> 순서,
@@ -318,7 +327,7 @@ public sealed class SentenceReading(ILlmChat chat)
             if (parsed.En.Length > 0 && !HasBanned(parsed.En, parsed.Ko)) break;
             blocked = Join(blocked, BlockedIn(parsed.En));
         }
-        return line is null ? null : Finished(line);
+        return line is null ? null : WithBlocked(Finished(line), blocked);
     }
 
     /// <summary>고치기 도구의 "다시 받기": 그 그림의 문장을 같은 질문으로 더 뜨겁게(0.8) 받는다. 앞 문장(<paramref name="previousEn"/>)은
@@ -335,7 +344,8 @@ public sealed class SentenceReading(ILlmChat chat)
         RetryAsync(LinePrompt(premise, page, seen: jpeg is not null), jpeg, LineTokens, ReadingParser.Line, previousEn, ct);
 
     /// <remarks>못 쓰는 낱말로 버린 답이 있으면 다음 질문에 그 낱말을 짚고(<see cref="ReadingPrompts.Avoid"/>), 두 번 다 쓸 답이 없었으면 한 번 더(0.8) 묻는다 —
-    /// 사용자가 본 "문장을 받지 못했습니다"(2026-12-27). 못 쓰는 답(빈 문장) 뒤에 앞 문장과 같은 답이 오면 같은 답을 돌려준다(알림이 그쪽이 맞다).</remarks>
+    /// 사용자가 본 "문장을 받지 못했습니다"(2026-12-27). 못 쓰는 답(빈 문장) 뒤에 앞 문장과 같은 답이 오면 같은 답을 돌려준다(알림이 그쪽이 맞다).
+    /// 끝내 쓸 답이 없으면 빈 문장에 그 낱말(<see cref="SceneLine.Blocked"/>) — 알림이 그 낱말을 말한다.</remarks>
     private async Task<SceneLine?> RetryAsync(string prompt, byte[]? jpeg, int tokens, Func<string, SceneLine?> parse, string previousEn, CancellationToken ct)
     {
         SceneLine? first = null, fuller = null;
@@ -356,7 +366,7 @@ public sealed class SentenceReading(ILlmChat chat)
             if (line is { NudeOrSex: true, En.Length: 0 }) blocked = Join(blocked, BlockedIn(parsed.En));
             if (first is null || first is { NudeOrSex: true, En.Length: 0 } && line.En.Length > 0) first = line;
         }
-        return fuller ?? first;
+        return WithBlocked(fuller ?? first, blocked);
     }
 
     /// <summary>다시 받은 문장은 앞 문장 낱말 수의 이만큼은 되어야 바로 받는다. 처음 받기는 차가운 온도(0.3)의 꼼꼼한 답인데 다시 받기는 더 뜨겁고,
@@ -779,6 +789,11 @@ public sealed class SentenceReading(ILlmChat chat)
 
     private static IReadOnlyList<string> Join(IReadOnlyList<string> kept, IReadOnlyList<string> found) =>
         found.Count == 0 ? kept : kept.Concat(found).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>쓸 문장이 없는 줄(참 + 빈 문장)에 버린 답의 못 쓰는 낱말을 붙인다 — 알림이 그 낱말을 말한다(<see cref="SceneLine.Blocked"/>). 다른 줄은 그대로.</summary>
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(line))]
+    private static SceneLine? WithBlocked(SceneLine? line, IReadOnlyList<string> blocked) =>
+        line is { NudeOrSex: true, En.Length: 0 } && blocked.Count > 0 ? line with { Blocked = blocked } : line;
 
     /// <summary>받은 답을 넣을 꼴로: 이야기 쪽이면 빈 문장, 금지어를 못 고치면 참 + 빈 문장.</summary>
     private static SceneLine Finished(SceneLine line)

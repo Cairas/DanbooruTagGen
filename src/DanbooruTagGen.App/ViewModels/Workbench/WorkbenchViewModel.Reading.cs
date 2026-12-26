@@ -943,6 +943,8 @@ public sealed partial class WorkbenchViewModel
                 };
                 if (original is not null && fix.Current.Source == FixSource.Auto)
                     fix.Message = AutoMessage(original.En, noMeaning: line.Ko.Length == 0, unseen: unseenFixed?.Contains(i.Id) == true);
+                else if (line is { NudeOrSex: true, En.Length: 0, Blocked: { Count: > 0 } words })   // 못 쓰는 낱말 탓에 빈 줄은 그 낱말을(2026-12-27)
+                    fix.Message = $"문장을 만들지 못했습니다({BlockedText(words)}) — 답마다 그 낱말이 있어 버렸습니다. [다시 받기]로 받으세요.";
                 return new ReviewRow(i.Id, i.DisplayName, fix, ThumbnailOf, story: !line.NudeOrSex);
             })
             .ToList();

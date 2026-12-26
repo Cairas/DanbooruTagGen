@@ -225,12 +225,15 @@ public sealed partial class WorkbenchViewModel
     private static string MissText(ProblemFix done) => done.Miss switch
     {
         FixMiss.Unreadable => "답을 읽지 못함",
-        FixMiss.Blocked => "못 쓰는 낱말 " + string.Join(", ", (done.Blocked ?? []).Select(w => $"'{w}'")),
+        FixMiss.Blocked => BlockedText(done.Blocked ?? []),
         FixMiss.Same => "같은 문장을 돌려줌",
         FixMiss.Short => "너무 짧아짐",
         FixMiss.NotFewer => "문제가 줄지 않거나 다른 문제가 생김",
         _ => "더 줄인 답이 없음",
     };
+
+    /// <summary>버린 답의 못 쓰는 낱말(알림용): "못 쓰는 낱말 'a', 'b'".</summary>
+    internal static string BlockedText(IReadOnlyList<string> words) => "못 쓰는 낱말 " + string.Join(", ", words.Select(w => $"'{w}'"));
 
     /// <summary>[문제 고치기]가 고칠 것이 없을 때의 알림.</summary>
     internal const string NothingToFix = "고칠 문제가 없습니다 — '문장을 만들지 못함 · 너무 짧음 · 똑같음'은 [다시 받기]로 받으세요.";
@@ -384,7 +387,9 @@ public sealed partial class WorkbenchViewModel
         {
             null => FixReply.Failed("모델의 답을 읽지 못했습니다 — 원래 문장을 둡니다."),
             { NudeOrSex: false } => FixReply.Failed("이야기 쪽이라고 답했습니다 — 원래 문장을 둡니다."),
-            { En.Length: 0 } => FixReply.Failed("쓸 문장을 받지 못했습니다(못 쓰는 낱말 등) — 원래 문장을 둡니다."),
+            // 사용자가 본 "알림에 못 쓰는 낱말이 안 나왔다"(2026-12-27): 버린 답의 그 낱말을 말한다
+            { En.Length: 0, Blocked: { Count: > 0 } words } => FixReply.Failed($"쓸 문장을 받지 못했습니다({BlockedText(words)}) — 원래 문장을 둡니다. 다시 받거나 [말로 고치기]로 그 낱말 없이 써 달라고 해 보세요."),
+            { En.Length: 0 } => FixReply.Failed("쓸 문장을 받지 못했습니다(빈 문장이 옴) — 원래 문장을 둡니다."),
             var line => new FixReply(line.En, line.Ko, answer.Received is { } received ? RetryMendedMessage(received.En, noMeaning: line.Ko.Length == 0) : null),
         };
     }

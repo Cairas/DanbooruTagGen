@@ -82,6 +82,19 @@ public class TagHintsTests
         Assert.Equal(new[] { "smile" }, all);
     }
 
+    /// <summary>사용자가 본 "문장을 받지 못했습니다"(2026-12-27): 못 쓰는 낱말(<see cref="SentenceGuard.Blocking"/>)이 든 태그를 주면 모델이 그대로 옮겨 적어
+    /// 답이 통째로 버려졌다 — 그림 읽기 · JoyCaption · 장면 문장 질문 어디에도 주지 않는다. girl/boy는 바꿔 준다. 옷은 다른 태그(세일러복 · 주름치마)가 말한다.</summary>
+    [Fact]
+    public void BlockedWords_AreNotHandedToTheModels()
+    {
+        var image = TagJudgeTests.Image("p", ("school_uniform", .95f), ("serafuku", .9f), ("mature_female", .85f), ("pleated_skirt", .8f), ("magical_girl", .7f));
+        var hints = TagHints.From(image, 0.35f);
+        Assert.Equal(new[] { "magical woman" }, hints.Women);
+        Assert.Equal(new[] { "serafuku", "pleated skirt" }, hints.Other);
+        Assert.Equal("serafuku, pleated skirt, magical woman", TagHints.ForCaption(image, 0.35f, null));
+        Assert.Equal("serafuku, one woman, kneeling", TagHints.Words(new[] { "school_uniform", "serafuku", "(mature_female:1.2)", "1girl", "teenage", "kneeling" }, null));
+    }
+
     [Fact]
     public void From_OrderedByScore()
     {

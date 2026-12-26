@@ -68,7 +68,24 @@ internal static partial class Checks
         Expect("JoyCaption이 받은 줄은 앱이 고치지 않음 · 남은 것은 알림", phases.Contains(LlmPhase.Caption) && !caption.Asks.Any(IsProblemFix)
             && row.Fix.En.Contains("without her shoes", StringComparison.Ordinal) && row.Fix.Message.Contains("아직 남음: 없는 것을 말하는 말", StringComparison.Ordinal),
             $"{string.Join(",", phases)} · {row.Fix.En} · {row.Fix.Message}");
+
+        // 사용자가 본 "알림에 못 쓰는 낱말이 안 나왔다"(2026-12-27): 다시 받은 답마다 못 쓰는 낱말이면 그 낱말을 짚어 한 번 더 묻고, 그래도 못 받으면 알림이 그 낱말을 말한다
+        string kept = row.Fix.En;
+        var blocked = new RecordingChat(ask => ask.Plain ? BlockedLine : $$"""{"line":"{{BlockedLine}}","line_ko":"교복"}""");
+        session.ChatOverride = _ => blocked;
+        await Do("[다시 받기] — 글 모델 · 답마다 못 쓰는 낱말(가짜 모델)", () => row.Fix.RetryWithAsync(RetryModel.Writer), window, until: () => !row.Fix.IsBusy);
+        Expect("원래 문장 그대로 · 3번 물음 · 뒤 질문은 그 낱말을 짚음 · 알림이 그 낱말을 말함", row.Fix.En == kept && blocked.Asks.Count == 3
+            && !blocked.Asks[0].User.Contains(AvoidMark, StringComparison.Ordinal) && blocked.Asks.Skip(1).All(a => a.User.Contains(AvoidMark, StringComparison.Ordinal))
+            && row.Fix.Message.StartsWith(BlockedRetryNote, StringComparison.Ordinal), $"{blocked.Asks.Count}번 · {row.Fix.Message}");
+        int asked = blocked.Asks.Count;
+        await Do("[다시 받기] — JoyCaption · 답마다 못 쓰는 낱말", () => row.Fix.RetryWithAsync(RetryModel.Caption), window, until: () => !row.Fix.IsBusy);
+        var joy = blocked.Asks.Skip(asked).ToList();
+        Expect("JoyCaption도 그 낱말을 짚어 한 번 더 · 알림이 그 낱말을 말함", row.Fix.En == kept && joy.Count == 3 && joy.All(a => a.Plain)
+            && joy.Skip(1).All(a => a.User.Contains("Do NOT use these words: \"school uniform\".", StringComparison.Ordinal))
+            && row.Fix.Message.StartsWith(BlockedRetryNote, StringComparison.Ordinal), $"{joy.Count}번 · {row.Fix.Message}");
     }
+
+    private const string BlockedRetryNote = "쓸 문장을 받지 못했습니다(못 쓰는 낱말 'school uniform')";
 
     /// <summary>설계 G: 실제로 맡는 쪽으로 [문제 있는 줄 모두 고치기] — 원본이 없는 줄은 먼저 설명만으로(한 줄씩 고칠 때와 같은 알림), 원본이 있는 줄은 그 뒤에
     /// 그림과 함께(그림 읽기 차림). 새 창으로(원본이 있는지는 창마다 한 번 본다).</summary>
@@ -139,6 +156,16 @@ internal static partial class Checks
             await Do("전체 보기", () => window.ShowRows(ReviewFilter.All), window);
             var row = setup.Rows.First(r => r.ImageId == bad.Id);
             var other = setup.Rows.First(r => r.ImageId == clean.Id);
+            // 첫 분석에서 못 쓰는 낱말 탓에 빈 줄은 창을 열 때부터 그 낱말을 알린다(빈 답은 알림 없음 — 전과 같다)
+            var blankLines = new Dictionary<string, SceneLine>(text.Lines, StringComparer.Ordinal)
+            {
+                [clean.Id] = new SceneLine(true, "", "") { Blocked = ["school uniform"] },
+                [bad.Id] = new SceneLine(true, "", ""),
+            };
+            var blankRows = workbench.PicturesReviewOf(text with { Lines = blankLines }, pages, session).Rows;
+            var (named, plain) = (blankRows.First(r => r.ImageId == clean.Id).Fix.Message, blankRows.First(r => r.ImageId == bad.Id).Fix.Message);
+            Expect("낱말 탓에 빈 줄은 처음부터 그 낱말을 알림", named.StartsWith("문장을 만들지 못했습니다(못 쓰는 낱말 'school uniform')", StringComparison.Ordinal)
+                && named.Contains("[다시 받기]", StringComparison.Ordinal) && plain.Length == 0, $"{named} / {plain}");
             bool Shown(ReviewRow r) => Find<Button>(window).Any(b => Equals(b.Content, SentenceReviewWindow.FixProblemsText) && b.IsVisible && ReferenceEquals(b.DataContext, r)
                 && ReferenceEquals(b.Command, r.FixProblemsCommand));
             Expect("⚠에 생김새 · 그림과 다른 곳", row.Doubts.Contains(PictureLineCheck.Looks) && row.Doubts.Any(d => d.StartsWith(WorkbenchViewModel.UnseenDoubt, StringComparison.Ordinal)),
