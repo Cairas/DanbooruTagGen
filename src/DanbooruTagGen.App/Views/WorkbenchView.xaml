@@ -20,67 +20,100 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- ① 제목줄 -->
+        <!-- ① 제목줄: [컨셉 ▾] · ◀ 차례 ▶ · 🔞 · 이름(남는 폭을 다 씀) · 변경 · 장치 · [저장].
+             사용자 지적 2026-12-28 Q — 버튼이 늘어 쓰기 어렵고, 줄바꿈 없는 가로 줄 끝에 있던 🔞가 잘려 보이지 않았다.
+             드물게 쓰는 것은 [컨셉 ▾]에 모으고, 이름 칸은 남는 폭만 쓰게 해(마지막 칸) 무엇도 밀려 잘리지 않는다. -->
         <Border Grid.Row="0" Background="{DynamicResource Wb.Surface}" BorderBrush="{DynamicResource Wb.PanelBorder}" BorderThickness="0,0,0,1" Padding="12,6">
-            <DockPanel>
+            <DockPanel x:Name="TitleRow">
+                <Button x:Name="ConceptMenuButton" DockPanel.Dock="Left" Content="컨셉 ▾" Padding="10,3" FontWeight="SemiBold" VerticalAlignment="Center"
+                        wb:WorkbenchBehaviors.OpensContextMenu="True"
+                        ToolTip="새 컨셉 (Ctrl+N) · 열기 (Ctrl+O) · 비우기 · 다른 이름으로 저장 · 편집기로 열기 · 삭제">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="＋ 새 컨셉" Command="{Binding NewCommand}" InputGestureText="Ctrl+N"
+                                      ToolTip="빈 컨셉을 새로 시작합니다. 저장 안 된 변경이 있으면 먼저 묻습니다."/>
+                            <MenuItem Header="열기…" Command="{Binding OpenCommand}" InputGestureText="Ctrl+O" ToolTip="기존 레시피를 골라 작업대에서 엽니다."/>
+                            <!-- 비우기(사용자 요청 2026-12-27 O "초기 상태로 가는 것"): 같은 컨셉을 새 컨셉처럼 비운다. 확인 창을 거치고 Ctrl+Z로 돌아온다 -->
+                            <MenuItem Header="비우기…" Command="{Binding EmptyCommand}" ToolTipService.ShowOnDisabled="True"
+                                      ToolTip="이 컨셉의 장면 카드 · 축 · 고정 태그 · 이미지를 모두 비워 새 컨셉처럼 만듭니다(확인 창을 거칩니다). 이름 · 분류 · 라벨은 그대로이고, Ctrl+Z 한 번으로 모두 돌아옵니다.&#x0a;지금 것을 두고 따로 새로 시작하려면 [＋ 새 컨셉]을 쓰세요. 비운 채로 저장하면 라이브러리의 이 레시피도 빕니다."/>
+                            <Separator/>
+                            <MenuItem Header="다른 이름으로 저장" Command="{Binding SaveAsCommand}" ToolTip="새 레시피로 저장합니다(원래 레시피는 그대로)."/>
+                            <MenuItem Header="편집기로 열기" Command="{Binding OpenInEditorCommand}" ToolTip="지금 작업대 내용을 메인 창 [레시피 편집] 탭에 불러옵니다(저장과는 별개)."/>
+                            <Separator/>
+                            <!-- 다른 것과 떼어 맨 아래에 빨갛게. 확인 창을 거친다. -->
+                            <MenuItem Header="삭제…" Command="{Binding DeleteCommand}" Foreground="#B71C1C" ToolTipService.ShowOnDisabled="True"
+                                      ToolTip="이 컨셉을 레시피 라이브러리에서 지우고 새 컨셉을 시작합니다(확인 창을 거칩니다). 저장한 적 없는 새 컨셉은 [＋ 새 컨셉]으로 버리세요."/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+                <!-- 컨셉 옮겨 다니기(사용자 요청 2026-12-27): 앞 · 뒤는 [열기…] 목록 차례 -->
+                <Button DockPanel.Dock="Left" Content="◀" Command="{Binding OpenPreviousCommand}" Margin="8,0,0,0" Padding="7,3" VerticalAlignment="Center"
+                        ToolTipService.ShowOnDisabled="True"
+                        ToolTip="이전 컨셉 — 레시피 라이브러리 차례([열기…] 목록과 같은)로 앞 레시피를 엽니다. 저장 안 된 변경이 있으면 먼저 묻습니다. 저장한 적 없는 새 컨셉에서는 꺼집니다."/>
+                <TextBlock DockPanel.Dock="Left" Text="{Binding PlaceText}" VerticalAlignment="Center" Margin="5,0" MinWidth="20" TextAlignment="Center" FontSize="11"
+                           Foreground="{DynamicResource Wb.MutedText}" ToolTip="라이브러리에서 이 컨셉의 차례 / 모두"/>
+                <Button DockPanel.Dock="Left" Content="▶" Command="{Binding OpenNextCommand}" Padding="7,3" VerticalAlignment="Center" ToolTipService.ShowOnDisabled="True"
+                        ToolTip="다음 컨셉 — 레시피 라이브러리 차례로 뒤 레시피를 엽니다. 저장 안 된 변경이 있으면 먼저 묻습니다. 저장한 적 없는 새 컨셉에서는 꺼집니다."/>
+                <!-- 🔞: 이름 앞(사용자 지적 2026-12-28 Q — 줄 끝에서 잘려 사라져 보였다). 태그로는 성인인데 표시가 없으면 눈에 띄게 -->
+                <ToggleButton x:Name="AdultToggle" DockPanel.Dock="Left" Content="🔞" IsChecked="{Binding HasAdultMark}" Padding="6,1" Margin="12,0,6,0"
+                              VerticalAlignment="Center" ToolTip="{Binding AdultMarkTip}">
+                    <ToggleButton.Style>
+                        <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding AdultUnmarked}" Value="True">
+                                    <Setter Property="BorderBrush" Value="{DynamicResource Wb.Warning}"/>
+                                    <Setter Property="BorderThickness" Value="2"/>
+                                    <Setter Property="Background" Value="#FFF4E0"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ToggleButton.Style>
+                </ToggleButton>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="다른 이름으로 저장" Command="{Binding SaveAsCommand}" Margin="4,0" Padding="10,3" ToolTip="새 레시피로 저장합니다(원래 레시피는 그대로)."/>
-                    <Button Content="저장" Command="{Binding SaveCommand}" Margin="4,0" Padding="14,3" FontWeight="Bold" ToolTip="(Ctrl+S) 레시피 라이브러리에 저장합니다."/>
-                    <!-- 저장 바로 옆이라 잘못 누르지 않게 조금 띄우고 빨갛게. 확인 창을 거친다. -->
-                    <Button Content="삭제…" Command="{Binding DeleteCommand}" Margin="10,0,4,0" Padding="10,3" Foreground="#B71C1C"
-                            ToolTip="이 컨셉을 레시피 라이브러리에서 지우고 새 컨셉을 시작합니다(확인 창을 거칩니다). 저장한 적 없는 새 컨셉은 [＋ 새 컨셉]으로 버리세요."
-                            ToolTipService.ShowOnDisabled="True"/>
-                    <Button Content="편집기로 열기" Command="{Binding OpenInEditorCommand}" Margin="4,0,0,0" Padding="10,3"
-                            ToolTip="지금 작업대 내용을 메인 창 [레시피 편집] 탭에 불러옵니다(저장과는 별개)."/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <!-- 컨셉 옮겨 다니기(사용자 요청 2026-12-27): 이름 앞에 — 오른쪽 끝에 [새로] · [열기…]가 있을 때 찾지 못했다. 앞 · 뒤는 [열기…] 목록 차례 -->
-                    <Button Content="＋ 새 컨셉" Command="{Binding NewCommand}" Padding="10,3" FontWeight="SemiBold"
-                            ToolTip="(Ctrl+N) 빈 컨셉을 새로 시작합니다. 저장 안 된 변경이 있으면 먼저 묻습니다."/>
-                    <Button Content="열기…" Command="{Binding OpenCommand}" Margin="4,0,0,0" Padding="10,3" ToolTip="(Ctrl+O) 기존 레시피를 골라 작업대에서 엽니다."/>
-                    <!-- 비우기(사용자 요청 2026-12-27 O "초기 상태로 가는 것"): 같은 컨셉을 새 컨셉처럼 비운다. 확인 창을 거치고 Ctrl+Z로 돌아온다 -->
-                    <Button Content="비우기…" Command="{Binding EmptyCommand}" Margin="4,0,0,0" Padding="10,3" ToolTipService.ShowOnDisabled="True"
-                            ToolTip="이 컨셉의 장면 카드 · 축 · 고정 태그 · 이미지를 모두 비워 새 컨셉처럼 만듭니다(확인 창을 거칩니다). 이름 · 분류 · 라벨은 그대로이고, Ctrl+Z 한 번으로 모두 돌아옵니다.&#x0a;지금 것을 두고 따로 새로 시작하려면 [＋ 새 컨셉]을 쓰세요. 비운 채로 저장하면 라이브러리의 이 레시피도 빕니다."/>
-                    <Button Content="◀ 이전" Command="{Binding OpenPreviousCommand}" Margin="10,0,0,0" Padding="8,3" ToolTipService.ShowOnDisabled="True"
-                            ToolTip="레시피 라이브러리 차례([열기…] 목록과 같은)로 앞 레시피를 엽니다. 저장 안 된 변경이 있으면 먼저 묻습니다. 저장한 적 없는 새 컨셉에서는 꺼집니다."/>
-                    <TextBlock Text="{Binding PlaceText}" VerticalAlignment="Center" Margin="6,0" MinWidth="20" TextAlignment="Center" FontSize="11"
-                               Foreground="{DynamicResource Wb.MutedText}" ToolTip="라이브러리에서 이 컨셉의 차례 / 모두"/>
-                    <Button Content="다음 ▶" Command="{Binding OpenNextCommand}" Padding="8,3" Margin="0,0,14,0" ToolTipService.ShowOnDisabled="True"
-                            ToolTip="레시피 라이브러리 차례로 뒤 레시피를 엽니다. 저장 안 된 변경이 있으면 먼저 묻습니다. 저장한 적 없는 새 컨셉에서는 꺼집니다."/>
-                    <TextBlock Text="이름" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource Wb.MutedText}"/>
-                    <TextBox Text="{Binding RecipeName, UpdateSourceTrigger=LostFocus}" MinWidth="280" FontSize="16" Padding="4,1"
-                             ToolTip="레시피 이름. 칸을 벗어나면 바뀝니다."/>
-                    <ToggleButton Content="🔞" IsChecked="{Binding HasAdultMark}" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center"
-                                  ToolTip="성인 레시피 표시 — 이름 앞에 🔞를 붙이거나 뗍니다. 레시피 라이브러리와 일괄 생성의 성인 보기가 이 표시와 태그 내용으로 가립니다."/>
                     <TextBlock Text="{Binding ChangeText}" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Wb.Warning}"/>
                     <TextBlock Text="{Binding DeviceText}" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource Wb.MutedText}"/>
+                    <Button Content="저장" Command="{Binding SaveCommand}" Margin="12,0,0,0" Padding="14,3" FontWeight="Bold" ToolTip="(Ctrl+S) 레시피 라이브러리에 저장합니다."/>
                 </StackPanel>
+                <TextBox Text="{Binding RecipeName, UpdateSourceTrigger=LostFocus}" MinWidth="160" FontSize="16" Padding="4,1" VerticalAlignment="Center"
+                         ToolTip="레시피 이름. 칸을 벗어나면 바뀝니다."/>
             </DockPanel>
         </Border>
 
-        <!-- ② 도구줄 -->
+        <!-- ② 도구줄: ↶ ↷ · [+ 이미지] · [문장 ▾] · [장면 ▾] · 가이드 (사용자 지적 2026-12-28 Q — 버튼이 많아 쓰기 어려웠다. 단축키는 그대로) -->
         <Border Grid.Row="1" Background="{DynamicResource Wb.Surface}" BorderBrush="{DynamicResource Wb.PanelBorder}" BorderThickness="0,0,0,1" Padding="12,4">
             <WrapPanel x:Name="ToolRow" VerticalAlignment="Center">
-                <Button Content="↶ 되돌리기" Command="{Binding UndoCommand}" Margin="0,0,4,0" Padding="8,2" ToolTip="(Ctrl+Z) 작업대 편집 되돌리기. 입력칸 안에서는 그 칸의 글자 되돌리기가 먼저입니다."/>
-                <Button Content="↷ 다시 하기" Command="{Binding RedoCommand}" Margin="0,0,4,0" Padding="8,2" ToolTip="(Ctrl+Y)"/>
+                <Button Content="↶" Command="{Binding UndoCommand}" Margin="0,0,2,0" Padding="8,2" ToolTip="되돌리기 (Ctrl+Z) — 작업대 편집 되돌리기. 입력칸 안에서는 그 칸의 글자 되돌리기가 먼저입니다."/>
+                <Button Content="↷" Command="{Binding RedoCommand}" Margin="0,0,4,0" Padding="8,2" ToolTip="다시 하기 (Ctrl+Y)"/>
                 <Border Width="1" Margin="6,2" Background="{DynamicResource Wb.PanelBorder}"/>
-                <Button Content="+ 빈 장면" Command="{Binding AddEmptySceneToFirstCommand}" Margin="0,0,4,0" Padding="8,2"
-                        ToolTip="첫 장면 묶음에 빈 카드를 하나 만듭니다(묶음이 없으면 묶음부터)."/>
-                <Button Content="+ 장면 묶음" Command="{Binding AddSceneBundleCommand}" Margin="0,0,4,0" Padding="8,2"
-                        ToolTip="장면 묶음(대안 슬롯)을 하나 더 만듭니다."/>
-                <Border Width="1" Margin="6,2" Background="{DynamicResource Wb.PanelBorder}"/>
-                <Button Content="+ 이미지로 장면 추가" Command="{Binding AddImagesCommand}" IsEnabled="{Binding IsIdle}" Margin="0,0,4,0" Padding="8,2"
+                <Button Content="+ 이미지" Command="{Binding AddImagesCommand}" IsEnabled="{Binding IsIdle}" Margin="0,0,4,0" Padding="8,2"
                         ToolTip="참고 이미지(한 장 또는 여러 장)를 분석해 장면 카드로 더합니다. 창에 이미지 파일을 끌어 놓아도 됩니다."/>
-                <Button Content="문장 분석" Command="{Binding ReadSentencesCommand}" IsEnabled="{Binding CanReadSentences}" Margin="0,0,4,0" Padding="8,2"
-                        ToolTip="그림과 대사를 읽어 문장을 만듭니다(로컬 언어 모델, 30장에 7분 안팎). 이어지는 작품이면 전제와 장면 문장, 서로 다른 그림이면 그림마다 한 문장입니다."/>
-                <Button Content="그림 문장 세기…" Command="{Binding ChangePictureStrengthCommand}" IsEnabled="{Binding IsIdle}" Margin="0,0,4,0" Padding="8,2"
-                        ToolTip="문장 분석으로 넣은 장면 문장의 세기를 모든 장면 묶음에서 한 번에 바꿉니다. 태그 · 전제 · 직접 쓴 문장은 그대로입니다(Ctrl+Z로 되돌림)."/>
-                <Button Content="문장 만들기…" Command="{Binding WriteSentencesCommand}" IsEnabled="{Binding IsIdle}" Margin="0,0,4,0" Padding="8,2"
-                        ToolTip="말로 요청하면 로컬 언어 모델이 문장 후보를 만듭니다. 고른 것만 전제·장면 카드·변주 축에 넣습니다."/>
-                <Button Content="모두에 요청…" Command="{Binding RequestAllCommand}" IsEnabled="{Binding IsIdle}" Margin="0,0,4,0" Padding="8,2"
-                        ToolTip="컨셉에 든 문장(전제 · 장면 카드 · 변주 축)에 같은 말을 한꺼번에 보냅니다 — 예: 더 노골적으로. 바뀐 줄을 보고 고른 것만 넣습니다(Ctrl+Z 한 번에 되돌림)."/>
-                <Button Content="표현 제안…" Command="{Binding SuggestIdeasCommand}" IsEnabled="{Binding IsIdle}" Margin="0,0,4,0" Padding="8,2"
-                        ToolTip="이 컨셉에 아직 없는 표현(새 변주 축 · 새 장면 카드)을 모델이 제안합니다. 고르면 문장 만들기가 그 요청으로 채워지고, 넣는 것은 고른 문장뿐입니다."/>
+                <Button x:Name="SentenceMenuButton" Content="문장 ▾" Margin="0,0,4,0" Padding="8,2" wb:WorkbenchBehaviors.OpensContextMenu="True"
+                        ToolTip="문장 분석 · 문장 만들기 · 모두에 요청 · 표현 제안 · 그림 문장 세기">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="문장 분석" Command="{Binding ReadSentencesCommand}" IsEnabled="{Binding CanReadSentences}" FontWeight="SemiBold"
+                                      ToolTip="그림과 대사를 읽어 문장을 만듭니다(로컬 언어 모델, 30장에 7분 안팎). 이어지는 작품이면 전제와 장면 문장, 서로 다른 그림이면 그림마다 한 문장입니다.&#x0a;첫 창에서 옷 · 부가 요소를 컨셉 것으로 둘지, 그림대로 둘지, 뺄지도 고릅니다."/>
+                            <MenuItem Header="문장 만들기…" Command="{Binding WriteSentencesCommand}" IsEnabled="{Binding IsIdle}"
+                                      ToolTip="말로 요청하면 로컬 언어 모델이 문장 후보를 만듭니다. 고른 것만 전제·장면 카드·변주 축에 넣습니다."/>
+                            <MenuItem Header="모두에 요청…" Command="{Binding RequestAllCommand}" IsEnabled="{Binding IsIdle}"
+                                      ToolTip="컨셉에 든 문장(전제 · 장면 카드 · 변주 축)에 같은 말을 한꺼번에 보냅니다 — 예: 더 노골적으로. 바뀐 줄을 보고 고른 것만 넣습니다(Ctrl+Z 한 번에 되돌림)."/>
+                            <MenuItem Header="표현 제안…" Command="{Binding SuggestIdeasCommand}" IsEnabled="{Binding IsIdle}"
+                                      ToolTip="이 컨셉에 아직 없는 표현(새 변주 축 · 새 장면 카드)을 모델이 제안합니다. 고르면 문장 만들기가 그 요청으로 채워지고, 넣는 것은 고른 문장뿐입니다."/>
+                            <Separator/>
+                            <MenuItem Header="그림 문장 세기…" Command="{Binding ChangePictureStrengthCommand}" IsEnabled="{Binding IsIdle}"
+                                      ToolTip="문장 분석으로 넣은 장면 문장의 세기를 모든 장면 묶음에서 한 번에 바꿉니다. 태그 · 전제 · 직접 쓴 문장은 그대로입니다(Ctrl+Z로 되돌림)."/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+                <Button x:Name="SceneMenuButton" Content="장면 ▾" Margin="0,0,4,0" Padding="8,2" wb:WorkbenchBehaviors.OpensContextMenu="True"
+                        ToolTip="빈 장면 · 장면 묶음 더하기">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="+ 빈 장면" Command="{Binding AddEmptySceneToFirstCommand}" ToolTip="첫 장면 묶음에 빈 카드를 하나 만듭니다(묶음이 없으면 묶음부터)."/>
+                            <MenuItem Header="+ 장면 묶음" Command="{Binding AddSceneBundleCommand}" ToolTip="장면 묶음(대안 슬롯)을 하나 더 만듭니다."/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
                 <Button Content="가이드" Command="{Binding ShowGuideCommand}" Margin="0,0,4,0" Padding="8,2"
                         ToolTip="초안부터 다양성까지 — 단계별 안내와 바로 해 보기"/>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"

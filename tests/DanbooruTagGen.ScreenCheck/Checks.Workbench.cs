@@ -58,6 +58,7 @@ internal static partial class Checks
 
         await Do("저장", () => workbench.SaveCommand.Execute(null), _window);
         Expect("저장됨", workbench.Document.ChangeCount == 0);
+        await TitleRowAsync(workbench);
         await NavigateAsync(workbench);
         await EmptyAsync(workbench);
 

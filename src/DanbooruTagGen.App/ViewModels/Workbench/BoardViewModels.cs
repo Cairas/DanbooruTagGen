@@ -140,6 +140,11 @@ public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemo
 
     public StrengthPanelViewModel? Strength => IsStrengthOpen ? _owner.BundleStrength(SlotIndex) : null;
 
+    /// <summary>연 칸의 [닫기] · [고르기 끝] — 여는 것은 묶음 ⋯ 메뉴(사용자 지적 2026-12-28 Q: 머리줄 버튼이 많았다).</summary>
+    [RelayCommand] private void CloseStrength() => IsStrengthOpen = false;
+    [RelayCommand] private void CloseTags() => IsTagsOpen = false;
+    [RelayCommand] private void EndPicking() => IsPicking = false;
+
     /// <summary>보이는 카드: 찾기 칸에 맞고, 태그 모아 보기에서 태그를 골랐으면 그 태그가 든 카드만.</summary>
     public IReadOnlyList<SceneCardViewModel> VisibleCards { get; private set; } = Array.Empty<SceneCardViewModel>();
 

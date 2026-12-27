@@ -261,6 +261,7 @@
                             <TextBlock Text="태그 찾기" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Wb.MutedText}" Margin="0,0,4,0"/>
                             <TextBox Text="{Binding TagSearchText, UpdateSourceTrigger=PropertyChanged, Delay=150}" Width="150"
                                      ToolTip="이름 · 뜻에 낱말이 모두 든 태그만 보입니다(-낱말은 빼기)."/>
+                            <Button Content="닫기" Command="{Binding CloseTagsCommand}" Padding="8,0" Margin="8,0,0,0" ToolTip="태그 모아 보기를 닫습니다(⋯ 메뉴에서 다시 엽니다)."/>
                         </StackPanel>
                         <TextBlock Text="{Binding TagsHeader}" FontSize="11" Foreground="{DynamicResource Wb.MutedText}" TextWrapping="Wrap"/>
                     </DockPanel>
@@ -346,19 +347,28 @@
                             </TextBlock.Style>
                         </TextBlock>
                     </Grid>
-                    <Button Content="문장 확인 창" Command="{Binding ReviewSentencesCommand}" Padding="8,1" Margin="0,0,4,0" VerticalAlignment="Center"
-                            Visibility="{Binding HasLinks, Converter={StaticResource BoolToVis}}"
-                            ToolTip="보이는 카드(여러 장 고르기로 고른 카드가 있으면 그 카드)에 지금 든 문장으로 문장 확인 창을 엽니다.&#x0a;여러 줄을 골라 한꺼번에 다시 받거나 같은 말로 고치고, 넣으면 바뀐 줄만 그 자리에 들어갑니다(세기 그대로)."/>
-                    <ToggleButton Content="여러 장 고르기" IsChecked="{Binding IsPicking}" Padding="8,1" Margin="0,0,4,0" VerticalAlignment="Center"
-                                  ToolTip="카드마다 고르는 칸을 보이고, 고른 카드를 한 번에 켜거나 끄거나 지웁니다."/>
-                    <ToggleButton Content="세기 한 번에" IsChecked="{Binding IsStrengthOpen}" Padding="8,1" Margin="0,0,4,0" VerticalAlignment="Center"
-                                  ToolTip="이 묶음의 모든 카드나 고른 카드에 든 문장의 세기(강조 가중치)를 한꺼번에 바꿉니다."/>
-                    <ToggleButton Content="태그 모아 보기" IsChecked="{Binding IsTagsOpen}" Padding="8,1" Margin="0,0,12,0" VerticalAlignment="Center"
-                                  ToolTip="카드들에 든 태그를 모아 몇 장에 있는지 봅니다. 한 번에 빼거나 고정·변주로 옮길 수 있습니다."/>
-                    <RadioButton Content="카드 보기" IsChecked="{Binding IsListView, Converter={StaticResource InverseBool}}" MinWidth="0" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                    <RadioButton Content="목록 보기" IsChecked="{Binding IsListView}" MinWidth="0" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                    <Button Content="+ 빈 장면" Command="{Binding AddCardCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="이 묶음에 빈 장면 카드를 더합니다."/>
-                    <Button Content="묶음 지우기" Command="{Binding DeleteCommand}" Padding="8,1" Margin="4,0,0,0" ToolTip="이 장면 묶음을 통째로 지웁니다(Ctrl+Z로 되돌리기)."/>
+                    <!-- 머리줄은 찾기 · 보기 · ⋯만(사용자 지적 2026-12-28 Q — 버튼이 많아 쓰기 어려웠다). 연 칸은 그 칸의 [닫기]로 닫는다 -->
+                    <ToggleButton Content="목록 보기" IsChecked="{Binding IsListView}" Padding="8,1" Margin="0,0,4,0" VerticalAlignment="Center"
+                                  ToolTip="누르면 카드를 한 줄씩 목록으로, 다시 누르면 카드로 봅니다(카드가 많은 묶음은 목록이 빠릅니다)."/>
+                    <Button x:Name="BundleMenuButton" Content="⋯" Padding="8,1" VerticalAlignment="Center" wb:WorkbenchBehaviors.OpensContextMenu="True"
+                            ToolTip="묶음 메뉴 — 문장 확인 창 · 여러 장 고르기 · 세기 한 번에 · 태그 모아 보기 · 빈 장면 · 묶음 지우기">
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="문장 확인 창" Command="{Binding ReviewSentencesCommand}" IsEnabled="{Binding HasLinks}" ToolTipService.ShowOnDisabled="True"
+                                          ToolTip="보이는 카드(여러 장 고르기로 고른 카드가 있으면 그 카드)에 지금 든 문장으로 문장 확인 창을 엽니다.&#x0a;여러 줄을 골라 한꺼번에 다시 받거나 같은 말로 고치고, 넣으면 바뀐 줄만 그 자리에 들어갑니다(세기 그대로). 그림이 이어진 카드가 있을 때만 켜집니다."/>
+                                <Separator/>
+                                <MenuItem Header="여러 장 고르기" IsCheckable="True" IsChecked="{Binding IsPicking, Mode=TwoWay}"
+                                          ToolTip="카드마다 고르는 칸을 보이고, 고른 카드를 한 번에 켜거나 끄거나 지웁니다."/>
+                                <MenuItem Header="세기 한 번에" IsCheckable="True" IsChecked="{Binding IsStrengthOpen, Mode=TwoWay}"
+                                          ToolTip="이 묶음의 모든 카드나 고른 카드에 든 문장의 세기(강조 가중치)를 한꺼번에 바꿉니다."/>
+                                <MenuItem Header="태그 모아 보기" IsCheckable="True" IsChecked="{Binding IsTagsOpen, Mode=TwoWay}"
+                                          ToolTip="카드들에 든 태그를 모아 몇 장에 있는지 봅니다. 한 번에 빼거나 고정·변주로 옮길 수 있습니다."/>
+                                <Separator/>
+                                <MenuItem Header="+ 빈 장면" Command="{Binding AddCardCommand}" ToolTip="이 묶음에 빈 장면 카드를 더합니다."/>
+                                <MenuItem Header="묶음 지우기" Command="{Binding DeleteCommand}" Foreground="#B71C1C" ToolTip="이 장면 묶음을 통째로 지웁니다(Ctrl+Z로 되돌리기)."/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
                 </WrapPanel>
             </DockPanel>
             <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8" Visibility="{Binding IsPicking, Converter={StaticResource BoolToVis}}">
@@ -379,8 +389,13 @@
                         ToolTip="고른 카드의 태그를 저장해 둔 점수로 다시 넣습니다(모델은 다시 돌리지 않습니다 — 되돌리기 한 번)."/>
                 <Button Content="이미지 떼기" Command="{Binding DetachPickedCommand}" Padding="8,1" IsEnabled="{Binding HasPicked}"
                         ToolTip="고른 카드에서 참고 이미지 연결만 끊습니다(태그는 그대로 — 이미지는 '연결 없는 이미지'로, 되돌리기 한 번)."/>
+                <Button Content="고르기 끝" Command="{Binding EndPickingCommand}" Padding="8,1" Margin="14,0,0,0" ToolTip="고르는 칸을 숨깁니다(⋯ 메뉴의 [여러 장 고르기]로 다시 엽니다)."/>
             </WrapPanel>
-            <wb:StrengthPanelView DockPanel.Dock="Top" DataContext="{Binding Strength}"/>
+            <Grid DockPanel.Dock="Top">
+                <wb:StrengthPanelView DataContext="{Binding Strength}"/>
+                <Button Content="닫기" Command="{Binding CloseStrengthCommand}" Padding="8,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                              Visibility="{Binding IsStrengthOpen, Converter={StaticResource BoolToVis}}" ToolTip="세기 한 번에 칸을 닫습니다(⋯ 메뉴에서 다시 엽니다)."/>
+            </Grid>
             <ContentControl DockPanel.Dock="Top" Focusable="False">
                 <ContentControl.Style>
                     <Style TargetType="ContentControl">

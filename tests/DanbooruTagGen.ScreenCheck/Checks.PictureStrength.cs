@@ -14,8 +14,8 @@ internal static partial class Checks
     private static async Task PictureStrengthAsync(WorkbenchViewModel workbench)
     {
         Section("그림 문장 세기 한 번에");
-        var toolbar = Find<Button>(_window).FirstOrDefault(b => b.Content as string == "그림 문장 세기…");
-        Expect("도구줄에 [그림 문장 세기…]", toolbar is { IsEnabled: true } && toolbar.Command == workbench.ChangePictureStrengthCommand);
+        var toolbar = ItemOf("SentenceMenuButton", "그림 문장 세기…");
+        Expect("도구줄 [문장 ▾]에 [그림 문장 세기…]", toolbar is { IsEnabled: true } && toolbar.Command == workbench.ChangePictureStrengthCommand, Headers("SentenceMenuButton"));
 
         var links = workbench.Document.Meta.SceneLinks.Where(l => SceneLinks.Resolve(workbench.Document.Recipe, l) is not null)
             .GroupBy(l => SceneLinks.Resolve(workbench.Document.Recipe, l)).Select(g => g.First()).Take(2).ToList();

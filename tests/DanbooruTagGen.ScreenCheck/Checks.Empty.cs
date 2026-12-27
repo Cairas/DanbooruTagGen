@@ -16,10 +16,10 @@ internal static partial class Checks
         string Recipe() => WorkbenchDocument.Serialize(workbench.Document.Recipe);
         string Meta() => JsonSerializer.Serialize(workbench.Document.Meta, JsonStore.Options);
         var (recipeBefore, metaBefore, id, name) = (Recipe(), Meta(), doc.Recipe.Id, doc.Recipe.Name);
-        var button = Find<Button>(_window).FirstOrDefault(b => b.IsVisible && b.Content as string == "비우기…");
-        var open = Find<Button>(_window).FirstOrDefault(b => b.IsVisible && b.Content as string == "열기…");
-        Expect("[비우기…]가 [열기…] 옆에 보이고 켜짐", button is { ActualWidth: > 0, IsEnabled: true } && open is not null
-            && button.TranslatePoint(new Point(0, 0), _window).X > open.TranslatePoint(new Point(0, 0), _window).X);
+        var button = ItemOf("ConceptMenuButton", "비우기…");
+        var items = MenuItems("ConceptMenuButton");
+        Expect("[컨셉 ▾]에서 [비우기…]가 [열기…] 바로 다음 · 켜짐", button is { IsEnabled: true } && button.Command == workbench.EmptyCommand
+            && items.IndexOf(button) == items.FindIndex(m => m.Header as string == "열기…") + 1, Headers("ConceptMenuButton"));
         Expect("설명에 [＋ 새 컨셉]과의 차이 · 되돌리기", button?.ToolTip is string tip && tip.Contains("[＋ 새 컨셉]", StringComparison.Ordinal) && tip.Contains("Ctrl+Z", StringComparison.Ordinal));
         Expect("비울 것이 있으면 시작 전 화면에 카드 · 축", workbench.SceneBundles.Count > 0 && workbench.Axes.Count > 0 && cards > 0 && images > 0);
 

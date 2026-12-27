@@ -84,6 +84,16 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         }
     }
 
+    internal const string AdultMarkTipText = "성인 레시피 표시 — 이름 앞에 🔞를 붙이거나 뗍니다. 레시피 라이브러리와 일괄 생성의 성인 보기가 이 표시와 태그 내용으로 가립니다.";
+
+    /// <summary>태그(고정 · 장면 · 축 · 풀, 안전 태그 nsfw · explicit 포함)로는 성인 내용인데 이름에 🔞가 없다 — [🔞]를 눈에 띄게 한다(사용자 지적 2026-12-28 Q).</summary>
+    public bool AdultUnmarked => !AdultMark.HasMark(Document.Recipe.Name)
+        && AdultMark.IsAdult(Document.Recipe, LookupOverride ?? _main.TagInfo, _main.Pools);
+
+    public string AdultMarkTip => AdultUnmarked
+        ? "태그에 성인 내용이 있는데 이름에 🔞 표시가 없습니다 — 눌러서 붙이세요(라이브러리 · 일괄 생성의 성인 보기는 표시가 없어도 태그로 가립니다).\n" + AdultMarkTipText
+        : AdultMarkTipText;
+
     /// <summary>메인 창 탭 머리글. 저장 안 된 변경이 있으면 •를 붙인다(다른 탭에 있어도 보이게).</summary>
     public string TabHeader => Document.ChangeCount > 0 ? "  컨셉 작업대 •  " : "  컨셉 작업대  ";
 
@@ -123,6 +133,8 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         ChangeText = Document.ChangeCount > 0 ? $"· 저장 안 된 변경 {Document.ChangeCount}" : "";
         OnPropertyChanged(nameof(RecipeName));
         OnPropertyChanged(nameof(HasAdultMark));
+        OnPropertyChanged(nameof(AdultUnmarked));
+        OnPropertyChanged(nameof(AdultMarkTip));
         OnPropertyChanged(nameof(TabHeader));
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
