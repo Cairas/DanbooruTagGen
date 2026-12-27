@@ -227,6 +227,7 @@ internal static partial class Checks
 
             await Do("↶", () => { row.Fix.UndoCommand.Execute(null); return Task.CompletedTask; }, window, until: () => row.HasFixable);
             Expect("↶로 앞 문장 · 버튼이 다시", row.Fix.En == LineFinish.En(LooksLine) && Shown(row), row.Fix.En);
+            await SentencePatchAsync(window, row, session);
             File.WriteAllBytes(file, FakeData.Picture(1, 256, 340));
             bad.SourcePath = file;
             var seen = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? $$"""{"korean":"{{BetterKo}}"}""" : $$"""{"line":"{{BetterLine}}"}""");

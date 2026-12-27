@@ -41,7 +41,7 @@ public sealed record CaptionResult(string Scene, bool AdultFixed);
 /// <summary>문장 분석의 질문 순서: 쪽 읽기(그림) → 사실 묻기(글) → 전제 후보 → 장면 문장. 서로 다른 그림이면 쪽 읽기 → 그림마다 한 문장.
 /// 한 번에 전제를 물으면 흔들려서(실험) 작게 나눠 묻는다. 모델은 <see cref="ILlmChat"/> 뒤에 있어 가짜로 시험한다.
 /// 금지어는 지시로 막고, 나오면 한 번 다시 묻고, 그래도 있으면 고치거나(<see cref="SentenceGuard.Repair"/>) 그 문장을 버린다.</summary>
-public sealed class SentenceReading(ILlmChat chat)
+public sealed partial class SentenceReading(ILlmChat chat)
 {
     private const string LengthFinish = "length";
 
@@ -392,50 +392,25 @@ public sealed class SentenceReading(ILlmChat chat)
     /// <summary>JoyCaption 권장 샘플링(모델 카드: temperature 0.6, top_p 0.9) — 묘사 질문에만(설계 2026-12-25).</summary>
     public const double CaptionTopP = 0.9;
 
-    /// <summary>자동 다듬기(설계 2026-12-24): 문장에 남은 문제 낱말(<see cref="LineIssues"/>)만 고치게 한다 — 영어만, 0.3 → 0.6.
-    /// 다듬기 거름(<see cref="LineFinish"/>)을 지나고, 처음과 다르고, 문제가 줄고, 많이 짧아지지 않았을 때만(<see cref="Least"/>) 받는다 — 짧으면 그 수를 짚어 다시 묻는다.
-    /// 고칠 것이 없으면 묻지 않는다. 받을 답이 없으면 null — 처음 문장 그대로 둔다(문제 표시는 남는다).</summary>
+    /// <summary>자동 다듬기(설계 2026-12-24 · 문장마다 2026-12-27 P): 문장에 남은 문제 낱말(<see cref="LineIssues"/>)이 든 문장만 고치게 한다 — 영어만, 문장마다 0.3 → 0.6.
+    /// 고친 문장은 다듬기 거름(<see cref="LineFinish"/>)을 지나고, 다르고, 그 문장의 문제가 줄고 다른 종류가 늘지 않고, 글이 많이 짧아지지 않았을 때만(<see cref="Least"/>) 받는다 —
+    /// 짧으면 그 수를 짚어 다시 묻는다. 끝내 못 고친 곳은 빼지 않는다(사람이 누른 고치기가 아니다 — 문제 표시로 남는다).
+    /// 고칠 것이 없으면 묻지 않는다. 받은 문장이 없으면 null — 처음 문장 그대로 둔다.</summary>
     public async Task<string?> FixLineAsync(PageNote page, string en, bool story, CancellationToken ct)
     {
-        var issues = LineIssues.Of(en).Only(Mend);
-        if (!issues.Any) return null;
-        var prompt = FixPrompt(page, en, issues, story);
-        IReadOnlyList<string> blocked = [];
-        string? longer = null;
-        int tokens = FixTokens, least = Least(en, story, cuts: false);
-        foreach (var temperature in FirstTemperatures)
-        {
-            var reply = await AskAsync(new ChatAsk(null, prompt + ReadingPrompts.Avoid(blocked) + longer, null, temperature, tokens), ct).ConfigureAwait(false);
-            tokens = More(reply, FixTokens);
-            if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("문장 다듬기", reply); continue; }
-            if (LineFinish.En(raw) is not { } mended) { blocked = Join(blocked, BlockedIn(raw)); continue; }
-            if (mended.Length == 0 || Same(mended, en)) continue;
-            if (Words(mended) < least) { longer = Longer(mended, en, story); continue; }
-            if (LineIssues.Of(mended).Only(Mend).Count < issues.Count) return mended;
-        }
-        return null;
+        var start = Mended(en);
+        if (!start.Any) return null;
+        var done = await PatchAsync(page, en, start, new PatchPlan(Mended, FirstTemperatures, MendRounds, Least(en, story, cuts: false), story, "문장 다듬기"), ct)
+            .ConfigureAwait(false);
+        return done.Took ? done.Text : null;
     }
 
     /// <summary>[남자 빼고 고치기](설계 2026-12-25 D): 그 그림의 설명(<paramref name="jpeg"/>가 있으면 그림도)과 함께 <paramref name="en"/>에서 남자만 빼게 한다 — 0.3 → 0.6.
     /// 남자 말(<see cref="PictureLineCheck.MentionsMan"/>)이 없고 처음 낱말 수의 <see cref="DropShare"/> 이상이면 바로 받는다. 둘 다 짧으면 남자 없는 더 긴 쪽.
-    /// 남자가 남은 답만 왔으면 null(원래 문장 그대로). 받으면 뜻도 새로 받는다(못 받으면 빈 뜻).</summary>
+    /// 남자가 남은 답만 왔으면 null(원래 문장 그대로). 받으면 뜻도 새로 받는다(못 받으면 빈 뜻). 남자는 글 전체에 걸쳐 있어 문장마다 고치지 않는다.</summary>
     public async Task<SceneLine?> DropManAsync(PageNote page, string en, bool story, CancellationToken ct, byte[]? jpeg = null)
     {
-        var prompt = ReadingPrompts.DropMan(LookWords.Strip(page.Reading.Scene), en, Size, story, Cast(page), jpeg is not null);
-        string? kept = null, longer = null;
-        IReadOnlyList<string> blocked = [];
-        int tokens = FixTokens;
-        foreach (var temperature in FirstTemperatures)
-        {
-            var reply = await AskAsync(new ChatAsk(null, prompt + ReadingPrompts.Avoid(blocked) + longer, jpeg, temperature, tokens), ct).ConfigureAwait(false);
-            tokens = More(reply, FixTokens);
-            if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("남자 빼기", reply); continue; }
-            if (LineFinish.En(raw) is not { } finished) { blocked = Join(blocked, BlockedIn(raw)); continue; }
-            if (finished is not { Length: > 0 } dropped || PictureLineCheck.MentionsMan(dropped) || Same(dropped, en)) continue;
-            if (Words(dropped) >= Math.Ceiling(Words(en) * DropShare)) { kept = dropped; break; }
-            if (kept is null || Words(dropped) > Words(kept)) kept = dropped;
-            longer = ReadingPrompts.Longer(Words(dropped), Words(en));
-        }
+        var (kept, _, _, _) = await DropManTextAsync(page, en, story, jpeg, ct).ConfigureAwait(false);
         return kept is null ? null : new SceneLine(true, kept, await MeaningAsync(kept, ct).ConfigureAwait(false));
     }
 
@@ -499,122 +474,104 @@ public sealed class SentenceReading(ILlmChat chat)
         return null;
     }
 
-    /// <summary>그림에 없는 것 고치기(설계 2026-12-26 E): 짚은 곳(<paramref name="unseen"/>)만 빼거나 그림대로 바꾸게 한다 — 그림을 싣고, 설명과 다르면 그림을 따르게. 0.3 → 0.6.
-    /// 처음과 다르고, 짚은 곳이 줄고, 다른 고칠 것(<see cref="Mend"/>)이 늘지 않고, 많이 짧아지지 않았을 때만(<see cref="Least"/> — 빼라고 했으니 <see cref="CutShare"/>) 받는다.
-    /// 짧게 왔으면 그 수를 짚어 다시 묻는다(<see cref="ReadingPrompts.Longer"/>).
-    /// 받으면 뜻도 새로 받는다(못 받으면 빈 뜻). 받을 답이 없으면 null — 처음 문장 그대로 둔다.</summary>
+    /// <summary>그림에 없는 것 고치기(설계 2026-12-26 E · 문장마다 2026-12-27 P): 짚은 곳(<paramref name="unseen"/>)이 든 문장만, 그곳만 빼거나 그림대로 바꾸게 한다 —
+    /// 그림을 싣고, 설명과 다르면 그림을 따르게. 문장마다 0.3 → 0.6. 받는 문장: 다르고, 짚은 곳이 줄고, 다른 고칠 것(<see cref="Mend"/>)이 늘지 않고,
+    /// 글이 많이 짧아지지 않았다(<see cref="Least"/> — 빼라고 했으니 <see cref="CutShare"/>). 짧게 왔으면 그 수를 짚어 다시 묻는다. 끝내 못 고친 곳은 빼지 않는다(자동이다).
+    /// 받으면 뜻도 새로 받는다(못 받으면 빈 뜻). 짚은 곳이 줄지 않았으면 null — 처음 문장 그대로 둔다.</summary>
     public async Task<SceneLine?> FixUnseenAsync(PageNote page, string en, IReadOnlyList<string> unseen, bool story, byte[] jpeg, CancellationToken ct)
     {
         if (unseen.Count == 0) return null;
-        var before = LineIssues.Of(en).Only(Mend);
-        var prompt = ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, before.Only(IssueKinds.None), Size, story, Cast(page), unseen, seen: true);
-        IReadOnlyList<string> blocked = [];
-        string? longer = null;
-        int tokens = FixTokens, least = Least(en, story, cuts: true);
-        foreach (var temperature in FirstTemperatures)
-        {
-            var reply = await AskAsync(new ChatAsk(null, prompt + ReadingPrompts.Avoid(blocked) + longer, jpeg, temperature, tokens), ct).ConfigureAwait(false);
-            tokens = More(reply, FixTokens);
-            if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("그림에 없는 것 고치기", reply); continue; }
-            if (LineFinish.En(raw) is not { } finished) { blocked = Join(blocked, BlockedIn(raw)); continue; }
-            if (finished is not { Length: > 0 } mended || Same(mended, en)) continue;
-            if (Words(mended) < least) { longer = Longer(mended, en, story); continue; }
-            if (PictureCheck.Remaining(mended, unseen).Count < unseen.Count && LineIssues.Of(mended).Only(Mend).Count <= before.Count)
-                return new SceneLine(true, mended, await MeaningAsync(mended, ct).ConfigureAwait(false));
-        }
-        return null;
+        LineProblems Measure(string s) => new(LineIssues.Of(s).Only(Mend), PictureCheck.Remaining(s, unseen), false, 0, null, Words(s), int.MaxValue);
+        var start = Measure(en);
+        if (start.Unseen.Count == 0) return null;
+        var plan = new PatchPlan(Measure, FirstTemperatures, MendRounds, Least(en, story, cuts: true), story, "그림에 없는 것 고치기") { Jpeg = jpeg, AskIssues = false };
+        var done = await PatchAsync(page, en, start, plan, ct).ConfigureAwait(false);
+        if (!done.Took || done.Left.Unseen.Count >= start.Unseen.Count) return null;
+        return new SceneLine(true, done.Text, await MeaningAsync(done.Text, ct).ConfigureAwait(false));
     }
 
     private static readonly double[] CheckTemperatures = [0.2, 0.4];
 
-    /// <summary>[문제 고치기](설계 2026-12-26 F · 2026-12-27): 줄의 지금 문제(<paramref name="problems"/>)를 모두 짚어 그 곳만 고치게 한다 — 그 그림의 설명과,
-    /// <paramref name="jpeg"/>가 있으면 그림도(설명과 다르면 그림을 따르게). 받는 답: 지금 글과 다르고, 많이 짧아지지 않았고(<see cref="Least"/> — 짧으면 그 수를 짚어 다시 묻는다),
-    /// 처음보다 어느 종류도 늘지 않고(<see cref="LineProblems.NoWorseThan"/>) 지금보다 문제의 합이 줄었다.
-    /// 일부만 고친 답이면 그 글과 남은 문제로 이어 묻는다(사용자가 여러 번 눌러야 했다, 2026-12-27) — 받으면 다시 0.3부터, 못 받으면 0.6 → 0.9.
-    /// 다 고쳤거나, 연달아 <see cref="ProblemTemperatures"/>의 수만큼 못 받았거나, <see cref="ProblemAsks"/>번 물었으면 멈춘다.
+    /// <summary>[문제 고치기](설계 2026-12-26 F · 문장마다 2026-12-27 P): 줄의 지금 문제(<paramref name="problems"/>)가 든 문장만 다시 쓰게 하고 나머지 문장은 글자 그대로 둔다 —
+    /// 그 그림의 설명과, <paramref name="jpeg"/>가 있으면 그림도(설명과 다르면 그림을 따르게). 태거에 없는 남자는 글 전체에 걸쳐 있어 먼저 글째 뺀다(<see cref="DropManAsync"/>와 같은 질문).
+    /// 문장마다 따로 받고 따로 버린다: 받는 문장은 다르고, 그 문장의 문제가 줄고, 어느 종류도 지금보다 늘지 않고(<see cref="LineProblems.NoWorseThan"/>), 글이 많이 짧아지지 않았다
+    /// (<see cref="Least"/> — 짧으면 그 문장에 그 수를 짚어 다시 묻는다). 못 받은 문장은 0.3 → 0.6 → 0.9, 받으면 다시 0.3부터. <see cref="ProblemAsks"/>번 물으면 멈춘다.
     /// 못 쓰는 낱말로 버린 답이 있으면 다음 질문에 그 낱말을 짚는다(<see cref="ReadingPrompts.Avoid"/>).
-    /// 문제는 줄였는데 짧기만 한 답은 끝내 길게 못 받으면 그 가운데 가장 긴 것을 쓴다(<see cref="ProblemFix.Shrunk"/> — 문제를 그대로 남기는 것보다 낫다, 알림에 밝힌다).
+    /// 문제는 줄였는데 글이 짧기만 한 답은 끝내 길게 못 받으면 그 가운데 가장 긴 것을 쓴다(<see cref="ProblemFix.Shrunk"/>).
+    /// 그래도 못 고친 문제 낱말 · 그림에 없는 곳은 앱이 그 마디(주절이면 문장째)를 뺀다(<see cref="ProblemFix.Cut"/> — 글이 <see cref="ShrunkShare"/>보다 짧아지면 빼지 않는다, 알림에 밝힌다).
     /// <paramref name="image"/>: 남자 · 손을 다시 셀 태거 점수. 고칠 것이 없으면 묻지 않고 null. 받은 답이 없으면 <see cref="ProblemFix.Line"/>이 null(원래 문장 그대로) —
     /// 까닭은 <see cref="ProblemFix.Miss"/>. 받았으면 끝에 뜻을 한 번 새로 받는다(못 받으면 빈 뜻).</summary>
     public async Task<ProblemFix?> FixProblemsAsync(PageNote page, string en, LineProblems problems, AnalyzedImage? image, bool story, byte[]? jpeg,
         CancellationToken ct)
     {
         if (!problems.Any) return null;
-        var cast = Cast(page);
+        LineProblems Measure(string s) => LineProblems.Of(s, image, problems.Unseen, Size);
+        int least = Least(en, story, cuts: problems.Man || problems.Unseen.Count > 0 || problems.HandsOver > 0);
+        int floor = (int)Math.Ceiling(least * ShrunkShare);
         string current = en;
-        var left = problems;
+        var now = problems;
         bool took = false;
-        var misses = new List<FixMiss>();
+        int asks = 0;
         IReadOnlyList<string> blocked = [];
-        string? longer = null;
-        (string En, LineProblems Left)? shortBest = null;   // 마지막으로 받은 뒤 문제는 줄였지만 짧았던 답 가운데 가장 긴 것
-        int asks = 0, tokens = FixTokens, least = Least(en, story, cuts: problems.Man || problems.Unseen.Count > 0 || problems.HandsOver > 0);
-        int shortest = (int)Math.Ceiling(least * ShrunkShare);
-        bool Unchanged(string mended) => Same(mended, current) || LineFinish.En(current) is { } finished && Same(mended, finished);
-        while (left.Any && asks < ProblemAsks && misses.Count < ProblemTemperatures.Length)
+        var manMiss = FixMiss.None;
+        if (problems.Man)
         {
-            var prompt = FixProblemsPrompt(page, current, left, story, cast, jpeg is not null, Size) + ReadingPrompts.Avoid(blocked) + longer;
-            var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, ProblemTemperatures[misses.Count], tokens), ct).ConfigureAwait(false);
-            asks++;
-            tokens = More(reply, FixTokens);
-            var raw = ReadingParser.Fix(reply.Content);
-            if (raw is null) Unreadable("문제 고치기", reply);
-            var mended = raw is null ? null : LineFinish.En(raw);   // null이면 못 쓰는 낱말이 남았다
-            if (raw is not null && mended is null) blocked = Join(blocked, BlockedIn(raw));
-            var now = mended is { Length: > 0 } ? LineProblems.Of(mended, image, problems.Unseen, Size) : null;
-            var miss = raw is null ? FixMiss.Unreadable
-                : mended is null ? FixMiss.Blocked
-                : mended.Length == 0 ? FixMiss.Short
-                : Unchanged(mended) ? FixMiss.Same
-                : Words(mended) < least ? FixMiss.Short
-                : now!.Count >= left.Count || !now.NoWorseThan(problems) ? FixMiss.NotFewer
-                : FixMiss.None;
-            if (miss == FixMiss.Short && mended is { Length: > 0 })
-            {
-                longer = Longer(mended, en, story);
-                if (Words(mended) >= shortest && now!.Count < left.Count && now.NoWorseThan(problems) && !Unchanged(mended)
-                    && (shortBest is not { } best || Words(mended) > Words(best.En)))
-                    shortBest = (mended, now);
-            }
-            if (miss != FixMiss.None)
-            {
-                misses.Add(miss);
-                continue;
-            }
-            (current, left, took, longer, shortBest) = (mended!, now!, true, null, null);
-            misses.Clear();
+            var (dropped, dropAsks, dropBlocked, dropMiss) = await DropManTextAsync(page, en, story, jpeg, ct).ConfigureAwait(false);
+            asks += dropAsks;
+            blocked = Join(blocked, dropBlocked);
+            var after = dropped is null ? null : Measure(dropped);
+            if (dropped is null) manMiss = dropMiss;
+            else if (Words(dropped) < floor) manMiss = FixMiss.Short;   // 남자 없는 답이 반 가까이 짧다 — 남은 문장 고치기가 원래 글로 남자 말고 다른 것을 고친다
+            else if (after!.Count >= now.Count || !after.NoWorseThan(now)) manMiss = FixMiss.NotFewer;
+            else (current, now, took) = (dropped, after, true);
         }
-        (int, int)? shrunk = null;
-        if (shortBest is { } fallback)
+        PatchDone? done = null;
+        if (now.Any)
         {
-            (current, left, took, shrunk) = (fallback.En, fallback.Left, true, (Words(en), Words(fallback.En)));
-            misses.RemoveAll(m => m == FixMiss.Short);   // 짧은 답은 썼다 — 더 줄이지 못한 까닭은 다른 것
+            var plan = new PatchPlan(Measure, ProblemTemperatures, ProblemAsks, least, story, "문제 고치기") { Jpeg = jpeg, ShortFloor = floor, CutFloor = floor, Blocked = blocked };
+            done = await PatchAsync(page, current, now, plan, ct).ConfigureAwait(false);
+            asks += done.Asks;
+            blocked = done.Blocked;   // 앞 단계 낱말을 받아 이어 모았다
+            if (done.Took) (current, now, took) = (done.Text, done.Left, true);
         }
-        // 더 고치지 못한 까닭: 못 쓰는 낱말이 섞였으면 그것(손쓸 수 있는 까닭), 아니면 마지막 것. 다 고쳤으면 없음
-        var why = !left.Any ? FixMiss.None : misses.Contains(FixMiss.Blocked) ? FixMiss.Blocked : misses.LastOrDefault();
+        // 더 고치지 못한 까닭: 못 쓰는 낱말이 섞였으면 그것(손쓸 수 있는 까닭), 아니면 문장 고치기의 것, 없으면 남자 빼기의 것. 다 고쳤으면 없음
+        var why = !now.Any ? FixMiss.None
+            : blocked.Count > 0 ? FixMiss.Blocked
+            : done is { Miss: not FixMiss.None and var patchMiss } ? patchMiss
+            : manMiss != FixMiss.None ? manMiss
+            : FixMiss.NotFewer;
         var words = blocked.Count > 0 ? blocked : null;
         if (!took) return new ProblemFix(null, problems, asks, why, words);
-        return new ProblemFix(new SceneLine(true, current, await MeaningAsync(current, ct).ConfigureAwait(false)), left, asks, why, words) { Shrunk = shrunk };
+        (int, int)? shrunk = Words(current) < least ? (Words(en), Words(current)) : null;
+        return new ProblemFix(new SceneLine(true, current, await MeaningAsync(current, ct).ConfigureAwait(false)), now, asks, why, words)
+        {
+            Shrunk = shrunk,
+            Cut = done?.Cut ?? 0,
+        };
     }
 
     /// <summary>[문제 고치기]가 끝내 길게 못 받았을 때 쓰는 짧은 답의 하한 — 받는 하한(<see cref="Least"/>)의 이만큼(설계 2026-12-27 N).
     /// 그보다 짧으면 글이 반 가까이 줄어 그림을 덜 그린다 — 문제를 남기고 원래 문장을 둔다.</summary>
     public const double ShrunkShare = 0.6;
 
-    /// <summary>[문제 고치기] 한 번에 묻는 가장 많은 수 — 일부만 고친 답을 이어 고치는 것까지(설계 2026-12-27).</summary>
+    /// <summary>[문제 고치기] 한 번에 묻는 가장 많은 수(남자 빼기는 빼고) — 문장마다 고친 뒤 남은 문장을 이어 고치는 것까지(설계 2026-12-27).</summary>
     public const int ProblemAsks = 6;
 
-    /// <summary>[문제 고치기]의 온도: 받으면 처음부터, 연달아 못 받으면 다음 것 — 다 쓰면 멈춘다. 다시 눌러도 0.3이라 같은 답이 나오던 것에 0.9를 더했다.</summary>
+    /// <summary>[문제 고치기]의 온도: 문장마다, 받으면 처음부터, 연달아 못 받으면 다음 것 — 다 쓰면 그 문장은 더 묻지 않는다. 다시 눌러도 0.3이라 같은 답이 나오던 것에 0.9를 더했다.</summary>
     private static readonly double[] ProblemTemperatures = [0.3, 0.6, 0.9];
 
-    private static string FixProblemsPrompt(PageNote page, string en, LineProblems problems, bool story, PictureCast cast, bool seen, SceneLength size) =>
-        ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, problems, size, story, cast, seen);
-
     /// <summary>그림 없이 묻는 [문제 고치기] 하나가 문맥에서 차지할 어림 토큰 — 여러 줄을 함께 보낼 때 동시 개수를 정한다(설계 2026-12-26 G).
-    /// 답이 잘려 늘려 묻는 때(<see cref="More"/>) · 못 쓰는 낱말이나 짧은 답을 짚어 다시 묻는 때까지 덮는다. 뜻 받기는 그 뒤에 따로 묻는다(더 작다).</summary>
-    public static int FixProblemsCost(PageNote page, string en, LineProblems problems, bool story, PictureCast cast, SceneLength size = SceneLengths.Default) =>
-        ChatParallel.Cost(new ChatAsk(null, FixProblemsPrompt(page, en, problems, story, cast, seen: false, size) + ReadingPrompts.AvoidReserve + ReadingPrompts.LongerReserve, null,
-            ProblemTemperatures[0], FixRoom(size) * 2));
+    /// 문장마다 묻는 질문의 가장 큰 꼴(<see cref="PatchCost"/>)과 남자 빼기 질문 가운데 큰 쪽. 답이 잘려 늘려 묻는 때(<see cref="More"/>) · 못 쓰는 낱말이나 짧은 답을
+    /// 짚어 다시 묻는 때까지 덮는다. 뜻 받기는 그 뒤에 따로 묻는다(더 작다).</summary>
+    public static int FixProblemsCost(PageNote page, string en, LineProblems problems, bool story, PictureCast cast, SceneLength size = SceneLengths.Default)
+    {
+        var scene = LookWords.Strip(page.Reading.Scene);
+        int patch = PatchCost(scene, en, problems, size, story, cast);
+        if (!problems.Man) return patch;
+        int drop = ChatParallel.Cost(new ChatAsk(null, ReadingPrompts.DropMan(scene, en, size, story, cast) + ReadingPrompts.AvoidReserve + ReadingPrompts.LongerReserve, null,
+            FirstTemperatures[0], FixRoom(size) * 2));
+        return Math.Max(patch, drop);
+    }
 
     /// <summary>그림 없이 묻는 [다시 받기] 하나(<see cref="RetryPictureLineAsync"/> · 이어지는 작품이면 <see cref="RetryLineAsync"/>)가 문맥에서 차지할 어림 토큰 —
     /// 여러 줄을 함께 보낼 때 동시 개수를 정한다(설계 2026-12-26 H). 답이 잘려 늘려 묻는 때(<see cref="More"/>)와, 받은 줄을 바로 고치는
@@ -623,9 +580,7 @@ public sealed class SentenceReading(ILlmChat chat)
     {
         var (prompt, tokens) = story ? (LinePrompt(premise, page), LineTokens) : (PicturePrompt(page), PictureTokens);
         int retry = ChatParallel.Cost(new ChatAsk(null, prompt + ReadingPrompts.AvoidReserve, null, RetryTemperatures[0], tokens * 2));
-        int mend = ChatParallel.Cost(new ChatAsk(null, FixPrompt(page, previousEn, LineIssues.Of(previousEn), story) + ReadingPrompts.AvoidReserve + ReadingPrompts.LongerReserve, null,
-            FirstTemperatures[0], FixTokens * 2));
-        return Math.Max(retry, Math.Max(mend, KoreanCost(previousEn)));
+        return Math.Max(retry, Math.Max(MendCost(page, previousEn, story), KoreanCost(previousEn)));
     }
 
     /// <summary>[뜻 받기] 하나(<see cref="KoreanAsync"/>)가 문맥에서 차지할 어림 토큰(설계 2026-12-26 H).</summary>
@@ -659,9 +614,7 @@ public sealed class SentenceReading(ILlmChat chat)
         var result = new SceneLine?[lines.Count];
         var todo = Enumerable.Range(0, Math.Min(pages.Count, lines.Count)).Where(i => NeedsFix(lines[i], Mend)).ToList();
         if (todo.Count == 0) return result;
-        int degree = oneAtATime ? 1
-            : ChatParallel.Degree(todo.Select(i => new ChatAsk(null, FixPrompt(pages[i], lines[i]!.En, LineIssues.Of(lines[i]!.En).Only(Mend), story) + ReadingPrompts.AvoidReserve
-                + ReadingPrompts.LongerReserve, null, 0, FixTokens)));
+        int degree = oneAtATime ? 1 : ChatParallel.Degree(todo.Select(i => MendCost(pages[i], lines[i]!.En, story)).Max());
         var gate = new object();
         int finished = 0, streak = 0;
         await ChatParallel.MapAsync(todo, degree, async (i, _, token) =>
@@ -721,12 +674,8 @@ public sealed class SentenceReading(ILlmChat chat)
         ? (int)Math.Ceiling(Size.Words(story) * TrimShare)
         : (int)Math.Ceiling(Words(en) * (cuts ? CutShare : FixShare));
 
-    /// <summary>짧게 온 답(<paramref name="got"/>) 뒤에 붙일 줄 — 처음 길이(너무 길었으면 고른 한도)쯤 쓰게.</summary>
-    private string Longer(string got, string en, bool story) =>
-        ReadingPrompts.Longer(Words(got), Words(en) > Size.MostWords() ? Size.Words(story) : Words(en));
-
-    private string FixPrompt(PageNote page, string en, LineIssues issues, bool story) =>
-        ReadingPrompts.Fix(LookWords.Strip(page.Reading.Scene), en, issues, Size, story, Cast(page));
+    /// <summary>자동 다듬기 하나(<see cref="FixLineAsync"/>)가 문맥에서 차지할 어림 토큰 — 문장마다 묻는 질문의 가장 큰 꼴(<see cref="PatchCost"/>).</summary>
+    private int MendCost(PageNote page, string en, bool story) => PatchCost(LookWords.Strip(page.Reading.Scene), en, Mended(en), Size, story, Cast(page));
 
     /// <summary>문장 하나의 한국어 뜻(손으로 고친 문장 · 앱이 고친 문장 · JoyCaption이 쓴 글에 쓴다). 한글로 안 오면 빈 글.
     /// 답 길이는 글 길이에 맞춘다(<see cref="KoreanTokens"/> — 긴 장면 설명은 짧은 한도면 잘려 못 받았다).</summary>

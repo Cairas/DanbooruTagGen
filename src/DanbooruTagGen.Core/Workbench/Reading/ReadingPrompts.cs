@@ -339,14 +339,14 @@ public static class ReadingPrompts
     // 자동 다듬기(설계 2026-12-24): 문제 낱말을 짚어 주고 그것만 고치게 한다 — 통째로 다시 쓰면 처음 문장의 자세한 것을 잃는다.
     private const string FixAsk = """
         Below is the description of one picture and the English text written from it for an image generator. The text has a few problems.
-        Fix only those problems and keep everything else as it is: the same people, actions, clothing, places and details, in the same order.@SEEN@
+        @KEEPALL@@SEEN@
 
         picture: @SCENE@
         text: @LINE@@CAST@
 
         Problems:
         @PROBLEMS@
-        Do not add any person, object or action that the picture description does not show. @KEEP@Write @LENGTH@ in plain, concrete words.
+        Do not add any person, object or action that the picture description does not show.@ELSEWHERE@ @KEEP@Write @LENGTH@ in plain, concrete words.
         @ADULT@
         Reply with JSON only:
         {"line": "the fixed text"}
@@ -417,8 +417,9 @@ public static class ReadingPrompts
     /// <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것) — 묘사에 없는 것을 더하지 않게.
     /// <paramref name="unseen"/>: 그림과 맞대보기가 짚은 곳(문장에서 베낀 말), <paramref name="seen"/>: 그림을 함께 싣는다(설명과 다르면 그림을 따르게).
     /// 둘 다 없으면 질문은 전과 같다.</summary>
-    public static string Fix(string scene, string line, LineIssues issues, SceneLength size, bool story, PictureCast? cast = null, IReadOnlyList<string>? unseen = null, bool seen = false) =>
-        FixWith(scene, line, ProblemLines(issues, unseen), size, story, cast, seen);
+    public static string Fix(string scene, string line, LineIssues issues, SceneLength size, bool story, PictureCast? cast = null, IReadOnlyList<string>? unseen = null, bool seen = false,
+        Elsewhere elsewhere = Elsewhere.None) =>
+        FixWith(scene, line, ProblemLines(issues, unseen), size, story, cast, seen, trim: false, elsewhere);
 
     // [문제 고치기](설계 2026-12-26 F)만 쓰는 줄 — 태거에 없는 남자 · 사람 수보다 많은 손 · 너무 긴 글.
     private const string FixMan =
@@ -427,19 +428,96 @@ public static class ReadingPrompts
     private const string FixHands =
         "- It gives @PEOPLE@ in the picture @HANDS@ hands; a person has at most two. Name each hand once and say whose it is, and take out the extra ones.";
 
-    private const string FixLong = "- It is too long (@COUNT@ words). Keep the most important parts and cut the rest to fit the length below.";
+    // 너무 길 때(설계 2026-12-27 P): 예전에는 "나머지는 그대로 두라"와 "줄여라"가 한 질문에 같이 있어 모델이 길이를 거의 줄이지 않았다 — 줄일 낱말 수를 짚고,
+    // 그대로 둘 것을 사람 · 하는 일 · 몸의 자리로 좁힌다.
+    private const string FixLong =
+        "- It is too long (@COUNT@ words). Shorten it to about @WANT@ words: keep the people, what they do and how their bodies are placed, and cut the least important details.";
+
+    private const string KeepAll = "Fix only those problems and keep everything else as it is: the same people, actions, clothing, places and details, in the same order.";
+
+    private const string KeepAllButLength = "Fix only those problems, and keep the same people and actions in the same order.";
 
     /// <summary>[문제 고치기](설계 2026-12-26 F): 줄의 지금 문제(<paramref name="problems"/>)를 모두 짚어 그것만 고치게 한다. 질문의 틀은 자동 다듬기와 같다 —
     /// 문제 낱말 · 그림에 없는 곳뿐이면 그 질문과 똑같다.</summary>
-    public static string Fix(string scene, string line, LineProblems problems, SceneLength size, bool story, PictureCast? cast = null, bool seen = false)
+    public static string Fix(string scene, string line, LineProblems problems, SceneLength size, bool story, PictureCast? cast = null, bool seen = false,
+        Elsewhere elsewhere = Elsewhere.None)
     {
         var lines = ProblemLines(problems.Issues, problems.Unseen);
         if (problems.Man) lines.Add(FixMan);
         if (problems is { HandsOver: > 0, Persons: int persons })
-            lines.Add(FixHands.Replace("@PEOPLE@", persons == 1 ? "the one person" : $"the {persons} people").Replace("@HANDS@", problems.Hands.ToString()));
-        if (problems.TooLong) lines.Add(FixLong.Replace("@COUNT@", problems.Words.ToString()));
-        return FixWith(scene, line, lines, size, story, cast, seen);
+            lines.Add(FixHands.Replace("@PEOPLE@", People(persons)).Replace("@HANDS@", problems.Hands.ToString()));
+        if (problems.TooLong) lines.Add(FixLong.Replace("@COUNT@", problems.Words.ToString()).Replace("@WANT@", size.Words(story).ToString()));
+        return FixWith(scene, line, lines, size, story, cast, seen, problems.TooLong, elsewhere);
     }
+
+    private static string People(int persons) => persons == 1 ? "the one person" : $"the {persons} people";
+
+    /// <summary>켜진 축이 고르는 칸(<see cref="Elsewhere"/>) — 고친 글이 그것을 다시 쓰지 않게 한다(설계 2026-12-27 P). 없으면 빈 글.</summary>
+    private static string ElsewhereNote(Elsewhere elsewhere) =>
+        (elsewhere.HasFlag(Elsewhere.Expression) ? NoExpression : "") + (elsewhere.HasFlag(Elsewhere.Viewpoint) ? NoCamera : "")
+        + (elsewhere.HasFlag(Elsewhere.Pose) ? NoPose : "") + (elsewhere.HasFlag(Elsewhere.Position) ? NoPosition : "");
+
+    // [문제 고치기]를 문장마다(설계 2026-12-27 P): 글 전체를 다시 쓰게 하면 고칠 곳은 하나인데 다른 문장에 새 문제가 끼거나 글이 줄어 답을 버렸다 —
+    // 문제 있는 문장만 다시 쓰게 하고, 나머지 문장은 앱이 글자 그대로 둔다.
+    private const string FixSentencesAsk = """
+        Below is the description of one picture and the English text written from it for an image generator, one numbered sentence per line. Some sentences have problems.
+        Rewrite only the sentences named under Problems and fix only those problems: keep what else they say, in the same order. Do not rewrite the other sentences.@SEEN@
+
+        picture: @SCENE@
+        text:
+        @SENTENCES@@CAST@
+
+        Problems:
+        @PROBLEMS@
+        Each new sentence must still fit between the sentences around it. Do not add any person, object or action that the picture description does not show.@ELSEWHERE@
+        Write each new sentence in plain, concrete words (at most @MOST@ words), about as long as it is now unless it says to shorten it: where you take something out, use those words to say more exactly what the picture shows there.
+        @ADULT@
+        Reply with JSON only, with one entry for each sentence you rewrite:
+        {"sentences": {"@FIRST@": "the new sentence @FIRST@"}}
+        """;
+
+    private const string HandsTogetherLine =
+        "- Together they give @PEOPLE@ in the picture @HANDS@ hands; a person has at most two. Name each hand once and say whose it is, and take out the extra ones.";
+
+    private const string ShortenLine =
+        "- The whole text is too long (@TEXT@ words; it may have at most @MOST@). Shorten this sentence to about @WANT@ words: keep the people, what they do and how their bodies are placed, and cut the least important details.";
+
+    private const string LongerLine = "- Your last rewrite of it was too short (@GOT@ words). Write about @WANT@ words: keep every detail of it that the picture shows.";
+
+    /// <summary>[문제 고치기]가 고칠 문장 하나(또는 함께 고칠 몇 개 — 0부터 센 자리)와 그 문제 줄들(설계 2026-12-27 P).</summary>
+    public sealed record SentenceFix(IReadOnlyList<int> Sentences, IReadOnlyList<string> Lines);
+
+    /// <summary>문장마다 고치기의 질문: 글을 번호 붙인 문장으로 보이고, <paramref name="fixes"/>의 문장만 다시 쓰게 한다. 답은 {"sentences": {"번호": "새 문장"}}.</summary>
+    public static string FixSentences(string scene, IReadOnlyList<string> sentences, IReadOnlyList<SentenceFix> fixes, PictureCast? cast = null, bool seen = false,
+        Elsewhere elsewhere = Elsewhere.None)
+    {
+        int first = fixes.SelectMany(f => f.Sentences).DefaultIfEmpty(0).Min() + 1;
+        return Adult(FixSentencesAsk, cast)
+            .Replace("@SEEN@", seen ? Seen : "")
+            .Replace("@CAST@", CastNote(cast))
+            .Replace("@ELSEWHERE@", ElsewhereNote(elsewhere))
+            .Replace("@MOST@", SentenceWords.ToString(global::System.Globalization.CultureInfo.InvariantCulture))
+            .Replace("@FIRST@", first.ToString(global::System.Globalization.CultureInfo.InvariantCulture))
+            .Replace("@PROBLEMS@", string.Join("\n", fixes.Select(f => Header(f.Sentences) + "\n" + string.Join("\n", f.Lines))))
+            .Replace("@SCENE@", string.IsNullOrWhiteSpace(scene) ? "(none)" : scene.Trim())
+            .Replace("@SENTENCES@", string.Join("\n", sentences.Select((s, i) => $"{i + 1}. {s.Trim()}")));
+    }
+
+    private static string Header(IReadOnlyList<int> sentences)
+    {
+        var n = sentences.Select(i => (i + 1).ToString(global::System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        return n.Count == 1 ? $"Sentence {n[0]}:" : $"Sentences {string.Join(", ", n.Take(n.Count - 1))} and {n[^1]} together:";
+    }
+
+    /// <summary>손을 말하는 문장들을 함께 고칠 때의 줄(<paramref name="persons"/>명에게 <paramref name="hands"/>개의 손).</summary>
+    public static string HandsTogether(int persons, int hands) => HandsTogetherLine.Replace("@PEOPLE@", People(persons)).Replace("@HANDS@", hands.ToString());
+
+    /// <summary>글 전체가 너무 길 때 이 문장을 <paramref name="want"/>낱말쯤으로 줄이게 하는 줄.</summary>
+    public static string ShortenSentence(int textWords, int most, int want) => ShortenLine
+        .Replace("@TEXT@", textWords.ToString()).Replace("@MOST@", most.ToString()).Replace("@WANT@", want.ToString());
+
+    /// <summary>지난 답의 이 문장이 짧아 버렸을 때(<paramref name="got"/>낱말) — <paramref name="want"/>낱말쯤 쓰게.</summary>
+    public static string LongerSentence(int got, int want) => LongerLine.Replace("@GOT@", got.ToString()).Replace("@WANT@", want.ToString());
 
     private static string Quoted(IReadOnlyList<string> found) =>
         string.Join(", ", found.Distinct(StringComparer.OrdinalIgnoreCase).Select(w => "\"" + w + "\""));
@@ -461,7 +539,8 @@ public static class ReadingPrompts
     /// <summary>여러 줄을 함께 보낼 때의 크기 어림에 더할 몫 — 버린 답을 짚어 다시 묻는 질문(<see cref="Avoid"/>)까지 덮는다.</summary>
     public static readonly string AvoidReserve = Avoid(["school uniforms", "schoolgirls", "teenagers", "students", "younger"]);
 
-    private static List<string> ProblemLines(LineIssues issues, IReadOnlyList<string>? unseen)
+    /// <summary>문제 낱말 · 그림에 없는 곳의 줄("- It …")들 — 글 전체에도, 문장 하나에도 쓴다.</summary>
+    public static List<string> ProblemLines(LineIssues issues, IReadOnlyList<string>? unseen)
     {
         var problems = new List<string>();
         if (issues.Looks.Count > 0) problems.Add(FixLooks.Replace("@WORDS@", Quoted(issues.Looks)));
@@ -472,9 +551,12 @@ public static class ReadingPrompts
         return problems;
     }
 
-    private static string FixWith(string scene, string line, List<string> problems, SceneLength size, bool story, PictureCast? cast, bool seen)
+    private static string FixWith(string scene, string line, List<string> problems, SceneLength size, bool story, PictureCast? cast, bool seen, bool trim,
+        Elsewhere elsewhere)
     {
         return Adult(FixAsk, cast)
+            .Replace("@KEEPALL@", trim ? KeepAllButLength : KeepAll)
+            .Replace("@ELSEWHERE@", ElsewhereNote(elsewhere))
             .Replace("@SEEN@", seen ? Seen : "")
             .Replace("@CAST@", CastNote(cast))
             .Replace("@KEEP@", Words(line) > size.MostWords() ? "" : KeepLength.Replace("@COUNT@", Count(line)))

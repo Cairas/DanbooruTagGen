@@ -179,12 +179,13 @@ public sealed partial class WorkbenchViewModel
             ProblemReply(await Reader(chat).FixProblemsAsync(Page, En, Problems, Image, Story, jpeg, ct).ConfigureAwait(false), jpeg is not null, missed);
     }
 
-    /// <summary>그 줄의 지금 문제(<see cref="LineProblems"/> — ⚠와 같은 판단). 고칠 것이 없으면 null.</summary>
+    /// <summary>그 줄의 지금 문제(<see cref="LineProblems"/> — ⚠와 같은 판단). 고칠 것이 없으면 null.
+    /// 켜진 축이 고르는 칸(<see cref="WorkbenchWarnings.VisualElsewhere"/>)은 고친 문장에도 쓰지 말라고 한다(설계 2026-12-27 P — 처음 문장처럼).</summary>
     private ProblemJob? ProblemJobOf(PageNote page, bool story, IReadOnlyList<string>? unseen, string en)
     {
         var image = Document.Meta.Images.FirstOrDefault(i => i.Id == page.ImageId);
         var problems = LineProblems.Of(en, image, unseen, _llm.SceneLength);
-        return problems.Any ? new ProblemJob(page, en, problems, image, story, ReaderOf()) : null;
+        return problems.Any ? new ProblemJob(page, en, problems, image, story, ReaderOf(WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context))) : null;
     }
 
     /// <summary>[문제 고치기](설계 2026-12-26 F): 그 줄의 지금 문제를 모두 짚어 그 곳만 고친다.
@@ -208,7 +209,8 @@ public sealed partial class WorkbenchViewModel
         return new PreparedFix(SentenceReading.FixProblemsCost(page, job.En, job.Problems, story, cast, _llm.SceneLength), (chat, token) => job.RunAsync(chat, null, missed, token));
     }
 
-    /// <summary>[문제 고치기]의 답을 줄에(설계 2026-12-26 F · 2026-12-27): 다 고침 · 일부 고침(남은 것과 더 줄이지 못한 까닭) · 못 받음(물은 수와 까닭).</summary>
+    /// <summary>[문제 고치기]의 답을 줄에(설계 2026-12-26 F · 2026-12-27): 다 고침 · 일부 고침(남은 것과 더 줄이지 못한 까닭) · 못 받음(물은 수와 까닭) ·
+    /// 앱이 뺀 곳(<see cref="ProblemFix.Cut"/> — 설계 2026-12-27 P).</summary>
     private static FixReply ProblemReply(ProblemFix? done, bool picture, IReadOnlyList<string> missed)
     {
         if (done is null) return FixReply.Failed(NothingToFix);
@@ -216,6 +218,7 @@ public sealed partial class WorkbenchViewModel
             return FixReply.Failed($"문제를 줄인 답을 받지 못했습니다({done.Asks}번 물음 · {MissText(done)}) — 원래 문장을 둡니다. [읽은 내용]에서 그림 설명을 고치거나 말로 고쳐 보세요.");
         var notes = new List<string>();
         if (done.Left.Any) notes.Add($"아직 남음: {string.Join(" · ", done.Left.Names)}({done.Asks}번 물어 더 줄이지 못함{(done.Miss == FixMiss.None ? "" : " · " + MissText(done))})");
+        if (done.Cut > 0) notes.Add($"끝내 못 고친 곳 {done.Cut}군데는 앱이 그 부분을 뺐습니다");
         if (done.Shrunk is { } shrunk) notes.Add($"글이 {shrunk.From}→{shrunk.To}낱말로 짧아졌습니다(길게 쓴 답을 받지 못함 — [다시 받기] · 말로 고치기로 늘릴 수 있음)");
         if (!picture) notes.Add(missed.Count > 0 ? $"그림을 싣지 못해 설명만으로 고쳤습니다({missed[0]})" : "그림 없이 설명만으로 고쳤습니다");
         if (line.Ko.Length == 0) notes.Add("뜻은 [뜻 받기]로");

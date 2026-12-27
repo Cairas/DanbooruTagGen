@@ -58,6 +58,51 @@ public static class ReadingParser
     /// <summary>자동 다듬기의 답: 고친 영어 문장.</summary>
     public static string? Fix(string json) => Read(json, o => Str(o, "line"));
 
+    /// <summary>문장마다 고치기의 답(설계 2026-12-27 P): 다시 쓴 문장들 — 0부터 센 자리 → 새 문장. <c>{"sentences": {"2": "…"}}</c>가 본 꼴이고,
+    /// 작은 모델이라 흔들리는 꼴도 읽는다: "sentences" 없이 번호 키만, 번호 키에 "sentence 2" 같은 말, 글만 든 배열(<paramref name="asked"/>의 차례로),
+    /// {"n": 2, "text": "…"} 같은 것의 배열. 읽은 문장이 하나도 없으면 null(못 읽음).</summary>
+    public static Dictionary<int, string>? FixSentences(string json, IReadOnlyList<int> asked) => Read(json, o =>
+    {
+        var holder = o.TryGetProperty("sentences", out var s) ? s : o;
+        var got = new Dictionary<int, string>();
+        if (holder.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in holder.EnumerateObject())
+                if (Number(p.Name) is int n && n >= 1 && p.Value.ValueKind == JsonValueKind.String) got[n - 1] = Text(p.Value).Trim();
+        }
+        else if (holder.ValueKind == JsonValueKind.Array)
+        {
+            var items = holder.EnumerateArray().ToList();
+            if (items.All(i => i.ValueKind == JsonValueKind.String))
+                for (int k = 0; k < Math.Min(items.Count, asked.Count); k++) got[asked[k]] = Text(items[k]).Trim();
+            else
+                foreach (var item in items.Where(i => i.ValueKind == JsonValueKind.Object))
+                {
+                    int? n = NumberKeys.Select(k => item.TryGetProperty(k, out var v) ? NumberOf(v) : null).FirstOrDefault(x => x is not null);
+                    string? text = TextKeys.Select(k => item.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null)
+                        .FirstOrDefault(x => x is not null);
+                    if (n is >= 1 && text is not null) got[n.Value - 1] = text.Trim();
+                }
+        }
+        return got.Count == 0 ? null : got;
+    });
+
+    private static readonly string[] NumberKeys = ["n", "number", "index", "id", "sentence"];
+    private static readonly string[] TextKeys = ["text", "new", "fixed", "line", "sentence"];
+
+    private static int? Number(string name)
+    {
+        var digits = new string(name.SkipWhile(c => !char.IsDigit(c)).TakeWhile(char.IsDigit).ToArray());
+        return int.TryParse(digits, out var n) ? n : null;
+    }
+
+    private static int? NumberOf(JsonElement v) => v.ValueKind switch
+    {
+        JsonValueKind.Number when v.TryGetInt32(out var n) => n,
+        JsonValueKind.String when (v.GetString() ?? "").Length <= 12 => Number(v.GetString()!),   // "2" · "sentence 2" — 문장 글 속의 수는 아니다
+        _ => null,
+    };
+
     /// <summary>그림과 맞대보기의 답(<see cref="PictureCheck"/>): 그림에 없다고 짚은 곳(문장에서 베낀 말). 그 칸이 없으면 못 읽은 것(null).</summary>
     public static IReadOnlyList<string>? Unseen(string json) => Read<List<string>>(json, o => o.TryGetProperty("not_in_picture", out _) ? List(o, "not_in_picture") : null);
 

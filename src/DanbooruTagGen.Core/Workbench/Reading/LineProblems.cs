@@ -57,6 +57,9 @@ public sealed record ProblemFix(SceneLine? Line, LineProblems Left, int Asks, Fi
 {
     /// <summary>길게 쓴 답을 끝내 받지 못해 짧은 답을 썼다(설계 2026-12-27 N): 처음 낱말 수 → 쓴 답의 낱말 수. 아니면 null.</summary>
     public (int From, int To)? Shrunk { get; init; }
+
+    /// <summary>끝내 못 고쳐 앱이 뺀 곳(마디나 문장)의 수(설계 2026-12-27 P) — 알림에 밝히고, ↶로 되돌린다.</summary>
+    public int Cut { get; init; }
 }
 
 /// <summary>고친 답을 받지 않은 까닭(설계 2026-12-27 — 알림에 밝힌다).</summary>
