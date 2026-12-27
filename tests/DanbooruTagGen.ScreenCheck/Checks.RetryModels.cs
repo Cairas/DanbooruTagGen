@@ -167,6 +167,7 @@ internal static partial class Checks
         await Do("창 열기", window.Show, window);
         await Do("전체 보기", () => window.ShowRows(ReviewFilter.All), window);
         var picker = Find<ComboBox>(window).FirstOrDefault(x => x.Items.Count == 3 && x.Items[0] is RetryOption);
+        await BulkRowLayoutAsync(window);
         Expect("고르기 셋 · 처음은 글 모델", window.RetryModelShown && picker is { SelectedItem: RetryOption { Model: W }, IsVisible: true }, $"{picker?.SelectedItem}");
         Expect("읽은 내용 없는 줄은 글 모델로 [다시 받기] 없음", !rows[5].Fix.CanRetry && rows[0].Fix.CanRetry);
         await Do("JoyCaption 고르기", () => window.RetryModel = C, window);
@@ -209,6 +210,29 @@ internal static partial class Checks
         var now = rows[1].Fix.En;
         await Do("고르지 않고 넣기", () => window.Finish(), window);
         Expect("고르지 않은 줄은 지금 문장을 넣음", window.Choice is { } choice && choice.Lines["r1"].En == now && rows[1].Fix.Choices.Count == 2, window.Choice?.Lines["r1"].En ?? "(없음)");
+    }
+
+    /// <summary>아래 버튼 줄(사용자 지적 2026-12-28 — 창 폭 940에서 안내 글이 한 글자씩 꺾여 줄이 세로로 길어졌다): 폭이 어떻든 버튼은 한 줄 높이,
+    /// 안내 글은 한 줄로 다 보이고(자리가 없으면 다음 줄로), 줄 안의 것은 창 밖으로 나가지 않는다.</summary>
+    private static async Task BulkRowLayoutAsync(SentenceReviewWindow window)
+    {
+        double width = window.Width;
+        var hint = Find<TextBlock>(window).Single(t => t.Text == SentenceReviewWindow.BulkHintText);
+        var row = (Panel)hint.Parent;
+        // 창 안쪽과 견준다 — 가로로 늘어놓기만 하는 줄은 넘치면 제 폭도 같이 늘어나 줄과 견주면 늘 안에 있다
+        var inside = (FrameworkElement)window.Content;
+        foreach (var w in new[] { 1400.0, 940, 920, 640 })
+        {
+            await Do($"창 폭 {w}", () => window.Width = w, window);
+            var items = row.Children.OfType<FrameworkElement>().Where(e => e.IsVisible).ToList();
+            var tall = items.OfType<Button>().Where(x => x.ActualHeight > 32).Select(x => $"{x.Content}({x.ActualHeight:0})").ToList();
+            var probe = new TextBlock { Text = hint.Text, FontFamily = hint.FontFamily, FontSize = hint.FontSize };
+            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var outside = items.Where(e => e.TranslatePoint(new Point(e.ActualWidth, 0), inside).X > inside.ActualWidth + 0.5).Select(e => e.GetType().Name).ToList();
+            Expect($"폭 {w}: 버튼 한 줄 높이 · 안내 글 한 줄로 다 보임 · 창 안", tall.Count == 0 && hint.ActualHeight < 24 && hint.ActualWidth + 0.5 >= probe.DesiredSize.Width && outside.Count == 0,
+                $"높은 버튼 {string.Join(", ", tall)} · 글 {hint.ActualWidth:0}×{hint.ActualHeight:0}/{probe.DesiredSize.Width:0} · 밖 {string.Join(", ", outside)} · 줄 높이 {row.ActualHeight:0}");
+        }
+        await Do("창 폭 되돌리기", () => window.Width = width, window);
     }
 
     /// <summary>작업대의 진짜 호스트: 고르기 셋(글 모델 이름), 글 모델은 읽은 내용이 있는 그림만 · JoyCaption은 원본이 있는 그림만, 고른 값은 기억.</summary>

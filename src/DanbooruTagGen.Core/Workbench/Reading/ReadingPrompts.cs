@@ -166,7 +166,7 @@ public static class ReadingPrompts
 
         Reply with JSON only:
         {
-         "premise_en": "ONE English sentence (max 40 words) for an image generator. It must hold for every sex picture of this story: who the woman is, what she usually wears as it is seen - name what is bare rather than what is missing (with any body decoration or accessories), who her partners are, and how the pictures reach the viewer (who is filming, watching or receiving them - not the camera angle). The place, pose and sexual position change from picture to picture, so do not describe a pose, a sexual position, a place or background, an expression, or a camera angle. Leave out single episodes. @NOLOOKS@ No names, no dialogue, no quotation marks, no age or words about age.",
+         "premise_en": "ONE English sentence (max 40 words) for an image generator. It must hold for every sex picture of this story: who the woman is, @WEARS@, who her partners are, and how the pictures reach the viewer (who is filming, watching or receiving them - not the camera angle). The place, pose and sexual position change from picture to picture, so do not describe a pose, a sexual position, a place or background, an expression, or a camera angle. Leave out single episodes. @NOLOOKS@ No names, no dialogue, no quotation marks, no age or words about age.",
          "premise_ko": "the same sentence in Korean"
         }
         """;
@@ -181,7 +181,7 @@ public static class ReadingPrompts
         Reply with JSON only:
         {
          "nude_or_sex": true only if the main picture shows the woman's bare breasts or genitals, or a sexual act; a kiss, a clothed touch, or a page that is mostly other people talking is false,
-         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment. First what she is doing@POSE@ and where everyone's bodies are; then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see); then what she wears as it is seen (name what is bare rather than what is missing), notable props and where,@EXPRESSION@@CAMERA@ and anything she does toward the camera or the viewer. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. @ADULT@ If false: empty string",
+         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment. First what she is doing@POSE@ and where everyone's bodies are; then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see); then @WEARS@@PROPS@,@EXPRESSION@@CAMERA@ and anything she does toward the camera or the viewer. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. @ADULT@ If false: empty string",
          "line_ko": "the same sentence in Korean, or empty string"
         }
         """;
@@ -195,7 +195,7 @@ public static class ReadingPrompts
 
         Reply with JSON only:
         {
-         "line": "@LENGTH@ telling an image generator what to draw. First who she is and what she is doing@POSE@, with everyone in the picture and what they do; then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see), and where the bodies are; then what she wears as it is seen (name what is bare rather than what is missing) and how undressed she is, notable props,@EXPRESSION@@CAMERA@ and where. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. @ADULT@",
+         "line": "@LENGTH@ telling an image generator what to draw. First who she is and what she is doing@POSE@, with everyone in the picture and what they do; then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see), and where the bodies are; then @WEARS@ and how undressed she is,@PROPS@@EXPRESSION@@CAMERA@ and where. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. @ADULT@",
          "line_ko": "the same sentence in Korean"
         }
         """;
@@ -213,7 +213,7 @@ public static class ReadingPrompts
         Reply with JSON only:
         {
          "nude_or_sex": true only if the main picture shows the woman's bare breasts or genitals, or a sexual act; a kiss, a clothed touch, or a page that is mostly other people talking is false,
-         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment, in this order. @FRAME@what she is doing@BODY@.@OTHERS@ Then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see). Then what she wears as it is seen (name what is bare rather than what is missing),@EXPRESSION@ notable props and where they are, and anything she does toward the camera or the viewer. Last, the place: what is around her, in front of her and behind her. Use plain, concrete words, and @PLACES@. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. @ADULT@ If false: empty string",
+         "line": "if true: @LENGTH@ telling an image generator what to draw for this moment, in this order. @FRAME@what she is doing@BODY@.@OTHERS@ Then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see). Then @WEARS@,@EXPRESSION@@PROPS@ and anything she does toward the camera or the viewer. Last, the place: what is around her, in front of her and behind her. Use plain, concrete words, and @PLACES@. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. @ADULT@ If false: empty string",
          "line_ko": "the same sentence in Korean, or empty string"
         }
         """;
@@ -224,7 +224,7 @@ public static class ReadingPrompts
 
         Reply with JSON only:
         {
-         "line": "@LENGTH@ telling an image generator what to draw, in this order. @FRAME@who she is and what she is doing@BODY@.@OTHERS@ Then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see). Then what she wears as it is seen (name what is bare rather than what is missing) and how undressed she is,@EXPRESSION@ and notable props. Last, the place: what is around her, in front of her and behind her. Use plain, concrete words, and @PLACES@. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. @ADULT@",
+         "line": "@LENGTH@ telling an image generator what to draw, in this order. @FRAME@who she is and what she is doing@BODY@.@OTHERS@ Then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see). Then @WEARS@ and how undressed she is,@EXPRESSION@@PROPS@. Last, the place: what is around her, in front of her and behind her. Use plain, concrete words, and @PLACES@. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. @ADULT@",
          "line_ko": "the same sentence in Korean"
         }
         """;
@@ -307,6 +307,19 @@ public static class ReadingPrompts
     private const string NoCamera = " Do not describe the camera angle or framing; it is chosen separately.";
     private const string NoPose = " Do not describe her body pose; it is chosen separately.";
     private const string NoPosition = " Do not name the sex position; it is chosen separately.";
+    // 옷 · 부가 요소 빼기(사용자 지적 2026-12-28 Q): 옷 축 · 캐릭터 쪽에서 정한다. 벗은 정도는 그림이라 남긴다.
+    private const string NoClothing = " Do not name or describe her clothing or accessories; they are chosen separately. Say only which parts of her body are bare and how undressed she is.";
+    private const string NoProps = " Do not mention props, toys or body decorations (tattoos, makeup, writing on the body); they are chosen separately.";
+
+    // 옷을 묻는 자리(@WEARS@)와 소품을 묻는 자리(@PROPS@). 그림대로면 예전 글 그대로다.
+    private const string WearsAsSeen = "what she wears as it is seen (name what is bare rather than what is missing)";
+    private const string WearsBare = "which parts of her body are bare (do not name any garment or accessory)";
+    /// <summary>컨셉 것: 고정 태그의 옷 낱말 — 모든 줄에 같은 옷이 들어가니 같은 말로 부르게 한다.</summary>
+    private const string WearsConcept = "what she wears as it is seen, calling her outfit by these words: @WORDS@ (name what is bare rather than what is missing)";
+    private const string PremiseWearsAsSeen = "what she usually wears as it is seen - name what is bare rather than what is missing (with any body decoration or accessories)";
+    private const string PremiseWearsConcept = "what she wears in every picture, calling it by these words: @WORDS@ - name what is bare rather than what is missing (with any body decoration or accessories)";
+    private const string PremiseWearsBare = "how bare she usually is - name what is bare, never a garment or accessory";
+    private const string PropsConcept = " (the concept's own props and body decorations, in every picture: @WORDS@ - call them by these words)";
 
     // 카드 · 고정 태그는 이미 프롬프트에 들어 있다(사용자 선택 2026-12-22: 태그에 맞춰 쓰기) — 거스르지 말고, 태그로 못 하는 말에 낱말을 쓰게 한다.
     // "맞춰라"고 하면 태그에 있는 사람(전제의 상대 등)을 그림에 없어도 더했다 — 거스르지 말라고만 하고 더하지 말라고 한다(2026-12-24).
@@ -455,7 +468,20 @@ public static class ReadingPrompts
     /// <summary>켜진 축이 고르는 칸(<see cref="Elsewhere"/>) — 고친 글이 그것을 다시 쓰지 않게 한다(설계 2026-12-27 P). 없으면 빈 글.</summary>
     private static string ElsewhereNote(Elsewhere elsewhere) =>
         (elsewhere.HasFlag(Elsewhere.Expression) ? NoExpression : "") + (elsewhere.HasFlag(Elsewhere.Viewpoint) ? NoCamera : "")
-        + (elsewhere.HasFlag(Elsewhere.Pose) ? NoPose : "") + (elsewhere.HasFlag(Elsewhere.Position) ? NoPosition : "");
+        + (elsewhere.HasFlag(Elsewhere.Pose) ? NoPose : "") + (elsewhere.HasFlag(Elsewhere.Position) ? NoPosition : "")
+        + (elsewhere.HasFlag(Elsewhere.Clothing) ? NoClothing : "") + (elsewhere.HasFlag(Elsewhere.Props) ? NoProps : "");
+
+    /// <summary>옷을 묻는 말: 빼기면 벗은 정도만, 컨셉 것이면 고정 태그의 낱말로, 아니면 보이는 그대로(예전 글).</summary>
+    private static string Wears(Elsewhere elsewhere, ConceptWords? concept) =>
+        elsewhere.HasFlag(Elsewhere.Clothing) ? WearsBare
+        : concept is { Clothing.Length: > 0 } ? WearsConcept.Replace("@WORDS@", concept.Clothing)
+        : WearsAsSeen;
+
+    /// <summary>소품을 묻는 말: 빼기면 없애고, 컨셉 것이면 그 질문의 말(<paramref name="asked"/>)에 고정 태그 낱말을 붙인다.</summary>
+    private static string Props(string asked, Elsewhere elsewhere, ConceptWords? concept) =>
+        elsewhere.HasFlag(Elsewhere.Props) ? ""
+        : concept is { Extras.Length: > 0 } ? asked + PropsConcept.Replace("@WORDS@", concept.Extras)
+        : asked;
 
     // [문제 고치기]를 문장마다(설계 2026-12-27 P): 글 전체를 다시 쓰게 하면 고칠 곳은 하나인데 다른 문장에 새 문제가 끼거나 글이 줄어 답을 버렸다 —
     // 문제 있는 문장만 다시 쓰게 하고, 나머지 문장은 앱이 글자 그대로 둔다.
@@ -611,15 +637,17 @@ public static class ReadingPrompts
 
     /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen의 서로 다른 그림 문장과 같다(같은 조건으로 비교 — 설계 2026-12-22 · 12-24).
     /// 짧게가 아니면 배운 샷 종류 옵션과 구도 · 자리부터의 차례로, 자세는 부위마다 묻는다(설계 2026-12-27 N · O).
-    /// <paramref name="elsewhere"/>: 켜진 축이 고르는 칸은 Qwen 문장처럼 쓰지 않게 한다(O — 전에는 축을 몰라 시점 축이 있어도 카메라 각도를 물었다).</summary>
-    public static string CaptionLine(PictureCast? cast = null, string tags = "", SceneLength size = SceneLengths.Default, Elsewhere elsewhere = Elsewhere.None) => CaptionLineAsk
+    /// <paramref name="elsewhere"/>: 켜진 축이 고르는 칸은 Qwen 문장처럼 쓰지 않게 한다(O — 전에는 축을 몰라 시점 축이 있어도 카메라 각도를 물었다).
+    /// <paramref name="concept"/>: 컨셉 것으로 고른 옷 · 부가 요소의 고정 태그 낱말 — 같은 말로 부르게 한다(설계 2026-12-28 Q).</summary>
+    public static string CaptionLine(PictureCast? cast = null, string tags = "", SceneLength size = SceneLengths.Default, Elsewhere elsewhere = Elsewhere.None,
+        ConceptWords? concept = null) => CaptionLineAsk
         .Replace("@WORDS@", size.Words(story: false).ToString(global::System.Globalization.CultureInfo.InvariantCulture))
         .Replace("@SENTENCES@", size.Sentences())
-        .Replace("@ORDER@", CaptionOrder(size, elsewhere))
+        .Replace("@ORDER@", CaptionOrder(size, elsewhere, concept))
         .Replace("@PEOPLE@", CaptionPeopleAndTags(cast, tags)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside);
 
     /// <summary>JoyCaption 카드 문장의 차례와 축이 고르는 칸 빼기. 축이 없으면 짧게는 예전 글 그대로.</summary>
-    private static string CaptionOrder(SceneLength size, Elsewhere elsewhere)
+    private static string CaptionOrder(SceneLength size, Elsewhere elsewhere, ConceptWords? concept)
     {
         bool expression = elsewhere.HasFlag(Elsewhere.Expression), camera = elsewhere.HasFlag(Elsewhere.Viewpoint);
         bool posed = elsewhere.HasFlag(Elsewhere.Pose) || elsewhere.HasFlag(Elsewhere.Position);
@@ -631,8 +659,13 @@ public static class ReadingPrompts
                 .Replace("@FACING@", camera ? "" : "which way the chest and hips face, ")
                 .Replace("@GAZE@", camera ? "" : " and where they look")
                 .Replace("@PLACES@", camera ? "what is in front of them and behind them" : "what is in the foreground and the background");
-        string notes = (expression ? NoExpression : "") + (camera ? NoCamera : "") + (elsewhere.HasFlag(Elsewhere.Pose) ? NoPose : "")
-            + (elsewhere.HasFlag(Elsewhere.Position) ? NoPosition : "");
+        // 옷 · 부가 요소 빼기(설계 2026-12-28 Q): 옷 대신 벗은 정도, 소품은 묻지 않는다
+        if (elsewhere.HasFlag(Elsewhere.Clothing))
+            order = order.Replace("then their clothing as it is seen and how undressed they are", "then how undressed they are and which parts of their bodies are bare");
+        if (elsewhere.HasFlag(Elsewhere.Props)) order = order.Replace(", the main objects", "").Replace("then the main objects and the place", "then the place");
+        string notes = ElsewhereNote(elsewhere)
+            + (!elsewhere.HasFlag(Elsewhere.Clothing) && concept is { Clothing.Length: > 0 } ? " Call her outfit by these words: " + concept.Clothing + "." : "")
+            + (!elsewhere.HasFlag(Elsewhere.Props) && concept is { Extras.Length: > 0 } ? " Her props and body decorations are: " + concept.Extras + " - call them by these words." : "");
         return notes.Length == 0 ? order : order + "\n" + notes.Trim();
     }
 
@@ -646,7 +679,19 @@ public static class ReadingPrompts
     /// <summary>사실 묻기의 한국어 줄거리가 영어로 올 때가 많다(지시를 어김) — 따로 옮겨 달라고 한다.</summary>
     public static string ToKorean(string text) => KoreanAsk.Replace("@TEXT@", text);
 
-    public static string Premise(string factsJson) => PremiseAsk.Replace("@NOLOOKS@", NoLooks).Replace("@FACTS@", factsJson);
+    /// <summary>전제 한 문장. <paramref name="elsewhere"/> · <paramref name="concept"/>: 옷 · 부가 요소 선택(설계 2026-12-28 Q) — 빼기면 옷 대신 벗은 정도와 빼라는 말,
+    /// 컨셉 것이면 고정 태그의 낱말로. 둘 다 없으면 예전 질문 그대로.</summary>
+    public static string Premise(string factsJson, Elsewhere elsewhere = Elsewhere.None, ConceptWords? concept = null) => PremiseAsk
+        .Replace("@WEARS@", (elsewhere.HasFlag(Elsewhere.Clothing) ? PremiseWearsBare
+            : concept is { Clothing.Length: > 0 } ? PremiseWearsConcept.Replace("@WORDS@", concept.Clothing) : PremiseWearsAsSeen)
+            .Replace("body decoration or accessories", elsewhere.HasFlag(Elsewhere.Props) ? "accessories" : "body decoration or accessories"))
+        .Replace("@NOLOOKS@", NoLooks + PartNotes(elsewhere, concept))
+        .Replace("@FACTS@", factsJson);
+
+    /// <summary>전제 · JoyCaption에 붙일 옷 · 부가 요소 말(빼기 · 컨셉 것의 소품). 없으면 빈 글.</summary>
+    private static string PartNotes(Elsewhere elsewhere, ConceptWords? concept) =>
+        (elsewhere.HasFlag(Elsewhere.Clothing) ? NoClothing : "") + (elsewhere.HasFlag(Elsewhere.Props) ? NoProps
+            : concept is { Extras.Length: > 0 } ? " Her props and body decorations are the same in every picture: " + concept.Extras + " - call them by these words." : "");
 
     /// <summary>서로 다른 그림 한 장의 문장. 다른 그림 · 전제 · 대사는 보이지 않는다.
     /// <paramref name="tags"/>: 그 그림의 카드 · 고정 태그 낱말(<see cref="TagHints.Words"/>) — 비면 넣지 않는다.
@@ -655,13 +700,15 @@ public static class ReadingPrompts
     /// <paramref name="cast"/>: 그림 속 사람(태거, 설계 2026-12-25 D) — 확신할 때만 말하고, 남자를 예로 드는 말은 남자가 있을 때만.
     /// <paramref name="size"/>: 문장 길이 — 짧게는 예전 질문 그대로, 아니면 구도부터 차례를 정해 묻는다(설계 2026-12-27 N).</summary>
     public static string Picture(string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false, PictureCast? cast = null,
-        SceneLength size = SceneLengths.Default) =>
-        Fill((Framing(size) ? PictureFramedAsk : PictureAsk).Replace("@LENGTH@", Length(size, story: false)), tags, elsewhere, " and their pose", seen, cast, scene).Replace("@SCENE@", scene);
+        SceneLength size = SceneLengths.Default, ConceptWords? concept = null) =>
+        Fill((Framing(size) ? PictureFramedAsk : PictureAsk).Replace("@LENGTH@", Length(size, story: false)), tags, elsewhere, " and their pose", seen, cast, scene,
+            Props(Framing(size) ? " and notable props" : " notable props,", elsewhere, concept), concept).Replace("@SCENE@", scene);
 
     /// <summary>이어지는 작품 한 쪽의 문장. <paramref name="seen"/> · <paramref name="size"/>는 <see cref="Picture"/>와 같다.</summary>
     public static string Line(string premise, string text, string scene, string tags = "", Elsewhere elsewhere = Elsewhere.None, bool seen = false,
-        PictureCast? cast = null, SceneLength size = SceneLengths.Default) =>
-        Fill((Framing(size) ? LineFramedAsk : LineAsk).Replace("@LENGTH@", Length(size, story: true)), tags, elsewhere, " and her pose", seen, cast, scene)
+        PictureCast? cast = null, SceneLength size = SceneLengths.Default, ConceptWords? concept = null) =>
+        Fill((Framing(size) ? LineFramedAsk : LineAsk).Replace("@LENGTH@", Length(size, story: true)), tags, elsewhere, " and her pose", seen, cast, scene,
+            Props(Framing(size) ? " notable props and where they are," : ", notable props and where", elsewhere, concept), concept)
             .Replace("@PREMISE@", premise)
             .Replace("@TEXT@", string.IsNullOrWhiteSpace(text) ? "(none)" : text)
             .Replace("@SCENE@", scene);
@@ -670,7 +717,8 @@ public static class ReadingPrompts
     private static string Adult(string ask, PictureCast? cast) => ask.Replace("@ADULT@", cast?.NoMan == true ? AdultWomen : AdultWords);
 
     /// <param name="scene">그림 설명 — 헷갈리는 낱말(gaping 등)의 풀이를 찾는 데만 쓴다(<see cref="TagGlossary"/>).</param>
-    private static string Fill(string ask, string tags, Elsewhere elsewhere, string pose, bool seen, PictureCast? cast, string scene)
+    /// <param name="props">소품을 묻는 말(<see cref="Props"/> — 질문마다 글이 달라 부르는 쪽이 만든다).</param>
+    private static string Fill(string ask, string tags, Elsewhere elsewhere, string pose, bool seen, PictureCast? cast, string scene, string props, ConceptWords? concept)
     {
         bool expression = elsewhere.HasFlag(Elsewhere.Expression), camera = elsewhere.HasFlag(Elsewhere.Viewpoint);
         bool posed = elsewhere.HasFlag(Elsewhere.Pose), position = elsewhere.HasFlag(Elsewhere.Position);
@@ -695,7 +743,10 @@ public static class ReadingPrompts
             .Replace("@THEIRBODY@", posed || position ? "" : ", how their body is placed,")
             .Replace("@PLACES@", camera ? ToHer : InPicture)
             .Replace("@EXPRESSION@", expression ? "" : " her expression,")
+            .Replace("@WEARS@", Wears(elsewhere, concept))
+            .Replace("@PROPS@", props)
             .Replace("@CAMERA@", camera ? "" : " the camera angle,")
-            .Replace("@ELSEWHERE@", (expression ? NoExpression : "") + (camera ? NoCamera : "") + (posed ? NoPose : "") + (position ? NoPosition : ""));
+            .Replace("@ELSEWHERE@", ElsewhereNote(elsewhere))
+            .Replace(",.", ".");   // 소품을 빼고 표정도 축이면 "how undressed she is,." — 쉼표만 남는다
     }
 }

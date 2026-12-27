@@ -185,7 +185,7 @@ public sealed partial class WorkbenchViewModel
     {
         var image = Document.Meta.Images.FirstOrDefault(i => i.Id == page.ImageId);
         var problems = LineProblems.Of(en, image, unseen, _llm.SceneLength);
-        return problems.Any ? new ProblemJob(page, en, problems, image, story, ReaderOf(WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context))) : null;
+        return problems.Any ? new ProblemJob(page, en, problems, image, story, ReaderOf(SentenceElsewhere())) : null;
     }
 
     /// <summary>[문제 고치기](설계 2026-12-26 F): 그 줄의 지금 문제를 모두 짚어 그 곳만 고친다.
@@ -376,7 +376,7 @@ public sealed partial class WorkbenchViewModel
         try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(path), ct); }
         catch (ImageLoadException ex) { return FixReply.Failed($"{ex.Reason} — 원래 문장을 둡니다."); }
         var cast = CastOf(imageId);
-        var readerOf = ReaderOf(WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context));   // 켜진 축(O) — 화면 스레드에서 모아 둔다
+        var readerOf = ReaderOf(SentenceElsewhere());   // 켜진 축(O) — 화면 스레드에서 모아 둔다
         var call = await session.CaptionAsync(async (chat, token) =>
         {
             var reader = readerOf(chat);

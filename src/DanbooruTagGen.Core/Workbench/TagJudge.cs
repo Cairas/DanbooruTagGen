@@ -51,11 +51,15 @@ public static class TagJudge
     public static bool IsCharacterLook(string tag, ITagLookup lookup, IReadOnlySet<string> appearanceKeys) =>
         Classify(tag, lookup, appearanceKeys) is { Kind: TagKind.Excluded, ExcludeReason: AppearanceReason or BodyTraitReason };
 
+    /// <param name="parts">옷 · 부가 요소를 어떻게 쓸지(설계 2026-12-28 Q). 빼면 <see cref="SplitSettings.Parts"/>, 그것도 없으면 둘 다 그림대로(예전 그대로) —
+    /// 짐작은 레시피(켜진 축)를 아는 쪽(<see cref="WorkbenchAssembler.Resplit"/>)이 한다.</param>
     public static IReadOnlyList<TagPlacement> Judge(IReadOnlyList<AnalyzedImage> images, SplitSettings settings, ITagLookup lookup,
-        IReadOnlySet<string> appearanceKeys)
+        IReadOnlySet<string> appearanceKeys, ConceptParts? parts = null)
     {
+        parts ??= settings.Parts ?? ConceptParts.AsPictures;
         int total = images.Count;
         int fixedMin = WorkbenchRules.FixedMinCount(total, settings.FixedRatio);
+        int conceptMin = WorkbenchRules.FixedMinCount(total, ConceptParts.ConceptRatio);
         var general = CollectAbove(images, img => img.General, settings.Threshold);
         var character = CollectAbove(images, img => img.Character, WorkbenchRules.CharacterThreshold);
         var breast = new BreastRule(images, settings);
@@ -70,6 +74,11 @@ public static class TagJudge
             }
             var c = Classify(tag, lookup, appearanceKeys);
             int k = ids.Count;
+            if (c.Kind is TagKind.SceneBound or TagKind.ByFrequency && ConceptParts.PartOf(tag, c.Group) is { } part && parts.Of(part) is var use and not PartUse.Picture)
+            {
+                result.Add(PartPlacement(tag, c.Group, ids, total, part, use, conceptMin));
+                continue;
+            }
             result.Add(c.Kind switch
             {
                 TagKind.Excluded => new(tag, WorkbenchColumn.Excluded, c.Group, ids, k, total, $"{c.ExcludeReason} → 제외"),
@@ -104,6 +113,17 @@ public static class TagJudge
         return k >= total
             ? new(tag, WorkbenchColumn.Fixed, group, best, k, total, FrequencyReason(total, k, group, "고정"))
             : new(tag, WorkbenchColumn.Scene, group, best, k, total, FrequencyReason(total, k, group, "장면"));
+    }
+
+    /// <summary>옷 · 부가 요소를 컨셉 것 · 빼기로 고른 칸의 태그: 컨셉 것은 절반 이상의 그림에 나왔으면 고정(모든 줄에 같게), 아니면 제외. 빼기는 제외.</summary>
+    private static TagPlacement PartPlacement(string tag, string? group, List<string> ids, int total, ConceptPart part, PartUse use, int conceptMin)
+    {
+        int k = ids.Count;
+        string name = ConceptParts.NameOf(part);
+        if (use == PartUse.Leave) return new(tag, WorkbenchColumn.Excluded, group, ids, k, total, $"{name}(빼기) → 제외");
+        return k >= conceptMin
+            ? new(tag, WorkbenchColumn.Fixed, group, ids, k, total, $"{total}장 중 {k}장 · {name}(컨셉 것) → 고정")
+            : new(tag, WorkbenchColumn.Excluded, group, ids, k, total, $"{total}장 중 {k}장 · {name}(컨셉 것, 절반 미만) → 제외");
     }
 
     /// <summary>이름이 <see cref="WorkbenchRules.AppearancePoolNames"/>인 풀 후보의 판정 키 집합.</summary>

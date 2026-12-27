@@ -13,9 +13,11 @@ namespace DanbooruTagGen.App.Views.Workbench;
 /// <see cref="Faithful"/>: 그림대로 보강(<see cref="DanbooruTagGen.App.Services.Settings.FaithfulReading"/>, 칸에 고른 그대로 — 처음 값은 참).
 /// <see cref="Check"/>: 다 쓴 뒤 그림과 맞대보기(<see cref="DanbooruTagGen.App.Services.Settings.CheckWithPicture"/>, 칸에 고른 그대로 — 처음 값은 참).
 /// <see cref="CaptionTags"/>: JoyCaption에 태그도 주기(<see cref="DanbooruTagGen.App.Services.Settings.CaptionTags"/>, 칸에 고른 그대로 — JoyCaption을 안 쓰면 고른 것만 남는다).
-/// <see cref="Length"/>: 장면 문장 길이(<see cref="DanbooruTagGen.App.Services.Settings.SceneLength"/>, 설계 2026-12-27 N — 처음 값은 자세히).</summary>
+/// <see cref="Length"/>: 장면 문장 길이(<see cref="DanbooruTagGen.App.Services.Settings.SceneLength"/>, 설계 2026-12-27 N — 처음 값은 자세히).
+/// <see cref="Parts"/>: 옷 · 부가 요소(설계 2026-12-28 Q — 칸에 고른 그대로, 칸이 없던 창이면 null).</summary>
 public sealed record ReadStart(ImagesKind Kind, bool Reread)
 {
+    public ConceptParts? Parts { get; init; }
     public bool Reopen { get; init; }
     public ReadMode Mode { get; init; } = new(LlmModels.Qwen3Vl8B.Id, Caption: false);
     public bool RereadDifferent { get; init; }
@@ -26,6 +28,13 @@ public sealed record ReadStart(ImagesKind Kind, bool Reread)
     public bool CaptionTags { get; init; } = true;
     public bool Check { get; init; } = true;
     public SceneLength Length { get; init; } = SceneLengths.Default;
+}
+
+/// <summary>첫 창의 [옷 · 부가 요소]에 골라 둘 것: 지금 쓰는 값과, 그것이 짐작인지 · 짐작의 까닭(<see cref="ConceptParts.GuessOf"/>).</summary>
+public sealed record PartsChoice(ConceptParts Current, bool Guessed, string ClothingWhy = "", string ExtrasWhy = "")
+{
+    /// <summary>카드가 이 짐작과 다른 값(예전 짐작)으로 나눠져 있다 — [시작]하면 이 값으로 다시 나눈다.</summary>
+    public bool Stale { get; init; }
 }
 
 /// <summary>첫 창에 보일 수: 새로 읽을 그림, 이미 읽은 그림, 그 가운데 지금 고른 방식과 다르게 읽은 그림(원본이 있어 다시 읽을 수 있는 것).</summary>
@@ -44,6 +53,8 @@ public sealed class ReadKindDialog : Window
 {
     private readonly RadioButton _story, _separate;
     private readonly ComboBox _model, _length;
+    /// <summary>[옷 · 부가 요소]의 두 칸(<see cref="Uses"/> 차례). 첫 창을 부른 쪽이 고를 것을 주지 않았으면 null.</summary>
+    private readonly ComboBox? _clothing, _extras;
     private readonly CheckBox _caption, _captionTags, _seePicture, _faithful, _check;
     /// <summary>앱이 바로 고칠 문제 종류(<see cref="MendKinds"/> 차례).</summary>
     private readonly List<(CheckBox Box, IssueKinds Kind)> _mend = new();
@@ -66,7 +77,7 @@ public sealed class ReadKindDialog : Window
     /// <param name="length">[장면 문장 길이]에 골라 둘 것(지난번에 고른 것, 처음에는 자세히).</param>
     internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, SceneLength, ReadCounts> counts, ReadMode mode, LastRun? last, Func<Window, bool>? clear = null,
         bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All | IssueKinds.Unseen, bool captionTags = true, bool check = true,
-        SceneLength length = SceneLengths.Default)
+        SceneLength length = SceneLengths.Default, PartsChoice? parts = null)
     {
         _count = counts;
         _remembered = remembered;
@@ -85,6 +96,7 @@ public sealed class ReadKindDialog : Window
         _separate = Option("서로 다른 그림", "인물도 상황도 제각각인 그림 모음. 줄거리와 전제 없이 그림마다 문장을 하나씩 씁니다.", remembered == ImagesKind.Separate);
         panel.Children.Add(_story);
         panel.Children.Add(_separate);
+        if (parts is not null) panel.Children.Add(PartsRow(parts, out _clothing, out _extras));
 
         panel.Children.Add(new TextBlock { Text = "언어 모델", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 4) });
         _model = new ComboBox { Margin = new Thickness(0, 0, 0, 6) };
@@ -149,7 +161,9 @@ public sealed class ReadKindDialog : Window
         panel.Children.Add(_counts);
         _buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
         panel.Children.Add(_buttons);
-        Content = panel;
+        // 칸이 늘어 창이 화면보다 길어지면(1280×720 등) 아래 버튼이 잘린다 — 화면 높이까지만 크고 넘치면 스크롤
+        MaxHeight = SystemParameters.WorkArea.Height;
+        Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = panel };
 
         _story.Checked += (_, _) => Recount();
         _separate.Checked += (_, _) => Recount();
@@ -161,6 +175,71 @@ public sealed class ReadKindDialog : Window
         _check.Unchecked += (_, _) => Recount();
         Recount();
     }
+
+    internal const string PartsLabel = "옷 · 부가 요소";
+
+    /// <summary>카드가 예전 짐작으로 나눠져 있을 때의 안내.</summary>
+    internal const string StaleText = "지금 카드는 예전 짐작으로 나눠져 있어 [시작]하면 이 값으로 다시 나눕니다(Ctrl+Z로 되돌림).";
+    internal const string ClothingLabel = "옷 · 장신구";
+    internal const string ExtrasLabel = "부가 요소";
+
+    /// <summary>[옷 · 부가 요소] 제목 옆의 풀이 — 칸 이름은 짧게 두어 고르는 칸이 넓다.</summary>
+    internal const string PartsAbout = " — 부가 요소: 소품 · 성인 도구 · 문신 · 화장 · 몸에 쓴 글씨";
+
+    /// <summary>[옷 · 부가 요소] 칸의 차례(<see cref="PartUse"/>).</summary>
+    internal static readonly IReadOnlyList<PartUse> Uses = [PartUse.Concept, PartUse.Picture, PartUse.Leave];
+
+    internal static string UseText(ConceptPart part, PartUse use) => use switch
+    {
+        PartUse.Concept => part == ConceptPart.Clothing ? "컨셉 것 — 모든 줄에 같은 옷(고정 · 문장도 같은 낱말)" : "컨셉 것 — 모든 줄에 같게(고정 · 문장도 같은 낱말)",
+        PartUse.Leave => part == ConceptPart.Clothing ? "빼기 — 카드 · 문장에 옷을 쓰지 않음(벗은 정도는 남음)" : "빼기 — 카드 · 문장에 쓰지 않음",
+        _ => "그림대로 — 그림마다 그 장면 카드에",
+    };
+
+    /// <summary>[옷 · 부가 요소](사용자 지적 2026-12-28 Q — 옷과 부가적인 것이 컨셉의 일부인지 그림에만 있는지 모호했다): 칸마다 컨셉 것 · 그림대로 · 빼기.
+    /// 고른 적이 없으면 짐작을 골라 두고 까닭을 보인다. 바꾸면 이 컨셉에 남고, 시작할 때 저장해 둔 점수로 태그를 다시 나눈다.</summary>
+    private static StackPanel PartsRow(PartsChoice parts, out ComboBox clothing, out ComboBox extras)
+    {
+        var row = new StackPanel { Margin = new Thickness(0, 0, 0, 4),
+            ToolTip = "옷 · 장신구와 부가 요소(소품 · 성인 도구 · 문신 · 화장 · 몸에 쓴 글씨)를 컨셉에서 어떻게 쓸지.\n" +
+                      "· 컨셉 것: 절반 이상의 그림에 나온 태그를 고정(모든 줄)에 두고, 나머지는 제외 칸으로. 장면 문장 · 전제도 그 태그와 같은 낱말로 씁니다.\n" +
+                      "· 그림대로: 그림마다 그 장면 카드에 둡니다(예전 그대로).\n" +
+                      "· 빼기: 카드에도 문장에도 넣지 않습니다 — 옷 축이나 캐릭터 쪽에서 정할 때. 옷을 빼도 벗은 정도(nude · 들춘 옷 등)는 그림대로 남습니다.\n" +
+                      "바꾸면 [시작]할 때 저장해 둔 분석 점수로 태그를 다시 나눕니다(손으로 옮기거나 넣은 태그는 그대로, Ctrl+Z로 되돌림)." };
+        var title = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
+        title.Inlines.Add(new System.Windows.Documents.Run(PartsLabel) { FontWeight = FontWeights.SemiBold });
+        title.Inlines.Add(new System.Windows.Documents.Run(PartsAbout) { Foreground = Brushes.Gray });
+        row.Children.Add(title);
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ComboBox Line(int at, string label, ConceptPart part, PartUse chosen)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var name = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 4) };
+            var box = new ComboBox { Margin = new Thickness(0, 0, 0, 4) };
+            foreach (var use in Uses) box.Items.Add(UseText(part, use));
+            box.SelectedIndex = Math.Max(0, Uses.ToList().IndexOf(chosen));
+            Grid.SetRow(name, at);
+            Grid.SetRow(box, at);
+            Grid.SetColumn(box, 1);
+            grid.Children.Add(name);
+            grid.Children.Add(box);
+            return box;
+        }
+        clothing = Line(0, ClothingLabel, ConceptPart.Clothing, parts.Current.Clothing);
+        extras = Line(1, ExtrasLabel, ConceptPart.Extras, parts.Current.Extras);
+        row.Children.Add(grid);
+        row.Children.Add(Muted(parts.Guessed
+            ? $"짐작 — 옷: {parts.ClothingWhy} · 부가 요소: {parts.ExtrasWhy}. " + (parts.Stale
+                ? StaleText : "바꾸면 이 컨셉에 남고 태그를 다시 나눕니다.")
+            : "이 컨셉에서 고른 것입니다. 바꾸면 [시작]할 때 태그를 다시 나눕니다(Ctrl+Z로 되돌림)."));
+        return row;
+    }
+
+    /// <summary>지금 고른 옷 · 부가 요소(칸이 없으면 null).</summary>
+    private ConceptParts? Parts => _clothing is null || _extras is null ? null
+        : new(Uses[Math.Clamp(_clothing.SelectedIndex, 0, Uses.Count - 1)], Uses[Math.Clamp(_extras.SelectedIndex, 0, Uses.Count - 1)]);
 
     private const string DirectText = "JoyCaption만 — 그림을 보고 바로 문장(대사 · 줄거리 · 카드 태그는 쓰지 않음)";
 
@@ -241,9 +320,9 @@ public sealed class ReadKindDialog : Window
     /// <summary>고른 것, 취소면 null. <paramref name="counts"/>: 종류 · 방식으로 읽을 그림 수를 센다(고를 때마다 부른다).</summary>
     public static ReadStart? Ask(Window? owner, ImagesKind? remembered, Func<ImagesKind, ReadMode, SceneLength, ReadCounts> counts, ReadMode mode, LastRun? last = null,
         Func<Window, bool>? clear = null, bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All | IssueKinds.Unseen, bool captionTags = true,
-        bool check = true, SceneLength length = SceneLengths.Default)
+        bool check = true, SceneLength length = SceneLengths.Default, PartsChoice? parts = null)
     {
-        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture, faithful, mend, captionTags, check, length) { Owner = owner ?? Application.Current.MainWindow };
+        var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture, faithful, mend, captionTags, check, length, parts) { Owner = owner ?? Application.Current.MainWindow };
         dialog.ShowDialog();
         return dialog._result;
     }
@@ -326,7 +405,7 @@ public sealed class ReadKindDialog : Window
         b.Click += (_, _) =>
         {
             _result = shape(new ReadStart(Kind, Reread: false) { Mode = Mode, SeePicture = _seePicture.IsChecked == true, Faithful = _faithful.IsChecked == true, Mend = Mend,
-                CaptionTags = _captionTags.IsChecked == true, Check = _check.IsChecked == true, Length = Length });
+                CaptionTags = _captionTags.IsChecked == true, Check = _check.IsChecked == true, Length = Length, Parts = Parts });
             Close();
         };
         _starts.Add(b);

@@ -325,7 +325,7 @@ public sealed partial class SentenceReading
     /// 문장이 하나뿐인 글의 예전 질문과 견줘 큰 쪽. 못 쓰는 낱말을 짚는 줄 · 답이 잘려 늘려 묻는 때까지 덮는다.</summary>
     private static int PatchCost(string scene, string en, LineProblems problems, SceneLength size, bool story, PictureCast cast, bool issues = true)
     {
-        const Elsewhere all = Elsewhere.Expression | Elsewhere.Viewpoint | Elsewhere.Pose | Elsewhere.Position;
+        const Elsewhere all = Elsewhere.Expression | Elsewhere.Viewpoint | Elsewhere.Pose | Elsewhere.Position | Elsewhere.Clothing | Elsewhere.Props;
         var pieces = SentencePieces.Of(en);
         int words = Words(en), most = size.MostWords();
         var fixes = pieces.Select((p, i) => new ReadingPrompts.SentenceFix([i],

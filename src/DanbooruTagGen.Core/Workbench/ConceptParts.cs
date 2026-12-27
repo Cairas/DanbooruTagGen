@@ -1,0 +1,120 @@
+using DanbooruTagGen.Core.Generation;
+using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench.Reading;
+
+namespace DanbooruTagGen.Core.Workbench;
+
+/// <summary>옷 · 부가 요소를 컨셉에서 어떻게 쓸지(사용자 지적 2026-12-28 Q — "의상과 부가적인 것이 컨셉의 일원인지, 빼야 할지 넣어야 할지 AI가 보기에 모호하다").
+/// 저장 파일에 숫자로 남으므로 값을 바꾸지 않는다.</summary>
+public enum PartUse
+{
+    /// <summary>컨셉 것: 모든 줄에 같게 — 절반 이상의 그림에 나온 태그는 고정, 나머지는 제외. 문장은 고정 태그와 같은 낱말로.</summary>
+    Concept = 1,
+    /// <summary>그림대로: 그림마다 그 장면 카드에(예전 그대로).</summary>
+    Picture = 2,
+    /// <summary>빼기: 카드에도 문장에도 넣지 않는다(옷 축 · 캐릭터 쪽에서 정한다). 벗은 정도(<see cref="WorkbenchRules.IsUndressState"/>)는 그림대로 남는다.</summary>
+    Leave = 3,
+}
+
+public enum ConceptPart
+{
+    /// <summary>옷 · 장신구(사전 '의상' — 벗은 정도는 빼고).</summary>
+    Clothing,
+    /// <summary>부가 요소: 소품 · 도구(사전 '소품' · '도구')와 몸 장식(<see cref="WorkbenchRules.IsBodyDecoration"/>).</summary>
+    Extras,
+}
+
+/// <summary>컨셉 것으로 고른 칸의 고정 태그 낱말(", "로 이음) — 장면 문장 · 전제가 같은 말로 쓰게. 비면 그 칸은 그림대로처럼 묻는다.</summary>
+public sealed record ConceptWords(string Clothing, string Extras)
+{
+    public static ConceptWords None { get; } = new("", "");
+}
+
+/// <summary>옷 · 부가 요소를 어떻게 쓸지. <see cref="SplitSettings.Parts"/>에 남고, 비어 있으면(<c>null</c>) 그때마다 짐작한다(<see cref="Guess"/>).</summary>
+public sealed record ConceptParts(PartUse Clothing, PartUse Extras)
+{
+    /// <summary>예전 그대로(둘 다 그림대로).</summary>
+    public static ConceptParts AsPictures { get; } = new(PartUse.Picture, PartUse.Picture);
+
+    /// <summary>그림마다 그 칸 태그 가운데 여러 그림에 같이 나온 것의 몫이 이만큼이면 컨셉 것으로 짐작한다 — 늘 차는 초커 하나만 같고 옷은 다른 그림 모음은 그림대로.</summary>
+    internal const double SameShare = 0.7;
+
+    /// <summary>그 칸 태그가 있는 그림이 이만큼은 되어야 컨셉 것으로 짐작한다(벗은 그림이 많으면 고정한 옷이 그 카드의 nude와 부딪힌다).</summary>
+    internal const double ShownShare = 0.8;
+
+    /// <summary>컨셉 것: 이만큼 이상의 그림에 나온 태그만 고정, 나머지는 제외.</summary>
+    internal const double ConceptRatio = 0.5;
+
+    public PartUse Of(ConceptPart part) => part == ConceptPart.Clothing ? Clothing : Extras;
+
+    /// <summary>빼기로 고른 칸 — 장면 문장 · 고치기 · JoyCaption 질문이 그 칸을 쓰지 않게 한다.</summary>
+    public Elsewhere Elsewhere =>
+        (Clothing == PartUse.Leave ? Elsewhere.Clothing : Elsewhere.None) | (Extras == PartUse.Leave ? Elsewhere.Props : Elsewhere.None);
+
+    public static string NameOf(ConceptPart part) => part == ConceptPart.Clothing ? "옷" : "부가 요소";
+
+    /// <summary>태그가 어느 칸인가(어느 칸도 아니면 null). 벗은 정도는 어느 칸도 아니다 — 늘 그림대로.</summary>
+    public static ConceptPart? PartOf(string tag, string? group)
+    {
+        var key = TagKey.KeyOf(tag);
+        if (WorkbenchRules.IsUndressState(key)) return null;
+        return WorkbenchRules.IsBodyDecoration(key) ? ConceptPart.Extras : GroupPart(group);
+    }
+
+    /// <summary>사전 분류가 맡는 칸(몸 장식 · 벗은 정도는 낱말로 따로 가른다).</summary>
+    private static ConceptPart? GroupPart(string? group) => group switch
+    {
+        "의상" => ConceptPart.Clothing,
+        "소품" or "도구" => ConceptPart.Extras,
+        _ => null,
+    };
+
+    public static ConceptPart? PartOf(string tag, ITagLookup lookup) => PartOf(tag, AxisGroups.GroupOf(tag, lookup));
+
+    /// <summary>지금 쓸 값: 고른 것, 고른 적이 없으면 짐작.</summary>
+    public static ConceptParts For(Recipe recipe, WorkbenchMeta meta, WorkbenchContext ctx) => meta.Settings.Parts ?? Guess(recipe, meta, ctx);
+
+    public static ConceptParts Guess(Recipe recipe, WorkbenchMeta meta, WorkbenchContext ctx) =>
+        new(GuessOf(ConceptPart.Clothing, recipe, meta, ctx).Use, GuessOf(ConceptPart.Extras, recipe, meta, ctx).Use);
+
+    /// <summary>한 칸의 짐작과 까닭(첫 창에 보인다). 켜진 축이 그 칸이면 빼기(축이 줄마다 고르니 카드 · 문장의 것과 부딪힌다),
+    /// 그림 대부분(<see cref="ShownShare"/>)에 그 칸이 있고 그림마다 그 칸 태그의 대부분(<see cref="SameShare"/>)이 절반 이상의 그림에 같이 나오면 컨셉 것, 아니면 그림대로.</summary>
+    public static (PartUse Use, string Why) GuessOf(ConceptPart part, Recipe recipe, WorkbenchMeta meta, WorkbenchContext ctx)
+    {
+        string name = NameOf(part);
+        foreach (var slot in recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.IsEnabled))
+            if (GroupPart(AxisGroups.MajorityGroup(WildcardGenerator.ResolveCandidates(slot, ctx.PoolsById), ctx.Lookup)) == part)
+                return (PartUse.Leave, $"켜진 축 「{slot.Label}」이(가) {name}을(를) 줄마다 고르니 빼기로 짐작했습니다");
+
+        float threshold = meta.Settings.Threshold;
+        // 나누기(TagJudge)가 빼는 것(생김새 · 형식 등)은 세지 않는다
+        var sets = meta.Images
+            .Select(img => img.General.Where(kv => kv.Value > threshold && PartOf(kv.Key, ctx.Lookup) == part
+                    && TagJudge.Classify(kv.Key, ctx.Lookup, ctx.AppearanceKeys).Kind != TagKind.Excluded)
+                .Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal))
+            .ToList();
+        int total = sets.Count, shown = sets.Count(s => s.Count > 0);
+        if (shown < 2) return (PartUse.Picture, shown == 0 ? $"그림에 {name} 태그가 없어 그림대로로 두었습니다" : $"{name}이(가) 있는 그림이 한 장뿐이라 그림대로로 두었습니다");
+        int min = WorkbenchRules.FixedMinCount(total, ConceptRatio);
+        var common = sets.SelectMany(s => s).GroupBy(t => t, StringComparer.Ordinal).Where(g => g.Count() >= min).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        double same = sets.Where(s => s.Count > 0).Average(s => s.Count(common.Contains) / (double)s.Count);
+        if (shown >= Math.Ceiling(total * ShownShare) && same >= SameShare)
+            return (PartUse.Concept, $"그림 {total}장 중 {shown}장에 {name}이(가) 있고 대부분 같아 컨셉 것으로 짐작했습니다");
+        return (PartUse.Picture, shown < Math.Ceiling(total * ShownShare)
+            ? $"{name}이(가) 있는 그림이 {total}장 중 {shown}장이라 그림대로로 짐작했습니다"
+            : $"그림마다 {name}이(가) 달라 그림대로로 짐작했습니다");
+    }
+
+    /// <summary>컨셉 것으로 고른 칸의 켜진 고정 태그 낱말(<see cref="TagHints.Words"/>). 컨셉 것이 아닌 칸은 빈 글.</summary>
+    public static ConceptWords WordsOf(Recipe recipe, ConceptParts parts, ITagLookup lookup)
+    {
+        if (parts.Clothing != PartUse.Concept && parts.Extras != PartUse.Concept) return ConceptWords.None;
+        var fixedTags = recipe.Slots.OfType<FixedSlot>().Where(s => s.IsEnabled).SelectMany(s => s.Tags).Where(t => !BundleTags.IsSentence(t)).ToList();
+        string Words(ConceptPart part) => parts.Of(part) != PartUse.Concept ? ""
+            : TagHints.Words(fixedTags.Where(t => PartOf(t, lookup) == part), _ => false);
+        return new(Words(ConceptPart.Clothing), Words(ConceptPart.Extras));
+    }
+
+    /// <summary>빼기로 고른 칸의 태그인가 — 문장에 줄 태그 힌트에서 뺀다(연 레시피의 고정에 남은 옷 등).</summary>
+    public bool Leaves(string tag, ITagLookup lookup) => PartOf(tag, lookup) is { } part && Of(part) == PartUse.Leave;
+}

@@ -24,6 +24,27 @@ public static class WorkbenchRules
         "nude", "completely_nude", "partially_nude", "topless", "bottomless", "no_bra", "no_panties",
     };
 
+    /// <summary>옷을 얼마나 벗었는지 · 풀었는지(사전에서 '노출'이기도 '의상'이기도 하다 — open_shirt · clothes_pull · unbuttoned는 '의상').
+    /// 옷 · 부가 요소 선택(<see cref="ConceptParts"/>)과 상관없이 그림마다 남는다 — 같은 옷이어도 그림마다 다르고, 옷을 빼도 벗은 정도는 그림이다.</summary>
+    public static bool IsUndressState(string key) =>
+        IsClothingState(key) || key.StartsWith("open_", StringComparison.Ordinal) || key.StartsWith("torn_", StringComparison.Ordinal)
+        || UndressEnds.Any(e => key.EndsWith(e, StringComparison.Ordinal)) || UndressParts.Any(p => key.Contains(p, StringComparison.Ordinal));
+
+    private static readonly string[] UndressEnds = ["_pull", "_lift", "_aside", "_down", "_around_waist", "_removed", "_slip", "_malfunction"];
+    private static readonly string[] UndressParts = ["unbuttoned", "unzipped", "untied", "undressing", "undone", "see-through"];
+
+    /// <summary>몸에 그린 · 바른 · 단 장식(문신 · 화장 · 매니큐어 · 몸에 쓴 글씨 · 몸 피어싱). 사전에서는 '신체'나 '노출'이지만,
+    /// 옷 · 부가 요소 선택에서는 소품과 함께 '부가 요소'다(사용자 지적 2026-12-28 Q — 컨셉의 일부인지 그림에만 있는지 모호했다).</summary>
+    public static bool IsBodyDecoration(string key) =>
+        BodyDecorations.Contains(key) || key.EndsWith("_tattoo", StringComparison.Ordinal)
+        || key.EndsWith("_nail_polish", StringComparison.Ordinal) || key.EndsWith("_lipstick", StringComparison.Ordinal);
+
+    private static readonly HashSet<string> BodyDecorations = new(StringComparer.Ordinal)
+    {
+        "tattoo", "body_writing", "body_paint", "bodypaint", "makeup", "lipstick", "nail_polish", "eyeshadow", "eyeliner", "mascara", "blush_stickers",
+        "tally", "navel_piercing", "nipple_piercing", "clitoris_piercing", "tongue_piercing", "henna",
+    };
+
     /// <summary>캐릭터 쪽에서 정할 몸 특징(사전 "신체" 분류 가운데): 피부색 · 동물 귀 · 꼬리 · 뿔 · 날개 · 종족 · 점 · 주근깨 · 흉터 · 체형.
     /// 사용자 결정 2026-12-22(12-06의 "몸 특징은 장면의 일부"를 바꿈). 같은 분류의 노출 · 상태(배꼽 · 쇄골 · 땀 · 맨발)와 꾸밈(문신 · 화장 · 손톱)은 남긴다.
     /// 남자 쪽 특징(<c>dark-skinned_male</c> · 수염 · <c>muscular</c>)도 남긴다 — 캐릭터는 여자 쪽이고, 상대의 생김새는 컨셉일 수 있다.

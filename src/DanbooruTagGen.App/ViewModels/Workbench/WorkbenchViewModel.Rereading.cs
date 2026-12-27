@@ -381,6 +381,8 @@ public sealed partial class WorkbenchViewModel
     {
         var progress = LineProgress(pages.Count, job);
         var pictureOf = way == RewriteWay.Direct ? JpegOf(failures) : JpegOf(failures, LinePictureSide, "(그림 없이 묘사만으로 썼습니다)");
+        // JoyCaption만도 처음 분석(DirectLinesAsync)처럼 켜진 축 · 빼기로 고른 옷 · 부가 요소를 쓰지 않게 한다 — 전에는 다시 만들기에서만 빠져 있었다
+        var elsewhere = SentenceElsewhere();
         for (int at = 0; at < pages.Count; at += RemakeChunk)
         {
             var chunk = pages.Skip(at).Take(RemakeChunk).ToList();
@@ -390,7 +392,7 @@ public sealed partial class WorkbenchViewModel
                 RewriteWay.Direct => await session.CaptionAsync(async (chat, token) =>
                 {
                     var answers = new LineAnswers(chunk.Count);
-                    await NewReader(chat).CaptionLinesAsync(chunk, pictureOf, answers, done, token);
+                    await NewReader(chat, elsewhere).CaptionLinesAsync(chunk, pictureOf, answers, done, token);
                     // 서버가 멎어 그만 물었다 — 글 쪽(받은 것만 돌려받는 질문)과 같이 이 묶음은 못 받은 것으로 하고 까닭을 알린다
                     if (answers is { GaveUp: true, LastError: { } error }) ExceptionDispatchInfo.Throw(error);
                     return new LinesAnswer(answers.Lines, new SceneLine?[chunk.Count]);

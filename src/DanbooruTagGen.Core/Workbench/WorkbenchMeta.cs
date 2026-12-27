@@ -46,6 +46,10 @@ public sealed class WorkbenchMeta
     public List<ExcludedTag> Excluded { get; set; } = new();
     public SplitSettings Settings { get; set; } = new();
 
+    /// <summary>지금 카드 · 고정이 따르는 옷 · 부가 요소 — 마지막으로 다시 나눌 때 쓴 값(고른 것 또는 그때의 짐작, 설계 2026-12-28 Q).
+    /// 짐작이 바뀐 뒤(옷 축을 켬 등) 첫 창이 알리고 [시작]하면 그 값으로 다시 나눈다. null이면 이 기능 전에 나눴다 — 모른다.</summary>
+    public ConceptParts? SplitParts { get; set; }
+
     /// <summary>끈 장면 카드의 원래 비중("대안 순번/그룹 인덱스" → 비중). 켜면 이 값으로 돌아간다.</summary>
     public Dictionary<string, int> DisabledGroupWeights { get; set; } = new(StringComparer.Ordinal);
 

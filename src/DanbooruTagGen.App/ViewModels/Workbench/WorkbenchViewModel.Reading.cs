@@ -146,12 +146,13 @@ public sealed partial class WorkbenchViewModel
         var lastRun = last is { } l ? new LastRun(l.Kind, l.Text.Lines.Count, Document.Meta.LastAnalysis!.At) { Direct = l.Text.Direct } : null;
         Func<Window, bool>? clear = Document.Meta.Images.Any(i => i.Reading is not null) || Document.Meta.LastAnalysis is not null ? AskClearReadings : null;
         if (ReadKindDialog.Ask(OwnerWindow, Document.Meta.ImagesKind, CountReadable, DialogMode(), lastRun, clear, _llm.LinesSeePicture, _llm.FaithfulReading, _llm.AutoMend,
-                _llm.CaptionTags, _llm.CheckWithPicture, _llm.SceneLength) is not { } start) return;
+                _llm.CaptionTags, _llm.CheckWithPicture, _llm.SceneLength, PartsChoiceNow()) is not { } start) return;
         if (start.Reopen && last is { } reopen)
         {
             await ReopenAsync(reopen);
             return;
         }
+        ApplyParts(start.Parts);
         _llm.Direct = start.Mode.Direct;
         _llm.LinesSeePicture = start.SeePicture;
         _llm.FaithfulReading = start.Faithful;
@@ -489,7 +490,7 @@ public sealed partial class WorkbenchViewModel
     /// 켜진 축이 고르는 칸은 Qwen 문장처럼 쓰지 않게 한다(O).</summary>
     internal Task DirectLinesAsync(ILlmChat chat, Composing into, List<string> failures, WorkJobViewModel job, CancellationToken ct)
     {
-        var reader = NewReader(chat, WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context));
+        var reader = NewReader(chat, SentenceElsewhere());
         return reader.CaptionLinesAsync(into.Linked, JpegOf(failures), into.Answers, LineProgress(into.Linked.Count, job), ct);
     }
 
@@ -735,7 +736,43 @@ public sealed partial class WorkbenchViewModel
     private SentenceReading Reader(ILlmChat chat) => LineReaderOf()(chat);
 
     /// <summary><see cref="Reader"/>에 실을 것(켜진 축 · 카드 태그)을 지금(화면 스레드에서) 모아 두고 대화 통로마다 만든다 — 여러 줄을 함께 보낼 때(설계 2026-12-26 H).</summary>
-    private Func<ILlmChat, SentenceReading> LineReaderOf() => ReaderOf(WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context), CardTags());
+    private Func<ILlmChat, SentenceReading> LineReaderOf() => ReaderOf(SentenceElsewhere(), CardTags());
+
+    /// <summary>장면 문장이 쓰지 않을 칸: 켜진 시각 축 · 빼기로 고른 옷 · 부가 요소(<see cref="WorkbenchWarnings.SentenceElsewhere"/>).</summary>
+    internal Elsewhere SentenceElsewhere() => WorkbenchWarnings.SentenceElsewhere(Document.Recipe, Document.Meta, Context);
+
+    /// <summary>지금 쓰는 옷 · 부가 요소: [문장 분석] 첫 창에서 고른 것, 고른 적이 없으면 짐작(<see cref="ConceptParts.For"/>).</summary>
+    internal ConceptParts Parts => ConceptParts.For(Document.Recipe, Document.Meta, Context);
+
+    /// <summary>첫 창의 [옷 · 부가 요소]에 골라 둘 것 — 고른 적이 없으면 짐작과 그 까닭, 지금 카드가 다른 값으로 나눠져 있는지.</summary>
+    internal PartsChoice PartsChoiceNow()
+    {
+        if (Document.Meta.Settings.Parts is { } chosen) return new(chosen, Guessed: false);
+        var ctx = Context;
+        var (clothing, clothingWhy) = ConceptParts.GuessOf(ConceptPart.Clothing, Document.Recipe, Document.Meta, ctx);
+        var (extras, extrasWhy) = ConceptParts.GuessOf(ConceptPart.Extras, Document.Recipe, Document.Meta, ctx);
+        ConceptParts guess = new(clothing, extras);
+        return new(guess, Guessed: true, clothingWhy, extrasWhy) { Stale = StaleSplit(guess) };
+    }
+
+    /// <summary>카드 · 고정이 지금 값과 다른 값으로 나눠져 있는가 — 나눈 뒤 짐작이 바뀌었다(옷 축을 켬 · 그림을 바꿈 등).
+    /// 이 기능 전에 나눈 컨셉(<see cref="WorkbenchMeta.SplitParts"/> 없음)은 모른다 — 다시 나누라고 하지 않는다.</summary>
+    private bool StaleSplit(ConceptParts now) => Document.Meta.SplitParts is { } split && split != now;
+
+    /// <summary>첫 창에서 고른 옷 · 부가 요소(설계 2026-12-28 Q). 지금 쓰는 값(고른 것 · 짐작)과 다르면 이 컨셉에 남기고 저장해 둔 점수로 다시 나눈다(손으로 옮기거나 넣은 태그는 그대로).
+    /// 같으면 남기지 않는다 — 짐작은 짐작으로 남아 그림 · 축이 바뀌면 다시 짐작한다. 다만 카드가 예전 짐작으로 나눠져 있으면 첫 창에 보인 값으로 다시 나눈다
+    /// (문장은 지금 값을 따르니 카드도 맞춘다). 문장을 묻기 전이라 카드 태그 힌트도 새 나눔을 따른다.</summary>
+    internal void ApplyParts(ConceptParts? chosen)
+    {
+        if (chosen is null || IsAnalyzing) return;
+        bool changed = chosen != Parts;
+        if (!changed && !StaleSplit(chosen)) return;
+        WorkbenchAssembler.Resplit(Document.Recipe, Document.Meta, changed ? Document.Meta.Settings with { Parts = chosen } : Document.Meta.Settings, Context);
+        StatusText = $"옷 · 부가 요소{(changed ? "를 바꿔" : " 짐작이 바뀌어")} 다시 나눴습니다 — 옷: {UseName(chosen.Clothing)} · 부가 요소: {UseName(chosen.Extras)}(Ctrl+Z로 되돌림).";
+        Commit("옷 · 부가 요소 정하기");
+    }
+
+    private static string UseName(PartUse use) => use switch { PartUse.Concept => "컨셉 것", PartUse.Leave => "빼기", _ => "그림대로" };
 
     /// <summary>앱에서 문장 분석(<see cref="SentenceReading"/>)을 만드는 유일한 곳: 읽지 못한 답을 남기고(<see cref="LogUnreadable"/>),
     /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>) · JoyCaption 태그(<see cref="LlmService.CaptionTags"/>) · 장면 문장 길이(<see cref="LlmService.SceneLength"/>)를 싣는다.
@@ -753,9 +790,11 @@ public sealed partial class WorkbenchViewModel
         bool faithful = _llm.FaithfulReading;
         var kinds = mend ?? _llm.AutoMend;
         var size = _llm.SceneLength;
+        var concept = ConceptParts.WordsOf(Document.Recipe, Parts, Context.Lookup);
         return chat => new(chat)
         {
             Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = casts, Log = LogUnreadable, Faithful = faithful, Mend = kinds, CaptionTagsOf = captionTags, Size = size,
+            Concept = concept,
         };
     }
 
@@ -764,10 +803,13 @@ public sealed partial class WorkbenchViewModel
     private Func<string, string> CaptionTags()
     {
         var ctx = Context;
+        var parts = Parts;
         float threshold = Document.Meta.Settings.Threshold;
         var images = new Dictionary<string, AnalyzedImage>(StringComparer.Ordinal);
         foreach (var image in Document.Meta.Images) images.TryAdd(image.Id, image);
-        return id => images.TryGetValue(id, out var image) ? TagHints.ForCaption(image, threshold, tag => TagJudge.IsCharacterLook(tag, ctx.Lookup, ctx.AppearanceKeys)) : "";
+        // 빼기로 고른 옷 · 부가 요소도 주지 않는다 — 문장에 쓰지 말라면서 태그로 보이면 따라 쓴다
+        return id => images.TryGetValue(id, out var image)
+            ? TagHints.ForCaption(image, threshold, tag => TagJudge.IsCharacterLook(tag, ctx.Lookup, ctx.AppearanceKeys) || parts.Leaves(tag, ctx.Lookup)) : "";
     }
 
     /// <summary>그림 Id → 그림 속 사람(태거, 설계 2026-12-25 D). 부를 때 한 번 모아 둔다 — 질문은 다른 스레드에서도 돈다.</summary>
@@ -791,7 +833,9 @@ public sealed partial class WorkbenchViewModel
     private Func<string, string> CardTags()
     {
         var ctx = Context;
-        bool IsLook(string tag) => TagJudge.IsCharacterLook(tag, ctx.Lookup, ctx.AppearanceKeys);
+        var parts = Parts;
+        // 빼기로 고른 옷 · 부가 요소는 주지 않는다(연 레시피의 고정에 남은 것 등)
+        bool IsLook(string tag) => TagJudge.IsCharacterLook(tag, ctx.Lookup, ctx.AppearanceKeys) || parts.Leaves(tag, ctx.Lookup);
         var fixedTags = Document.Recipe.Slots.OfType<Core.Models.FixedSlot>().Where(s => s.IsEnabled).SelectMany(s => s.Tags).ToList();
         var words = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var link in Document.Meta.SceneLinks)

@@ -65,6 +65,7 @@ public static class WorkbenchAssembler
     {
         var record = new AutoRecorder(meta);
         float threshold = meta.Settings.Threshold;
+        var parts = ConceptParts.For(recipe, meta, ctx);
         var analyzed = images.SelectMany(img => img.General.Where(kv => kv.Value > threshold).Select(kv => (Image: img, kv.Key))).ToList();
         var fixedRaws = recipe.Slots.OfType<FixedSlot>().SelectMany(s => s.Tags).ToList();
 
@@ -95,8 +96,11 @@ public static class WorkbenchAssembler
                 case TagKind.Excluded: Count(excludedCounts, tag, $"{c.ExcludeReason} → 제외"); break;
                 case TagKind.Variation: variation.Add((tag, c.Group!, $"{c.Group} → 변주")); break;
                 default:
-                    if (!CandidateKeys.Overlaps(fixedRaws, tag))
-                        sceneWork.Add((img, tag, $"{AppendReasonHead} · {c.Group ?? NoGroupText} → 장면"));
+                    if (CandidateKeys.Overlaps(fixedRaws, tag)) break;
+                    // 옷 · 부가 요소를 컨셉 것 · 빼기로 골랐으면 카드에 넣지 않는다 — 연 레시피의 고정은 사용자 것이라 그리로 옮기지도 않는다
+                    if (ConceptParts.PartOf(tag, c.Group) is { } part && parts.Of(part) is var use and not PartUse.Picture)
+                        Count(excludedCounts, tag, $"{ConceptParts.NameOf(part)}({(use == PartUse.Leave ? "빼기" : "컨셉 것, 고정에 없음")}) → 제외");
+                    else sceneWork.Add((img, tag, $"{AppendReasonHead} · {c.Group ?? NoGroupText} → 장면"));
                     break;
             }
         }
@@ -163,20 +167,28 @@ public static class WorkbenchAssembler
         var linked = meta.SceneLinks.Select(l => SceneLinks.Resolve(recipe, l)).OfType<AlternativeGroup>().Distinct().ToList();
         // 분석이 넣은 (고정되지 않은) 태그마다, 기록된 수만큼 각 목록에서 앞에서부터 하나씩 걷는다 — 사용자가 같은 태그를 또 넣었으면 그건 남는다.
         // (기록을 하나씩 돌며 목록마다 지우면 이미지 수백 장에서 기록 × 카드 × 태그만큼 돌아 화면이 멎었다.)
-        var autoCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        // 넣은 칸에서만 걷는다(고정은 고정 슬롯, 장면은 이어진 카드, 변주는 축) — 칸을 가리지 않으면 사용자가 만든 축의 후보나 고정에 둔 같은 태그까지 지웠다
+        // (설계 2026-12-28 Q: 옷 축 후보가 카드에 들어간 옷과 같으면 다시 나눌 때 축에서 사라져 짐작이 도로 바뀌었다).
+        var autoCounts = new Dictionary<WorkbenchColumn, Dictionary<string, int>>();
         foreach (var auto in meta.AutoPlaced)
-            if (!meta.IsPinned(auto.Tag)) autoCounts[auto.Tag] = autoCounts.GetValueOrDefault(auto.Tag) + 1;
-        if (autoCounts.Count > 0)
         {
-            foreach (var s in recipe.Slots.OfType<FixedSlot>()) RemoveAuto(s.Tags, autoCounts);
-            foreach (var g in linked) RemoveAuto(g.Tags, autoCounts);
-            foreach (var s in recipe.Slots.OfType<RandomPoolSlot>()) RemoveAuto(s.Tags, autoCounts);
+            if (meta.IsPinned(auto.Tag)) continue;
+            if (!autoCounts.TryGetValue(auto.Column, out var counts)) autoCounts[auto.Column] = counts = new(StringComparer.Ordinal);
+            counts[auto.Tag] = counts.GetValueOrDefault(auto.Tag) + 1;
         }
+        if (autoCounts.TryGetValue(WorkbenchColumn.Fixed, out var fixedCounts))
+            foreach (var s in recipe.Slots.OfType<FixedSlot>()) RemoveAuto(s.Tags, fixedCounts);
+        if (autoCounts.TryGetValue(WorkbenchColumn.Scene, out var sceneCounts))
+            foreach (var g in linked) RemoveAuto(g.Tags, sceneCounts);
+        if (autoCounts.TryGetValue(WorkbenchColumn.Variation, out var variationCounts))
+            foreach (var s in recipe.Slots.OfType<RandomPoolSlot>()) RemoveAuto(s.Tags, variationCounts);
         meta.AutoPlaced.Clear();
         meta.Settings = settings;
 
+        // 옷 · 부가 요소: 고른 것, 없으면 짐작(분석이 넣은 태그를 걷어 낸 뒤 — 켜진 축 · 그림으로). 쓴 값을 남겨 짐작이 바뀌면 알 수 있게
+        var parts = meta.SplitParts = ConceptParts.For(recipe, meta, ctx);
         if (meta.AnalysisBorn)
-            ApplyNew(recipe, meta, TagJudge.Judge(meta.Images, settings, ctx.Lookup, ctx.AppearanceKeys), ctx, newCards);
+            ApplyNew(recipe, meta, TagJudge.Judge(meta.Images, settings, ctx.Lookup, ctx.AppearanceKeys, parts), ctx, newCards);
         else
         {
             meta.Excluded = meta.Excluded.Where(e => meta.IsPinned(e.Tag)).ToList();

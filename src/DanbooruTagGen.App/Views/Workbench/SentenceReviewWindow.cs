@@ -436,39 +436,40 @@ public sealed class SentenceReviewWindow : Window
         return bar;
     }
 
+    /// <summary>여러 줄 넣기 · 빼기 안내(버튼 줄 끝, 자리가 없으면 다음 줄).</summary>
+    internal const string BulkHintText = "여러 줄을 골라(Shift · Ctrl) 스페이스를 누르면 넣기/빼기가 한꺼번에 바뀝니다.";
+
     private UIElement BulkBar()
     {
         var panel = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
-        var first = new DockPanel();
+        // 넘치면 다음 줄로(사용자 지적 2026-12-28): 예전에는 버튼(왼쪽)과 다시 받을 모델(오른쪽)이 먼저 자리를 잡고 남은 틈에 안내 글을 꺾어 넣어,
+        // 창 폭 940에서 글이 한 글자씩 꺾이고 버튼까지 세로로 길어졌다. 안내 글은 꺾지 않고, 자리가 없으면 통째로 다음 줄에.
+        var first = new WrapPanel();
         _allIn.Click += (_, _) => SetUse(Shown.Where(r => r.CanUse).ToList(), true);
         _allOut.Click += (_, _) => SetUse(Shown.Where(r => r.CanUse).ToList(), false);
+        first.Children.Add(_allIn);
+        first.Children.Add(_allOut);
+        _fixAll.ToolTip = "보이는 줄 가운데 [문제 고치기]가 있는 줄을 모두 그것처럼 고칩니다. 원본 그림이 있는 줄은 그림과 함께 하나씩, 없는 줄은 설명만으로 여러 줄씩 함께. " +
+                          "[멈추기]로 멈추고, 다시 누르면 남은 줄을 이어서 고칩니다. 줄마다 ↶로 앞 문장.";
+        _fixAll.Click += async (_, _) => await FixAllProblems();
+        first.Children.Add(_fixAll);
+        _meanAll.ToolTip = "보이는 줄 가운데 뜻이 지금 문장과 맞지 않는 줄(손으로 고쳤거나 뜻을 받지 못한 줄)의 뜻을 한 번에 받습니다(글 모델 · 여러 줄씩 함께). " +
+                           "받는 동안 손으로 더 고친 줄의 뜻은 버립니다.";
+        _meanAll.Click += async (_, _) => await MeanAll();
+        first.Children.Add(_meanAll);
         if (RetryModelShown)
         {
-            var pick = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0) };
+            var pick = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 6, 0) };
             pick.Children.Add(new TextBlock { Text = "다시 받을 모델", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), ToolTip = _retryPicker.ToolTip });
             foreach (var option in _setup.RetryOptions) _retryPicker.Items.Add(option);
             _retryPicker.SelectedItem = _setup.RetryOptions.FirstOrDefault(o => o.Model == _retryModel) ?? _setup.RetryOptions[0];
             _retryModel = ((RetryOption)_retryPicker.SelectedItem).Model;
             _retryPicker.SelectionChanged += (_, _) => OnRetryModel();
             pick.Children.Add(_retryPicker);
-            DockPanel.SetDock(pick, Dock.Right);
             first.Children.Add(pick);
         }
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-        buttons.Children.Add(_allIn);
-        buttons.Children.Add(_allOut);
-        _fixAll.ToolTip = "보이는 줄 가운데 [문제 고치기]가 있는 줄을 모두 그것처럼 고칩니다. 원본 그림이 있는 줄은 그림과 함께 하나씩, 없는 줄은 설명만으로 여러 줄씩 함께. " +
-                          "[멈추기]로 멈추고, 다시 누르면 남은 줄을 이어서 고칩니다. 줄마다 ↶로 앞 문장.";
-        _fixAll.Click += async (_, _) => await FixAllProblems();
-        buttons.Children.Add(_fixAll);
-        _meanAll.ToolTip = "보이는 줄 가운데 뜻이 지금 문장과 맞지 않는 줄(손으로 고쳤거나 뜻을 받지 못한 줄)의 뜻을 한 번에 받습니다(글 모델 · 여러 줄씩 함께). " +
-                           "받는 동안 손으로 더 고친 줄의 뜻은 버립니다.";
-        _meanAll.Click += async (_, _) => await MeanAll();
-        buttons.Children.Add(_meanAll);
-        DockPanel.SetDock(buttons, Dock.Left);
-        first.Children.Add(buttons);
-        first.Children.Add(new TextBlock { Foreground = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), TextWrapping = TextWrapping.Wrap,
-            Text = "여러 줄을 골라(Shift · Ctrl) 스페이스를 누르면 넣기/빼기가 한꺼번에 바뀝니다." });
+        first.Children.Add(new TextBlock { Foreground = Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 0, 3), TextTrimming = TextTrimming.CharacterEllipsis,
+            Text = BulkHintText, ToolTip = BulkHintText });
         panel.Children.Add(first);
 
         var second = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };

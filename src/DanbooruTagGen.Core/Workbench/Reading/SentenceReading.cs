@@ -54,6 +54,10 @@ public sealed partial class SentenceReading(ILlmChat chat)
     /// <summary>레시피의 켜진 축이 고르는 시각 칸(<see cref="WorkbenchWarnings.VisualElsewhere"/>) — 문장에 쓰지 말라고 한다(한 줄에서 부딪힌다).</summary>
     public Elsewhere Elsewhere { get; init; }
 
+    /// <summary>컨셉 것으로 고른 옷 · 부가 요소의 고정 태그 낱말(<see cref="ConceptParts.WordsOf"/>) — 장면 문장 · 전제 · JoyCaption이 같은 말로 부르게(설계 2026-12-28 Q).
+    /// 빼기는 <see cref="Elsewhere"/>의 <see cref="Reading.Elsewhere.Clothing"/> · <see cref="Reading.Elsewhere.Props"/>로 온다.</summary>
+    public ConceptWords Concept { get; init; } = ConceptWords.None;
+
     /// <summary>그림 Id → 그 그림의 카드 · 고정 태그 낱말(<see cref="TagHints.Words"/>). 장면 문장은 이 태그에 맞춰 쓰게 한다. 없거나 비면 넣지 않는다.</summary>
     public Func<string, string>? TagsOf { get; init; }
 
@@ -154,7 +158,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
         bool OnceMore() => again && fuller is null && blocked.Count > 0;
         for (int i = 0; i < temperatures.Length || i == temperatures.Length && OnceMore(); i++)
         {
-            var ask = ReadingPrompts.CaptionLine(cast, tags, Size, Elsewhere) + ReadingPrompts.CaptionAvoid(blocked);
+            var ask = ReadingPrompts.CaptionLine(cast, tags, Size, Elsewhere, Concept) + ReadingPrompts.CaptionAvoid(blocked);
             var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ask, jpeg, temperatures[i % temperatures.Length], CaptionLineTokens, Plain: true) { TopP = CaptionTopP }, ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
@@ -241,7 +245,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
     /// <summary>전제 후보를 세 온도로 받는다. 같은 문장은 하나로, 고칠 수 없는 금지어가 있는 것은 버린다.</summary>
     public async Task<IReadOnlyList<PremiseCandidate>> PremisesAsync(StoryFacts facts, CancellationToken ct)
     {
-        var prompt = ReadingPrompts.Premise(facts.Json);
+        var prompt = ReadingPrompts.Premise(facts.Json, Elsewhere, Concept);
         var result = new List<PremiseCandidate>();
         foreach (var temperature in new[] { 0.3, 0.6, 0.9 })
         {
@@ -853,10 +857,10 @@ public sealed partial class SentenceReading(ILlmChat chat)
 
     // 읽어 둔 설명에 생김새가 있으면 모델이 따라 쓴다 — 묻기 전에 덜어 낸다(이미 읽어 둔 그림에도 바로 듣는다).
     private string LinePrompt(string premise, PageNote page, bool seen = false) =>
-        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen, Cast(page), Size);
+        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen, Cast(page), Size, Concept);
 
     private string PicturePrompt(PageNote page, bool seen = false) =>
-        ReadingPrompts.Picture(LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen, Cast(page), Size);
+        ReadingPrompts.Picture(LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen, Cast(page), Size, Concept);
 
     private string Tags(PageNote page) => TagsOf?.Invoke(page.ImageId) ?? "";
 
