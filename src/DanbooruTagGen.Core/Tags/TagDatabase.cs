@@ -113,6 +113,8 @@ public sealed class TagDatabase : ITagLookup
                 }
             }
         }
+        // 사전 파일에 없는 Anima 안전 태그(safe · sensitive · nsfw · explicit). 파일에 같은 이름이 있으면 그쪽을 둔다.
+        foreach (var tag in AnimaTags.Known) byName.TryAdd(tag.Name, tag);
         return new TagDatabase(byName.Values.ToArray());
     }
 

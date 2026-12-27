@@ -96,6 +96,13 @@
                     <TextBox Margin="16,2,0,0" TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="60" VerticalScrollBarVisibility="Auto"
                              Text="{Binding QualityTagsText, UpdateSourceTrigger=PropertyChanged}"
                              Visibility="{Binding QualityTagsEnabled, Converter={StaticResource BoolToVis}}"/>
+                    <TextBlock Margin="16,2,0,0" FontSize="11" Foreground="#A05A00" TextWrapping="Wrap"
+                               Text="{Binding AnimaPrefixHint}"
+                               Visibility="{Binding AnimaPrefixHint, Converter={StaticResource NonEmptyToVis}}"/>
+                    <Button Margin="16,2,0,0" HorizontalAlignment="Left" Padding="6,0" Content="Anima 권장으로"
+                            Command="{Binding UseAnimaPrefixCommand}"
+                            Visibility="{Binding CanUseAnimaPrefix, Converter={StaticResource BoolToVis}}"
+                            ToolTip="품질 태그를 Anima 공식 권장 &quot;masterpiece, best quality, score_7&quot;로 바꿉니다(공식 권장의 safe는 작업대가 장면 카드마다 그림 등급으로 붙입니다). Anima-Aesthetic 판이면 공식 카드가 score_ 태그를 빼라고 권합니다. 저장된 출력 프로필은 [저장]을 눌러야 바뀝니다."/>
                     <CheckBox Content="생성할 때마다 결과 창 자동으로 열기" IsChecked="{Binding AutoOpenResults}" Margin="0,4,0,0"/>
 
                     <TextBlock Text="출력 프로필 저장" FontWeight="Bold" Margin="0,8,0,2"/>

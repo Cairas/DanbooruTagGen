@@ -21,6 +21,8 @@ internal sealed class FakeData
     public string TagFile { get; }
     public IReadOnlyList<string> Names => _names;
 
+    private static readonly string[] Ratings = ["general", "sensitive", "questionable", "explicit"];
+
     private string Tag() => _names[(int)(Math.Pow(_random.NextDouble(), 2) * _names.Count)];
 
     public AnalyzedImage Image(int i)
@@ -28,6 +30,8 @@ internal sealed class FakeData
         var image = new AnalyzedImage { DisplayName = $"그림 {i:000}", Model = "fake", AnalyzedAt = new DateTime(2026, 1, 1) };
         for (int k = 0; k < 25; k++) if (_random.NextDouble() < 0.6) image.General[_names[k]] = 0.9f;
         while (image.General.Count < 90) image.General[Tag()] = (float)(0.2 + 0.8 * _random.NextDouble());
+        // 태거 등급: 난수를 쓰지 않는다(다른 가짜 자료가 예전과 같게). 네 등급을 차례로.
+        foreach (var (rating, k) in Ratings.Select((r, k) => (r, k))) image.Rating[rating] = k == i % Ratings.Length ? 0.8f : 0.05f;
         return image;
     }
 

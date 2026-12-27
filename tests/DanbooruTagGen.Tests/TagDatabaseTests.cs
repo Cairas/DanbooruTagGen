@@ -89,7 +89,7 @@ public class TagDatabaseTests
             File.WriteAllText(f2, "bikini,0,0,\"비키니\"\n", new UTF8Encoding(false));
             var db = TagDatabase.LoadFromFiles(new[] { f1, f2 });
 
-            Assert.Equal(1, db.Count);                                   // 같은 태그는 하나로 병합
+            Assert.Equal(1 + Core.Generation.AnimaTags.Known.Count, db.Count); // 같은 태그는 하나로 병합(+ 사전이 따로 아는 안전 태그)
             Assert.Equal("bikini", db.Autocomplete("비키니")[0].Name);   // 뒤 파일의 한국어 별칭으로 검색
             Assert.Equal("bikini", db.Autocomplete("水着")[0].Name);     // 앞 파일의 별칭도 유지
             Assert.Equal(500000, db.Autocomplete("비키니")[0].PostCount); // 빈도는 첫 파일 것 유지

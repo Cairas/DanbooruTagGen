@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DanbooruTagGen.Core.Generation;
 using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
@@ -376,6 +377,142 @@ public class WorkbenchAssemblerTests
         Assert.Equal(new[] { "blush", "closed_eyes", "smile" }, axes[0].Tags.Order());
         Assert.Equal(new[] { "sitting" }, Card(r, "x").Tags);
         Assert.Equal("long_hair", Assert.Single(meta.Excluded).Tag);
+    }
+
+    private static AnalyzedImage Rated(AnalyzedImage img, string rating)
+    {
+        foreach (var r in new[] { "general", "sensitive", "questionable", "explicit" }) img.Rating[r] = r == rating ? .7f : .1f;
+        return img;
+    }
+
+    private static WorkbenchMeta RatedPlaces() => Meta(
+        Rated(Image("a", ("maid", .9f), ("beach", .9f)), "explicit"),
+        Rated(Image("b", ("maid", .9f), ("bedroom", .9f)), "general"),
+        Rated(Image("c", ("maid", .9f), ("night", .9f)), "questionable"));
+
+    private static IEnumerable<string> SafetyIn(IEnumerable<string> tags) => tags.Where(AnimaTags.IsSafetyRaw);
+
+    [Fact]
+    public void ApplyNew_PutsEachCardsRatingFirstAmongItsTags()
+    {
+        var meta = RatedPlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+
+        Assert.Equal(new[] { "explicit", "beach" }, Card(r, "a").Tags);
+        Assert.Equal(new[] { "safe", "bedroom" }, Card(r, "b").Tags);
+        Assert.Equal(new[] { "nsfw", "night" }, Card(r, "c").Tags);
+        Assert.Empty(SafetyIn(FixedOf(r).Tags));
+        Assert.Contains(meta.AutoPlaced, a => a.Tag == "explicit" && a.Column == WorkbenchColumn.Scene && a.Reason.Contains("등급"));
+    }
+
+    [Fact]
+    public void ApplyNew_RatingGoesAfterTheCardsSentences()
+    {
+        var meta = RatedPlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        Card(r, "a").Tags.Insert(0, "(A woman lies on the sand:1.7)");
+
+        WorkbenchAssembler.Resplit(r, meta, meta.Settings, Ctx());
+        Assert.Equal(new[] { "(A woman lies on the sand:1.7)", "explicit", "beach" }, Card(r, "a").Tags);
+    }
+
+    [Fact]
+    public void ApplyNew_CardWithSeveralPictures_TakesTheStrongestRating()
+    {
+        var meta = RatedPlaces();
+        var r = new Recipe { Slots = { new AlternativeSlot { Label = "장면", Groups = { new AlternativeGroup { Label = "ab", Weight = 1 } } } } };
+        meta.SceneLinks.Add(new SceneLink(0, 0, "ab", meta.Images[0].Id));
+        meta.SceneLinks.Add(new SceneLink(0, 0, "ab", meta.Images[1].Id));
+        Apply(r, meta, Ctx());
+
+        Assert.Equal(new[] { "explicit" }, SafetyIn(Card(r, "ab").Tags));
+        Assert.Equal(new[] { "nsfw" }, SafetyIn(Card(r, "c").Tags));
+    }
+
+    [Fact]
+    public void Resplit_TakesTheRatingOutAndPutsItBack_Once()
+    {
+        var meta = RatedPlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+
+        WorkbenchAssembler.Resplit(r, meta, new SplitSettings(1.0), Ctx());
+        WorkbenchAssembler.Resplit(r, meta, new SplitSettings(0.5), Ctx());
+        Assert.Equal(new[] { "explicit" }, SafetyIn(Card(r, "a").Tags));
+        Assert.Equal(new[] { "safe" }, SafetyIn(Card(r, "b").Tags));
+        Assert.Single(meta.AutoPlaced, a => a.Tag == "explicit");
+    }
+
+    [Fact]
+    public void Resplit_KeepsTheUsersOwnRating()
+    {
+        var meta = RatedPlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        Card(r, "a").Tags.Remove("explicit");
+        Card(r, "a").Tags.Add("sensitive");     // 사용자가 등급을 바꿨다
+
+        WorkbenchAssembler.Resplit(r, meta, meta.Settings, Ctx());
+        Assert.Equal(new[] { "sensitive" }, SafetyIn(Card(r, "a").Tags));
+        Assert.Equal(new[] { "nsfw" }, SafetyIn(Card(r, "c").Tags));
+    }
+
+    [Fact]
+    public void ApplyNew_SkipsPinnedRatings_AndAllOfThemWhenTheFixedSlotHasOne()
+    {
+        var meta = RatedPlaces();
+        meta.Pin("explicit");
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        Assert.Empty(SafetyIn(Card(r, "a").Tags));
+        Assert.Equal(new[] { "safe" }, SafetyIn(Card(r, "b").Tags));
+
+        var fixedOne = RatedPlaces();
+        var r2 = new Recipe { Slots = { new FixedSlot { Label = "고정", Tags = { "sensitive" } } } };
+        Apply(r2, fixedOne, Ctx());
+        Assert.All(SceneOf(r2).Groups, g => Assert.Empty(SafetyIn(g.Tags)));
+        Assert.Equal(new[] { "sensitive" }, SafetyIn(FixedOf(r2).Tags));
+    }
+
+    [Fact]
+    public void ApplyNew_NoCards_PutsTheStrongestRatingInFixed()
+    {
+        var meta = Meta(Rated(Image("a", ("maid", .9f)), "questionable"));
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+
+        Assert.Empty(r.Slots.OfType<AlternativeSlot>());
+        Assert.Equal(new[] { "nsfw", "maid" }, FixedOf(r).Tags);
+        Assert.Contains(meta.AutoPlaced, a => a.Tag == "nsfw" && a.Column == WorkbenchColumn.Fixed);
+
+        WorkbenchAssembler.Resplit(r, meta, meta.Settings, Ctx());
+        Assert.Equal(new[] { "nsfw", "maid" }, FixedOf(r).Tags);
+    }
+
+    [Fact]
+    public void ApplyNew_UnratedPictures_GetNoSafetyTag()
+    {
+        var meta = ThreePlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        var all = r.Slots.OfType<FixedSlot>().SelectMany(f => f.Tags).Concat(r.Slots.OfType<AlternativeSlot>().SelectMany(a => a.Groups).SelectMany(g => g.Tags));
+        Assert.Empty(SafetyIn(all));
+    }
+
+    [Fact]
+    public void AppendImages_OpenedRecipe_RatesOnlyTheNewCards_AndLeavesFixedAlone()
+    {
+        var r = new Recipe { Slots = { new FixedSlot { Label = "고정", Tags = { "maid" } }, new AlternativeSlot { Label = "장면", Groups = { new AlternativeGroup { Label = "old", Tags = { "beach" } } } } } };
+        var meta = new WorkbenchMeta();
+        var img = Rated(Image("x", ("maid", .9f), ("bedroom", .9f)), "sensitive");
+        meta.Images.Add(img);
+        WorkbenchAssembler.AppendImages(r, meta, new[] { img }, 0, Ctx());
+
+        Assert.Equal(new[] { "sensitive", "bedroom" }, Card(r, "x").Tags);
+        Assert.Equal(new[] { "beach" }, Card(r, "old").Tags);
+        Assert.Equal(new[] { "maid" }, FixedOf(r).Tags);
     }
 
     [Fact]

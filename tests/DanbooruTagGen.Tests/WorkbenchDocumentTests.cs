@@ -205,6 +205,19 @@ public class WorkbenchDocumentTests
         Assert.NotEqual(WorkbenchDocument.CreateNew("b").Recipe.Id, doc.Recipe.Id);
     }
 
+    /// <summary>고정 기준(설계 2026-12-27 P): 새 컨셉은 '전부'(모든 그림에 나온 태그만 고정) — 절반 이상이면 몇 장에만 나온 행위 · 사람 태그가 모든 줄에 붙었다.
+    /// 이미 있는 컨셉은 저장한 기준 그대로, 작업대 정보가 없던 레시피는 예전 처음 값(절반 이상) 그대로.</summary>
+    [Fact]
+    public void FixedRatio_IsAllForNewConcepts_AndStoredForOthers()
+    {
+        Assert.Equal(1.0, WorkbenchDocument.CreateNew("새 컨셉").Meta.Settings.FixedRatio);
+        Assert.Equal(0.35f, WorkbenchDocument.CreateNew("새 컨셉").Meta.Settings.Threshold);
+        Assert.Equal(0.5, WorkbenchDocument.Open(Everything(), null).Meta.Settings.FixedRatio);
+        var stored = System.Text.Json.JsonSerializer.Deserialize<WorkbenchMeta>("""{"AnalysisBorn":true,"Settings":{"FixedRatio":0.5,"Threshold":0.35}}""", JsonStore.Options)!;
+        Assert.Equal(0.5, WorkbenchDocument.Open(Everything(), stored).Meta.Settings.FixedRatio);
+        Assert.Equal(0.5, new SplitSettings().FixedRatio);   // 기준의 처음 값은 그대로(시험 · 계산이 쓴다)
+    }
+
     private static AnalyzedImage Image(string id, params string[] tags) =>
         new() { Id = id, DisplayName = id + ".png", General = tags.ToDictionary(t => t, _ => 0.9f) };
 
@@ -266,7 +279,8 @@ public class WorkbenchDocumentTests
         (fresh.Id, fresh.Category, fresh.Labels, fresh.DefaultLineCount) = ("r-everything", "시험", ["라벨1", "라벨2"], 37);
         Assert.Equal(WorkbenchDocument.Serialize(fresh), WorkbenchDocument.Serialize(doc.Recipe));
         Assert.Null(doc.Recipe.PairBlocks);
-        var kept = new WorkbenchMeta { AnalysisBorn = true, LastAnalysis = doc.Meta.LastAnalysis, SceneLabels = doc.Meta.SceneLabels };
+        var kept = WorkbenchMeta.NewConcept();
+        (kept.LastAnalysis, kept.SceneLabels) = (doc.Meta.LastAnalysis, doc.Meta.SceneLabels);
         Assert.Equal(Json(kept), Json(doc.Meta));
         Assert.Same(saved, doc.Meta.LastAnalysis);
         Assert.Single(doc.Meta.SceneLabels);

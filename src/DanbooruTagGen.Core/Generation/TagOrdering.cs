@@ -43,11 +43,13 @@ public sealed class TagOrdering
     private const int Unranked = int.MaxValue;
 
     // 품질 태그는 별칭에 그룹 키워드 '품질'이 없을 수 있어(예: extra-quality-tags.csv) 이름으로도 식별.
-    private static readonly IReadOnlySet<string> QualityNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "masterpiece", "best_quality", "high_quality", "normal_quality", "low_quality", "worst_quality",
-        "amazing_quality", "great_quality", "absurdres", "highres", "lowres",
-    };
+    // Anima 안전 태그(AnimaTags.Safety)도 같은 자리다 — 공식 카드의 순서가 [품질 · 메타 · 연도 · 안전] 다음 사람 수.
+    private static readonly IReadOnlySet<string> QualityNames = new HashSet<string>(
+        new[]
+        {
+            "masterpiece", "best_quality", "high_quality", "normal_quality", "low_quality", "worst_quality",
+            "amazing_quality", "great_quality", "absurdres", "highres", "lowres",
+        }.Concat(AnimaTags.Safety), StringComparer.OrdinalIgnoreCase);
 
     private readonly ITagLookup _lookup;
 

@@ -17,6 +17,9 @@ internal static partial class Checks
 
         await Do("컨셉 열기", () => workbench.OpenRecipeCommand.ExecuteAsync(Stored(FakeData.CardsId)), _window);
         Expect("카드가 모두 있음", Bundle().Cards.Count == FakeData.Cards, $"{Bundle().Cards.Count}장");
+        var safety = workbench.Document.Recipe.Slots.OfType<AlternativeSlot>().First().Groups.Select(g => g.Tags.Where(AnimaTags.IsSafetyRaw).ToList()).ToList();
+        Expect("카드마다 그림 등급의 안전 태그 하나", safety.All(s => s.Count == 1) && safety.Select(s => s[0]).Distinct().Count() == 4,
+            string.Join(" ", safety.Take(4).Select(s => string.Join("+", s))));
         await Do("카드 보기", () => Bundle().IsListView = false, _window);
         await Do("목록 보기", () => Bundle().IsListView = true, _window);
         await Do("카드 보기로", () => Bundle().IsListView = false, _window);

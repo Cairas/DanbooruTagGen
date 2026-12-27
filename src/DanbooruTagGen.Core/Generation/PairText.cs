@@ -9,9 +9,10 @@ public static class PairText
     public static string Of(string raw) =>
         string.Join(", ", TagKey.Split(raw).Where(f => !f.IsImplied).Select(f => f.Text).Where(t => t.Length > 0));
 
-    /// <summary>장면 카드의 글: 카드 태그마다의 글을 "; "로 잇는다.</summary>
+    /// <summary>장면 카드의 글: 카드 태그마다의 글을 "; "로 잇는다. 안전 태그(<see cref="AnimaTags"/>)는 뺀다 — 그림이 무엇인지와 상관없는 등급이고,
+    /// 넣으면 등급을 붙인 것만으로 카드 글이 바뀌어 막은 짝 · 괜찮다고 한 짝 · 읽은 자세가 모두 풀렸다.</summary>
     public static string Card(AlternativeGroup card) =>
-        string.Join("; ", card.Tags.Select(Of).Where(t => t.Length > 0));
+        string.Join("; ", card.Tags.Where(t => !AnimaTags.IsSafetyRaw(t)).Select(Of).Where(t => t.Length > 0));
 
     /// <summary>축 후보의 글: 추첨 가중치 접두(<c>N::</c>)를 뗀 본문의 글.</summary>
     public static string Option(string raw) => Of(TagKey.ParsePickWeight(raw).Body);

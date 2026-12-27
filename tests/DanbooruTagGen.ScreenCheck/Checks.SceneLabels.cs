@@ -47,7 +47,13 @@ internal static partial class Checks
         Expect("화면에 보임", Find<TextBlock>(_window).Any(t => t.Text == note || t.Text.StartsWith($"[{note}] ", StringComparison.Ordinal)),
             string.Join(" / ", Find<TextBlock>(_window).Select(t => t.Text).Where(t => t.Contains("자세", StringComparison.Ordinal)).Take(5)));
 
-        var chip = CardOf(first).Chips[0];
+        if (CardOf(first).Chips.FirstOrDefault(c => AnimaTags.IsSafetyRaw(c.Raw)) is { } rating)
+        {
+            await Do("읽은 카드의 안전 태그 지우기", () => workbench.RemoveChip(rating), _window);
+            Expect("등급은 카드 글이 아니라 표시가 남음", CardOf(first).PoseNote == note, CardOf(first).Summary);
+            await Do("되돌리기", () => workbench.UndoCommand.Execute(null), _window);
+        }
+        var chip = CardOf(first).Chips.First(c => !AnimaTags.IsSafetyRaw(c.Raw));
         await Do("읽은 카드의 태그 하나 지우기", () => workbench.RemoveChip(chip), _window);
         Expect("글이 바뀌면 표시가 사라짐", CardOf(first).PoseNote is null && !CardOf(first).Summary.StartsWith('['), CardOf(first).Summary);
         Expect("화면에서도 사라짐", !Find<TextBlock>(_window).Any(t => t.Text == note || t.Text.StartsWith($"[{note}] ", StringComparison.Ordinal)));

@@ -120,8 +120,24 @@ public sealed partial class GenerationViewModel : ObservableObject
     [ObservableProperty] private bool _autoOrderTags;
     /// <summary>켜면 QualityTagsText를 매 줄 맨 앞에 붙인다. 자기만의 품질 태그 워크플로가
     /// 없는 사용자도 이 프로그램만으로 완성된 프롬프트를 바로 뽑을 수 있게 하는 옵트인 기능.</summary>
-    [ObservableProperty] private bool _qualityTagsEnabled;
-    [ObservableProperty] private string _qualityTagsText = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AnimaPrefixHint), nameof(CanUseAnimaPrefix))]
+    private bool _qualityTagsEnabled;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AnimaPrefixHint), nameof(CanUseAnimaPrefix))]
+    private string _qualityTagsText = "";
+
+    /// <summary>Anima로 낼 때 품질 태그가 공식 카드와 다른 곳(한 줄에 하나, <see cref="AnimaPrefix.Notes"/>). 다른 곳이 없거나, Anima가 아니거나, 품질 태그를 끄면 빈 글.
+    /// 알리기만 한다 — 글은 사용자가 [Anima 권장으로]를 눌러야 바뀐다.</summary>
+    public string AnimaPrefixHint =>
+        IsForAnima && QualityTagsEnabled ? string.Join("\n", AnimaPrefix.Notes(QualityTagsText).Select(n => "· " + n)) : "";
+
+    /// <summary>[Anima 권장으로]를 보일지: Anima이고 품질 태그를 켰고 글이 이미 권장과 같지 않을 때.</summary>
+    public bool CanUseAnimaPrefix => IsForAnima && QualityTagsEnabled && QualityTagsText.Trim() != AnimaPrefix.Recommended;
+
+    /// <summary>품질 태그를 공식 권장(<see cref="AnimaPrefix.Recommended"/>)으로 바꾼다. 저장된 출력 프로필은 [저장]을 눌러야 바뀐다.</summary>
+    [RelayCommand]
+    private void UseAnimaPrefix() => QualityTagsText = AnimaPrefix.Recommended;
     [ObservableProperty] private WriteMode _mode = WriteMode.Append;
     [ObservableProperty] private string _outputPath = "";
     [ObservableProperty] private string _previewText = "";
@@ -174,7 +190,7 @@ public sealed partial class GenerationViewModel : ObservableObject
     [ObservableProperty] private bool _autoOpenResults;
     /// <summary>프로필 저장용: 모델(IL/Anima)과 토큰 기준(빈 칸 = 모델 기본값).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsForAnima))]
+    [NotifyPropertyChangedFor(nameof(IsForAnima), nameof(AnimaPrefixHint), nameof(CanUseAnimaPrefix))]
     private Core.Tokenization.ModelKind _profileModel = Core.Tokenization.ModelKind.IL;
     [ObservableProperty] private string _profileTokenLimitText = "";
     public Core.Tokenization.ModelKind[] ModelKinds { get; } = { Core.Tokenization.ModelKind.IL, Core.Tokenization.ModelKind.Anima };

@@ -125,6 +125,75 @@ public class SentencePatchTests
         Assert.DoesNotContain("Sentence 1:", ask.User);
     }
 
+    /// <summary>문제는 풀었어도 그 문장이 절반(<see cref="SentenceReading.PieceShare"/>) 밑으로 줄면 받지 않고, 다음 질문에서 그만큼 길게 쓰라고 한다 —
+    /// 글 전체가 하한을 지켜도.</summary>
+    [Fact]
+    public async Task ASentenceCutToUnderHalf_IsAskedAgainLonger()
+    {
+        const string more = "A white pillow lies under her chest and a blue blanket is folded at the foot of the bed.";
+        var en = $"{First} {Hidden} {more} {Last}";
+        const string longer = "Her head hangs low toward the pillow, her mouth open.";
+        var chat = new ScriptedChat((ask, _) => IsKorean(ask) ? Korean
+            : ask.User.Contains("too short", StringComparison.Ordinal) ? Sentences((2, longer)) : Sentences((2, "Head down.")));
+        var got = await Fix(chat, en);
+        Assert.Equal($"{First} {longer} {more} {Last}", got?.Line?.En);
+        var fixes = Fixes(chat);
+        Assert.Equal(2, fixes.Count);
+        Assert.Contains("Sentence 2:\n", fixes[1].User);
+        Assert.Contains("Your last rewrite of it was too short (2 words). Write about 8 words", fixes[1].User);
+    }
+
+    /// <summary>못 쓰는 낱말이 든 답은 버리고 다음 질문에서 그 낱말을 짚는다. 끝내 못 받으면 결과(알림)에도 남는다.</summary>
+    [Fact]
+    public async Task BlockedWords_AreNamedInTheNextAsk_AndInTheResult()
+    {
+        const string en = "Her face is not visible. She kneels.";
+        var chat = new ScriptedChat((ask, _) => IsKorean(ask) ? Korean : Sentences((1, "Her face over a school uniform.")));
+        var got = await Fix(chat, en);
+        Assert.Null(got?.Line);
+        Assert.Equal(FixMiss.Blocked, got!.Miss);
+        Assert.Contains("school uniform", got.Blocked!);
+        var fixes = Fixes(chat);
+        Assert.DoesNotContain("could not be used", fixes[0].User);
+        Assert.Contains("could not be used because it had these words: \"school uniform\"", fixes[1].User);
+    }
+
+    /// <summary>줄이게 할 문장은 넘는 만큼을 맡을 때까지 긴 것부터 여럿(3개까지) — 세 문장이 다 길면 하나로는 모자라 둘을 줄이게 한다.</summary>
+    [Fact]
+    public async Task TooLong_ShortensAsManyLongSentencesAsItTakes()
+    {
+        var size = SceneLengths.Default;
+        int each = size.MostWords() / 3 + 1;
+        int excess = 3 * each - size.Words(story: false);
+        int want = each - (int)Math.Ceiling(excess / 2.0);
+        string Words(int n, string word) => string.Join(' ', Enumerable.Repeat(word, n - 1)) + " end.";
+        var three = Words(each, "three").TrimEnd('.');
+        var en = $"{Words(each, "one")} {Words(each, "two")} {three}";
+        var chat = new ScriptedChat((ask, _) => IsKorean(ask) ? Korean : Sentences((1, Words(want, "uno")), (2, Words(want, "dos"))));
+        var got = await Fix(chat, en);
+        Assert.Equal($"{Words(want, "uno")} {Words(want, "dos")} {three}", got?.Line?.En);
+        var ask = Assert.Single(Fixes(chat)).User;
+        Assert.Contains($"Sentence 1:\n- The whole text is too long ({3 * each} words; it may have at most {size.MostWords()}). Shorten this sentence to about {want} words", ask);
+        Assert.Contains($"Sentence 2:\n- The whole text is too long ({3 * each} words; it may have at most {size.MostWords()}). Shorten this sentence to about {want} words", ask);
+        Assert.DoesNotContain("Sentence 3:", ask);
+    }
+
+    /// <summary>짧은 문장이 많아 긴 문장 몇 개로는 너무 김을 못 풀면 글 전체를 한 번에 줄이게 한다(번호 없이 글로) — 받으면 다시 문장마다.</summary>
+    [Fact]
+    public async Task TooLong_ManyShortSentences_AreShortenedAsAWhole()
+    {
+        var size = SceneLengths.Default;
+        var en = string.Join(' ', Enumerable.Range(0, size.MostWords() / 6 + 3).Select(k => $"She sees thing {k} by it.")).TrimEnd('.');
+        var shorter = string.Join(' ', Enumerable.Repeat("kept", size.Words(story: false) - 1)) + " end";
+        var chat = new ScriptedChat((ask, _) => IsKorean(ask) ? Korean : ScriptedChat.Ok($$"""{"line": "{{shorter}}."}"""));
+        var got = await Fix(chat, en);
+        Assert.Equal(shorter, got?.Line?.En);
+        Assert.False(got!.Left.Any);
+        var ask = Assert.Single(Fixes(chat)).User;
+        Assert.DoesNotContain("Sentence 1:", ask);
+        Assert.Contains(en, ask);
+    }
+
     [Fact]
     public async Task ExtraHands_AreFixedInTheHandSentencesTogether()
     {

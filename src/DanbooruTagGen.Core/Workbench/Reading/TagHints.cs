@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using DanbooruTagGen.Core.Generation;
 
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
@@ -65,7 +66,7 @@ public static partial class TagHints
             if (string.IsNullOrWhiteSpace(raw) || BundleTags.IsSentence(raw)) continue;
             foreach (var key in CandidateKeys.Of(raw))
             {
-                if (isLook?.Invoke(key) == true) continue;
+                if (isLook?.Invoke(key) == true || AnimaTags.IsSafety(key)) continue;   // 등급은 그림에 그릴 것이 아니다
                 string? word = Counts.TryGetValue(key, out var people) ? people : Drop().IsMatch(key) ? null : Plain(key);
                 if (word is { Length: > 0 } && Speakable(word) && seen.Add(word)) words.Add(word);
             }

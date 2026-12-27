@@ -60,7 +60,8 @@ public sealed partial class WorkbenchViewModel
 
     public IReadOnlyList<RatioChoice> RatioChoices { get; } = new[]
     {
-        new RatioChoice("절반 이상", 0.5), new RatioChoice("전부", 1.0), new RatioChoice("3분의 1 이상", 1.0 / 3),
+        // 엄한 것부터. 새 컨셉은 '전부'(설계 2026-12-27 P — SplitSettings.NewConcept)
+        new RatioChoice("전부", 1.0), new RatioChoice("절반 이상", 0.5), new RatioChoice("3분의 1 이상", 1.0 / 3),
     };
 
     public IReadOnlyList<ThresholdChoice> ThresholdChoices { get; } =

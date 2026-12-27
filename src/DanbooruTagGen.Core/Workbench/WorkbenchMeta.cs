@@ -75,6 +75,9 @@ public sealed class WorkbenchMeta
     /// <summary>비슷하지만 함께 남기기로 한 그림(이미지 Id → 묶음 번호). 번호가 같은 그림끼리는 비슷하다고 다시 알리지 않는다.</summary>
     public Dictionary<string, int> KeptTogether { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>작업대에서 새로 만드는 컨셉의 작업대 정보: 분석으로 태어났고, 고정 기준은 <see cref="SplitSettings.NewConcept"/>.</summary>
+    public static WorkbenchMeta NewConcept() => new() { AnalysisBorn = true, Settings = SplitSettings.NewConcept };
+
     public void Pin(string raw) => PinnedTags.UnionWith(CandidateKeys.Of(raw));
 
     public bool IsPinned(string raw) => PinnedTags.Count > 0 && CandidateKeys.Of(raw).Any(PinnedTags.Contains);

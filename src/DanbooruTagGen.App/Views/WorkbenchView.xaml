@@ -91,7 +91,7 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
                             Visibility="{Binding HasImages, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="고정 기준" VerticalAlignment="Center" Margin="0,0,4,0"
-                               ToolTip="참고 이미지 중 이 비율 이상에 나온 태그를 '고정'으로 둡니다."/>
+                               ToolTip="참고 이미지 중 이 비율 이상에 나온 태그를 '고정'(모든 줄에 붙음)으로 둡니다. 새 컨셉은 '전부' — 몇 장에만 나온 행위 · 사람 태그는 장면 카드에 남습니다."/>
                     <ComboBox ItemsSource="{Binding RatioChoices}" SelectedItem="{Binding SelectedRatio}" DisplayMemberPath="Text"
                               IsEnabled="{Binding IsIdle}" MinWidth="110" Margin="0,0,10,0"/>
                     <TextBlock Text="확신도" VerticalAlignment="Center" Margin="0,0,4,0"

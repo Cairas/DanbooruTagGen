@@ -12,6 +12,7 @@ public static class WorkbenchAssembler
     private const string AppendReasonHead = "이미지 추가";
     private const string CharacterReason = "작품·캐릭터 이름 → 제외";
     private const string NoGroupText = "기타";
+    private const string SafetyReason = "그림 등급 → 안전 태그";
 
     /// <summary>분석으로 태어난 컨셉에 판단 결과를 넣는다.</summary>
     public static void ApplyNew(Recipe recipe, WorkbenchMeta meta, IReadOnlyList<TagPlacement> placements, WorkbenchContext ctx, bool newCards = true)
@@ -27,17 +28,20 @@ public static class WorkbenchAssembler
         }
 
         var sceneTags = placements.Where(p => p.Column == WorkbenchColumn.Scene && !meta.IsPinned(p.Tag)).ToList();
+        Dictionary<string, AlternativeGroup>? cards = null;
         if (sceneTags.Count > 0)
         {
             int altOrdinal = 0;
             if (newCards && !recipe.Slots.OfType<AlternativeSlot>().Any())
                 recipe.Slots.Insert(AfterLast<FixedSlot>(recipe), new AlternativeSlot { Label = SceneLabel });
-            var cards = CardsFor(recipe, meta, meta.Images, altOrdinal, newCards);
+            cards = CardsFor(recipe, meta, meta.Images, altOrdinal, newCards);
             foreach (var p in sceneTags)
                 foreach (var imageId in p.ImageIds)
                     if (cards.TryGetValue(imageId, out var card) && AddIfAbsent(card.Tags, p.Tag))
                         record.Add(p.Tag, WorkbenchColumn.Scene, p.Reason);
         }
+        // 장면 태그가 없으면 등급만 넣으려고 카드를 만들지 않는다 — 이미 이어진 카드에만 넣고, 그것도 없으면 고정에.
+        AddSafety(recipe, meta, record, meta.Images, () => cards ?? CardsFor(recipe, meta, meta.Images, 0, newCards: false), fixedWhenNoCards: true);
 
         AddVariation(recipe, meta, record, placements.Where(p => p.Column == WorkbenchColumn.Variation).Select(p => (p.Tag, p.Group!, p.Reason)), ctx);
 
@@ -112,6 +116,8 @@ public static class WorkbenchAssembler
             foreach (var (img, tag, reason) in sceneWork)
                 if (cards.TryGetValue(img.Id, out var card) && AddIfAbsent(card.Tags, tag))
                     record.Add(tag, WorkbenchColumn.Scene, reason);
+            // 연 레시피의 고정 슬롯은 사용자 것이라, 카드가 없는 그림의 등급을 그리로 옮기지 않는다.
+            AddSafety(recipe, meta, record, images, () => cards, fixedWhenNoCards: false);
         }
 
         AddVariation(recipe, meta, record, variation, ctx);
@@ -247,6 +253,46 @@ public static class WorkbenchAssembler
     public static RandomPoolSlot? FindAxis(Recipe recipe, string group, WorkbenchContext ctx) =>
         recipe.Slots.OfType<RandomPoolSlot>().FirstOrDefault(s =>
             s.Label == group || AxisGroups.MajorityGroup(WildcardGenerator.ResolveCandidates(s, ctx.PoolsById), ctx.Lookup) == group);
+
+    /// <summary>카드마다 그 카드 그림 중 가장 짙은 태거 등급의 안전 태그(<see cref="AnimaTags"/>)를 카드 맨 앞 문장들 뒤, 태그 맨 앞에 넣는다
+    /// (설계 2026-12-27 P — 자동 정렬을 켜면 품질 태그 자리로 간다). 고정 슬롯에 이미 안전 태그가 있으면(사용자가 둔 것) 하나도 넣지 않는다 —
+    /// 한 줄에 등급이 둘이 된다. 카드에 이미 안전 태그가 있거나 그 등급을 핀으로 고정했으면 그 카드는 건너뛴다.
+    /// 카드가 하나도 없으면 <paramref name="fixedWhenNoCards"/>일 때 모든 그림 중 가장 짙은 것을 고정 슬롯에 넣는다. 등급이 없는 그림(예전 분석)은 보지 않는다.</summary>
+    private static void AddSafety(Recipe recipe, WorkbenchMeta meta, AutoRecorder record, IEnumerable<AnalyzedImage> images,
+        Func<Dictionary<string, AlternativeGroup>> cardsOf, bool fixedWhenNoCards)
+    {
+        var rated = images.Select(i => (i.Id, Safety: AnimaTags.SafetyOf(i.Rating))).Where(x => x.Safety is not null).ToList();
+        if (rated.Count == 0 || recipe.Slots.OfType<FixedSlot>().Any(f => f.Tags.Any(AnimaTags.IsSafetyRaw))) return;
+        var cards = cardsOf();
+        if (cards.Count == 0)
+        {
+            if (!fixedWhenNoCards) return;
+            var strongest = rated.Select(x => x.Safety).Aggregate(AnimaTags.Stronger)!;
+            if (meta.IsPinned(strongest)) return;
+            var target = recipe.Slots.OfType<FixedSlot>().FirstOrDefault();
+            if (target is null) recipe.Slots.Insert(0, target = new FixedSlot { Label = FixedLabel });
+            target.Tags.Insert(FirstTagAt(target.Tags), strongest);
+            record.Add(strongest, WorkbenchColumn.Fixed, SafetyReason);
+            return;
+        }
+        var byCard = new Dictionary<AlternativeGroup, string>(ReferenceEqualityComparer.Instance);
+        foreach (var (id, safety) in rated)
+            if (cards.TryGetValue(id, out var card)) byCard[card] = AnimaTags.Stronger(byCard.GetValueOrDefault(card), safety)!;
+        foreach (var (card, safety) in byCard)
+        {
+            if (meta.IsPinned(safety) || card.Tags.Any(AnimaTags.IsSafetyRaw)) continue;
+            card.Tags.Insert(FirstTagAt(card.Tags), safety);
+            record.Add(safety, WorkbenchColumn.Scene, SafetyReason);
+        }
+    }
+
+    /// <summary>맨 앞 문장들 다음 자리(<see cref="BundleTags.IsSentence"/>) — 문장이 먼저 오는 카드 · 전제 배치를 그대로 둔다.</summary>
+    private static int FirstTagAt(IList<string> tags)
+    {
+        int at = 0;
+        while (at < tags.Count && BundleTags.IsSentence(tags[at])) at++;
+        return at;
+    }
 
     private static bool AddIfAbsent(IList<string> tags, string tag)
     {

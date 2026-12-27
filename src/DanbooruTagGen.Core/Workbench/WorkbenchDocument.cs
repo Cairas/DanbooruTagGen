@@ -47,7 +47,7 @@ public sealed class WorkbenchDocument
     public bool CanRedo => _redo.Count > 0;
 
     public static WorkbenchDocument CreateNew(string name) =>
-        new(new Recipe { Name = name }, new WorkbenchMeta { AnalysisBorn = true }, null);
+        new(new Recipe { Name = name }, WorkbenchMeta.NewConcept(), null);
 
     public static WorkbenchDocument Open(Recipe stored, WorkbenchMeta? meta) =>
         new(Clone(stored), meta is null ? new WorkbenchMeta { AnalysisBorn = false } : CloneMeta(meta), Serialize(stored));
@@ -66,7 +66,7 @@ public sealed class WorkbenchDocument
     public void Empty(string description)
     {
         var empty = new Recipe { Id = Recipe.Id, Name = Recipe.Name, Category = Recipe.Category, Labels = [.. Recipe.Labels], DefaultLineCount = Recipe.DefaultLineCount };
-        var meta = new WorkbenchMeta { AnalysisBorn = true };
+        var meta = WorkbenchMeta.NewConcept();
         Carry(Meta, meta);
         (Recipe, Meta) = (empty, meta);
         Commit(description);
