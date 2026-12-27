@@ -60,6 +60,18 @@ public sealed class WorkbenchDocument
     /// <summary>편집 하나가 끝나면 부른다.</summary>
     public void Commit(string description) => Push(Take(description, ++_lastStep));
 
+    /// <summary>[비우기](사용자 요청 2026-12-27 O): 내용을 새 컨셉(<see cref="CreateNew"/>)과 같게 비우고 한 단계로 찍는다 — 되돌리기 한 번으로 모두 돌아온다.
+    /// 같은 레시피로 남는 것(Id · 이름 · 분류 · 라벨 · 줄 수)은 그대로다. 되돌리기에 찍지 않는 것(지난 문장 분석 · 읽은 자세 · 장소)은 지우지 않는다 —
+    /// 지우면 되돌려도 돌아오지 않는다(지난 문장 분석의 줄은 그림이 없어 저절로 빠진다). 썸네일 파일도 그대로(되돌리면 다시 쓴다).</summary>
+    public void Empty(string description)
+    {
+        var empty = new Recipe { Id = Recipe.Id, Name = Recipe.Name, Category = Recipe.Category, Labels = [.. Recipe.Labels], DefaultLineCount = Recipe.DefaultLineCount };
+        var meta = new WorkbenchMeta { AnalysisBorn = true };
+        Carry(Meta, meta);
+        (Recipe, Meta) = (empty, meta);
+        Commit(description);
+    }
+
     private void Push(Snapshot next)
     {
         _undo.AddLast(_current);

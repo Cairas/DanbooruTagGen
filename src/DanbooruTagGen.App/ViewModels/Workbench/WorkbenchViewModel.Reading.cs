@@ -485,10 +485,11 @@ public sealed partial class WorkbenchViewModel
             .ToList();
     }
 
-    /// <summary>JoyCaption만의 문장 단계: 그림마다 원본을 줄여 JPEG로 → JoyCaption이 문장 하나. 원본이 없거나 열리지 않으면 그 그림만 <paramref name="failures"/>에.</summary>
+    /// <summary>JoyCaption만의 문장 단계: 그림마다 원본을 줄여 JPEG로 → JoyCaption이 문장 하나. 원본이 없거나 열리지 않으면 그 그림만 <paramref name="failures"/>에.
+    /// 켜진 축이 고르는 칸은 Qwen 문장처럼 쓰지 않게 한다(O).</summary>
     internal Task DirectLinesAsync(ILlmChat chat, Composing into, List<string> failures, WorkJobViewModel job, CancellationToken ct)
     {
-        var reader = NewReader(chat);
+        var reader = NewReader(chat, WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context));
         return reader.CaptionLinesAsync(into.Linked, JpegOf(failures), into.Answers, LineProgress(into.Linked.Count, job), ct);
     }
 

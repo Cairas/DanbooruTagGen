@@ -237,6 +237,51 @@ public class WorkbenchDocumentTests
 
     private static string Json(WorkbenchMeta meta) => System.Text.Json.JsonSerializer.Serialize(meta, JsonStore.Options);
 
+    /// <summary>[비우기](사용자 요청 2026-12-27 O "초기 상태로 가는 것"): 내용은 새 컨셉과 같게, 같은 레시피(Id · 이름 · 분류 · 라벨 · 줄 수)는 그대로,
+    /// 되돌리기 한 번으로 모두 돌아온다. 되돌리기에 찍지 않는 것(지난 문장 분석 · 읽은 자세 · 장소)은 지우지 않는다 — 지우면 돌아오지 않는다.
+    /// 새 칸이 생겨도 잡히게 새 컨셉의 저장 형식과 견준다.</summary>
+    [Fact]
+    public void Empty_IsANewConceptUnderTheSameName_AndUndoBringsAllBack()
+    {
+        var meta = new WorkbenchMeta
+        {
+            AnalysisBorn = false, Images = { Image("i1", "smile"), Image("i2", "maid") }, SceneLinks = { new SceneLink(0, 1, "두 배", "i1") },
+            AutoPlaced = { new AutoPlacedTag("smile", WorkbenchColumn.Fixed, "이유") }, PinnedTags = { "maid" }, Excluded = { new ExcludedTag("hat", "손으로 뺌", 1) },
+            Settings = new SplitSettings { FixedRatio = 1, Threshold = 0.4f }, DisabledGroupWeights = { ["0/0"] = 3 },
+            LocalCopyOrigins = { ["포즈"] = "풀" }, ImagesKind = ImagesKind.Separate, AutoSentences = { new DanbooruTagGen.Core.Workbench.Reading.AutoSentence("i1", "a quiet room", "조용한 방") },
+            ClashOk = { "a" }, SameSceneOk = { "b" }, KeptTogether = { ["i1"] = 1, ["i2"] = 1 },
+            SceneLabels = { ["a quiet room"] = new SceneLabel("kneeling", "bedroom") },
+        };
+        var stored = Everything();
+        stored.PairBlocks = [new PairBlock("두 배", "kneeling")];
+        var doc = WorkbenchDocument.Open(stored, meta);
+        var saved = new DanbooruTagGen.Core.Workbench.Reading.SavedAnalysis(ImagesKind.Story, new DateTime(2026, 12, 27), null, [],
+            new Dictionary<string, DanbooruTagGen.Core.Workbench.Reading.SceneLine>(), "");
+        doc.Meta.LastAnalysis = saved;
+        var (recipe, before, images) = (WorkbenchDocument.Serialize(doc.Recipe), Json(doc.Meta), doc.Meta.Images.ToList());
+
+        doc.Empty("비우기");
+
+        var fresh = WorkbenchDocument.CreateNew("모든 기능").Recipe;
+        (fresh.Id, fresh.Category, fresh.Labels, fresh.DefaultLineCount) = ("r-everything", "시험", ["라벨1", "라벨2"], 37);
+        Assert.Equal(WorkbenchDocument.Serialize(fresh), WorkbenchDocument.Serialize(doc.Recipe));
+        Assert.Null(doc.Recipe.PairBlocks);
+        var kept = new WorkbenchMeta { AnalysisBorn = true, LastAnalysis = doc.Meta.LastAnalysis, SceneLabels = doc.Meta.SceneLabels };
+        Assert.Equal(Json(kept), Json(doc.Meta));
+        Assert.Same(saved, doc.Meta.LastAnalysis);
+        Assert.Single(doc.Meta.SceneLabels);
+        Assert.Equal((1, true), (doc.ChangeCount, doc.CanUndo));
+
+        doc.Undo();
+        Assert.Equal(recipe, WorkbenchDocument.Serialize(doc.Recipe));
+        Assert.Equal(before, Json(doc.Meta));
+        Assert.Equal(images, doc.Meta.Images);   // 읽은 결과가 든 같은 그림
+        Assert.Same(saved, doc.Meta.LastAnalysis);
+        doc.Redo();
+        Assert.Empty(doc.Recipe.Slots);
+        Assert.Empty(doc.Meta.Images);
+    }
+
     [Fact]
     public void Undo_KeepsWhatWasReadFromPictures()
     {

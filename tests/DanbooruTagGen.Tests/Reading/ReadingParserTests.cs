@@ -289,7 +289,8 @@ public class ReadingParserTests
             Assert.Contains("where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see)", p);
             Assert.DoesNotContain("exactly where each hand is", p);
         }
-        Assert.Contains("where their hands are (only hands you can see; each person has two)", ReadingPrompts.Page(null));
+        Assert.Contains("where their hands are (only hands you can see; each person has two)", ReadingPrompts.Page(null, size: SceneLength.Short));
+        Assert.Contains("where their hands are and what they touch (only hands you can see; each person has two)", ReadingPrompts.Page(null));
     }
 
     /// <summary>설계 D: 벌어진 구멍은 겉에서 본 입구 모양만 — 안쪽을 말하면 몸속 보기가 된다.</summary>

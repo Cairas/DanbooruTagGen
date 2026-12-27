@@ -184,18 +184,20 @@ public sealed class ReadKindDialog : Window
     {
         SceneLength.Short => $"짧게 — {Korean(size)} · {size.Words(story: false)}낱말까지(예전 방식)",
         SceneLength.Full => $"아주 자세히 — {Korean(size)} · {size.Words(story: false)}낱말까지(프롬프트가 더 길어짐)",
-        _ => $"자세히 — {Korean(size)} · {size.Words(story: false)}낱말까지, 구도 · 위치 · 자세부터(권장)",
+        _ => $"자세히 — {Korean(size)} · {size.Words(story: false)}낱말까지, 구도부터 · 자세는 부위마다(권장)",
     };
 
     private static string Korean(SceneLength size) => size.Sentences().Replace(" or ", "~").Replace(" to ", "~") + "문장";
 
-    /// <summary>[장면 문장 길이]: 고르는 칸과 이름. 자세히부터는 묻는 차례도 바뀐다(구도 → 사람마다 자세 · 위치 → 손 → 옷 → 곳).</summary>
+    /// <summary>[장면 문장 길이]: 고르는 칸과 이름. 자세히부터는 묻는 차례도 바뀐다(구도 → 자세를 부위마다 → 다른 사람 → 손 → 옷 → 곳).</summary>
     private static DockPanel LengthRow(ComboBox box, SceneLength chosen)
     {
         foreach (var size in Lengths) box.Items.Add(LengthText(size));
         box.SelectedIndex = Math.Max(0, Lengths.ToList().IndexOf(SceneLengths.Known(chosen)));
         var row = new DockPanel { Margin = new Thickness(0, 2, 0, 6),
-            ToolTip = "장면 문장을 얼마나 자세히 쓸지. 자세히부터는 구도 · 카메라 각도 · 사람마다의 위치와 자세를 먼저 쓰게 묻고, 그림 묘사(Qwen · JoyCaption)도 그만큼 자세히 묻습니다.\n" +
+            ToolTip = "장면 문장을 얼마나 자세히 쓸지. 자세히부터는 구도(프레임이 몸을 자르는 곳 · 카메라 각도와 높이 · 그림 속 자리)를 먼저,\n" +
+                      "자세는 부위마다(몸 전체 · 가슴과 골반 방향 · 기울임 · 머리와 시선 · 팔 · 다리와 무게) 쓰게 묻고, 그림 묘사(Qwen · JoyCaption)도 그만큼 자세히 묻습니다.\n" +
+                      "켜진 축(시점 · 자세 · 체위 · 표정)이 고르는 칸은 쓰지 않게 합니다.\n" +
                       "[문제 고치기] · 다듬기 · 다시 받기도 이 길이를 지킵니다(고친 글이 줄어들면 다시 묻습니다).\n" +
                       "다른 길이로 묘사한 그림은 '다르게 읽은 그림'으로 세어 [다르게 읽은 것도 다시 읽기]로 다시 묘사합니다. 길수록 Anima 프롬프트가 길어집니다." };
         var label = new TextBlock { Text = LengthLabel, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };

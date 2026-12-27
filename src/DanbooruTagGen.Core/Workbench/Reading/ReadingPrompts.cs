@@ -43,10 +43,14 @@ public static class ReadingPrompts
         "On a manga page describe the largest panel in detail and the other panels in a few words";
 
     // 자세히(설계 2026-12-27 N): 장면 문장이 구도 · 자리 · 팔다리까지 쓰려면 묘사에 그것이 있어야 한다 — 구도와 그림 속 자리 · 보는 쪽을 먼저.
+    // O(사용자 2026-12-27 "구도랑 신체 부분을 좀 세세하게 나누어서"): 구도는 프레임이 몸을 자르는 곳 · 카메라 높이까지, 자세는 부위마다(몸 전체 · 가슴과 골반 방향 ·
+    // 기울임 · 머리와 시선 · 팔 · 다리와 무게), 사람끼리 닿는 곳까지. 글이 길어져 80~180 → 150~250낱말.
     private const string DetailFramed =
-        "a detailed English description, one plain string of about 100 to 180 words: how the picture is framed and the camera angle; where each visible person is in the picture and which way they face; " +
-        "what each person is doing; their body positions, where their arms and legs are, and where their hands are (only hands you can see; each person has two); " +
-        "each piece of clothing and how undressed they are; accessories, objects, the place and the background. " +
+        "a detailed English description, one plain string of about 150 to 250 words: the composition first (how the picture is framed, where the frame cuts the bodies, the camera angle and height, " +
+        "and where each visible person is in the picture); then for each person what they are doing and their pose part by part (overall position; which way the chest and hips face; " +
+        "any lean or arch of the back; how the head is turned and where they look; where each arm is and how it bends; where each leg is and what holds up their weight); " +
+        "where their hands are and what they touch (only hands you can see; each person has two) and where the people touch each other; " +
+        "each piece of clothing and how undressed they are; accessories, objects, the place and the background, with what is in front and behind. " +
         "On a manga page describe the largest panel in detail and the other panels in a few words";
 
     // 그림 묘사 모델(JoyCaption)은 JSON 틀을 배우지 않았다 — 글 그대로 받는다. "adult"는 묘사에 옮겨 적으면 버려지는 낱말이라 쓰지 않는다.
@@ -87,11 +91,16 @@ public static class ReadingPrompts
     private const string ShotType =
         "Mention whether the image depicts an extreme close-up, close-up, medium close-up, medium shot, cowboy shot, medium wide shot, wide shot, or extreme wide shot.";
     private const string Vantage = "Explicitly specify the vantage height (eye-level, low-angle worm’s-eye, bird’s-eye, drone, rooftop, etc.).";
-    private const string CaptionFraming = "\n" + ShotType + " " + Vantage + " Say where each person is in the picture, which way they face, and where their arms and legs are.";
+    private const string CaptionFraming = "\n" + ShotType + " " + Vantage + " Say where each person is in the picture and where the frame cuts their body. " +
+        "For each person, describe the pose part by part: the overall position, which way the chest and hips face, any lean or arch of the back, " +
+        "how the head is turned and where they look, where each arm is and how it bends, where each leg is, and what holds up their weight.";
 
-    private const string CaptionLineFramedOrder = ShotType + "\n" +
-        "First describe the camera angle and where each person is in the picture, then what each visible person is doing, how their bodies are placed and which way they face, " +
-        "then where their hands are and what they touch, then their clothing as it is seen and how undressed they are, then the main objects and the place, with what is in the foreground and the background.";
+    // 켜진 축이 고르는 칸은 뺀다(CaptionOrder): 시점 축이면 샷 종류 · 카메라 각도 · 그림 속 자리 · 카메라 쪽 몸 방향 · 시선, 자세 · 체위 축이면 부위별 자세.
+    private const string CaptionLineFramedOrder =
+        "First describe @FRAME@what each visible person is doing@POSE@, then where their hands are and what they touch, then their clothing as it is seen and how undressed they are, " +
+        "then the main objects and the place, with @PLACES@.";
+    private const string CaptionFrame = "the camera angle, where each person is in the picture and where the frame cuts their bodies, then ";
+    private const string CaptionPose = " and their pose part by part (the overall position, @FACING@how the head is turned@GAZE@, where each arm and each leg is)";
 
     // 남자 쪽 태그가 없으면 남자 줄을 꺼내지 않는다 — "about the man/men: -"만으로도 없는 남자를 지어냈다(설계 2026-12-25 D).
     private const string HintNote = """
@@ -220,12 +229,19 @@ public static class ReadingPrompts
         }
         """;
 
+    // O(사용자 2026-12-27 "구도랑 신체 부분을 좀 세세하게 나누어서"): 구도는 프레임이 자르는 곳 · 카메라 높이 · 그림 속 자리까지, 자세는 부위마다.
+    // 시점 축이면 카메라 쪽 몸 방향(@FACING@)과 시선(@GAZE@)도 뺀다 — 태그 사전에서 looking at viewer · looking back은 시점 칸이다.
     private const string Framed =
-        "First how the picture is framed (close-up, upper body, cowboy shot, full body or a wide view), the camera angle, and where she is in the picture. Next, ";
+        "First the composition: how the picture is framed (close-up, upper body, cowboy shot, full body or a wide view) and where the frame cuts her body, " +
+        "the camera angle and height (eye level, from above, from below, from behind or from the side), and where she is in the picture (left, center or right, near or far). Next, ";
     private const string BodyPlaced =
-        ": how her body is placed (standing, sitting, kneeling, lying on her back, front or side, bent over), which way she faces, and where her arms and legs are";
+        ", then her pose part by part: her overall position (standing, sitting, kneeling, squatting, on all fours, lying on her back, front or side, bent over); " +
+        "@FACING@whether she leans forward or arches her back; how her head is turned or tilted@GAZE@; " +
+        "where each arm is and how it bends; where each leg is (straight, bent, spread apart, crossed or raised) and what holds up her weight";
+    private const string Facing = "which way her chest and hips face (toward the camera, away from it, or to the side); ";
+    private const string Gaze = " and where she looks";
     private const string OthersOwn =
-        " Then give each other person who is in the picture a sentence of their own: where they are in relation to her and what they do to her.";
+        " Then give each other person who is in the picture a sentence of their own: @THEIRPLACE@@THEIRBODY@ and what they do to her.";
     private const string InPicture = "say where things are in the picture (left, right, center, foreground, background)";
     private const string ToHer = "say where things are in relation to her";
 
@@ -512,12 +528,31 @@ public static class ReadingPrompts
     private static bool Framing(SceneLength size) => SceneLengths.Known(size) != SceneLength.Short;
 
     /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen의 서로 다른 그림 문장과 같다(같은 조건으로 비교 — 설계 2026-12-22 · 12-24).
-    /// 짧게가 아니면 배운 샷 종류 옵션과 구도 · 자리부터의 차례로 묻는다(설계 2026-12-27 N).</summary>
-    public static string CaptionLine(PictureCast? cast = null, string tags = "", SceneLength size = SceneLengths.Default) => CaptionLineAsk
+    /// 짧게가 아니면 배운 샷 종류 옵션과 구도 · 자리부터의 차례로, 자세는 부위마다 묻는다(설계 2026-12-27 N · O).
+    /// <paramref name="elsewhere"/>: 켜진 축이 고르는 칸은 Qwen 문장처럼 쓰지 않게 한다(O — 전에는 축을 몰라 시점 축이 있어도 카메라 각도를 물었다).</summary>
+    public static string CaptionLine(PictureCast? cast = null, string tags = "", SceneLength size = SceneLengths.Default, Elsewhere elsewhere = Elsewhere.None) => CaptionLineAsk
         .Replace("@WORDS@", size.Words(story: false).ToString(global::System.Globalization.CultureInfo.InvariantCulture))
         .Replace("@SENTENCES@", size.Sentences())
-        .Replace("@ORDER@", Framing(size) ? CaptionLineFramedOrder : CaptionLineOrder)
+        .Replace("@ORDER@", CaptionOrder(size, elsewhere))
         .Replace("@PEOPLE@", CaptionPeopleAndTags(cast, tags)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside);
+
+    /// <summary>JoyCaption 카드 문장의 차례와 축이 고르는 칸 빼기. 축이 없으면 짧게는 예전 글 그대로.</summary>
+    private static string CaptionOrder(SceneLength size, Elsewhere elsewhere)
+    {
+        bool expression = elsewhere.HasFlag(Elsewhere.Expression), camera = elsewhere.HasFlag(Elsewhere.Viewpoint);
+        bool posed = elsewhere.HasFlag(Elsewhere.Pose) || elsewhere.HasFlag(Elsewhere.Position);
+        string order = !Framing(size)
+            ? camera ? CaptionLineOrder.Replace(", the place, and the camera angle.", " and the place.") : CaptionLineOrder
+            : (camera ? "" : ShotType + "\n") + CaptionLineFramedOrder
+                .Replace("@FRAME@", camera ? "" : CaptionFrame)
+                .Replace("@POSE@", posed ? "" : CaptionPose)
+                .Replace("@FACING@", camera ? "" : "which way the chest and hips face, ")
+                .Replace("@GAZE@", camera ? "" : " and where they look")
+                .Replace("@PLACES@", camera ? "what is in front of them and behind them" : "what is in the foreground and the background");
+        string notes = (expression ? NoExpression : "") + (camera ? NoCamera : "") + (elsewhere.HasFlag(Elsewhere.Pose) ? NoPose : "")
+            + (elsewhere.HasFlag(Elsewhere.Position) ? NoPosition : "");
+        return notes.Length == 0 ? order : order + "\n" + notes.Trim();
+    }
 
     public static string Facts(string notes, bool pictureMode) => FactsAsk
         .Replace("@INTRO@", pictureMode ? PictureIntro : DialogueIntro)
@@ -571,7 +606,11 @@ public static class ReadingPrompts
             // 자세히(설계 2026-12-27 N): 구도 축이면 구도 · 그림 속 자리를, 자세 · 체위 축이면 몸 놓임을 뺀다 — 한 줄에 둘이 되면 부딪힌다
             .Replace("@FRAME@", camera ? "First " : Framed)
             .Replace("@BODY@", posed || position ? "" : BodyPlaced)
+            .Replace("@FACING@", camera ? "" : Facing)
+            .Replace("@GAZE@", camera ? "" : Gaze)
             .Replace("@OTHERS@", cast?.Kind == CastKind.WomanAlone ? "" : OthersOwn)
+            .Replace("@THEIRPLACE@", camera ? "where they are in relation to her" : "where they are in the picture and in relation to her")
+            .Replace("@THEIRBODY@", posed || position ? "" : ", how their body is placed,")
             .Replace("@PLACES@", camera ? ToHer : InPicture)
             .Replace("@EXPRESSION@", expression ? "" : " her expression,")
             .Replace("@CAMERA@", camera ? "" : " the camera angle,")

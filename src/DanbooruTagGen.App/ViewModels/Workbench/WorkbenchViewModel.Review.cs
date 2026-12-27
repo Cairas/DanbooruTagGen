@@ -365,7 +365,7 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>JoyCaption만의 [다시 받기]: 그 그림의 원본을 JoyCaption이 더 뜨겁게 다시 보고 문장 하나(앞 문장 <paramref name="previous"/>과 같거나 많이 짧으면 한 번 더).</summary>
-    private async Task<FixReply> DirectRetryAsync(FixSession session, string imageId, string previous, CancellationToken ct)
+    internal async Task<FixReply> DirectRetryAsync(FixSession session, string imageId, string previous, CancellationToken ct)
     {
         if (Document.Meta.Images.FirstOrDefault(i => i.Id == imageId)?.SourcePath is not { } path || !File.Exists(path))
             return FixReply.Failed("원본 파일이 없어 다시 받을 수 없습니다 — 원래 문장을 둡니다.");
@@ -373,9 +373,10 @@ public sealed partial class WorkbenchViewModel
         try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(path), ct); }
         catch (ImageLoadException ex) { return FixReply.Failed($"{ex.Reason} — 원래 문장을 둡니다."); }
         var cast = CastOf(imageId);
+        var readerOf = ReaderOf(WorkbenchWarnings.VisualElsewhere(Document.Recipe, Context));   // 켜진 축(O) — 화면 스레드에서 모아 둔다
         var call = await session.CaptionAsync(async (chat, token) =>
         {
-            var reader = NewReader(chat);
+            var reader = readerOf(chat);
             return new Answer(await reader.CaptionLineAsync(jpeg, again: true, token, previous, cast, reader.CaptionTagsFor(imageId)));
         }, ct);
         return LineReply(call);

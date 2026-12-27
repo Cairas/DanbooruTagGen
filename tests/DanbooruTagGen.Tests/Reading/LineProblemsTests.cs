@@ -91,7 +91,7 @@ public class LineProblemsTests
             TagJudgeTests.Image("b", ("1girl", .95f), ("1boy", .9f)), null);
         Assert.False(two.Man);   // 태거도 남자를 봤다
         Assert.Contains("- It gives the 2 people in the picture 5 hands; a person has at most two.", ReadingPrompts.Fix("scene", "x", two, SceneLength.Short, true));
-        Assert.Contains("- It is too long", ReadingPrompts.Fix("s", "x", LineProblems.Of(string.Join(' ', Enumerable.Repeat("word", 130)), null, null), SceneLength.Short, true));
+        Assert.Contains("- It is too long", ReadingPrompts.Fix("s", "x", LineProblems.Of(string.Join(' ', Enumerable.Repeat("word", 150)), null, null), SceneLength.Short, true));   // 자세히의 너무 김(140 넘음)
     }
 
     /// <summary>여러 줄을 함께 보낼 때(설계 2026-12-26 G): 어림 크기가 그림 없이 묻는 실제 질문(답이 잘려 늘려 묻는 때까지)을 덮고,

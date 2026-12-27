@@ -42,6 +42,29 @@ internal static partial class Checks
         Expect("그림마다 한 줄", into.Answers.Lines.All(l => l is { En.Length: > 0 } line && CaptionText.StartsWith(line.En, StringComparison.Ordinal)) && failures.Count == 0,
             string.Join(" / ", into.Answers.Lines.Select(l => l?.En)) + " " + string.Join(", ", failures));
         Expect("물음은 그림을 붙인 글 요청", chat.Asks.Count == 3 && chat.Asks.All(a => a.Plain && a.Jpeg is { Length: > 0 }));
+        Expect("축이 없으면 고르는 칸을 빼라는 말 없음", chat.Asks.All(a => !a.User.Contains("; it is chosen separately", StringComparison.Ordinal)));
+
+        // 켜진 시점 축(O): JoyCaption만의 카드 문장도 Qwen 문장처럼 카메라 각도 · 샷 종류를 쓰지 않게 — 전에는 축을 몰랐다
+        var axis = new RandomPoolSlot { Label = "시점 점검", IsEnabled = true, Tags = { "from_behind", "from_above", "from_side", "from_below" } };
+        workbench.Document.Recipe.Slots.Add(axis);
+        workbench.LookupOverride = new ViewLookup(workbench.Context.Lookup);   // 점검 사전에는 한국어 분류가 없다
+        try
+        {
+            Expect("시점 축으로 읽힘", WorkbenchWarnings.VisualElsewhere(workbench.Document.Recipe, workbench.Context).HasFlag(Elsewhere.Viewpoint));
+            var axisChat = new RecordingChat(_ => CaptionText);
+            await Do("시점 축이 켜진 채로 JoyCaption", () => workbench.DirectLinesAsync(axisChat, new WorkbenchViewModel.Composing(three, three), [], job, default), _window);
+            Expect("카메라 각도 · 샷 종류를 묻지 않고 쓰지 말라고 함", axisChat.Asks.Count == 3 && axisChat.Asks.All(a =>
+                a.User.Contains("Do not describe the camera angle or framing; it is chosen separately.", StringComparison.Ordinal)
+                && !a.User.Contains("cowboy shot", StringComparison.Ordinal) && !a.User.Contains("where they look", StringComparison.Ordinal)));
+
+            // JoyCaption의 [다시 받기]도 같은 규칙
+            var retryChat = new RecordingChat(_ => "The woman kneels on the bed by the window and rests both hands on her knees.");
+            await using var session = new FixSession(workbench.Llm, () => _window, "점검") { ChatOverride = _ => retryChat };
+            await Do("시점 축이 켜진 채로 JoyCaption 다시 받기", () => workbench.DirectRetryAsync(session, three[0].ImageId, "The woman sits", default), _window);
+            Expect("다시 받기도 카메라 각도를 쓰지 말라고 함", retryChat.Asks.Count > 0 && retryChat.Asks.All(a =>
+                a.User.Contains("Do not describe the camera angle or framing; it is chosen separately.", StringComparison.Ordinal)));
+        }
+        finally { workbench.Document.Recipe.Slots.Remove(axis); workbench.LookupOverride = null; }
 
         var gone = Image(workbench, three[1].ImageId);
         var path = gone.SourcePath;
@@ -88,5 +111,12 @@ internal static partial class Checks
             Expect("JoyCaption만은 글 모델을 바꾸지 않음", llm.Writer.Id == writer && workbench.DialogMode().Direct && !workbench.CurrentMode().Direct);
         }
         finally { llm.Direct = wasDirect; }
+    }
+
+    /// <summary>from_으로 시작하는 태그를 시점 칸으로 읽는 사전(실제 사전의 ko-categories처럼). 나머지는 원래 사전에.</summary>
+    private sealed class ViewLookup(ITagLookup inner) : ITagLookup
+    {
+        public Tag? Lookup(string tagName) => tagName.StartsWith("from_", StringComparison.Ordinal)
+            ? new Tag(tagName, TagCategory.General, 1, ["뒤에서", "시점"]) : inner.Lookup(tagName);
     }
 }

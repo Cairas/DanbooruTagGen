@@ -154,7 +154,7 @@ public sealed class SentenceReading(ILlmChat chat)
         bool OnceMore() => again && fuller is null && blocked.Count > 0;
         for (int i = 0; i < temperatures.Length || i == temperatures.Length && OnceMore(); i++)
         {
-            var ask = ReadingPrompts.CaptionLine(cast, tags, Size) + ReadingPrompts.CaptionAvoid(blocked);
+            var ask = ReadingPrompts.CaptionLine(cast, tags, Size, Elsewhere) + ReadingPrompts.CaptionAvoid(blocked);
             var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ask, jpeg, temperatures[i % temperatures.Length], CaptionLineTokens, Plain: true) { TopP = CaptionTopP }, ct)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
@@ -888,8 +888,9 @@ public sealed class SentenceReading(ILlmChat chat)
     private void Unreadable(string what, ChatReply reply) =>
         Log?.Invoke($"문장 분석 · {what}: 답을 읽지 못함 — 끝난 이유 {reply.FinishReason ?? "없음"}, {reply.Content.Length}자");
 
-    private const int PageTokens = 1400;      // 80~180낱말 묘사 + 대사
-    private const int CaptionTokens = 700;
+    private const int PageTokens = 1400;      // 80~250낱말 묘사 + 대사
+    // JoyCaption 긴 묘사: 자세히부터는 자세를 부위마다 더 물어 길다(O) — 짧게는 예전 700 그대로
+    private int CaptionTokens => SceneLengths.Known(Size) == SceneLength.Short ? 700 : 900;
     private const int CheckTokens = 300;      // 짚은 곳 몇 개(문장에서 베낀 말)
 
     // 답의 토큰 한도는 고른 길이를 따른다(설계 2026-12-27 N) — 짧게는 예전 값 그대로(60낱말: JoyCaption 400 · 그림 520 · 작품 50낱말 400 · 고치기 300).

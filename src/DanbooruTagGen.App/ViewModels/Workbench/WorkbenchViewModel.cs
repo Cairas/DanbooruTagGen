@@ -87,9 +87,12 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     /// <summary>메인 창 탭 머리글. 저장 안 된 변경이 있으면 •를 붙인다(다른 탭에 있어도 보이게).</summary>
     public string TabHeader => Document.ChangeCount > 0 ? "  컨셉 작업대 •  " : "  컨셉 작업대  ";
 
+    /// <summary>화면 점검이 끼우는 태그 사전(점검 환경의 사전에는 한국어 분류가 없어 축 종류를 못 읽는다). 평소에는 null.</summary>
+    internal Core.Generation.ITagLookup? LookupOverride { get; set; }
+
     /// <summary>판단·조립에 쓰는 바깥 정보. 풀 목록은 작업 중에도 바뀔 수 있어 쓸 때마다 만든다(머리 모양 풀 하나라 싸다).</summary>
     internal WorkbenchContext Context => new(
-        (Core.Generation.ITagLookup?)_main.TagInfo ?? EmptyLookup.Instance,
+        LookupOverride ?? _main.TagInfo ?? EmptyLookup.Instance,
         TagJudge.AppearanceKeys(_main.Pools),
         _main.Pools.ToDictionary(p => p.Id));
 
@@ -124,6 +127,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
         DeleteCommand.NotifyCanExecuteChanged();
+        EmptyCommand.NotifyCanExecuteChanged();
         RefreshPlace();
     }
 
@@ -380,6 +384,50 @@ public sealed partial class WorkbenchViewModel : ObservableObject
 
     /// <summary>저장한 적 없는 새 컨셉은 지울 것이 없다([＋ 새 컨셉]으로 버린다).</summary>
     private bool CanDelete() => _main.SavedRecipes.Any(r => r.Id == Document.Recipe.Id);
+
+    /// <summary>화면 점검이 [비우기…] 확인 창 대신 답한다(물은 글을 받는다). 평소에는 null.</summary>
+    internal Func<string, bool>? EmptyConfirmOverride { get; set; }
+
+    /// <summary>[비우기…](사용자 요청 2026-12-27 O "초기 상태로 가는 것"): 지금 컨셉의 장면 카드 · 축 · 고정 태그 · 이미지를 비워 새 컨셉처럼 만든다 —
+    /// 이름 · 분류 · 라벨은 그대로, Ctrl+Z 한 번으로 모두 돌아온다(<see cref="WorkbenchDocument.Empty"/>). [＋ 새 컨셉]은 지금 것을 두고 따로 새로 연다.
+    /// 분석하는 동안에는 하지 않는다 — 결과가 빈 컨셉에 들어간다.</summary>
+    [RelayCommand(CanExecute = nameof(CanEmpty))]
+    private void Empty()
+    {
+        if (IsOpening) return;
+        if (IsAnalyzing) { StatusText = "분석하는 동안에는 비울 수 없습니다. 분석이 끝나거나 멈춘 뒤에 하세요."; return; }
+        if (!CanEmpty()) return;
+        var question = EmptyQuestion();
+        bool yes = EmptyConfirmOverride is { } answer ? answer(question)
+            : ChoiceDialog.Ask(OwnerWindow, "비우기", question, cancelIndex: 1, "비우기", "취소") == 0;
+        if (!yes) return;
+        var name = Document.Recipe.Name;
+        Document.Empty("비우기");
+        ResetViewState();   // 고른 카드 · 펼친 칸은 지운 카드의 것이다
+        AfterChange();
+        StatusText = $"'{name}'을(를) 비웠습니다 — Ctrl+Z로 한 번에 되돌립니다." + (Place() >= 0 ? " 저장하기 전에는 라이브러리의 레시피가 그대로입니다." : "");
+    }
+
+    /// <summary>비울 것이 있는가(카드 · 축 · 고정 태그 · 막은 짝이 든 칸, 또는 이미지).</summary>
+    private bool CanEmpty() => Document.Recipe.Slots.Count > 0 || Document.Meta.Images.Count > 0 || Document.Recipe.PairBlocks is { Count: > 0 };
+
+    /// <summary>[비우기…]에서 묻는 글: 무엇이 몇 개 비는지, 무엇이 남는지, 되돌리는 법.</summary>
+    internal string EmptyQuestion()
+    {
+        var recipe = Document.Recipe;
+        int cards = recipe.Slots.OfType<AlternativeSlot>().Sum(s => s.Groups.Count), axes = recipe.Slots.OfType<RandomPoolSlot>().Count();
+        int fixedTags = recipe.Slots.OfType<FixedSlot>().Sum(s => s.Tags.Count), images = Document.Meta.Images.Count;
+        var parts = new List<string>();
+        if (cards > 0) parts.Add($"장면 카드 {cards}장");
+        if (axes > 0) parts.Add($"축 {axes}개");
+        if (fixedTags > 0) parts.Add($"고정 태그 {fixedTags}개");
+        if (images > 0) parts.Add($"이미지 {images}장(읽은 내용 · 카드 연결 포함)");
+        if (parts.Count == 0) parts.Add("빈 칸");
+        return $"'{recipe.Name}'의 내용을 비워 새 컨셉처럼 만듭니다 — {string.Join(" · ", parts)}.\n" +
+               "이름 · 분류 · 라벨은 그대로입니다. Ctrl+Z 한 번으로 모두 돌아옵니다.\n" +
+               (Place() >= 0 ? "이대로 저장하면 라이브러리의 이 레시피도 빈 채로 저장됩니다. " : "") +
+               "지금 것을 두고 따로 새로 시작하려면 [＋ 새 컨셉]을 쓰세요.";
+    }
 
     /// <summary>저장 직후: 임시 저장은 이제 필요 없다.</summary>
     private void AfterSaved() => DeleteDraft();

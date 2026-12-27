@@ -49,7 +49,8 @@ internal static partial class Checks
             var llm = workbench.Llm;
             var size = llm.SceneLength;
             Expect("묘사를 물은 길이도 남음(처음 값 자세히)", size == SceneLength.Detailed && three.All(i => Now(workbench, i.Id)?.DescribedAs == SceneLength.Detailed));
-            Expect("자세히: JoyCaption에 구도 · 사람마다 자리를 물음", caption.Asks.All(a => a.User.Contains("Say where each person is in the picture", StringComparison.Ordinal)));
+            Expect("자세히: JoyCaption에 구도 · 사람마다 자리 · 부위별 자세를 물음", caption.Asks.All(a => a.User.Contains("Say where each person is in the picture", StringComparison.Ordinal)
+                && a.User.Contains("describe the pose part by part", StringComparison.Ordinal)) && caption.Asks.All(a => a.MaxTokens == 900));
             try
             {
                 llm.SceneLength = SceneLength.Short;
@@ -63,7 +64,7 @@ internal static partial class Checks
                     stopped = await workbench.ReadImagesAsync(stored, mode, ImagesKind.Story, again: false, new(), new(), job, new Progress<string>(), default, SceneLength.Short), _window);
                 var shortAsks = caption.Asks.Skip(describedBefore).ToList();
                 Expect("묘사만 다시(대사는 그대로) · 짧게로 물음", phases.SequenceEqual([LlmPhase.Caption]) && pages.Asks.Count == readBefore && shortAsks.Count == 3
-                    && shortAsks.All(a => !a.User.Contains("Say where each person is in the picture", StringComparison.Ordinal)), string.Join(", ", phases));
+                    && shortAsks.All(a => !a.User.Contains("Say where each person is in the picture", StringComparison.Ordinal) && a.MaxTokens == 700), string.Join(", ", phases));
                 Expect("짧게로 남음", three.All(i => Now(workbench, i.Id)?.DescribedAs == SceneLength.Short));
             }
             finally { llm.SceneLength = size; }
@@ -174,8 +175,8 @@ internal static partial class Checks
         Expect("장면 문장 길이 세 가지 · 처음은 자세히로 셈", length.Items.Count == 3 && length.SelectedIndex == 1 && sizes.All(z => z == SceneLength.Detailed)
             && Texts().Contains(ReadKindDialog.LengthLabel, StringComparison.Ordinal)
             && length.Items.OfType<string>().SequenceEqual(ReadKindDialog.Lengths.Select(ReadKindDialog.LengthText)), string.Join(" | ", length.Items.OfType<string>()));
-        Expect("길이 글은 실제로 묻는 수", Equals(length.Items[0], "짧게 — 2~3문장 · 60낱말까지(예전 방식)") && Equals(length.Items[1], "자세히 — 3~5문장 · 100낱말까지, 구도 · 위치 · 자세부터(권장)")
-            && Equals(length.Items[2], "아주 자세히 — 4~6문장 · 140낱말까지(프롬프트가 더 길어짐)"));
+        Expect("길이 글은 실제로 묻는 수", Equals(length.Items[0], "짧게 — 2~3문장 · 60낱말까지(예전 방식)") && Equals(length.Items[1], "자세히 — 4~6문장 · 120낱말까지, 구도부터 · 자세는 부위마다(권장)")
+            && Equals(length.Items[2], "아주 자세히 — 5~8문장 · 170낱말까지(프롬프트가 더 길어짐)"));
         await Do("짧게 고르기", () => length.SelectedIndex = 0, dialog);
         Expect("고른 길이로 다시 셈", sizes.LastOrDefault() == SceneLength.Short);
         var joy = JoyBox(dialog);
