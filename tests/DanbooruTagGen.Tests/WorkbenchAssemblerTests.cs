@@ -159,6 +159,94 @@ public class WorkbenchAssemblerTests
         meta.Images.Where(i => names.Contains(i.DisplayName)).Select(i => i.Id).ToHashSet();
 
     [Fact]
+    public void ImagesOnlyOn_SkipsPicturesAnotherCardStillUses()
+    {
+        var meta = ThreePlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        var (a, b) = (meta.Images[0].Id, meta.Images[1].Id);
+        meta.SceneLinks.Add(new SceneLink(0, 0, "a", b));   // b는 a 카드에도 붙였다
+        meta.Images.Add(Image("d", ("sweat", .9f)));          // 어느 카드에도 이어지지 않은 그림
+
+        Assert.Equal([a], WorkbenchAssembler.ImagesOnlyOn(r, meta, [Card(r, "a")]));
+        Assert.Equal(new HashSet<string> { a, b }, WorkbenchAssembler.ImagesOnlyOn(r, meta, [Card(r, "a"), Card(r, "b")]));
+        Assert.Empty(WorkbenchAssembler.ImagesOnlyOn(r, meta, []));
+    }
+
+    [Fact]
+    public void DeleteCardsWithPictures_ResplitsFixedFromTheRest()
+    {
+        var meta = Meta(Image("a", ("beach", .9f)), Image("b", ("sweat", .9f), ("bedroom", .9f)), Image("c", ("sweat", .9f), ("night", .9f)));
+        meta.Settings = meta.Settings with { FixedRatio = 1.0 };   // 모든 그림에 나와야 고정 — a를 빼면 sweat가 고정이 된다
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        Assert.DoesNotContain("sweat", r.Slots.OfType<FixedSlot>().SelectMany(f => f.Tags));
+        Card(r, "c").Tags.Add("sunset");   // 사용자가 넣은 것은 남아야 한다
+        var card = Card(r, "a");
+        var ids = WorkbenchAssembler.ImagesOnlyOn(r, meta, [card]);
+        int at = SceneOf(r).Groups.IndexOf(card);
+        SceneOf(r).Groups.RemoveAt(at);
+        SceneLinks.OnGroupRemoved(meta, 0, at);
+
+        WorkbenchAssembler.ForgetImages(r, meta, ids, Ctx());
+
+        Assert.Equal(["b", "c"], meta.Images.Select(i => i.DisplayName));
+        Assert.Equal(["b", "c"], SceneOf(r).Groups.Select(g => g.Label));
+        Assert.Empty(SceneLinks.Orphans(r, meta));
+        Assert.Contains("sweat", FixedOf(r).Tags);
+        Assert.DoesNotContain("sweat", Card(r, "c").Tags);
+        Assert.Contains("night", Card(r, "c").Tags);
+        Assert.Contains("sunset", Card(r, "c").Tags);
+    }
+
+    [Fact]
+    public void Resplit_DoesNotAddATagTheCardAlreadyHasInAnotherForm()
+    {
+        var meta = ThreePlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        var c = Card(r, "c");
+        c.Tags.Remove("night");
+        c.Tags.Add("(night:1.2)");   // 사용자가 세기를 붙여 둔 같은 태그
+        c.Tags.Add("night_sky");      // 다른 태그 — 열쇠가 다르다
+
+        WorkbenchAssembler.Resplit(r, meta, meta.Settings, Ctx());
+
+        Assert.DoesNotContain("night", Card(r, "c").Tags);
+        Assert.Contains("(night:1.2)", Card(r, "c").Tags);
+        Assert.Equal(1, Card(r, "a").Tags.Count(t => t == "beach"));
+    }
+
+    [Fact]
+    public void ForgetImages_EmptySet_ChangesNothing()
+    {
+        var meta = ThreePlaces();
+        var r = new Recipe();
+        Apply(r, meta, Ctx());
+        Card(r, "a").Tags.Add("sweat");   // 다시 나누면 걷힐 수 있는 모양 — 비면 다시 나누지 않아야 그대로다
+        var before = JsonSerializer.Serialize(r.Slots.Select(s => s switch
+        {
+            FixedSlot f => f.Tags.ToList(),
+            AlternativeSlot a => a.Groups.SelectMany(g => g.Tags).ToList(),
+            RandomPoolSlot p => p.Tags.ToList(),
+            _ => [],
+        }));
+        var placed = meta.AutoPlaced.Count;
+
+        WorkbenchAssembler.ForgetImages(r, meta, new HashSet<string>(), Ctx());
+
+        Assert.Equal(3, meta.Images.Count);
+        Assert.Equal(placed, meta.AutoPlaced.Count);
+        Assert.Equal(before, JsonSerializer.Serialize(r.Slots.Select(s => s switch
+        {
+            FixedSlot f => f.Tags.ToList(),
+            AlternativeSlot a => a.Groups.SelectMany(g => g.Tags).ToList(),
+            RandomPoolSlot p => p.Tags.ToList(),
+            _ => [],
+        })));
+    }
+
+    [Fact]
     public void RemoveImages_TakesTheirCardsToo_AndKeepsTheOthersLinked()
     {
         var meta = ThreePlaces();

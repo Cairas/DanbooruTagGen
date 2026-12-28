@@ -35,10 +35,22 @@ public static class WorkbenchAssembler
             if (newCards && !recipe.Slots.OfType<AlternativeSlot>().Any())
                 recipe.Slots.Insert(AfterLast<FixedSlot>(recipe), new AlternativeSlot { Label = SceneLabel });
             cards = CardsFor(recipe, meta, meta.Images, altOrdinal, newCards);
+            // 카드마다 든 태그의 열쇠를 한 번만 모은다(설계 2026-12-29 AF): 넣을 때마다 그 카드의 태그를 모두 다시 쪼개 견주면 그림 300장에서
+            // 넣기 2만 번 × 카드의 태그 수만큼 돌아 다시 나누기 한 번에 화면이 0.15초 멎었다. 견주는 기준은 AddIfAbsent와 같다.
+            var cardKeys = new Dictionary<AlternativeGroup, HashSet<string>>(ReferenceEqualityComparer.Instance);
             foreach (var p in sceneTags)
+            {
+                var wanted = CandidateKeys.Of(p.Tag).ToList();
                 foreach (var imageId in p.ImageIds)
-                    if (cards.TryGetValue(imageId, out var card) && AddIfAbsent(card.Tags, p.Tag))
-                        record.Add(p.Tag, WorkbenchColumn.Scene, p.Reason);
+                {
+                    if (!cards.TryGetValue(imageId, out var card)) continue;
+                    if (!cardKeys.TryGetValue(card, out var keys)) cardKeys[card] = keys = CandidateKeys.Collect(card.Tags);
+                    if (wanted.Count > 0 && wanted.Any(keys.Contains)) continue;
+                    card.Tags.Add(p.Tag);
+                    keys.UnionWith(wanted);
+                    record.Add(p.Tag, WorkbenchColumn.Scene, p.Reason);
+                }
+            }
         }
         // 장면 태그가 없으면 등급만 넣으려고 카드를 만들지 않는다 — 이미 이어진 카드에만 넣고, 그것도 없으면 고정에.
         AddSafety(recipe, meta, record, meta.Images, () => cards ?? CardsFor(recipe, meta, meta.Images, 0, newCards: false), fixedWhenNoCards: true);
@@ -152,6 +164,31 @@ public static class WorkbenchAssembler
             }
             altOrdinal++;
         }
+        ForgetImages(recipe, meta, imageIds, ctx);
+    }
+
+    /// <summary>이어진 카드가 모두 <paramref name="cards"/> 안에 있는 그림(설계 2026-12-29 AF — 카드를 지우면 그 카드에만 이어진 그림도 뺀다).
+    /// 남는 카드와 함께 쓰는 그림, 어느 카드에도 이어지지 않은 그림은 넣지 않는다.</summary>
+    public static IReadOnlySet<string> ImagesOnlyOn(Recipe recipe, WorkbenchMeta meta, IReadOnlyCollection<AlternativeGroup> cards)
+    {
+        var leaving = cards.ToHashSet(ReferenceEqualityComparer.Instance);
+        var on = new HashSet<string>(StringComparer.Ordinal);
+        var elsewhere = new HashSet<string>(StringComparer.Ordinal);
+        if (leaving.Count == 0) return on;
+        foreach (var link in meta.SceneLinks)
+        {
+            if (SceneLinks.Resolve(recipe, link) is not { } card) continue;
+            (leaving.Contains(card) ? on : elsewhere).Add(link.ImageId);
+        }
+        on.ExceptWith(elsewhere);
+        return on;
+    }
+
+    /// <summary>그림을 분석 기록에서 빼고(이어짐 · 자동 문장 · 함께 두기 포함) 남은 그림으로 다시 나눈다. 카드는 건드리지 않고, 새 카드도 만들지 않는다.
+    /// 뺄 그림이 없으면 아무것도 하지 않는다(다시 나누지 않는다).</summary>
+    public static void ForgetImages(Recipe recipe, WorkbenchMeta meta, IReadOnlySet<string> imageIds, WorkbenchContext ctx)
+    {
+        if (imageIds.Count == 0) return;
         meta.SceneLinks.RemoveAll(l => imageIds.Contains(l.ImageId));
         meta.Images.RemoveAll(i => imageIds.Contains(i.Id));
         meta.AutoSentences.RemoveAll(s => s.ImageId is { } id && imageIds.Contains(id));

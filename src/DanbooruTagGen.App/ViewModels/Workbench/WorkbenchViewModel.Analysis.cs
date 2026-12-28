@@ -503,14 +503,18 @@ public sealed partial class WorkbenchViewModel
         return true;
     }
 
-    /// <summary>[지우기]: 고른 이미지를 분석 기록에서 뺀다(설계 2026-12-26 J — 수백 장도 되돌리기 한 번). 태그와 썸네일 파일은 그대로 — 되돌리기로 살릴 수 있게.</summary>
+    /// <summary>[지우기]: 고른 이미지를 분석 기록에서 빼고 남은 그림으로 고정 태그를 다시 나눈다(설계 2026-12-26 J — 수백 장도 되돌리기 한 번,
+    /// 2026-12-29 AF — 빼고도 다시 나누지 않아 뺀 그림의 몫이 고정에 남았다). 썸네일 파일은 그대로 — 되돌리기로 살릴 수 있게.
+    /// 분석하는 동안에는 하지 않는다(들어오는 결과가 같은 문서를 다시 나눈다).</summary>
     internal void DeleteOrphans(IReadOnlyList<AnalyzedImage> images)
     {
+        if (IsAnalyzing) { StatusText = "분석하는 동안에는 이미지를 지울 수 없습니다. 분석이 끝나거나 멈춘 뒤에 하세요."; return; }
         var ids = images.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         var gone = Document.Meta.Images.Where(i => ids.Contains(i.Id)).ToList();
         if (gone.Count == 0) return;
-        Document.Meta.Images.RemoveAll(i => ids.Contains(i.Id));
-        StatusText = gone.Count == 1 ? $"이미지 '{gone[0].DisplayName}'을(를) 지웠습니다(Ctrl+Z로 되돌리기)." : $"이미지 {gone.Count}장을 지웠습니다(Ctrl+Z로 한 번에 되돌리기).";
+        WorkbenchAssembler.ForgetImages(Document.Recipe, Document.Meta, gone.Select(i => i.Id).ToHashSet(StringComparer.Ordinal), Context);
+        StatusText = (gone.Count == 1 ? $"이미지 '{gone[0].DisplayName}'을(를) 지웠습니다" : $"이미지 {gone.Count}장을 지웠습니다") +
+                     " — 남은 그림으로 고정 태그를 다시 나눴습니다(Ctrl+Z로 한 번에 되돌리기).";
         Commit("이미지 지우기");
     }
 

@@ -109,6 +109,34 @@ internal static partial class Checks
         Expect("떼기 바로 뒤로", State() == detached);
         await Undo("이미지 떼기 되돌리기 한 번");
         Expect("처음 그대로 · 연결 없는 이미지도 처음 수", State() == start && workbench.OrphanCount == orphansBefore, $"{workbench.OrphanCount}");
+
+        // 카드 지우기 = 그림째 빼기(설계 2026-12-29 AF): 그 카드에만 이어진 그림도 빠지고 고정을 다시 나눈다. 분석 중이면 그림은 남긴다.
+        var ten = Indexes().Take(10).ToList();
+        IReadOnlySet<string> Only(IEnumerable<int> indexes) => WorkbenchAssembler.ImagesOnlyOn(workbench.Document.Recipe, workbench.Document.Meta, indexes.Select(g => Slot().Groups[g]).ToList());
+        var leaving = Only(ten);
+        int imagesNow = workbench.Document.Meta.Images.Count;
+        await Do($"그림이 이어진 카드 {ten.Count}장 지우기(그림 {imagesNow}장)", () => workbench.DeleteCards(Bundle().SlotIndex, Bundle().AltOrdinal, ten), _window);
+        Expect("그 카드에만 이어진 그림이 함께 빠짐 · 연결 없는 이미지는 그대로", leaving.Count > 0 && workbench.Document.Meta.Images.Count == imagesNow - leaving.Count
+            && workbench.Document.Meta.Images.All(i => !leaving.Contains(i.Id)) && workbench.OrphanCount == orphansBefore, $"{leaving.Count} · {workbench.Document.Meta.Images.Count} · {workbench.OrphanCount}");
+        Expect("알림에 뺀 그림 수 · 다시 나눔 · 되돌리기", workbench.StatusText.Contains($"이어진 그림 {leaving.Count}장과 함께 지웠습니다", StringComparison.Ordinal)
+            && workbench.StatusText.Contains("다시 나눴습니다", StringComparison.Ordinal) && workbench.StatusText.Contains("Ctrl+Z", StringComparison.Ordinal), workbench.StatusText);
+        await Undo("카드 지우기 되돌리기 한 번");
+        Expect("카드 · 그림 · 고정이 처음 그대로", State() == start);
+
+        workbench.IsAnalyzing = true;
+        try { await Do($"분석 중 카드 {ten.Count}장 지우기", () => workbench.DeleteCards(Bundle().SlotIndex, Bundle().AltOrdinal, ten), _window); }
+        finally { workbench.IsAnalyzing = false; }
+        Expect("분석 중이면 그림은 남아 연결 없는 이미지로 · 알림", workbench.Document.Meta.Images.Count == imagesNow && workbench.OrphanCount == orphansBefore + leaving.Count
+            && workbench.StatusText.Contains(WorkbenchViewModel.KeptWhileAnalyzing.Trim(), StringComparison.Ordinal), workbench.StatusText);
+        await Undo("분석 중 지우기 되돌리기");
+        Expect("되돌리면 처음 그대로", State() == start);
+
+        var bundleOnly = Only(Enumerable.Range(0, Slot().Groups.Count));
+        await Do($"[묶음 지우기](카드 {Slot().Groups.Count}장)", () => workbench.DeleteSlot(Bundle().SlotIndex), _window);
+        Expect("묶음에만 이어진 그림이 함께 빠짐", workbench.Document.Meta.Images.Count == imagesNow - bundleOnly.Count && workbench.StatusText.Contains($"이어진 그림 {bundleOnly.Count}장과 함께", StringComparison.Ordinal),
+            $"{bundleOnly.Count} · {workbench.Document.Meta.Images.Count} · {workbench.StatusText}");
+        await Undo("묶음 지우기 되돌리기");
+        Expect("묶음 · 그림이 처음 그대로", State() == start);
         await Do("고르기 끝", () => { Bundle().UnpickAllCommand.Execute(null); Bundle().IsPicking = false; }, _window);
     }
 }

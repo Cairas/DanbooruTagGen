@@ -693,12 +693,13 @@ public sealed partial class WorkbenchViewModel
         var recipe = Document.Recipe;
         if (slotIndex < 0 || slotIndex >= recipe.Slots.Count) return;
         var slot = recipe.Slots[slotIndex];
+        var images = slot is AlternativeSlot bundle ? PicturesOf(bundle.Groups) : new HashSet<string>();
         if (slot is AlternativeSlot)
             SceneLinks.OnBundleRemoved(Document.Meta, recipe.Slots.Take(slotIndex).OfType<AlternativeSlot>().Count());
         Document.Meta.LocalCopyOrigins.Remove(slot.Label);
         recipe.Slots.RemoveAt(slotIndex);
         ShiftViewState(slotIndex, -1);
-        StatusText = $"'{slot.Label}'을(를) 지웠습니다(Ctrl+Z로 되돌릴 수 있습니다).";
+        StatusText = $"'{slot.Label}'을(를)" + ForgetPictures(images);
         Commit("슬롯 지우기");
     }
 
@@ -800,20 +801,37 @@ public sealed partial class WorkbenchViewModel
         Commit("장면 복제");
     }
 
-    /// <summary>카드들을 한 번에 지운다(되돌리기 한 번). 뒤 번호부터 지워야 앞 번호가 밀리지 않는다.</summary>
+    /// <summary>카드들을 한 번에 지운다(되돌리기 한 번). 뒤 번호부터 지워야 앞 번호가 밀리지 않는다.
+    /// 그 카드에만 이어진 그림도 빼고 남은 그림으로 고정 태그를 다시 나눈다(설계 2026-12-29 AF — 그림으로 만든 장면은 그림째 뺀다).</summary>
     internal void DeleteCards(int slotIndex, int altOrdinal, IReadOnlyList<int> groupIndexes)
     {
         if (groupIndexes.Count == 0) return;
         var slot = (AlternativeSlot)Document.Recipe.Slots[slotIndex];
         var what = groupIndexes.Count == 1 ? $"장면 '{slot.Groups[groupIndexes[0]].Label}'을(를)" : $"장면 {groupIndexes.Count}장을";
+        var images = PicturesOf(groupIndexes.Select(g => slot.Groups[g]).ToList());
         foreach (int g in groupIndexes.OrderDescending())
         {
             slot.Groups.RemoveAt(g);
             SceneLinks.OnGroupRemoved(Document.Meta, altOrdinal, g);
         }
         _expandedRows.Clear();
-        StatusText = $"{what} 지웠습니다(Ctrl+Z로 되돌릴 수 있습니다).";
+        StatusText = what + ForgetPictures(images);
         Commit("장면 지우기");
+    }
+
+    /// <summary>지울 카드에만 이어진 그림(분석하는 동안에는 빼지 않는다 — 들어오는 결과가 같은 문서를 다시 나눈다).</summary>
+    private IReadOnlySet<string> PicturesOf(IReadOnlyCollection<AlternativeGroup> cards) =>
+        WorkbenchAssembler.ImagesOnlyOn(Document.Recipe, Document.Meta, cards);
+
+    internal const string KeptWhileAnalyzing = " 분석 중이라 그림은 연결 없는 이미지로 남겼습니다(분석이 끝난 뒤 [연결 없는 이미지]에서 뺄 수 있습니다).";
+
+    /// <summary>카드를 지운 뒤: 그 카드에만 이어졌던 그림을 빼고 다시 나눈다. 상태 줄의 뒷말(" 지웠습니다 …")을 돌려준다.</summary>
+    private string ForgetPictures(IReadOnlySet<string> images)
+    {
+        if (images.Count == 0) return " 지웠습니다(Ctrl+Z로 되돌릴 수 있습니다).";
+        if (IsAnalyzing) return " 지웠습니다(Ctrl+Z로 되돌릴 수 있습니다)." + KeptWhileAnalyzing;
+        WorkbenchAssembler.ForgetImages(Document.Recipe, Document.Meta, images, Context);
+        return $" 이어진 그림 {images.Count}장과 함께 지웠습니다 — 남은 그림으로 고정 태그를 다시 나눴습니다(Ctrl+Z로 한 번에 되돌리기).";
     }
 
     /// <summary>[+ 빈 장면]: 고른 묶음(없으면 첫 묶음, 그것도 없으면 새 묶음)에 빈 카드를 더한다.</summary>
