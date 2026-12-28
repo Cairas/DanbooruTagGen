@@ -337,4 +337,10 @@ public class ClothingWordsTests
         Assert.Equal(["cap"], ClothingWords.Found("She adjusts her cap."));
         Assert.Equal(["baseball cap"], ClothingWords.Found("She tips the baseball cap back."));
     }
+
+    // 옷 절 뒤의 "her hands rest …"는 새 절이다 — 옷 절만 덜고 그 절을 남긴다(2026-12-28 AC).
+    [Theory]
+    [InlineData("She is wearing a red dress, and her hands rest on her thighs.", "Her hands rest on her thighs.")]
+    [InlineData("She is wearing a white shirt, and her legs dangle off the bed.", "Her legs dangle off the bed.")]
+    public void Strip_HerPartClauseAfter(string en, string expected) => Assert.Equal(expected, ClothingWords.Strip(en));
 }

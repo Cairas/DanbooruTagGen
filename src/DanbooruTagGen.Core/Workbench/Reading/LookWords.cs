@@ -58,10 +58,26 @@ public static partial class LookWords
 
     private const string BodyNoun = @"(?:figure|build|body|frame|physique)\b";
 
+    // 그녀를 두고 말한 체형("She is slender") — small · tiny · tall · thick · lean은 체형 말고도 쓰여("She is small compared to the man") 보지 않는다(2026-12-28 AC).
+    private const string SureBody = "(?:curvy|curvaceous|slender|slim|petite|voluptuous|muscular|athletic|toned|plump|chubby|busty|lithe|willowy|shapely|buxom)";
+    private const string SheSubj = @"(?:she|(?:the|this)\s+(?:[a-z-]+\s+){0,2}?(?:woman|girl|lady))";
+    private const string SheIsLead = SheSubj + @"\s+(?:is|was|looks|appears|seems)\s+(?:(?:very|quite|rather|incredibly|extremely|slightly)\s+){0,2}";
+
     // 점(mole)은 몸 어디에 있다고 써 있을 때만 생김새로 본다("the mole on the wall map"은 아니다).
     private const string MoleSpot =
         @"\s+(?:under|below|beneath|above|on|near|beside|by)\s+(?:her\s+)?(?:(?:left|right)\s+)?" +
         @"(?:eye|lips?|mouth|chin|cheek|breast|nose|shoulder|neck|thigh|chest|collarbone|back)\b";
+
+    // 살갗 · 체형 — with 목록 앞에 서면 그 목록은 그녀의 것이다(StripHasAt, 2026-12-28 AC).
+    private const string SkinItem = @"(?:an?\s+)?" + SkinAdj + @"(?:[\s,-]+" + SkinAdj + @")*[\s-]+(?:skin|complexion)\b";
+    private const string BodyItem = @"(?:an?\s+)?" + BodyAdj + @"(?:(?:\s*,\s*|\s+and\s+|\s+)" + BodyAdj + @")*\s+" + BodyNoun;
+
+    // 주근깨 · 태닝 자국이 있는 자리("freckles across her nose", "tan lines from a bikini")는 그 생김새와 한 덩어리다 — 자리만 남으면 앞 생김새에 붙는다.
+    private const string FacePart = "(?:cheeks|nose|face|shoulders|chest|body|arms|back|skin)";
+    private const string FreckleSpot =
+        @"(?:\s+(?:(?:scattered|sprinkled|dusted|spread)\s+)?(?:on|across|over|along|dotting)\s+(?:her\s+)?" + FacePart + @"(?:\s+and\s+(?:her\s+)?" + FacePart + @")?\b)?";
+    private const string TanSpot =
+        @"(?:\s+from\s+(?:an?\s+|her\s+)?(?:bikini|swimsuit|one-piece|swimwear|bra|tank\s+top)(?:\s+(?:top|bottoms?|straps?))?\b)?";
 
     private const string Item =
         @"(?:her\s+)?(?:" +
@@ -69,16 +85,16 @@ public static partial class LookWords
         @"|hair" + HairTie +   // 꾸밈말 없는 머리는 묶은 모양이 따라올 때만 지운다
         @"|(?:an?\s+|two\s+)?" + StyleMod + StyleNoun + @"\b" +
         @"|" + LookSeq + @"[\s-]+eyes\b" +
-        @"|(?:an?\s+)?" + SkinAdj + @"(?:[\s,-]+" + SkinAdj + @")*[\s-]+(?:skin|complexion)\b" +
+        @"|" + SkinItem +
         @"|heterochromia\b|(?:one|the\s+other|another)\s+" + Colour + @"(?:[\s-]+eye)?\b" +
         @"|(?:an?\s+)?(?:(?:small|tiny|little|single)\s+)?beauty\s+mark(?:" + MoleSpot + @")?\b|(?:an?\s+)?(?:(?:small|tiny|little|single)\s+)?mole" + MoleSpot +
-        @"|tan\s?lines\b|an?\s+(?:deep\s+|dark\s+|light\s+)?tan\b" +
+        @"|tan\s?lines\b" + TanSpot + @"|an?\s+(?:deep\s+|dark\s+|light\s+)?tan\b" +
         @"|(?:a\s+pair\s+of\s+)?(?:(?:" + ColourWord + @"|small|large|big|long)\s+)*" + EarKind + @"[\s-]+ears\b" +
         @"|(?:an?\s+|two\s+|nine\s+|multiple\s+)?(?:(?:" + ColourWord + @"|small|large|big|long|thin|swishing|curled)\s+)*" + TailKind + @"[\s-]+tails?\b" +
         @"|(?:(?:a\s+pair\s+of|two|small|large|big|curved|curling|demon|devil|dragon|oni|goat|ram|sheep|" + ColourWord + @")\s+)*horns\b" +
         @"|(?:(?:a\s+pair\s+of|small|large|big|demon|demonic|devil|angel|angelic|bat|dragon|fairy|feathered|feathery|butterfly|" + ColourWord + @")\s+)*wings\b" +
-        @"|(?:a\s+few\s+|light\s+|faint\s+)?freckles\b" +
-        @"|(?:an?\s+)?" + BodyAdj + @"(?:(?:\s*,\s*|\s+and\s+|\s+)" + BodyAdj + @")*\s+" + BodyNoun +
+        @"|(?:a\s+(?:light\s+|faint\s+)?(?:dusting|smattering|sprinkling|sprinkle|scattering)\s+of\s+|a\s+few\s+|light\s+|faint\s+)?freckles\b" + FreckleSpot +
+        @"|" + BodyItem +
         ")";
 
     private const string Link = @"(?:\s*,\s*(?:and\s+)?|\s+and\s+)";
@@ -270,6 +286,7 @@ public static partial class LookWords
         @"|\bhorn(?:s|ed)\b|\bwing(?:s|ed)\b|\bfreckle[sd]?\b" +
         @"|\b(?:blonde?|brunette|redhead(?:ed)?|red-headed)\b|\b(?:elf|elven|elfin|half-elf)\b" +
         @"|\b(?:busty|buxom|curvy|curvaceous|voluptuous|petite)\b|\b" + BodyAdj + @"\s+" + BodyNoun +
+        @"|(?<=\b" + SheIsLead + @")(?:slender|slim|lithe|willowy|shapely|muscular|athletic|toned|plump|chubby)\b" +
         @"|\b(?:hair|eyes|skin)\s+(?:is|are|was|were|looks?|appears?|seems?)\s+(?:an?\s+)?(?:" + PredFill + @"[\s-]+){0,3}(?:" + Look + "|" + SkinAdj + @")\b" +
         @"|\b(?:body|figure|build|physique)\s+(?:is|are|was|were|looks?|appears?|seems?)\s+(?:an?\s+)?(?:(?:very|quite|rather|incredibly|extremely|slightly)\s+){0,2}" + BodyAdj + @"\b",
         RegexOptions.IgnoreCase)]
@@ -327,6 +344,7 @@ public static partial class LookWords
         text = LookNoun().Replace(text, m => Article(m.Groups["art"].Value, "woman") + " woman");
         text = AdjNearWoman().Replace(text, m => DropAdjs(m, text));
         text = AdjFarWoman().Replace(text, m => DropAdjs(m, text));
+        text = SheIsBody().Replace(text, SheIsBodyReplacement);
         text = StripHas(text, breastSize);
         // has 목록("She has small breasts and pale skin.")을 먼저 본다 — 크기 말을 먼저 지우면 목록이 생김새로 보이지 않는다.
         if (breastSize)
@@ -377,7 +395,8 @@ public static partial class LookWords
         if (AboutMan(before, m.Groups["w"].Index)) return m.Value;
         string lead = m.Groups["lead"].Value, with = m.Groups["w"].Value;
         if (lead.Length == 0 && CreatureRightBefore().IsMatch(Tail(before, before.Length)) && !RoleCreatureRightBefore().IsMatch(Tail(before, before.Length))) return m.Value;
-        if (m.Groups["and"].Success) return lead + with;
+        // "with long hair and holds a cup": and 뒤가 동사 · 새 절이면 with 목록이 통째로 빠진다 — with만 남기면 "with holds"가 된다.
+        if (m.Groups["and"].Success) return VerbOrClause(m.Result("$'")) ? lead + m.Groups["and"].Value : lead + with;
         string items = m.Groups["items"].Value.TrimEnd();
         var next = NextWord(m.Result("$'"));
         bool hair = HairAtEnd().IsMatch(items), eyes = items.EndsWith("eyes", StringComparison.OrdinalIgnoreCase);
@@ -388,6 +407,8 @@ public static partial class LookWords
         if (m.Groups["trail"].Success) return lead.Length > 0 ? " " : ",";
         return "";
     }
+
+    private static bool VerbOrClause(string rest) => NextWord(rest) is { } w && Verbs.Contains(w) || ClauseStart().IsMatch(rest.TrimStart());
 
     private static string DropAdjs(Match m, string text)
     {
@@ -478,7 +499,10 @@ public static partial class LookWords
 
     // 목록이 끝나고 새 절이 시작하는 곳("…, and her eyes are green", "… and the man holds her").
     [GeneratedRegex(@"^(?:(?:she|he|they|it|his|while|as|but|so|then|where|when|although|though)\b|(?:the|a)\s+man\s+(?:[a-z]+s|is|was)\b|" +
-        @"her\s+(?:[a-z-]+\s+){1,3}(?:is|are|was|were|has|have|looks?|seems?|appears?|falls?|hangs?|flows?|frames?|spills?|cascades?)\b)", RegexOptions.IgnoreCase)]
+        @"her\s+(?:[a-z-]+\s+){1,3}(?:is|are|was|were|has|have|looks?|seems?|appears?|falls?|hangs?|flows?|frames?|spills?|cascades?|" +
+        // 손 · 다리가 하는 일("…, and her hands rest on her thighs") — 목록의 한 조각으로 읽으면 "She has her hands rest …"가 된다(2026-12-28 AC)
+        @"rests?|lie|lies|press(?:es)?|grips?|holds?|clings?|covers?|reach(?:es)?|dangles?|spreads?|curls?|wraps?|clutch(?:es)?|cups?|" +
+        @"touch(?:es)?|grabs?|rubs?|squeezes?|trembles?|shakes?|bounces?|sways?|jiggles?|glistens?|shines?|sparkles?|remains?|stays?|sits?|parts?)\b)", RegexOptions.IgnoreCase)]
     private static partial Regex ClauseStart();
 
     private static readonly HashSet<string> Verbs = new(StringComparer.OrdinalIgnoreCase)
@@ -532,11 +556,23 @@ public static partial class LookWords
         int last = regionEnd;
         while (last > pos && char.IsWhiteSpace(text[last - 1])) last--;
         parts.Add(new(pos, last));
+        // "a slender figure with large breasts": 살갗 · 체형 뒤의 with 목록은 그녀의 것이다 — 생김새를 따로 떼어 덜고 목록은 has 뒤에 남긴다(2026-12-28 AC).
+        // with의 목적어는 새 절이 아니다("with her legs spread wide").
+        var withObject = new HashSet<int>();
+        for (int i = 0; i < parts.Count; i++)
+        {
+            if (Of(text, parts[i]).IndexOf(" with ", StringComparison.OrdinalIgnoreCase) < 0 || LookWith().Match(Of(text, parts[i])) is not { Success: true } lw) continue;
+            int cut = parts[i].Start + lw.Groups["look"].Length, rest = parts[i].Start + lw.Length;
+            seps.Insert(i, new(cut, rest));
+            parts.Insert(i + 1, new(rest, parts[i].End));
+            parts[i] = new(parts[i].Start, cut);
+            withObject.Add(rest);
+        }
         if (VerbStart(Of(text, parts[0]))) return text;
 
         int k = parts.Count;
         for (int i = 1; i < parts.Count; i++)
-            if (VerbStart(Of(text, parts[i])) || ClauseStart().IsMatch(Of(text, parts[i]))) { k = i; break; }
+            if (!withObject.Contains(parts[i].Start) && (VerbStart(Of(text, parts[i])) || ClauseStart().IsMatch(Of(text, parts[i])))) { k = i; break; }
 
         var groups = new List<(Span Span, bool Look)>();
         for (int i = 0; i < k; i++)
@@ -545,14 +581,22 @@ public static partial class LookWords
             while (i + 1 < k && AdjOnly().IsMatch(Of(text, parts[i]))) i++;
             var span = new Span(parts[first].Start, parts[i].End);
             var piece = Of(text, span);
-            bool look = (breast ? LookPartB() : LookPart()).IsMatch(piece) || RelStart().IsMatch(piece) && groups.Count > 0 && groups[^1].Look;
+            bool look = IsLookPart(piece, breast) || RelStart().IsMatch(piece) && groups.Count > 0 && groups[^1].Look;
+            // "freckles on her cheeks and nose": and로 끊긴 짧은 뒤 조각까지 생김새의 자리다 — 생김새 뒤의 짧은 조각만 본다(조각마다 묻기엔 LookPart가 무겁다).
+            while (look && i + 1 < k && Of(text, parts[i + 1]).Trim().Split(' ').Length <= 2 && IsLookPart(text[span.Start..parts[i + 1].End], breast))
+                span = new(span.Start, parts[++i].End);
             groups.Add((span, look));
         }
         if (!groups.Any(g => g.Look)) return text;
 
         int objEnd = parts[k - 1].End;
         if (groups.Any(g => !g.Look))
-            return text[..objStart] + JoinList(groups.Where(g => !g.Look).Select(g => Of(text, g.Span)).ToList()) + text[objEnd..];
+        {
+            var kept = groups.Where(g => !g.Look).Select(g => Of(text, g.Span)).ToList();
+            // ", with large breasts": 앞 생김새를 덜면 with가 has 바로 뒤에 선다("She has with …").
+            if (WithLead().Match(kept[0]) is { Success: true } wl) kept[0] = kept[0][wl.Length..];
+            return text[..objStart] + JoinList(kept) + text[objEnd..];
+        }
         if (k == parts.Count) return text[..m.Index] + text[objEnd..];
 
         var sep = seps[k - 1];
@@ -565,6 +609,14 @@ public static partial class LookWords
         if (and) return text[..m.Index] + text[sep.Start..];                                                                 // "She kneels, smiling …"
         return text[..hasAt] + (NextWord(nextText)!.EndsWith("ing", StringComparison.OrdinalIgnoreCase) ? "is " : "") + text[next.Start..];
     }
+
+    private static bool IsLookPart(string piece, bool breast) => (breast ? LookPartB() : LookPart()).IsMatch(piece);
+
+    [GeneratedRegex("(?<look>" + PartLead + "(?:" + SkinItem + "|" + BodyItem + @"))\s+with\s+(?=[a-z])", RegexOptions.IgnoreCase)]
+    private static partial Regex LookWith();
+
+    [GeneratedRegex(@"^with\s+", RegexOptions.IgnoreCase)]
+    private static partial Regex WithLead();
 
     private static string JoinList(List<string> items) => items.Count switch
     {
@@ -653,18 +705,54 @@ public static partial class LookWords
         var looks = segs.Select(x => (body ? BodyPred() : PredLook()).IsMatch(x.Text.Trim())).ToList();
         if (!looks.Contains(true)) return m.Value;
         if (!looks.Contains(false)) return Dropped();
-        // "Her hair is long and flows down her back" → "Her hair flows down her back": 앞의 생김새만 덜고 동작은 그 머리의 것으로
         int first = looks.IndexOf(false);
-        if (first > 0 && looks.Take(first).All(l => l) && PartAction(segs[first].Text))
+        bool lead = first > 0;   // first는 처음 생김새가 아닌 조각 — 그 앞은 모두 생김새다
+        // "Her body is slender, with large breasts and a narrow waist" → "She has large breasts and a narrow waist": 체형 · 살갗 술어 뒤의 with 목록은 그녀의 것이다(2026-12-28 AC)
+        if (lead && m.Groups["n"].Value.ToLowerInvariant() is not ("hair" or "eyes") && WithLead().Match(segs[first].Text) is { Success: true } wl)
+            return m.Groups["lead"].Value + Owner(m.Groups["subj"].Value) + " has " + pred[(segs[first].Start + wl.Length)..] + after;
+        // "Her hair is long and flows down her back" → "Her hair flows down her back": 앞의 생김새만 덜고 동작은 그 머리의 것으로
+        if (lead && PartAction(segs[first].Text))
             return m.Groups["lead"].Value + m.Groups["subj"].Value + " " + m.Groups["n"].Value + " " + pred[segs[first].Start..] + after;
         // "Her hair is long and silver, falling over her shoulders" → "Her hair is falling over her shoulders": -ing 구는 is 뒤에 그대로 선다(looks · seems 뒤는 아니다)
-        if (first > 0 && looks.Take(first).All(l => l) && Participle(segs[first].Text) && m.Groups["v"].Value.ToLowerInvariant() is "is" or "are" or "was" or "were")
+        if (lead && Participle(segs[first].Text) && m.Groups["v"].Value.ToLowerInvariant() is "is" or "are" or "was" or "were")
             return m.Value[..(m.Groups["pred"].Index - m.Index)] + pred[segs[first].Start..] + after;
         // 남는 조각이 꾸밈말이 아니라 긴 말 · 동작이면 다시 짜지 않는다 — Found가 짚는다.
         var kept = segs.Where((_, i) => !looks[i]).Select(x => x.Text.Trim()).ToList();
         if (kept.Any(p => p.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 3 || PartAction(p) || !StateStart().IsMatch(p))) return m.Value;
         return m.Value[..(m.Groups["pred"].Index - m.Index)] + JoinList(kept) + after;
     }
+
+    [GeneratedRegex(@"(?<=(?:^|[.!?;]\s+))(?<subj>" + SheSubj + @")\s+(?:is|was|looks|appears|seems)\s+(?:(?:very|quite|rather|incredibly|extremely|slightly)\s+){0,2}" +
+        SureBody + @"(?:(?:\s*,\s*|\s+and\s+)(?:(?:very|quite|rather)\s+)?" + SureBody + @")*\b(?<rest>[^.!?;]*)", RegexOptions.IgnoreCase)]
+    private static partial Regex SheIsBody();
+
+    [GeneratedRegex(@"^\s*,?\s*(?<w>with|and)\s+", RegexOptions.IgnoreCase)]
+    private static partial Regex SheIsNext();
+
+    [GeneratedRegex(@"^\s*,\s*", RegexOptions.IgnoreCase)]
+    private static partial Regex CommaLead();
+
+    // "She is slender with large breasts" → "She has large breasts" · "… and kneels" → "She kneels" · "…, standing" → "She is standing". 다른 꼴은 그대로(Found가 짚는다).
+    private static string SheIsBodyReplacement(Match m)
+    {
+        string subj = m.Groups["subj"].Value, rest = m.Groups["rest"].Value;
+        if (rest.Trim().Length == 0) return "";
+        if (SheIsNext().Match(rest) is { Success: true } next)
+        {
+            var after = rest[next.Length..];
+            if (next.Groups["w"].Value.Equals("with", StringComparison.OrdinalIgnoreCase)) return subj + " has " + after;
+            if (ClauseStart().IsMatch(after)) return Capital(after);
+            return NextWord(after) is { } v && Verbs.Contains(v) ? subj + " " + after : m.Value;
+        }
+        if (CommaLead().Match(rest) is { Success: true } comma && NextWord(rest[comma.Length..]) is { } ing
+            && ing.EndsWith("ing", StringComparison.OrdinalIgnoreCase) && !AdjWordOnly().IsMatch(ing))
+            return subj + " is " + rest[comma.Length..];
+        return m.Value;
+    }
+
+    // "Her" → "She", "the woman's" → "the woman" — 술어를 has 절로 다시 짤 때의 주어.
+    private static string Owner(string subj) =>
+        !subj.Equals("her", StringComparison.OrdinalIgnoreCase) ? subj[..^2] : char.IsUpper(subj[0]) ? "She" : "she";
 
     // "She wears her hair in a messy bun."
     [GeneratedRegex(@"(?:(?<lead>\s*,\s*(?:and\s+)?|\s+and\s+)|(?<=(?:^|[.!?;]\s+))(?<subj>she)\s+)(?:wears|keeps|styles)\s+her\s+hair\s+" +

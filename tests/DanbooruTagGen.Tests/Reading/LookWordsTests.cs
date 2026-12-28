@@ -365,4 +365,90 @@ public class LookWordsTests
         Assert.True(LookWords.Has("Her heterochromatic gaze meets the viewer."));
         Assert.True(LookWords.Has("She spreads her wings wide."));
     }
+
+    // "has [체형 · 살갗] with [목록]": 체형 · 살갗만 덜고 목록은 그녀의 것으로 has 뒤에 남긴다. 목록 뒤의 다른 절 · 동사는 그대로(2026-12-28 AC).
+    [Theory]
+    [InlineData("She has a slender figure with large breasts.", "She has large breasts.")]
+    [InlineData("She has a curvy figure with large breasts and wide hips.", "She has large breasts and wide hips.")]
+    [InlineData("She has a petite frame with small breasts and a narrow waist.", "She has small breasts and a narrow waist.")]
+    [InlineData("She has an hourglass figure with ample breasts, and she smiles at the viewer.", "She has ample breasts, and she smiles at the viewer.")]
+    [InlineData("She has a slim body with large breasts and is kneeling on the bed.", "She has large breasts and is kneeling on the bed.")]
+    [InlineData("She has a slender figure, with large breasts and wide hips.", "She has large breasts and wide hips.")]
+    [InlineData("The woman has a curvy body with big breasts and thick thighs.", "The woman has big breasts and thick thighs.")]
+    [InlineData("She has a slender figure with a tattoo on her thigh.", "She has a tattoo on her thigh.")]
+    [InlineData("She has fair skin with a rosy blush on her cheeks.", "She has a rosy blush on her cheeks.")]
+    [InlineData("The woman, who has a slender figure with large breasts, kneels on the bed.", "The woman, who has large breasts, kneels on the bed.")]
+    [InlineData("She kneels on the bed and has a curvy figure with wide hips.", "She kneels on the bed and has wide hips.")]
+    [InlineData("She has a toned, athletic build with defined abs.", "She has defined abs.")]
+    [InlineData("She has a slender figure with large breasts, and her hands rest on her thighs.", "She has large breasts, and her hands rest on her thighs.")]
+    [InlineData("She has smooth, fair skin with a slight blush.", "She has a slight blush.")]
+    [InlineData("She has a slender body with her legs spread wide.", "She has her legs spread wide.")]
+    [InlineData("Her body is slender, with large breasts and a narrow waist.", "She has large breasts and a narrow waist.")]
+    [InlineData("Her figure is curvy, with wide hips and a narrow waist.", "She has wide hips and a narrow waist.")]
+    [InlineData("She kneels. The woman's body is petite, with small breasts.", "She kneels. The woman has small breasts.")]
+    [InlineData("She has pale skin with freckles on her cheeks.", "")]
+    [InlineData("She has freckles on her cheeks and nose.", "")]
+    [InlineData("She has pale skin, with a light dusting of freckles across her nose.", "")]
+    [InlineData("She has tanned skin with tan lines from a bikini.", "")]
+    [InlineData("She sits on the bed with long blonde hair and holds a cup.", "She sits on the bed and holds a cup.")]
+    [InlineData("A woman with blue eyes and sparkling earrings smiles.", "A woman with sparkling earrings smiles.")]
+    // 목록 뒤의 "her hands rest …", "her eyes are closed"는 새 절이다 — 목록의 한 조각으로 읽어 "She has her hands rest …"가 되던 것
+    [InlineData("She has long blonde hair, and her hands rest on her knees.", "Her hands rest on her knees.")]
+    [InlineData("She has blue eyes, and her cheeks remain flushed.", "Her cheeks remain flushed.")]
+    [InlineData("She sits with long blonde hair and her eyes are closed.", "She sits and her eyes are closed.")]
+    [InlineData("She has a slender figure with her arms raised above her head.", "She has her arms raised above her head.")]
+    public void Strip_BodyWithList(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en));
+
+    [Theory]
+    [InlineData("She has a curvy figure with large breasts and wide hips.", "She has wide hips.")]
+    [InlineData("She has a slim body with large breasts and is kneeling on the bed.", "She is kneeling on the bed.")]
+    [InlineData("She has a slender figure, with large breasts and wide hips.", "She has wide hips.")]
+    [InlineData("She has a slender figure with large breasts, and her hands rest on her thighs.", "Her hands rest on her thighs.")]
+    [InlineData("The woman has a curvy body with big breasts and thick thighs.", "The woman has thick thighs.")]
+    [InlineData("Her body is slender, with large breasts and a narrow waist.", "She has a narrow waist.")]
+    public void Strip_BodyWithList_BreastSize(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en, breastSize: true));
+
+    // with 앞이 생김새가 아니거나(목걸이 · 문신), 남자 것이거나, 머리 · 눈(with 뒤가 그 머리 · 눈을 꾸민다)이면 그대로.
+    [Theory]
+    [InlineData("She has a necklace with a heart pendant.")]
+    [InlineData("She has a tattoo with a rose design on her arm.")]
+    [InlineData("The man has a muscular build with broad shoulders.")]
+    [InlineData("His body is lean, with broad shoulders.")]
+    [InlineData("She has long blonde hair with a red ribbon tied in it.")]
+    [InlineData("She has green eyes with flecks of gold.")]
+    [InlineData("Her eyes are blue, with flecks of gold.")]
+    public void Strip_LeavesOtherWithLists(string en) => Assert.Equal(en, LookWords.Strip(en));
+
+    // "She is slender …": 그녀를 두고 말한 체형 — 체형만 덜고 뒤의 with 목록 · 동사 · 절은 남긴다. small · tall · thick처럼 체형 말고도 쓰는 말은 보지 않는다(2026-12-28 AC).
+    [Theory]
+    [InlineData("She is slender with large breasts.", "She has large breasts.")]
+    [InlineData("She is petite and curvy.", "")]
+    [InlineData("She is slender and kneels on the bed.", "She kneels on the bed.")]
+    [InlineData("She is slim, with small breasts and long legs.", "She has small breasts and long legs.")]
+    [InlineData("She is curvy and has large breasts.", "She has large breasts.")]
+    [InlineData("She is athletic and toned, standing by the window.", "She is standing by the window.")]
+    [InlineData("She kneels on the bed. She is very slender.", "She kneels on the bed.")]
+    [InlineData("The young woman is slender, and her breasts are small.", "Her breasts are small.")]
+    [InlineData("She is slender with long blonde hair.", "")]
+    public void Strip_SheIsBody(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en));
+
+    [Fact]
+    public void Strip_SheIsBody_BreastSize() => Assert.Equal("", LookWords.Strip("She is slender with large breasts.", breastSize: true));
+
+    [Theory]
+    [InlineData("She is small compared to the man.")]
+    [InlineData("She is tall and smiles.")]
+    [InlineData("He is muscular and kneels.")]
+    [InlineData("The man is athletic, with broad shoulders.")]
+    [InlineData("She looks slender in the dress.")]
+    [InlineData("She is slender as a reed in the wind.")]
+    [InlineData("He likes that she is slender.")]
+    public void Strip_SheIsBody_LeavesTheRest(string en) => Assert.Equal(en, LookWords.Strip(en));
+
+    [Theory]
+    [InlineData("She looks slender in the dress.", true)]
+    [InlineData("The woman is athletic.", true)]
+    [InlineData("Her fingers are slender.", false)]
+    [InlineData("He is muscular.", false)]
+    public void Found_SheIsBody(string en, bool has) => Assert.Equal(has, LookWords.Has(en));
 }
