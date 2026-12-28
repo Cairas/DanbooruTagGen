@@ -8,9 +8,18 @@ namespace DanbooruTagGen.Core.Workbench.Reading;
 /// 남자 쪽 생김새는 건드리지 않는다(상대가 어떤 사람인지가 컨셉일 수 있다). 젖은 머리 · 감은 눈 같은 상태는 생김새가 아니다.</summary>
 public static partial class LookWords
 {
-    internal const string Colour =
+    // 두 낱말 색의 앞 낱말("jet black", "dirty blonde")은 색과 한 덩어리다 — 따로 두면 상태 말로 남아 "her dirty hair"가 된다(2026-12-28 X).
+    private const string ColourLead =
+        "(?:jet|snow|ice|sky|baby|steel|pastel|neon|electric|bubblegum|strawberry|dirty|pitch|blood|cherry|rose|midnight|royal|powder|forest|sea|ocean|wine|coal|inky)[\\s-]+";
+
+    // 귀 · 꼬리 · 뿔 · 날개 앞에는 한 낱말 색만 본다 — 그 앞의 두 낱말 색은 드물어 정규식을 키우지 않는다.
+    private const string ColourWord =
         "(?:jet-black|blonde?|black|brown|red|silver|white|gr[ae]y|pink|blue|green|purple|violet|orange|golden|gold|dark|light|pale|platinum|" +
-        "auburn|ginger|chestnut|brunette|crimson|emerald|amber|aqua|teal|honey|ash|navy|scarlet|azure)";
+        "auburn|ginger|chestnut|brunette|crimson|emerald|amber|aqua|teal|honey|ash|navy|scarlet|azure|" +
+        "raven|ebony|copper|bronze|mahogany|chocolate|caramel|lavender|lilac|mint|cyan|magenta|maroon|burgundy|coral|peach|hazel|" +
+        "ruby|sapphire|amethyst|jade|topaz|obsidian|onyx|indigo|turquoise|cobalt|plum|sandy)";
+
+    internal const string Colour = "(?:" + ColourLead + ")?" + ColourWord;
 
     private const string Shape =
         "(?:shoulder-length|waist-length|medium-length|chin-length|long|short|curly|straight|wavy|braided|flowing|silky|fluffy|bobbed|cropped|" +
@@ -22,11 +31,13 @@ public static partial class LookWords
 
     // 머리끈 · 머리핀 같은 소품의 색은 생김새가 아니다. "hair stick(s) to her face"의 stick은 소품이 아니라 달라붙는다는 말이다.
     // 소품 이름은 낱말째 — "hair tied · pinned · brushed"는 묶은 · 꽂은 · 빗은 머리다(전에는 tie · pin · brush의 앞부분으로 보아 생김새를 놓쳤다, 2026-12-28 U).
+    // locks · tresses · mane도 머리다(꾸밈말이 앞에 있을 때만 쓰인다 — "She locks eyes"는 건드리지 않는다).
     private const string HairNoun =
-        @"hair(?![ -](?:(?:ribbon|clip|band|tie|ornament|pin|bow|flower|scrunchie|piece|net|dryer|brush|spray)(?:e?s)?\b|accessor|" +
-        @"stick(?!s?\s+(?:to|out|up|against|together|onto|into|around|across|down)\b)))\b";
+        @"(?:hair(?![ -](?:(?:ribbon|clip|band|tie|ornament|pin|bow|flower|scrunchie|piece|net|dryer|brush|spray)(?:e?s)?\b|accessor|" +
+        @"stick(?!s?\s+(?:to|out|up|against|together|onto|into|around|across|down)\b)))|locks|tresses|mane)\b";
 
-    private const string StyleNoun = @"(?:ponytails?|twin ?tails|twintails|pigtails|braids?|plaits?|updo|bob\s+cut|hime\s+cut|bangs)";
+    private const string StyleNoun =
+        @"(?:ponytails?|twin ?tails|twintails|pigtails|braids?|plaits?|updo|bob\s+cut|hime\s+cut|bangs|ahoge|side\s?locks|(?:twin|hair)\s+drills|odango|space\s+buns|pixie\s+cut|bowl\s+cut|ringlets)";
     private const string StyleMod = @"(?:(?:high|low|side|loose|neat|long|short|single|twin|french|thick|blunt|wispy|choppy|curtain|side-swept|straight|tight)\s+)*";
     private const string HairTie =
         @"\s+(?:(?:tied|pulled|done|styled|worn|gathered|up|back)\s+)*in(?:to)?\s+(?:an?\s+|two\s+)?" + StyleMod + "(?:" + StyleNoun + @"|buns?)\b";
@@ -47,18 +58,25 @@ public static partial class LookWords
 
     private const string BodyNoun = @"(?:figure|build|body|frame|physique)\b";
 
+    // 점(mole)은 몸 어디에 있다고 써 있을 때만 생김새로 본다("the mole on the wall map"은 아니다).
+    private const string MoleSpot =
+        @"\s+(?:under|below|beneath|above|on|near|beside|by)\s+(?:her\s+)?(?:(?:left|right)\s+)?" +
+        @"(?:eye|lips?|mouth|chin|cheek|breast|nose|shoulder|neck|thigh|chest|collarbone|back)\b";
+
     private const string Item =
         @"(?:her\s+)?(?:" +
         @"(?:an?\s+)?" + LookSeq + @"[\s-]+" + HairNoun + HairTail +
         @"|hair" + HairTie +   // 꾸밈말 없는 머리는 묶은 모양이 따라올 때만 지운다
         @"|(?:an?\s+|two\s+)?" + StyleMod + StyleNoun + @"\b" +
         @"|" + LookSeq + @"[\s-]+eyes\b" +
-        @"|" + SkinAdj + @"(?:[\s,-]+" + SkinAdj + @")*[\s-]+skin\b" +
+        @"|(?:an?\s+)?" + SkinAdj + @"(?:[\s,-]+" + SkinAdj + @")*[\s-]+(?:skin|complexion)\b" +
+        @"|heterochromia\b|(?:one|the\s+other|another)\s+" + Colour + @"[\s-]+eye\b" +
+        @"|(?:an?\s+)?(?:(?:small|tiny|little|single)\s+)?beauty\s+mark(?:" + MoleSpot + @")?\b|(?:an?\s+)?(?:(?:small|tiny|little|single)\s+)?mole" + MoleSpot +
         @"|tan\s?lines\b|an?\s+(?:deep\s+|dark\s+|light\s+)?tan\b" +
-        @"|(?:a\s+pair\s+of\s+)?(?:(?:" + Colour + @"|small|large|big|long)\s+)*" + EarKind + @"[\s-]+ears\b" +
-        @"|(?:an?\s+|two\s+|nine\s+|multiple\s+)?(?:(?:" + Colour + @"|small|large|big|long|thin|swishing|curled)\s+)*" + TailKind + @"[\s-]+tails?\b" +
-        @"|(?:(?:a\s+pair\s+of|two|small|large|big|curved|curling|demon|devil|dragon|oni|goat|ram|sheep|" + Colour + @")\s+)*horns\b" +
-        @"|(?:(?:a\s+pair\s+of|small|large|big|demon|demonic|devil|angel|angelic|bat|dragon|fairy|feathered|feathery|butterfly|" + Colour + @")\s+)*wings\b" +
+        @"|(?:a\s+pair\s+of\s+)?(?:(?:" + ColourWord + @"|small|large|big|long)\s+)*" + EarKind + @"[\s-]+ears\b" +
+        @"|(?:an?\s+|two\s+|nine\s+|multiple\s+)?(?:(?:" + ColourWord + @"|small|large|big|long|thin|swishing|curled)\s+)*" + TailKind + @"[\s-]+tails?\b" +
+        @"|(?:(?:a\s+pair\s+of|two|small|large|big|curved|curling|demon|devil|dragon|oni|goat|ram|sheep|" + ColourWord + @")\s+)*horns\b" +
+        @"|(?:(?:a\s+pair\s+of|small|large|big|demon|demonic|devil|angel|angelic|bat|dragon|fairy|feathered|feathery|butterfly|" + ColourWord + @")\s+)*wings\b" +
         @"|(?:a\s+few\s+|light\s+|faint\s+)?freckles\b" +
         @"|(?:an?\s+)?" + BodyAdj + @"(?:(?:\s*,\s*|\s+and\s+|\s+)" + BodyAdj + @")*\s+" + BodyNoun +
         ")";
@@ -116,11 +134,15 @@ public static partial class LookWords
     [GeneratedRegex(HerP + @"\s+" + StyleMod + "(?<s>" + StyleNoun + @")\b(?<v>\s+[a-z]+\b)?", RegexOptions.IgnoreCase)]
     private static partial Regex HerStyle();
 
-    [GeneratedRegex(HerP + @"\s+" + SkinAdj + @"(?:[\s,-]+" + SkinAdj + @")*[\s-]+skin\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(HerP + @"\s+" + SkinAdj + @"(?:[\s,-]+" + SkinAdj + @")*[\s-]+(?:skin|complexion)\b", RegexOptions.IgnoreCase)]
     private static partial Regex HerSkin();
 
     [GeneratedRegex(HerP + @"\s+" + BodyAdj + @"(?:(?:\s*,\s*|\s+and\s+|\s+)" + BodyAdj + @")*\s+(?<n>" + BodyNoun + ")", RegexOptions.IgnoreCase)]
     private static partial Regex HerBody();
+
+    // "Her hair, a deep shade of purple, falls": 머리 · 눈 뒤에 쉼표로 덧붙인 색은 뺀다.
+    [GeneratedRegex(HerP + @"\s+(?<n>hair|eyes|locks|tresses|mane)\s*,\s*(?:(?:an?\s+)?(?:(?:deep|dark|light|pale|bright|rich|vibrant|striking|soft|vivid|beautiful|lovely|stunning)\s+){0,2}(?:shade|hue|tone|colou?r)\s+of\s+)?" + LookSeq + @"\s*,", RegexOptions.IgnoreCase)]
+    private static partial Regex HairAppositive();
 
     [GeneratedRegex(@"(?<lead>,\s*)(?:with\s+)?her\s+hair" + HairTie + @"(?<trail>\s*,)?", RegexOptions.IgnoreCase)]
     private static partial Regex HairClause();
@@ -210,8 +232,9 @@ public static partial class LookWords
 
     [GeneratedRegex(
         @"\b" + LookSeq + @"[\s-]+(?:" + HairNoun + @"|haired\b|eyes\b|eyed\b)" +
-        @"|\b(?:ponytails?|twin ?tails|twintails|pigtails|hairstyle|bangs|braids?|plaits?|hair\s+buns?|updo)\b" +
-        @"|\b" + SkinAdj + @"[\s-]+skin(?:ned)?\b|\btan\s?lines\b" +
+        @"|\b(?:ponytails?|twin ?tails|twintails|pigtails|hairstyle|bangs|braids?|plaits?|hair\s+buns?|updo|ahoge|side\s?locks|odango|ringlets|(?:twin|hair)\s+drills|pixie\s+cut|bowl\s+cut|space\s+buns)\b" +
+        @"|\b" + SkinAdj + @"[\s-]+(?:skin(?:ned)?|complexion)\b|\btan\s?lines\b|\bheterochromi(?:a|c)\b" +
+        @"|\bbeauty\s+marks?\b|\bmoles?" + MoleSpot +
         @"|\b" + EarKind + @"[\s-]+ear(?:s|ed)\b|\b" + TailKind + @"[\s-]+tails?\b" +
         @"|\bhorn(?:s|ed)\b|\bwing(?:s|ed)\b|\bfreckle[sd]?\b" +
         @"|\b(?:blonde?|brunette|redhead(?:ed)?|red-headed)\b|\b(?:elf|elven|elfin|half-elf)\b" +
@@ -257,10 +280,11 @@ public static partial class LookWords
     {
         if (string.IsNullOrWhiteSpace(en)) return en;
         var text = (breastSize ? WithLooksB() : WithLooks()).Replace(en, m => WithReplacement(m, m.Result("$`"), breastSize));
-        text = HerHairOrEyes().Replace(text, m => m.Groups["p"].Value + m.Groups["pre"].Value + " " + (m.Groups["n"].Value.StartsWith("eye", StringComparison.OrdinalIgnoreCase) ? "eyes" : "hair"));
+        text = HerHairOrEyes().Replace(text, m => m.Groups["p"].Value + m.Groups["pre"].Value + " " + HairWord(m.Groups["n"].Value));
         text = HerStyle().Replace(text, m => m.Groups["p"].Value + " hair" + Singular(m.Groups["s"].Value, m.Groups["v"].Value));
         text = HerSkin().Replace(text, m => m.Groups["p"].Value + " skin");
         text = HerBody().Replace(text, m => m.Groups["p"].Value + " " + m.Groups["n"].Value);
+        text = HairAppositive().Replace(text, m => m.Groups["p"].Value + " " + m.Groups["n"].Value);
         text = HairClause().Replace(text, m => m.Groups["trail"].Success ? " " : "");
         text = LookAppositive().Replace(text, "");
         text = LookNoun().Replace(text, m => Article(m.Groups["art"].Value, "woman") + " woman");
@@ -278,6 +302,10 @@ public static partial class LookWords
         text = WearsHairStyle().Replace(text, "");
         return text == en ? en : Tidy(text, en);
     }
+
+    // "eyes"는 그대로, "hair …"는 "hair", 머리를 가리키는 다른 낱말(locks · tresses · mane)은 동사 수가 맞도록 그 낱말 그대로.
+    private static string HairWord(string n) =>
+        n.StartsWith("eye", StringComparison.OrdinalIgnoreCase) ? "eyes" : n.StartsWith("hair", StringComparison.OrdinalIgnoreCase) ? "hair" : n.ToLowerInvariant();
 
     /// <summary>덜어 낸 뒤 다듬는다 — 빈 문장 · 껍데기 문장을 빼고 겹친 쉼표 · 빈칸을 줄이고, 원문이 대문자로 시작했으면 첫 글자를 맞춘다(<see cref="ClothingWords"/>도 쓴다).</summary>
     internal static string Tidy(string text, string en)
@@ -314,7 +342,7 @@ public static partial class LookWords
         if (m.Groups["and"].Success) return lead + with;
         string items = m.Groups["items"].Value.TrimEnd();
         var next = NextWord(m.Result("$'"));
-        bool hair = items.EndsWith("hair", StringComparison.OrdinalIgnoreCase), eyes = items.EndsWith("eyes", StringComparison.OrdinalIgnoreCase);
+        bool hair = HairAtEnd().IsMatch(items), eyes = items.EndsWith("eyes", StringComparison.OrdinalIgnoreCase);
         var chest = breast ? BreastNounAtEnd().Match(items) : Match.Empty;
         if (next is not null && (hair && HairMotion.Contains(next) || eyes && EyeMotion.Contains(next) || chest.Success && BreastMotion.Contains(next)))
             return lead + with + (hair ? " her hair" : eyes ? " her eyes" : " her " + chest.Value) + m.Groups["trail"].Value;
@@ -366,6 +394,9 @@ public static partial class LookWords
 
     [GeneratedRegex(BreastNoun + "$", RegexOptions.IgnoreCase)]
     private static partial Regex BreastNounAtEnd();
+
+    [GeneratedRegex(@"\b(?:hair|locks|tresses|mane)$", RegexOptions.IgnoreCase)]
+    private static partial Regex HairAtEnd();
 
     // ── "She has …", "who has …", "… and has …": 목록을 쉼표 · and로 끊어 생김새인 조각만 빼고, 남는 것이 없으면 그 절을 뺀다. ──
 

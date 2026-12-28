@@ -218,6 +218,55 @@ public class LookWordsTests
     [InlineData("Her hair looks long and silver, falling over her shoulders.")]
     public void Strip_LeavesBodyStatesAndWhatItCannotRebuild(string en) => Assert.Equal(en, LookWords.Strip(en));
 
+    // 두 낱말 색("jet black", "dirty blonde")의 앞 낱말이 상태 말로 남아 뜻이 바뀌던 것, 머리를 가리키는 다른 낱말, 드문 생김새(2026-12-28 X).
+    [Theory]
+    [InlineData("She brushes her jet black hair aside.", "She brushes her hair aside.")]
+    [InlineData("Her dirty blonde hair is messy.", "Her hair is messy.")]
+    [InlineData("Her snow white hair fans out on the pillow.", "Her hair fans out on the pillow.")]
+    [InlineData("She smiles, her strawberry blonde hair tied in a ponytail.", "She smiles.")]
+    [InlineData("She looks up with ice blue eyes.", "She looks up.")]
+    [InlineData("She gazes at the viewer with sapphire-blue eyes.", "She gazes at the viewer.")]
+    [InlineData("Her hazel eyes look up at him.", "Her eyes look up at him.")]
+    [InlineData("A raven-haired woman kneels on the bed.", "A woman kneels on the bed.")]
+    [InlineData("A lavender-haired woman sits on the couch.", "A woman sits on the couch.")]
+    [InlineData("Her blonde locks spill over the pillow as she lies on her back.", "Her locks spill over the pillow as she lies on her back.")]
+    [InlineData("Her golden tresses fall across her shoulders.", "Her tresses fall across her shoulders.")]
+    [InlineData("The woman's crimson mane is splayed on the sheets.", "The woman's mane is splayed on the sheets.")]
+    [InlineData("She lies on the bed, with long golden locks spilling over the pillow.", "She lies on the bed, with her hair spilling over the pillow.")]
+    [InlineData("She has a pale complexion and lies on the bed.", "She lies on the bed.")]
+    [InlineData("A woman with a fair complexion stands in the shower.", "A woman stands in the shower.")]
+    [InlineData("Her porcelain complexion glows in the light.", "Her skin glows in the light.")]
+    [InlineData("She has heterochromia, with one red eye and one blue eye.", "")]
+    [InlineData("She has an ahoge and long sidelocks.", "")]
+    [InlineData("Her sidelocks frame her face.", "Her hair frames her face.")]
+    [InlineData("She has a beauty mark under her left eye.", "")]
+    [InlineData("A woman with a mole under her eye smiles at the viewer.", "A woman smiles at the viewer.")]
+    [InlineData("She has a small mole on her shoulder and smiles.", "She smiles.")]
+    [InlineData("Her hair, a deep shade of purple, falls down her back.", "Her hair falls down her back.")]
+    [InlineData("Her hair, long and black, falls down her back.", "Her hair falls down her back.")]
+    public void Strip_RarerCaptionerWords(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en));
+
+    [Theory]
+    [InlineData("She locks eyes with him.")]
+    [InlineData("She holds her baby close.")]
+    [InlineData("Her buns jiggle as he thrusts.")]
+    [InlineData("His hair, short and black, falls over his eyes.")]
+    [InlineData("A raven perches on her shoulder.")]
+    [InlineData("The lion's golden mane glows in the sun.")]
+    [InlineData("She wipes the dirty floor.")]
+    [InlineData("The mole on the wall map marks the town.")]
+    public void Strip_LeavesLookalikes(string en) => Assert.Equal(en, LookWords.Strip(en));
+
+    [Theory]
+    [InlineData("She has heterochromia.", true)]
+    [InlineData("A pale complexion glows under the lamp.", true)]
+    [InlineData("Her ahoge bounces.", true)]
+    [InlineData("A beauty mark sits under her eye.", true)]
+    [InlineData("The man has a beauty mark under his eye.", false)]
+    [InlineData("The mole on the wall map marks the town.", false)]
+    [InlineData("A small mole on her neck is visible.", true)]
+    public void Found_RarerLooks(string en, bool has) => Assert.Equal(has, LookWords.Has(en));
+
     [Fact]
     public void Strip_WithoutBreastSize_KeepsTheSize() =>
         Assert.Equal("She has small breasts.", LookWords.Strip("She has a slim build, small breasts and pale skin."));
