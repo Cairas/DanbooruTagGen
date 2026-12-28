@@ -138,15 +138,26 @@ public sealed partial class WorkbenchViewModel
 
         public bool CanFixProblems(FixRowViewModel row) => CanDropMan(row);
 
-        public Task<FixReply> FixProblemsAsync(FixRowViewModel row, CancellationToken ct) =>
-            row.Key is string id && pages.TryGetValue(id, out var page) ? owner.FixProblemsAsync(session, page, story, Unseen.GetValueOrDefault(id), row.En, ct)
-                : Task.FromResult(FixReply.Failed("이 줄은 그림 설명이 없어 고칠 수 없습니다 — 말로 고치거나 손으로 고치세요."));
+        /// <summary>흐릿한 줄은 JoyCaption이 원본 그림을 다시 본다(<see cref="FixesWithCaption"/>, 2026-12-29 AF). 받은 줄에 남은 문제는 알린다.</summary>
+        public async Task<FixReply> FixProblemsAsync(FixRowViewModel row, CancellationToken ct)
+        {
+            if (row.Key is not string id || !pages.TryGetValue(id, out var page))
+                return FixReply.Failed("이 줄은 그림 설명이 없어 고칠 수 없습니다 — 말로 고치거나 손으로 고치세요.");
+            if (!FixesWithCaption(row)) return await owner.FixProblemsAsync(session, page, story, Unseen.GetValueOrDefault(id), row.En, ct);
+            return owner.WithLeft(CaptionNoted(await owner.DirectRetryAsync(session, id, row.En, ct)), id, Unseen.GetValueOrDefault(id));
+        }
 
         /// <summary>원본 파일이 있는 그림의 줄(못 열면 한 줄씩 고칠 때처럼 설명만으로 고치고 알린다).</summary>
         public bool FixesWithPicture(FixRowViewModel row) => CanFixProblems(row) && HasFile((string)row.Key!);
 
+        private bool? _bothReady;
+
+        /// <summary>두 모델을 받아 두었는지는 창마다 한 번 본다(파일을 본다 — 모두 고치기가 줄마다 묻는다).</summary>
+        public bool FixesWithCaption(FixRowViewModel row) =>
+            row.Key is string id && pages.ContainsKey(id) && WorkbenchViewModel.FixesWithCaption(story, () => _bothReady ??= owner.RetryModelsReady, () => HasFile(id), row.En);
+
         public PreparedFix? PrepareFixProblems(FixRowViewModel row) =>
-            row.Key is string id && pages.TryGetValue(id, out var page) ? owner.PrepareFixProblems(page, story, Unseen.GetValueOrDefault(id), row.En) : null;
+            row.Key is string id && pages.TryGetValue(id, out var page) && !FixesWithCaption(row) ? owner.PrepareFixProblems(page, story, Unseen.GetValueOrDefault(id), row.En) : null;
 
         public Task<FixReply> DropManAsync(FixRowViewModel row, CancellationToken ct) =>
             row.Key is string id && pages.TryGetValue(id, out var page) ? owner.DropManAsync(session, page, story, seen, row.En, ct)
@@ -241,6 +252,23 @@ public sealed partial class WorkbenchViewModel
 
     /// <summary>버린 답의 못 쓰는 낱말(알림용): "못 쓰는 낱말 'a', 'b'".</summary>
     internal static string BlockedText(IReadOnlyList<string> words) => "못 쓰는 낱말 " + string.Join(", ", words.Select(w => $"'{w}'"));
+
+    /// <summary>흐릿한 줄을 JoyCaption이 다시 본 답의 알림 머리(2026-12-29 AF).</summary>
+    internal const string VagueCaptionNote = "흐릿해서 JoyCaption이 그림을 다시 봤습니다";
+
+    /// <summary>JoyCaption이 받은 줄은 뜻이 없다 — [뜻 받기] 안내. 모두 고치기는 끝에 뜻을 받고 이 안내를 뺀다.</summary>
+    internal const string MeaningLaterNote = " — 뜻은 [뜻 받기]로";
+
+    /// <summary>[문제 고치기]를 JoyCaption이 맡나(2026-12-29 AF, 사용자: "명확하게 표현을 못할 때 그때 제일 JoyCaption으로 받고 싶었어"):
+    /// 이야기 창이 아니고(이어지는 작품은 전제 · 대사로 묻는다), 추측 · 추상 말이 있고(<see cref="LineIssues.HasVague"/>), 두 모델을 받아 두었고,
+    /// 원본 그림이 있다. 싼 것부터 본다.</summary>
+    internal static bool FixesWithCaption(bool story, Func<bool> ready, Func<bool> hasFile, string en) =>
+        !story && LineIssues.HasVague(en) && ready() && hasFile();
+
+    /// <summary>JoyCaption이 다시 본 답에 그 까닭을 단다. 받지 못했으면 그 까닭 앞에.</summary>
+    private static FixReply CaptionNoted(FixReply reply) => reply.En is { Length: > 0 }
+        ? reply with { Message = $"{VagueCaptionNote}{(reply.Ko.Length == 0 ? MeaningLaterNote : "")}. 앞 문장은 ↶로 돌아갑니다." }
+        : reply with { Message = $"흐릿해서 JoyCaption에게 그림을 다시 보게 했으나 {reply.Message}" };
 
     /// <summary>[문제 고치기]가 고칠 것이 없을 때의 알림.</summary>
     internal const string NothingToFix = "고칠 문제가 없습니다 — '문장을 만들지 못함 · 너무 짧음 · 똑같음'은 [다시 받기]로 받으세요.";

@@ -69,5 +69,8 @@ public sealed partial record LineIssues(IReadOnlyList<string> Looks, IReadOnlyLi
         RegexOptions.IgnoreCase)]
     private static partial Regex InsideWords();
 
+    /// <summary>추측 · 추상 말(<see cref="Vague"/>)이 있는가 — 그림 · 캐릭터 몫과 상관없어 낱말만 본다. [문제 고치기]가 JoyCaption에게 그림을 다시 보게 할지(2026-12-29 AF).</summary>
+    public static bool HasVague(string en) => VagueWords().IsMatch(en);
+
     private static List<string> Found(Regex words, string en) => words.Matches(en).Select(m => m.Value).ToList();
 }

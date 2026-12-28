@@ -63,6 +63,10 @@ public interface IProblemFixHost : IFixHost
     /// <summary>[문제 있는 줄 모두 고치기](설계 2026-12-26 G): 원본 그림을 실어 고칠 줄인가 — 그런 줄은 그림 읽기 차림에서 하나씩 <see cref="FixProblemsAsync"/>로.</summary>
     bool FixesWithPicture(FixRowViewModel row);
 
+    /// <summary>흐릿한 줄(추측 · 추상 말)이라 JoyCaption이 원본 그림을 다시 보고 받는가(2026-12-29 AF) — 그런 줄은 JoyCaption 차림에서 하나씩
+    /// <see cref="FixProblemsAsync"/>로, 뜻은 받지 않는다(모두 고치기는 끝에 글 모델이 뜻을 받는다).</summary>
+    bool FixesWithCaption(FixRowViewModel row);
+
     /// <summary>그림 없이(설명만으로) 고칠 줄을 다른 줄과 함께 보낼 준비. 화면 스레드에서, 그 줄을 보내기 바로 전에 부른다(그사이 손으로 고친 글로 묻게).
     /// 답은 <see cref="FixProblemsAsync"/>와 같다. 고칠 문제가 없거나 맡지 못하는 줄이면 null.</summary>
     PreparedFix? PrepareFixProblems(FixRowViewModel row);

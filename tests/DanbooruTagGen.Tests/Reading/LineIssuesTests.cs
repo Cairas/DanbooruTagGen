@@ -108,6 +108,18 @@ public class LineIssuesTests
         Assert.Equal(0, issues.Count);
     }
 
+    // [문제 고치기]가 JoyCaption에게 그림을 다시 보게 할 줄(2026-12-29 AF) — Vague와 같은 낱말.
+    [Theory]
+    [InlineData("It seems like she is enjoying the moment.", true)]
+    [InlineData("The atmosphere is intimate as she kneels.", true)]
+    [InlineData("A man appears in the doorway as she kneels.", false)]
+    [InlineData("She kneels on the bed and smiles at the camera.", false)]
+    public void HasVague_MatchesVagueWords(string en, bool expected)
+    {
+        Assert.Equal(expected, LineIssues.HasVague(en));
+        Assert.Equal(expected, LineIssues.Of(en).Vague.Count > 0);
+    }
+
     [Fact]
     public void Of_Clothing_RespectsKeep()
     {

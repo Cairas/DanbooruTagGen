@@ -51,6 +51,8 @@ internal static partial class Checks
         public bool CanFixProblems(FixRowViewModel row) => true;
         public bool FixesWithPicture(FixRowViewModel row) => (int)row.Key! % 5 == 0;
 
+        public bool FixesWithCaption(FixRowViewModel row) => false;
+
         public async Task<FixReply> FixProblemsAsync(FixRowViewModel row, CancellationToken ct)
         {
             int now = Interlocked.Increment(ref _inFlight);

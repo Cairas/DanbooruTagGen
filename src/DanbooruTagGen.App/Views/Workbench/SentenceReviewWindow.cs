@@ -967,14 +967,26 @@ public sealed class SentenceReviewWindow : Window
     /// 원본 그림이 없는 줄은 설명만으로 <see cref="TogetherChunk"/>줄씩 맡겨 함께(<see cref="FixSession.ManyAsync"/>), 그림이 있는 줄은 그 뒤에 그림과 함께 하나씩
     /// (그림 읽기 차림은 함께 받지 못한다). 줄은 제 차례에 바빠진다 — 기다리는 줄은 손으로 고칠 수 있고 그 글로 묻는다(그사이 문제가 없어졌으면 건너뛴다).
     /// [멈추기] · [넣기]면 그 자리에서, 모델을 쓰지 못하면 거기서 멈춘다. 끝에 ⚠를 다시 보고 다 고친 줄 · 일부 고친 줄 · 그대로인 줄을 센다.</summary>
+    /// 흐릿한 줄(<see cref="IProblemFixHost.FixesWithCaption"/>)은 먼저 JoyCaption이 그림을 다시 보고, 나머지를 고친 뒤(그림 줄 먼저 — 글 차림으로 끝나게)
+    /// 끝에 글 모델이 그 줄들의 뜻을 받는다(2026-12-29 AF — 모델 바꾸기는 [다시 받기]의 둘 다처럼 두 번).</summary>
     internal Task FixAllProblems()
     {
         var rows = Shown.Where(r => r.HasFixable && !r.Fix.IsBusy).ToList();
         var before = rows.Select(r => r.Fix.Current).ToList();
-        var timing = TimingOf(rows, FixAllJob);
+        var captions = rows.Where(r => r.Fix.Host is IProblemFixHost host && host.FixesWithCaption(r.Fix)).ToList();
+        var captionSet = captions.ToHashSet();
+        var rest = captions.Count == 0 ? rows : rows.Where(r => !captionSet.Contains(r)).ToList();
+        var timing = captions.Count > 0 ? new Timing(_setup.Session, started: _setup.Session is not null, mixed: true) : TimingOf(rows, FixAllJob);
         var changes = new List<Undoable>();
         string? error = null;
-        return BulkAsync(rows.Count, async stop => error = await RunJobAsync(rows, FixAllJob, new FixProgress("문제 고치는 중", rows.Count), stop, changes: changes), stopped =>
+        return BulkAsync(rows.Count, async stop =>
+        {
+            var progress = new FixProgress("문제 고치는 중", rows.Count);
+            error = await RunJobAsync(captions, CaptionFixJob, progress, stop, changes: changes)
+                ?? await RunJobAsync(rest, FixAllJob, progress, stop, aloneFirst: captions.Count > 0, changes: changes);
+            if (error is null && !stop.IsCancellationRequested && captions.Where(r => r.Fix.KoStale).ToList() is { Count: > 0 } meanings)
+                error = await RunJobAsync(meanings, CaptionMeaningJob, new FixProgress($"뜻 받는 중({NameOf(RetryModel.Caption)} 문장)", meanings.Count), stop);
+        }, stopped =>
         {
             Remember(changes);
             _doubtTimer.Stop();
@@ -995,6 +1007,22 @@ public sealed class SentenceReviewWindow : Window
         r => !r.Fix.IsBusy && r.HasFixable && r.Fix.Host is IProblemFixHost host ? ct => host.FixProblemsAsync(r.Fix, ct) : null,
         (r, ask) => r.Fix.RefineFromAsync(ask),
         TextHow: "그림 없는 줄 ", AloneHow: "그림과 함께 하나씩", AlonePhase: LlmPhase.Pages);
+
+    /// <summary>흐릿한 줄: JoyCaption이 그림을 다시 본다(맡는 쪽이 <see cref="IProblemFixHost.FixProblemsAsync"/>에서 고른다) — 하나씩.</summary>
+    private static readonly RowJob CaptionFixJob = FixAllJob with
+    {
+        Together = _ => false, Prepare = _ => null, AloneHow = "흐릿한 줄은 JoyCaption이 그림을 다시 봄", AlonePhase = LlmPhase.Caption,
+    };
+
+    /// <summary>JoyCaption이 받은 줄의 뜻: 받으면 그 줄의 알림은 두고 [뜻 받기] 안내만 뺀다.</summary>
+    private static readonly RowJob CaptionMeaningJob = MeaningJob with
+    {
+        Wait = async (r, ask) =>
+        {
+            var said = r.Fix.Message;
+            if (await r.Fix.KoreanFromAsync(ask) && !r.Fix.KoStale) r.Fix.Message = said.Replace(ViewModels.Workbench.WorkbenchViewModel.MeaningLaterNote, "", StringComparison.Ordinal);
+        },
+    };
 
     /// <summary>여러 줄 일 하나의 줄마다 할 것(설계 2026-12-26 H). <see cref="Together"/>: 그림 없이 물어 다른 줄과 함께 보낼 줄인가(누를 때 한 번 나눈다).
     /// <see cref="Prepare"/>: 함께 보낼 줄을 보내기 바로 전에 준비한다(그사이 손으로 고친 글로 — 할 것이 없어졌으면 null, 건너뛴다).

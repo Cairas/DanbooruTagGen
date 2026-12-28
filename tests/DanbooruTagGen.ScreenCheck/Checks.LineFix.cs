@@ -119,6 +119,7 @@ internal static partial class Checks
         await NoMeaningAsync(workbench, pages, looks.Id);
         await DropManAsync();
         await ProblemFixAsync(workbench);
+        await VagueJoyAsync(workbench);
         await CharacterLeakAsync(workbench);
         await CharacterRequestAsync(workbench);
         await FixAllAsync(workbench);
