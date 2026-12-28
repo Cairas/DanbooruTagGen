@@ -100,6 +100,8 @@ public class ClothingWordsTests
     [InlineData("The woman is in a red dress while the man watches.", "red dress")]
     [InlineData("She was in a bikini when the man arrived.", "bikini")]
     [InlineData("She is in a red dress, her hands behind her back.", "red dress")]
+    // clad 뒤의 in만 덜면 "She is clad with her legs spread"가 된다(2026-12-28 AA)
+    [InlineData("She is clad in a red dress with her legs spread.", "red dress")]
     public void Strip_KeepsWhatItCannotTakeOutWhole_AndNamesIt(string en, string left)
     {
         Assert.Equal(en, ClothingWords.Strip(en));
@@ -253,6 +255,81 @@ public class ClothingWordsTests
     [InlineData("She wears a chunky sweater.")]
     [InlineData("She wears fuzzy socks.")]
     public void Strip_CaptionerClothingNames(string en) => Assert.Equal("", ClothingWords.Strip(en));
+
+    // 옷이 주어인 문장 · 몸이 옷에 싸인 문장은 통째로 옷 이야기다 — 뒤에 그녀의 다른 절이 붙으면 그 절만 남긴다(2026-12-28 AA).
+    [Theory]
+    [InlineData("Her outfit consists of a black corset and a red pleated skirt.", "")]
+    [InlineData("She kneels on the bed. Her outfit consists of a black corset and a red pleated skirt.", "She kneels on the bed.")]
+    [InlineData("Her attire includes a white blouse and a navy blue skirt.", "")]
+    [InlineData("Her clothes are simple: a white t-shirt and blue jeans.", "")]
+    [InlineData("The outfit is accentuated by a red ribbon at her neck.", "")]
+    [InlineData("Her school uniform consists of a white shirt and a pleated skirt.", "")]
+    [InlineData("A black choker adorns her neck.", "")]
+    [InlineData("White stockings cover her legs up to her thighs.", "")]
+    [InlineData("On her feet are black high heels.", "")]
+    [InlineData("Her legs are clad in black stockings.", "")]
+    [InlineData("The red dress she wears is short and tight.", "")]
+    [InlineData("Her red dress flows around her as she spins.", "She spins.")]
+    [InlineData("Her dress is short, and her legs are spread wide.", "Her legs are spread wide.")]
+    [InlineData("Her shirt is white, her skirt is black, and she smiles.", "She smiles.")]
+    public void Strip_ClothingSentences(string en, string expected) => Assert.Equal(expected, ClothingWords.Strip(en));
+
+    // 더 많은 입는 말 · 몸 자리 · 옷을 꾸미는 that 절 · 색만 적힌 옷(2026-12-28 AA).
+    [Theory]
+    [InlineData("She has on a red dress and black high heels.", "")]
+    [InlineData("She sports a black leather jacket.", "")]
+    [InlineData("She dons a white lab coat.", "")]
+    [InlineData("She also wears black thigh-high stockings.", "")]
+    [InlineData("She is also wearing a red scarf.", "")]
+    [InlineData("Additionally, she wears a choker around her neck.", "")]
+    [InlineData("She wears black high heels on her feet.", "")]
+    [InlineData("She wears gloves on her hands and holds a cup.", "She holds a cup.")]
+    [InlineData("She is wearing a black dress that clings to her body.", "")]
+    [InlineData("She is wearing a black dress that clings to her body, kneeling on the bed.", "She is kneeling on the bed.")]
+    [InlineData("She is clad in a black leather bodysuit that hugs her curves.", "")]
+    [InlineData("A woman wearing black high heels on her feet stands by the door.", "A woman stands by the door.")]
+    [InlineData("A woman wearing a choker around her neck smiles at the viewer.", "A woman smiles at the viewer.")]
+    [InlineData("The woman, wearing a hat on her head, waves.", "The woman waves.")]
+    [InlineData("She stands in black stockings on her legs.", "She stands.")]
+    [InlineData("A woman clad in black leather leans on the wall.", "A woman leans on the wall.")]
+    [InlineData("A woman dressed in white kneels.", "A woman kneels.")]
+    [InlineData("She is dressed in white.", "")]
+    [InlineData("She is dressed in all black, sitting on a stool.", "She is sitting on a stool.")]
+    [InlineData("A woman sporting a leather jacket leans on a motorcycle.", "A woman leans on a motorcycle.")]
+    [InlineData("A woman donning a white veil walks down the aisle.", "A woman walks down the aisle.")]
+    public void Strip_MoreWearForms(string en, string expected) => Assert.Equal(expected, ClothingWords.Strip(en));
+
+    [Theory]
+    [InlineData("Her clothing is torn in places.")]
+    [InlineData("Her dress is hiked up around her waist.")]
+    [InlineData("Her bra lies on the floor.")]
+    [InlineData("Her shirt rides up as she stretches.")]
+    [InlineData("She is wearing a red bikini that barely covers her breasts.")]
+    [InlineData("The girl is wearing a dress that is unbuttoned at the front.")]
+    [InlineData("Her panties are visible under her skirt.")]
+    [InlineData("She wears a skirt around her waist.")]
+    [InlineData("She is clad in nothing but a towel.")]
+    [InlineData("Her black bra is visible through her sheer blouse.")]
+    [InlineData("Her shoes are off.")]
+    [InlineData("Her white shirt clings to her body, exposing her nipples.")]
+    public void Strip_KeepsClothingStates(string en)
+    {
+        Assert.Equal(en, ClothingWords.Strip(en));
+        Assert.Empty(ClothingWords.Found(en));
+    }
+
+    [Theory]
+    [InlineData("Her pants grow louder as he thrusts.")]
+    [InlineData("Pants of pleasure escape her lips.")]
+    [InlineData("His suit is dark and his tie is loose.")]
+    [InlineData("The man's suit is dark.")]
+    [InlineData("She is dressed in a hurry.")]
+    [InlineData("Her dress and her hair flow in the wind.")]
+    [InlineData("The cheerleader smiles.")]
+    [InlineData("She wears a ribbon in her hair.")]
+    [InlineData("She wears her hair in a bun on her head.")]
+    [InlineData("A man stands by the window. The black suit is crisp.")]
+    public void Strip_LeavesClothingLookalikes(string en) => Assert.Equal(en, ClothingWords.Strip(en));
 
     [Fact]
     public void Found_CapSheWears()

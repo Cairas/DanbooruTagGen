@@ -48,7 +48,7 @@ public static class LineFinish
     /// <summary>못 고치면 빈 글.</summary>
     public static string Ko(string ko) => SentenceGuard.Repair(SentenceGuard.Clean(ko)) is { } s ? LookWords.StripKo(s) : "";
 
-    /// <summary>글 거르기를 미리 한 번 돌린다. 정규식 코드는 처음 불릴 때 컴파일되어 덜기마다 0.5~1초, 모두 3초쯤 걸린다(2026-12-28 X 실측, 두 번째부터 1ms 미만) —
+    /// <summary>글 거르기를 미리 한 번 돌린다. 정규식 코드는 처음 불릴 때 컴파일되어 모두 3~4초 걸린다(2026-12-28 AA 실측: 생김새 쪽 약 2.1초 · 옷 쪽 약 1.6초. 두 번째부터 1ms 미만 — X 실측) —
     /// 화면 스레드에서 처음 부르면 그만큼 멈춘다(JoyCaption만 [다시 받기] 등). 앱을 켤 때 뒤에서 부른다. 캐릭터 몫까지 다듬은 예문을 돌려준다(점검용).</summary>
     public static (string? En, string Ko) Warm()
     {

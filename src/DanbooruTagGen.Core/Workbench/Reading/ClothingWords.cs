@@ -17,7 +17,7 @@ public static partial class ClothingWords
         "button-up|button-down|collared|high-waisted|low-rise|v-neck|turtleneck|backless|halter|one-piece|two-piece|string|micro|" +
         "school|maid|nurse|sailor|bunny|police|gym|wedding|cheerleader|nun|office|business|evening|cocktail|summer|swim|winter|" +
         "china|chinese|japanese|french|victorian|gothic|lolita|playboy|competition|tennis|track|bridal|lingerie|kimono|bikini|" +
-        "pencil|a-line|maxi|midi|wrap|cargo|yoga|sports|trench|bomber|puffer|baseball|crew-neck|scoop-neck|sweetheart|bodycon|tiered|layered|" +
+        "lab|pencil|a-line|maxi|midi|wrap|cargo|yoga|sports|trench|bomber|puffer|baseball|crew-neck|scoop-neck|sweetheart|bodycon|tiered|layered|" +
         "see-through|transparent|chunky|fuzzy)";
 
     // 다른 뜻도 있는 말(pants 헐떡이다, dress 입다, coat 바르다)은 Found에서 her · a · the 뒤일 때만 옷으로 본다.
@@ -55,10 +55,22 @@ public static partial class ClothingWords
 
     private const string List = Item + "(?:" + Link + Item + "){0,12}";
 
+    private const string BodyPart =
+        "(?:feet|foot|legs?|thighs?|calves|knees?|ankles?|neck|head|hair|wrists?|arms?|hands?|fingers?|ears?|waist|hips?|shoulders?|chest|breasts?|body|torso|figure|curves|face)";
+
+    // 옷 뒤의 몸 자리("on her feet", "around her neck")는 옷과 같이 덜어 낸다 — 남기면 "A woman around her neck smiles"가 된다(2026-12-28 AA).
+    // "around her waist · ankles"는 벗은 정도라 그보다 먼저 걸려 옷째 남는다.
+    private const string BodySpot =
+        @"\s+(?:on|around|over|across|at|in)\s+(?:both\s+of\s+)?her\s+(?:(?:left|right|bare|slender|long|small|delicate|pale)\s+)?" + BodyPart + @"\b";
+
+    // "dressed in white", "clad in black leather": 옷 이름 없이 색 · 감만 적힌 옷 — 입는 말 바로 뒤일 때만.
+    private const string ModOnly =
+        @"(?<=\b(?:dressed|clad|clothed)\s+in\s+)(?:all\s+)?(?:" + Mod + @")(?:(?:\s+and\s+|[\s-]+)(?:" + Mod + @")){0,2}\b";
+
     private const string Undress =
         @"(?:unbutton(?:ed|s|ing)?|open|opened|opens|undone|unzip(?:ped|s)?|unfastened|unhooked|untied|loosened|" +
         @"pulled\s+(?:up|down|aside|open|off|back|apart)|pull(?:s|ing)?\s+(?:up|down|aside|off)|pushed\s+(?:up|aside|down)|" +
-        @"lift(?:ed|s|ing)?|raised|hiked\s+up|rolled\s+up|torn|ripped|tattered|remov(?:ed|es|ing)|half-removed|half-off|" +
+        @"lift(?:ed|s|ing)?|raised|hiked\s+up|rolled\s+up|rid(?:es|ing)\s+up|rode\s+up|torn|ripped|tattered|remov(?:ed|es|ing)|half-removed|half-off|" +
         @"falling\s+off|slip(?:s|ping|ped)\s+off|takes?\s+off|taking\s+off|took\s+off|strip(?:s|ping|ped)?|undress(?:es|ing|ed)?|" +
         @"disheveled|dishevelled|askew|around\s+her\s+(?:ankles|knees|thighs|waist)|down\s+to|off\s+one\s+shoulder|partially|half|barely|" +
         // "without her shoes" · "without a bra"는 입은 옷이 아니라 벗은 정도다
@@ -102,18 +114,22 @@ public static partial class ClothingWords
     /// <summary>"She is wearing …", "The woman, who is wearing …", "… and is wearing …", "She is in a maid outfit": 절째 덜어 낸다.
     /// be 뒤의 in은 입은 옷 절이다 — in 덜기(<see cref="InClothes"/>)로 두면 "She is, kneeling"처럼 is만 남았다(2026-12-28 T).</summary>
     [GeneratedRegex(@"(?:(?<who>,\s*who\s+(?:is|was)\s+)|(?<and>\s+and\s+(?<be>is\s+|was\s+)?)|" +
-        @"(?<=(?:^|[.!?;]\s+))(?<subj>she|(?:the|this|an?)\s+(?:[a-z-]+\s+){0,2}?(?:woman|girl|lady))\s+(?<be>(?:is|was)\s+)?)" +
-        @"(?<verb>wearing|wears|wore|dressed\s+in|clad\s+in|clothed\s+in|(?<=\b(?:is|was)\s+)in)\s+(?<list>" + List + ")", RegexOptions.IgnoreCase)]
+        @"(?<=(?:^|[.!?;]\s+))(?:(?:additionally|also|furthermore|moreover|in\s+addition|finally|lastly),\s+)?" +
+        @"(?<subj>she|(?:the|this|an?)\s+(?:[a-z-]+\s+){0,2}?(?:woman|girl|lady))\s+(?<be>(?:is|was)\s+)?(?:(?:also|still|now)\s+)?)" +
+        @"(?<verb>wearing|wears|wore|sports|sported|sporting|dons|donned|donning|has\s+on|had\s+on|dressed\s+in|clad\s+in|clothed\s+in|(?<=\b(?:is|was)\s+)in)\s+" +
+        @"(?<list>" + List + "|" + ModOnly + ")", RegexOptions.IgnoreCase)]
     private static partial Regex WearsClause();
 
     /// <summary>"A woman wearing …", ", clad in …,": 꾸미는 말째 덜어 낸다.</summary>
-    [GeneratedRegex(@"(?<lead>,\s*)?\b(?<verb>wearing|dressed\s+in|clad\s+in|clothed\s+in)\s+(?<list>" + List + @")(?<trail>\s*,)?", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?<lead>,\s*)?\b(?<verb>wearing|sporting|donning|dressed\s+in|clad\s+in|clothed\s+in)\s+(?<list>" + List + "|" + ModOnly + ")" +
+        "(?:" + BodySpot + @")?(?<trail>\s*,)?", RegexOptions.IgnoreCase)]
     private static partial Regex Wearing();
 
     /// <summary>"A woman in a white bikini", "She lies on the bed in a white bikini": in 뒤가 옷 이름일 때만("in bed"는 그대로).
     /// 몸 바로 뒤의 in("her hand in her panties")은 하는 일이고, 옷 가게 · 옷장("in a dress shop")은 곳이다.</summary>
-    [GeneratedRegex(@"(?<lead>,\s*)?(?<!\b(?:hands?|fingers?|fist|thumbs?|tongue|face|head|cock|penis|dick|arms?|feet|foot|toes?|legs?)\s+)\bin\s+(?<list>" + List + ")" +
-        NotPlace + @"(?<trail>\s*,)?", RegexOptions.IgnoreCase)]
+    // clad · dressed 뒤의 in은 입는 말의 것이다 — 그 in만 덜면 "She is clad that hugs her curves"가 된다(2026-12-28 AA).
+    [GeneratedRegex(@"(?<lead>,\s*)?(?<!\b(?:hands?|fingers?|fist|thumbs?|tongue|face|head|cock|penis|dick|arms?|feet|foot|toes?|legs?)\s+)(?<!\b(?:clad|dressed|clothed)\s+)\bin\s+(?<list>" + List + ")" +
+        NotPlace + "(?:" + BodySpot + @")?(?<trail>\s*,)?", RegexOptions.IgnoreCase)]
     private static partial Regex InClothes();
 
     [GeneratedRegex(@"\b(?:is|was|are|were|who)\s+$", RegexOptions.IgnoreCase)]
@@ -136,6 +152,35 @@ public static partial class ClothingWords
     [GeneratedRegex(@"^\s*,?\s*(?:as|while|and)\s+she\s+(?=[a-z])", RegexOptions.IgnoreCase)]
     private static partial Regex AsSheNext();
 
+    [GeneratedRegex(@"^" + BodySpot, RegexOptions.IgnoreCase)]
+    private static partial Regex BodySpotNext();
+
+    // 옷을 꾸미는 that · which 절("a black dress that clings to her body")은 옷의 일부다 — 쉼표나 문장 끝까지.
+    [GeneratedRegex(@"^\s+(?:that|which)\s+[^,.;!?]*", RegexOptions.IgnoreCase)]
+    private static partial Regex RelativeNext();
+
+    /// <summary>옷이 주어인 문장("Her outfit consists of …", "A black choker adorns her neck.", "The red dress she wears is short.") ·
+    /// 몸이 옷에 싸인 문장("Her legs are clad in black stockings.", "On her feet are black high heels.") — 통째로 옷 이야기다(2026-12-28 AA).
+    /// 맨 앞 pants("Her pants grow louder") · the cap("The cap of the bottle")은 옷이 아닐 때가 많아 꾸밈말이 붙어야 본다.</summary>
+    [GeneratedRegex(@"(?<=(?:^|[.!?;]\s+))(?:(?!(?:her|the|this|that)\s+pants\b|(?:the|this|that)\s+caps?\b)(?=(?:her|the|this|that|an?|matching)\s|(?:" + Mod + @")[\s-]|" + KindNoun + @"\b)(?:(?:the|this|that)\s+)?" +
+        @"|(?:her|both\s+of\s+her)\s+(?:(?:long|slender|bare|shapely|small|delicate)\s+)?" + BodyPart +
+        @"\s+(?:is|are)\s+(?:clad|covered|dressed|wrapped|encased|sheathed|adorned|decorated)\s+(?:in|with|by)\s+" +
+        @"|(?:on|around)\s+her\s+" + BodyPart + @"\s+(?:is|are|sits?|rests?)\s+)" +
+        @"(?<list>" + List + ")" + NotPlace + @"(?<pred>(?:\s+(?!(?:and|or|with)\b)[^.!?;]*)?)(?<stop>[.!?;]|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex GarmentSentence();
+
+    // 옷 문장 뒤에 이어지는 그녀 · 남자의 다른 절("…, and her legs are spread", "… as she spins") — 그 절만 남긴다.
+    [GeneratedRegex(@"(?:,\s*(?:(?:and|but|while|as|when)\s+)?|\s+(?:and|but|while|as|when)\s+)(?=(?:she|her|he|his|the\s+man|they)\b)", RegexOptions.IgnoreCase)]
+    private static partial Regex OtherClauseNext();
+
+    // 옷이 보이는 · 벗겨진 상태("Her panties are visible", "Her shoes are off")는 컨셉의 것이다.
+    [GeneratedRegex(@"\b(?:visible|peek(?:s|ing)?\s+out|on\s+display|(?:is|are)\s+off)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ShowWord();
+
+    // 덜기는 모두 옷 이름이나 "dressed · clad · clothed in"이 있어야 걸린다 — 둘 다 없는 글은 바로 돌려준다(옷 없는 줄이 대부분이다).
+    [GeneratedRegex(@"\b" + Noun + @"|\b(?:dressed|clad|clothed)\s+in\b", RegexOptions.IgnoreCase)]
+    private static partial Regex AnyClothingHint();
+
     [GeneratedRegex(@"(?:\b(?:" + Mod + @"[\s-]+){1,3}(?:" + KindNoun + "|" + AmbigNoun + "|" + CapNoun + "|" + GenericNoun + @")\b" +
         @"|\b" + KindNoun + @"\b|(?<=\b(?:her|a|an|the)\s+)" + AmbigNoun + @"\b|(?<=\b(?:her|a)\s+)" + CapNoun + @"\b)" + NotPlace, RegexOptions.IgnoreCase)]
     private static partial Regex AnyClothing();
@@ -145,8 +190,15 @@ public static partial class ClothingWords
     /// <summary>영어 문장에서 여자의 옷을 지운다. 고칠 것이 없으면 그대로 돌려준다.</summary>
     public static string Strip(string en)
     {
-        if (string.IsNullOrWhiteSpace(en)) return en;
+        if (string.IsNullOrWhiteSpace(en) || !AnyClothingHint().IsMatch(en)) return en;
         var text = en;
+        // 옷 문장을 빼고 남긴 절이 다시 옷 문장일 수 있다("Her shirt is white, her skirt is black, and she smiles.").
+        for (int round = 0; round < 3; round++)
+        {
+            var next = GarmentSentence().Replace(text, m => GarmentReplacement(m, text));
+            if (next == text) break;
+            text = next;
+        }
         var clauses = WearsClause().Matches(text);
         // 뒤에서부터 — 앞 절의 자리가 바뀌지 않는다.
         for (int i = clauses.Count - 1; i >= 0; i--) text = StripClause(text, clauses[i]);
@@ -170,7 +222,8 @@ public static partial class ClothingWords
             if (start != sentence)
             {
                 int end = en.IndexOfAny(Stops, m.Index);
-                (sentence, undress) = (start, UndressWord().IsMatch(en.AsSpan(start, (end < 0 ? en.Length : end) - start)));
+                var span = en.AsSpan(start, (end < 0 ? en.Length : end) - start);
+                (sentence, undress) = (start, UndressWord().IsMatch(span) || ShowWord().IsMatch(span));   // 덜기가 남기는 상태와 같은 판단
             }
             if (undress || LookWords.AboutMan(en, m.Index) || Handled(en, m)) continue;
             found.Add(m.Value);
@@ -184,7 +237,16 @@ public static partial class ClothingWords
 
     // 벗은 정도가 앞에 붙은 옷("an unbuttoned shirt", "only a shirt")은 목록에 들지 않아 처음부터 남는다 — 뒤에 붙은 것만 본다.
     private static bool Kept(string text, Group list) =>
-        LookWords.AboutMan(text, list.Index) || UndressAfter().IsMatch(text[(list.Index + list.Length)..]);
+        UndressAfter().IsMatch(text.AsSpan(list.Index + list.Length)) || LookWords.AboutMan(text, list.Index);
+
+    private static string GarmentReplacement(Match m, string text)
+    {
+        var list = m.Groups["list"];
+        if (UndressWord().IsMatch(m.Value) || ShowWord().IsMatch(m.Value) || LeftAfter().IsMatch(text.AsSpan(list.Index + list.Length)) || Kept(text, list)) return m.Value;
+        var pred = m.Groups["pred"].Value;
+        var other = OtherClauseNext().Match(pred);
+        return other.Success ? LookWords.Capital(pred[(other.Index + other.Length)..]) + m.Groups["stop"].Value : "";
+    }
 
     private static string StripClause(string text, Match m)
     {
@@ -192,6 +254,12 @@ public static partial class ClothingWords
         if (Kept(text, list)) return text;
         bool who = m.Groups["who"].Success, and = m.Groups["and"].Success;
         var rest = text[(list.Index + list.Length)..];
+        if (BodySpotNext().Match(rest) is { Success: true } spot) rest = rest[spot.Length..];             // "She wears black heels on her feet."
+        if (RelativeNext().Match(rest) is { Success: true } rel)
+        {
+            if (UndressWord().IsMatch(rel.Value)) return text;                                          // "a red bikini that barely covers her breasts"
+            rest = rest[rel.Length..];                                                                  // "a black dress that clings to her body"
+        }
         int verbAt = m.Groups["be"].Success ? m.Groups["be"].Index : m.Groups["verb"].Index;
         if (ClauseEnd().IsMatch(rest)) return text[..m.Index] + rest;
         var verb = m.Groups["verb"];

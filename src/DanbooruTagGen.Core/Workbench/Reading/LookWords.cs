@@ -227,8 +227,12 @@ public static partial class LookWords
     private static bool CreaturesWith(string before) =>
         CreaturesBefore().IsMatch(before) || CreatureWithBefore().IsMatch(before) && !RoleCreatureWithBefore().IsMatch(before);
 
-    [GeneratedRegex(@"\b(?:(?<f>woman|women|lady|ladies|she|her|hers|herself)|(?<m>man|men|male|males|he|him|his|himself|guy|guys))\b(?!['’]s\b)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:(?<f>woman|women|lady|ladies|she|her|hers|herself)|(?<m>man|men|male|males|he|him|his|himself|guy|guys))\b(?!['’]s\b)", RegexOptions.IgnoreCase | RegexOptions.RightToLeft)]
     private static partial Regex Person();
+
+    // 앞에서 가장 가까운 사람 낱말 — 오른쪽에서부터 하나만 찾는다. 앞 글 전체를 훑으면 긴 글에서 옷 · 생김새마다 처음부터 다시 읽어
+    // 글 길이의 제곱으로 느려진다(2026-12-28 AA: 5,000자 설명 114ms).
+    private static Match NearestPerson(string text, int index) => Person().Match(text, 0, Math.Min(index, text.Length));
 
     [GeneratedRegex(
         @"\b" + LookSeq + @"[\s-]+(?:" + HairNoun + @"|haired\b|eyes\b|eyed\b)" +
@@ -670,20 +674,10 @@ public static partial class LookWords
         return sb.ToString();
     }
 
-    private static bool AboutWoman(string text, int index)
-    {
-        Match? last = null;
-        foreach (Match p in Person().Matches(text[..Math.Min(index, text.Length)])) last = p;
-        return last is not null && last.Groups["f"].Success;
-    }
+    private static bool AboutWoman(string text, int index) => NearestPerson(text, index) is { Success: true } p && p.Groups["f"].Success;
 
     /// <summary>앞에서 가장 가까운 사람 낱말이 남자 쪽이면 그 생김새는 남자의 것으로 본다("a man with short black hair").</summary>
-    internal static bool AboutMan(string text, int index)
-    {
-        Match? last = null;
-        foreach (Match p in Person().Matches(text[..Math.Min(index, text.Length)])) last = p;
-        return last is not null && last.Groups["m"].Success;
-    }
+    internal static bool AboutMan(string text, int index) => NearestPerson(text, index) is { Success: true } p && p.Groups["m"].Success;
 
     // ── 한국어: 확인 창에 보이는 글이라 뚜렷한 꼴("금발의 여자가", "푸른 눈을 가진 여자")만 지운다. ──
 

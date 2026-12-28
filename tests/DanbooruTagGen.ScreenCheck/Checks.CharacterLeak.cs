@@ -16,8 +16,10 @@ internal static partial class Checks
     /// <summary>못 쓰는 낱말이 옷 이름 안에만 있는 답 — 옷째 덜면 쓸 수 있다(2026-12-28 T).</summary>
     private const string UniformLine = "She sits on the bed in a school uniform and smiles at the camera";
     private const string UniformStripped = "She sits on the bed and smiles at the camera";
-    private const string ClingLine = "Her red dress clings to her hips as she kneels on the bed and smiles at the camera";
-    private const string ClingMended = "She kneels on the soft bed with her hips raised high as she smiles at the camera";
+    /// <summary>앱이 덜 수 없는 옷 문장(be 뒤 in이 술어 — 덜면 "She is with her hands …"가 된다). 예전 예문 "Her red dress clings to her hips as she …"는
+    /// 옷 문장 덜기가 생겨(2026-12-28 AA) 앱이 혼자 "She kneels …"로 덜게 되었다.</summary>
+    private const string StuckDressLine = "She is in a red dress with her hands behind her back as she smiles at the camera";
+    private const string StuckDressMended = "She kneels on the soft bed with her hips raised high as she smiles at the camera";
     private const string ClothingMark = "These words name her clothing";
     private const string SizeLine = "Her large breasts bounce as she rides him on the bed";
     private const string LooksLeft = "생김새(머리 · 눈 · 몸 특징)가 남은 곳";
@@ -65,7 +67,7 @@ internal static partial class Checks
             finally { card.Tags.Remove("small_breasts"); }
             Expect("빼면 다시 덞", workbench.Owned().BreastSize);
             if (link is not null)
-                Expect("옷 이름이 남은 카드도 알림", workbench.LooksNote([], new Dictionary<string, SceneLine> { [link.ImageId] = new(true, ClingLine, "") })
+                Expect("옷 이름이 남은 카드도 알림", workbench.LooksNote([], new Dictionary<string, SceneLine> { [link.ImageId] = new(true, StuckDressLine, "") })
                     .Contains("옷 이름이 남은 곳: 장면 카드", StringComparison.Ordinal));
         }
 
@@ -74,9 +76,9 @@ internal static partial class Checks
         var pages = picks.Select((img, n) => new PageNote(img.Id, img.DisplayName, new ImageReading { Scene = $"leak-{n}: a woman in a red dress on a bed" })).ToList();
         var chat = new RecordingChat(ask =>
             ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"엉덩이를 들고 침대에 무릎을 꿇고 웃는다"}"""
-            : ask.User.Contains(FixMark, StringComparison.Ordinal) ? $$"""{"line":"{{ClingMended}}"}"""
+            : ask.User.Contains(FixMark, StringComparison.Ordinal) ? $$"""{"line":"{{StuckDressMended}}"}"""
             : ask.User.Contains("leak-0", StringComparison.Ordinal) ? $$"""{"line":"{{DressLine}}","line_ko":"{{DressKo}}"}"""
-            : $$"""{"line":"{{ClingLine}}","line_ko":"빨간 원피스가 엉덩이에 달라붙는다"}""");
+            : $$"""{"line":"{{StuckDressLine}}","line_ko":"빨간 원피스를 입고 손을 등 뒤로 모은 채 카메라를 보며 웃는다"}""");
         using var job = _main.Progress.Begin(WorkKind.SentenceReading, "캐릭터 몫 덜기");
         var composing = new WorkbenchViewModel.Composing(pages, pages);
         await Do("그림 2장 분석(가짜 모델)", () => workbench.ComposePicturesAsync(chat, composing, job, default), _window);
@@ -87,7 +89,7 @@ internal static partial class Checks
         Expect("받은 줄의 옷을 덜고 처음 뜻은 버림", text.Lines[picks[0].Id] is { En: DressStripped } first && first.Ko != DressKo, $"{text.Lines[picks[0].Id]}");
         var fixes = chat.Asks.Where(a => a.User.Contains(FixMark, StringComparison.Ordinal)).ToList();
         Expect("덜 수 없는 옷 이름은 같은 모델이 고침 · 옷을 빼라고 물음", fixes.Count == 1 && fixes[0].User.Contains(ClothingMark, StringComparison.Ordinal)
-            && fixes[0].User.Contains("\"red dress\"", StringComparison.Ordinal) && text.Lines[picks[1].Id].En == ClingMended && text.Before.ContainsKey(picks[1].Id),
+            && fixes[0].User.Contains("\"red dress\"", StringComparison.Ordinal) && text.Lines[picks[1].Id].En == StuckDressMended && text.Before.ContainsKey(picks[1].Id),
             $"{fixes.Count}번 · {text.Lines[picks[1].Id].En}");
 
         var lastBefore = doc.Meta.LastAnalysis;
@@ -103,15 +105,15 @@ internal static partial class Checks
             Expect("알림이 고친 것을 '옷'이라 부름", mended.Fix.Message.StartsWith("앱이 고쳤습니다(옷)", StringComparison.Ordinal), mended.Fix.Message);
             Expect("덜어 낸 줄은 ⚠ 없음", !row.HasDoubts, string.Join(" · ", row.Doubts));
 
-            await Do("줄에 옷 이름을 손으로", () => { row.Fix.En = ClingLine; return Task.CompletedTask; }, window, until: () => row.HasFixable);
+            await Do("줄에 옷 이름을 손으로", () => { row.Fix.En = StuckDressLine; return Task.CompletedTask; }, window, until: () => row.HasFixable);
             Expect("⚠에 '옷' · [문제 고치기]", row.Doubts.Contains(PictureLineCheck.Clothing) && row.FixProblemsCommand.CanExecute(null), string.Join(" · ", row.Doubts));
-            var fix = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"뜻"}""" : $$"""{"line":"{{ClingMended}}"}""");
+            var fix = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"뜻"}""" : $$"""{"line":"{{StuckDressMended}}"}""");
             session.ChatOverride = _ => fix;
             await Do("[문제 고치기](가짜 모델)", () => { row.FixProblemsCommand.Execute(null); return Task.CompletedTask; }, window,
                 until: () => !row.Fix.IsBusy && fix.Asks.Count > 0);
             var asked = fix.Asks.Where(IsProblemFix).ToList();
             Expect("옷 이름을 짚어 빼라고 물음 · 고침", asked.Count > 0 && asked.All(a => a.User.Contains(ClothingMark, StringComparison.Ordinal) && a.User.Contains("\"red dress\"", StringComparison.Ordinal))
-                && row.Fix.En == ClingMended, $"{asked.Count}번 · {row.Fix.En} · {row.Fix.Message}");
+                && row.Fix.En == StuckDressMended, $"{asked.Count}번 · {row.Fix.En} · {row.Fix.Message}");
 
             var retry = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"뜻"}"""
                 : IsProblemFix(ask) ? $$"""{"line":"{{DressStripped}}"}""" : $$"""{"line":"{{DressLine}}","line_ko":"{{DressKo}}"}""");
@@ -131,23 +133,23 @@ internal static partial class Checks
                 $"{lines.Count}번 · {row.Fix.En} · {row.Fix.Ko} · {row.Fix.Message}");
 
             var mendRetry = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"뜻"}"""
-                : IsProblemFix(ask) ? $$"""{"line":"{{ClingMended}}"}""" : $$"""{"line":"{{ClingLine}}","line_ko":"뜻"}""");
+                : IsProblemFix(ask) ? $$"""{"line":"{{StuckDressMended}}"}""" : $$"""{"line":"{{StuckDressLine}}","line_ko":"뜻"}""");
             session.ChatOverride = _ => mendRetry;
             await Do("[다시 받기] — 덜 수 없는 옷 이름을 앱이 고침", () => row.Fix.RetryWithAsync(RetryModel.Writer), window, until: () => !row.Fix.IsBusy);
-            Expect("받은 줄의 옷 이름을 같은 요청 안에서 고침 · 알림이 '옷'이라 부름", row.Fix.En == ClingMended
+            Expect("받은 줄의 옷 이름을 같은 요청 안에서 고침 · 알림이 '옷'이라 부름", row.Fix.En == StuckDressMended
                 && row.Fix.Message.StartsWith("새로 받아 앱이 고쳤습니다(옷)", StringComparison.Ordinal), $"{row.Fix.En} · {row.Fix.Message}");
 
             var left = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"뜻"}"""
-                : IsProblemFix(ask) ? $$"""{"line":"{{ClingLine}}"}""" : $$"""{"line":"{{ClingLine}}","line_ko":"뜻"}""");
+                : IsProblemFix(ask) ? $$"""{"line":"{{StuckDressLine}}"}""" : $$"""{"line":"{{StuckDressLine}}","line_ko":"뜻"}""");
             session.ChatOverride = _ => left;
             await Do("[다시 받기] — 덜 수 없는 옷 이름이 든 답", () => row.Fix.RetryWithAsync(RetryModel.Writer), window, until: () => !row.Fix.IsBusy);
-            Expect("남은 옷 이름을 알림", row.Fix.En == ClingLine && row.Fix.Message.Contains("아직 남음: 옷", StringComparison.Ordinal), $"{row.Fix.En} · {row.Fix.Message}");
+            Expect("남은 옷 이름을 알림", row.Fix.En == StuckDressLine && row.Fix.Message.Contains("아직 남음: 옷", StringComparison.Ordinal), $"{row.Fix.En} · {row.Fix.Message}");
             // 여러 줄을 함께 다시 받을 때(설계 2026-12-26 H)도 같은 기준으로 알린다
-            await Do("줄을 손으로 다른 문장으로", () => { row.Fix.En = ClingMended; return Task.CompletedTask; }, window, until: () => !row.Doubts.Contains(PictureLineCheck.Clothing));
+            await Do("줄을 손으로 다른 문장으로", () => { row.Fix.En = StuckDressMended; return Task.CompletedTask; }, window, until: () => !row.Doubts.Contains(PictureLineCheck.Clothing));
             int before = left.Asks.Count;
             await Do("두 줄 함께 [다시 받기]", () => window.RetryRows([row, mended]), window,
                 until: () => !row.Fix.IsBusy && !mended.Fix.IsBusy && left.Asks.Count > before + 1);
-            Expect("함께 받은 줄도 남은 옷 이름을 알림", new[] { row, mended }.All(r => r.Fix.En == ClingLine && r.Fix.Message.Contains("아직 남음: 옷", StringComparison.Ordinal)),
+            Expect("함께 받은 줄도 남은 옷 이름을 알림", new[] { row, mended }.All(r => r.Fix.En == StuckDressLine && r.Fix.Message.Contains("아직 남음: 옷", StringComparison.Ordinal)),
                 $"{row.Fix.Message} / {mended.Fix.Message}");
             window.Finish();
         }
