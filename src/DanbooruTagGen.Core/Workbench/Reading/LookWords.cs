@@ -21,12 +21,13 @@ public static partial class LookWords
     private const string LookSeq = Look + @"(?:(?:\s*,\s*|\s+and\s+|[\s-]+)" + Look + "){0,8}";
 
     // 머리끈 · 머리핀 같은 소품의 색은 생김새가 아니다. "hair stick(s) to her face"의 stick은 소품이 아니라 달라붙는다는 말이다.
+    // 소품 이름은 낱말째 — "hair tied · pinned · brushed"는 묶은 · 꽂은 · 빗은 머리다(전에는 tie · pin · brush의 앞부분으로 보아 생김새를 놓쳤다, 2026-12-28 U).
     private const string HairNoun =
-        @"hair(?![ -](?:ribbon|clip|band|tie|ornament|pin|bow|flower|accessor|scrunchie|piece|net|dryer|brush|" +
-        @"stick(?!s?\s+(?:to|out|up|against|together|onto|into|around|across|down)\b)|spray))\b";
+        @"hair(?![ -](?:(?:ribbon|clip|band|tie|ornament|pin|bow|flower|scrunchie|piece|net|dryer|brush|spray)(?:e?s)?\b|accessor|" +
+        @"stick(?!s?\s+(?:to|out|up|against|together|onto|into|around|across|down)\b)))\b";
 
     private const string StyleNoun = @"(?:ponytails?|twin ?tails|twintails|pigtails|braids?|plaits?|updo|bob\s+cut|hime\s+cut|bangs)";
-    private const string StyleMod = @"(?:(?:high|low|side|loose|neat|long|short|single|twin|french|thick)\s+)*";
+    private const string StyleMod = @"(?:(?:high|low|side|loose|neat|long|short|single|twin|french|thick|blunt|wispy|choppy|curtain|side-swept|straight|tight)\s+)*";
     private const string HairTie =
         @"\s+(?:(?:tied|pulled|done|styled|worn|gathered|up|back)\s+)*in(?:to)?\s+(?:an?\s+|two\s+)?" + StyleMod + "(?:" + StyleNoun + @"|buns?)\b";
     private const string HairTail = "(?:" + HairTie + ")?";
@@ -111,7 +112,8 @@ public static partial class LookWords
     [GeneratedRegex(HerP + HerPre + @"\s+" + LookSeq + @"[\s-]+(?<n>" + HairNoun + @"|eyes\b)", RegexOptions.IgnoreCase)]
     private static partial Regex HerHairOrEyes();
 
-    [GeneratedRegex(HerP + @"\s+" + StyleMod + StyleNoun + @"\b", RegexOptions.IgnoreCase)]
+    // 뒤 낱말(<c>v</c>)도 본다 — 여럿인 머리 모양("her bangs cover")을 "her hair"로 줄이면 동사를 맞춘다(<see cref="Singular"/>).
+    [GeneratedRegex(HerP + @"\s+" + StyleMod + "(?<s>" + StyleNoun + @")\b(?<v>\s+[a-z]+\b)?", RegexOptions.IgnoreCase)]
     private static partial Regex HerStyle();
 
     [GeneratedRegex(HerP + @"\s+" + SkinAdj + @"(?:[\s,-]+" + SkinAdj + @")*[\s-]+skin\b", RegexOptions.IgnoreCase)]
@@ -214,7 +216,8 @@ public static partial class LookWords
         @"|\bhorn(?:s|ed)\b|\bwing(?:s|ed)\b|\bfreckle[sd]?\b" +
         @"|\b(?:blonde?|brunette|redhead(?:ed)?|red-headed)\b|\b(?:elf|elven|elfin|half-elf)\b" +
         @"|\b(?:busty|buxom|curvy|curvaceous|voluptuous|petite)\b|\b" + BodyAdj + @"\s+" + BodyNoun +
-        @"|\b(?:hair|eyes|skin)\s+(?:is|are|was|were|looks?|appears?|seems?)\s+(?:an?\s+)?(?:" + PredFill + @"[\s-]+){0,3}(?:" + Look + "|" + SkinAdj + @")\b",
+        @"|\b(?:hair|eyes|skin)\s+(?:is|are|was|were|looks?|appears?|seems?)\s+(?:an?\s+)?(?:" + PredFill + @"[\s-]+){0,3}(?:" + Look + "|" + SkinAdj + @")\b" +
+        @"|\b(?:body|figure|build|physique)\s+(?:is|are|was|were|looks?|appears?|seems?)\s+(?:an?\s+)?(?:(?:very|quite|rather|incredibly|extremely|slightly)\s+){0,2}" + BodyAdj + @"\b",
         RegexOptions.IgnoreCase)]
     private static partial Regex AnyLook();
 
@@ -255,7 +258,7 @@ public static partial class LookWords
         if (string.IsNullOrWhiteSpace(en)) return en;
         var text = (breastSize ? WithLooksB() : WithLooks()).Replace(en, m => WithReplacement(m, m.Result("$`"), breastSize));
         text = HerHairOrEyes().Replace(text, m => m.Groups["p"].Value + m.Groups["pre"].Value + " " + (m.Groups["n"].Value.StartsWith("eye", StringComparison.OrdinalIgnoreCase) ? "eyes" : "hair"));
-        text = HerStyle().Replace(text, m => m.Groups["p"].Value + " hair");
+        text = HerStyle().Replace(text, m => m.Groups["p"].Value + " hair" + Singular(m.Groups["s"].Value, m.Groups["v"].Value));
         text = HerSkin().Replace(text, m => m.Groups["p"].Value + " skin");
         text = HerBody().Replace(text, m => m.Groups["p"].Value + " " + m.Groups["n"].Value);
         text = HairClause().Replace(text, m => m.Groups["trail"].Success ? " " : "");
@@ -325,6 +328,23 @@ public static partial class LookWords
         if (!m.Groups["art"].Success) return "";
         var next = NextWord(text[(m.Index + m.Length)..]) ?? "";
         return Article(m.Groups["art"].Value.Trim(), next) + " ";
+    }
+
+    // 여럿 꼴 동사 → 하나 꼴("Her bangs cover one eye" → "Her hair covers one eye"). 모르는 낱말은 그대로.
+    private static readonly Dictionary<string, string> OneOf = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["are"] = "is", ["were"] = "was", ["have"] = "has", ["do"] = "does", ["bounce"] = "bounces", ["swing"] = "swings", ["sway"] = "sways",
+        ["cover"] = "covers", ["hang"] = "hangs", ["fall"] = "falls", ["frame"] = "frames", ["flow"] = "flows", ["stick"] = "sticks",
+        ["cling"] = "clings", ["drape"] = "drapes", ["whip"] = "whips", ["brush"] = "brushes", ["sweep"] = "sweeps", ["dangle"] = "dangles",
+        ["flutter"] = "flutters", ["bob"] = "bobs", ["swish"] = "swishes", ["trail"] = "trails", ["spill"] = "spills", ["cascade"] = "cascades",
+        ["tumble"] = "tumbles", ["rest"] = "rests", ["lie"] = "lies", ["move"] = "moves", ["shake"] = "shakes", ["fly"] = "flies", ["stream"] = "streams",
+    };
+
+    private static string Singular(string style, string next)
+    {
+        if (next.Length == 0 || !style.EndsWith('s')) return next;
+        var word = next.TrimStart();
+        return OneOf.TryGetValue(word, out var one) ? next[..(next.Length - word.Length)] + (char.IsUpper(word[0]) ? Capital(one) : one) : next;
     }
 
     // a/an을 뒤 낱말에 맞춘다. the는 그대로, 대문자도 그대로.
@@ -494,7 +514,7 @@ public static partial class LookWords
 
     private const string PredStop = @",\s*(?:and\s+)?(?:she|her|he|his|him|the|while|as|which|who)\b|\s+and\s+(?:she|her|he|his|the)\b";
 
-    [GeneratedRegex(@"(?<lead>\s*,\s*(?:and\s+)?|\s+and\s+)?\b(?<subj>her|(?:the|this)\s+(?:[a-z-]+\s+)?(?:woman|girl|lady)['’]s)\s+(?<n>hair|eyes|skin)\s+" +
+    [GeneratedRegex(@"(?<lead>\s*,\s*(?:and\s+)?|\s+and\s+)?\b(?<subj>her|(?:the|this)\s+(?:[a-z-]+\s+)?(?:woman|girl|lady)['’]s)\s+(?<n>hair|eyes|skin|body|figure|build|physique)\s+" +
         @"(?<v>is|are|was|were|looks?|appears?|seems?)\s+(?<pred>(?:(?!" + PredStop + @")[^.;!?])+)" +
         // 뒤에 이어지는 절의 이음말(", and she …") — 앞 절이 통째로 빠지면 함께 덜어 낸다. 다음 낱말은 보기만 한다(다음 술어의 her를 먹지 않게).
         @"(?<after>\s*,\s*(?:and\s+)?|\s+and\s+)?(?(after)(?=(?<next>[a-z]+)\b))", RegexOptions.IgnoreCase)]
@@ -506,6 +526,10 @@ public static partial class LookWords
     [GeneratedRegex(@"^(?:an?\s+)?(?:" + PredFill + @"[\s-]+){0,3}(?:(?:shade|hue|tone)\s+of\s+)?(?:" + Look + "|" + SkinAdj + @")(?:[\s-]+(?:" + Look + "|" + SkinAdj + @")){0,3}" +
         @"(?:\s+(?:in\s+colou?r|colou?red|toned))?(?:\s+with\s+(?:(?:faint|visible|noticeable|light|a\s+few)\s+)?(?:tan\s?lines|freckles))?$", RegexOptions.IgnoreCase)]
     private static partial Regex PredLook();
+
+    // 몸 술어("Her body is slim and toned") — 체형 말만 생김새다.
+    [GeneratedRegex(@"^(?:an?\s+)?(?:(?:very|quite|rather|incredibly|extremely|slightly)\s+){0,2}" + BodyAdj + @"(?:[\s-]+" + BodyAdj + "){0,3}$", RegexOptions.IgnoreCase)]
+    private static partial Regex BodyPred();
 
     // 머리 모양 문장("Her hair is tied in a high ponytail", "is styled in two buns", "is braided") — 통째로 캐릭터 쪽이다.
     [GeneratedRegex(@"^(?:[a-z]+ly\s+)?(?:(?:tied|pulled|done|styled|worn|gathered|swept|arranged|pinned|twisted|fashioned|kept|put|parted|braided|plaited|cut)\s+)?" +
@@ -526,8 +550,12 @@ public static partial class LookWords
 
     private static bool PartAction(string part) => NextWord(part) is { } w && (PartVerbs.Contains(w) || Verbs.Contains(w));
 
+    // 낱말이 둘 이상인 -ing 구("falling over her shoulders") — 꾸밈말 하나("stunning")는 아니다.
+    private static bool Participle(string part) =>
+        NextWord(part) is { } w && w.EndsWith("ing", StringComparison.OrdinalIgnoreCase) && !AdjWordOnly().IsMatch(w) && part.Trim().Contains(' ');
+
     // 다시 짠 술어에 남길 상태 말("wet", "half-closed", "slightly messy") — 모르는 동사("twinkle")를 "are twinkle"로 만들지 않게.
-    [GeneratedRegex(@"^(?:[a-z]+ly\s+)?(?:[a-z]+-)?(?:[a-z]+(?:ed|en|y|ish|ous|ful|less|ive|ing|al|ic|ent|ant|ble)|wet|damp|moist|dry|loose|open|shut|down|up|wide|slick|bare|back)\b",
+    [GeneratedRegex(@"^(?:[a-z]+ly\s+)?(?:[a-z]+-)?(?:[a-z]+(?:ed|en|y|ish|ous|ful|less|ive|ing|al|ic|ent|ant|ble)|wet|damp|moist|dry|loose|open|shut|down|up|wide|slick|bare|back|smooth|soft|warm|hot|cold|clean|tight)\b",
         RegexOptions.IgnoreCase)]
     private static partial Regex StateStart();
 
@@ -552,13 +580,17 @@ public static partial class LookWords
         }
         segs.Add((at, pred[at..]));
         segs.RemoveAll(x => x.Text.Trim().Length == 0);
-        var looks = segs.Select(x => PredLook().IsMatch(x.Text.Trim())).ToList();
+        bool body = m.Groups["n"].Value.ToLowerInvariant() is not ("hair" or "eyes" or "skin");
+        var looks = segs.Select(x => (body ? BodyPred() : PredLook()).IsMatch(x.Text.Trim())).ToList();
         if (!looks.Contains(true)) return m.Value;
         if (!looks.Contains(false)) return Dropped();
         // "Her hair is long and flows down her back" → "Her hair flows down her back": 앞의 생김새만 덜고 동작은 그 머리의 것으로
         int first = looks.IndexOf(false);
         if (first > 0 && looks.Take(first).All(l => l) && PartAction(segs[first].Text))
             return m.Groups["lead"].Value + m.Groups["subj"].Value + " " + m.Groups["n"].Value + " " + pred[segs[first].Start..] + after;
+        // "Her hair is long and silver, falling over her shoulders" → "Her hair is falling over her shoulders": -ing 구는 is 뒤에 그대로 선다(looks · seems 뒤는 아니다)
+        if (first > 0 && looks.Take(first).All(l => l) && Participle(segs[first].Text) && m.Groups["v"].Value.ToLowerInvariant() is "is" or "are" or "was" or "were")
+            return m.Value[..(m.Groups["pred"].Index - m.Index)] + pred[segs[first].Start..] + after;
         // 남는 조각이 꾸밈말이 아니라 긴 말 · 동작이면 다시 짜지 않는다 — Found가 짚는다.
         var kept = segs.Where((_, i) => !looks[i]).Select(x => x.Text.Trim()).ToList();
         if (kept.Any(p => p.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 3 || PartAction(p) || !StateStart().IsMatch(p))) return m.Value;

@@ -183,6 +183,41 @@ public class LookWordsTests
     [InlineData("Her hair is blonde and slightly messy.", "Her hair is slightly messy.")]
     public void Strip_LookThenAction_KeepsTheAction(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en));
 
+    // 가짜 문장 50개로 잰 것(2026-12-28 U): 묶은 머리 · 앞머리 모양 · 몸 술어 · 피부의 상태 말 · 생김새 뒤의 -ing 구.
+    [Theory]
+    [InlineData("A woman with long silver hair tied in a ponytail kneels on the bed.", "A woman kneels on the bed.")]
+    [InlineData("The man grabs her long hair pinned up in a bun.", "The man grabs her hair pinned up in a bun.")]
+    [InlineData("Her bangs cover one eye.", "Her hair covers one eye.")]
+    [InlineData("Her braids bounce as she rides him.", "Her hair bounces as she rides him.")]
+    [InlineData("Her pigtails are messy.", "Her hair is messy.")]
+    [InlineData("Her ponytail swings as she moves.", "Her hair swings as she moves.")]
+    [InlineData("The man watches her ponytail bounce.", "The man watches her hair bounce.")]
+    [InlineData("She has blunt bangs and a hime cut.", "")]
+    [InlineData("Her hair is long and silver, falling over her shoulders.", "Her hair is falling over her shoulders.")]
+    [InlineData("Her eyes are red, glistening with tears.", "Her eyes are glistening with tears.")]
+    [InlineData("Her skin is pale and smooth.", "Her skin is smooth.")]
+    [InlineData("Her body is slim and toned.", "")]
+    [InlineData("Her body is slim and covered in sweat.", "Her body is covered in sweat.")]
+    [InlineData("She kneels, and her figure is petite and curvy.", "She kneels.")]
+    public void Strip_MoreCaptionerForms(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en));
+
+    [Theory]
+    [InlineData("She has her long hair tied back with a ribbon", true)]
+    [InlineData("Her body is slim and toned", true)]
+    [InlineData("Her body is covered in sweat", false)]
+    [InlineData("His body is muscular", false)]
+    [InlineData("She holds a hair tie in her teeth", false)]
+    [InlineData("She wears a red hair ribbon", false)]
+    [InlineData("She brushes her hair", false)]
+    public void Found_TiedHairAndBodyPredicates(string en, bool has) => Assert.Equal(has, LookWords.Has(en));
+
+    [Theory]
+    [InlineData("Her body is trembling.")]
+    [InlineData("His body is lean and muscular.")]
+    [InlineData("Her hair is long and the man pulls it.")]
+    [InlineData("Her hair looks long and silver, falling over her shoulders.")]
+    public void Strip_LeavesBodyStatesAndWhatItCannotRebuild(string en) => Assert.Equal(en, LookWords.Strip(en));
+
     [Fact]
     public void Strip_WithoutBreastSize_KeepsTheSize() =>
         Assert.Equal("She has small breasts.", LookWords.Strip("She has a slim build, small breasts and pale skin."));
