@@ -100,4 +100,13 @@ public class PictureLineCheckTests
     [InlineData("She grips the sheets with both hands while her hand spreads her pussy", 3)]
     [InlineData("His hands hold her waist while her hands grip the sheets", 4)]
     public void Hands_SameHandTwice_CountsOnce(string en, int hands) => Assert.Equal(hands, PictureLineCheck.Hands(en));
+
+    // 옷이 빼기면 남은 옷 이름도 사람이 볼 까닭이다(설계 2026-12-28 R). 기본값이면 지금과 같다.
+    [Fact]
+    public void ClothingName_FlaggedOnlyWhenOwned()
+    {
+        var lines = new[] { (Image("a"), "A woman in a white apron kneads dough on a steel counter in a small kitchen") };
+        Assert.Empty(PictureLineCheck.Find(lines));
+        Assert.Equal([PictureLineCheck.Clothing], PictureLineCheck.Find(lines, owned: new CharacterOwned(Clothing: true, BreastSize: false))["a"]);
+    }
 }

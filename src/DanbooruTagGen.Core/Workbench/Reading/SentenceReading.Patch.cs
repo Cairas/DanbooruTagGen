@@ -50,7 +50,7 @@ public sealed partial class SentenceReading
         var kinds = new List<FixMiss>();
         var blocked = plan.Blocked;
         var cast = Cast(page);
-        var scene = LookWords.Strip(page.Reading.Scene);
+        var scene = SceneOf(page);
         var now = start;
         bool took = false;
         int asks = 0, tokens = FixTokens;
@@ -115,10 +115,10 @@ public sealed partial class SentenceReading
     }
 
     /// <summary>문장들을 이어 줄의 꼴로(<see cref="LineFinish.En"/> — 끝의 마침표를 뗀다). 바꾸지 않은 문장은 이미 그 꼴이라 그대로다.</summary>
-    private static string Finish(List<string> pieces)
+    private string Finish(List<string> pieces)
     {
         var joined = SentencePieces.Join(pieces);
-        return LineFinish.En(joined) ?? joined.TrimEnd('.', ' ');
+        return LineFinish.En(joined, Owned) ?? joined.TrimEnd('.', ' ');
     }
 
     /// <summary>이번에 고칠 문장들. 손이 넘으면 손을 말하는 문장들을 하나로, 문제 낱말 · 그림에 없는 곳이 든 문장은 하나씩, 너무 길면 가장 긴 문장 몇 개에 줄일 낱말 수를 붙인다.
@@ -237,7 +237,7 @@ public sealed partial class SentenceReading
         bool unusable = false;
         foreach (var i in replaced)
         {
-            if (LineFinish.En(got[i]) is { } finished) trial[i] = SentencePieces.Ended(finished);
+            if (LineFinish.En(got[i], Owned) is { } finished) trial[i] = SentencePieces.Ended(finished);
             else
             {
                 unusable = true;
@@ -298,7 +298,7 @@ public sealed partial class SentenceReading
     private async Task<(string? Text, int Asks, IReadOnlyList<string> Blocked, FixMiss Miss)> DropManTextAsync(PageNote page, string en, bool story, byte[]? jpeg,
         CancellationToken ct)
     {
-        var prompt = ReadingPrompts.DropMan(LookWords.Strip(page.Reading.Scene), en, Size, story, Cast(page), jpeg is not null);
+        var prompt = ReadingPrompts.DropMan(SceneOf(page), en, Size, story, Cast(page), jpeg is not null);
         string? kept = null, longer = null;
         IReadOnlyList<string> blocked = [];
         var miss = FixMiss.None;
@@ -309,7 +309,7 @@ public sealed partial class SentenceReading
             asks++;
             tokens = More(reply, FixTokens);
             if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("남자 빼기", reply); miss = FixMiss.Unreadable; continue; }
-            if (LineFinish.En(raw) is not { } finished) { blocked = Join(blocked, BlockedIn(raw)); miss = FixMiss.Blocked; continue; }
+            if (LineFinish.En(raw, Owned) is not { } finished) { blocked = Join(blocked, BlockedIn(raw)); miss = FixMiss.Blocked; continue; }
             if (finished.Length == 0) { miss = FixMiss.Short; continue; }
             if (Same(finished, en)) { miss = FixMiss.Same; continue; }
             if (PictureLineCheck.MentionsMan(finished)) { miss = FixMiss.NotFewer; continue; }
@@ -323,13 +323,14 @@ public sealed partial class SentenceReading
 
     /// <summary>문장마다 고치기 질문의 가장 큰 꼴(문장마다 그 문제 · 줄이기 · 길게 쓰기 줄이 다 붙고, 손 줄 · 켜진 축 넷이 다 든) — 여러 줄을 함께 보낼 때 동시 개수를 정한다.
     /// 문장이 하나뿐인 글의 예전 질문과 견줘 큰 쪽. 못 쓰는 낱말을 짚는 줄 · 답이 잘려 늘려 묻는 때까지 덮는다.</summary>
-    private static int PatchCost(string scene, string en, LineProblems problems, SceneLength size, bool story, PictureCast cast, bool issues = true)
+    private static int PatchCost(string scene, string en, LineProblems problems, SceneLength size, bool story, PictureCast cast, bool issues = true,
+        CharacterOwned owned = default)
     {
         const Elsewhere all = Elsewhere.Expression | Elsewhere.Viewpoint | Elsewhere.Pose | Elsewhere.Position | Elsewhere.Clothing | Elsewhere.Props;
         var pieces = SentencePieces.Of(en);
         int words = Words(en), most = size.MostWords();
         var fixes = pieces.Select((p, i) => new ReadingPrompts.SentenceFix([i],
-            [.. ReadingPrompts.ProblemLines(issues ? LineIssues.Of(p) : LineIssues.Of(p).Only(IssueKinds.None), problems.Unseen),
+            [.. ReadingPrompts.ProblemLines(issues ? LineIssues.Of(p, owned) : LineIssues.Of(p, owned).Only(IssueKinds.None), problems.Unseen),
                 ReadingPrompts.ShortenSentence(words, most, Words(p)), ReadingPrompts.LongerSentence(Words(p), Words(p))])).ToList();
         fixes.Add(new ReadingPrompts.SentenceFix([.. Enumerable.Range(0, pieces.Count)], [ReadingPrompts.HandsTogether(problems.Persons ?? 1, problems.Hands)]));
         var sentences = ReadingPrompts.FixSentences(scene, pieces, fixes, cast, seen: false, all);
@@ -340,5 +341,5 @@ public sealed partial class SentenceReading
     }
 
     /// <summary>자동 다듬기의 문제: 고르게 한 종류(<see cref="Mend"/>)의 문제 낱말만 — 남자 · 손 · 길이는 보지 않는다.</summary>
-    private LineProblems Mended(string en) => new(LineIssues.Of(en).Only(Mend), [], false, 0, null, Words(en), int.MaxValue);
+    private LineProblems Mended(string en) => new(LineIssues.Of(en, Owned).Only(Mend), [], false, 0, null, Words(en), int.MaxValue);
 }

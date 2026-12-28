@@ -54,7 +54,7 @@ public static class WorkbenchRules
         && (BodyTraits.Contains(key) || BodyTraitEnds.Any(e => key.EndsWith(e, StringComparison.Ordinal))
             || key.StartsWith("mole_", StringComparison.Ordinal) || key.StartsWith("scar_", StringComparison.Ordinal));
 
-    private static readonly string[] BodyTraitEnds = ["_ears", "_ear_fluff", "_tail", "_tails", "_horns", "_horn", "_wings", "_girl", "_musume"];
+    private static readonly string[] BodyTraitEnds = ["_ears", "_ear_fluff", "_tail", "_tails", "_horns", "_horn", "_wings", "_wing", "_girl", "_musume"];
 
     private static readonly HashSet<string> BodyTraits = new(StringComparer.Ordinal)
     {
@@ -63,9 +63,35 @@ public static class WorkbenchRules
         "tail", "horns", "wings", "pointy_ears", "animal_ears", "extra_ears", "kemonomimi_mode", "antlers", "antennae", "fins", "scales",
         "claws", "animal_hands", "animal_nose", "body_fur", "white_fur", "whisker_markings", "third_eye", "one-eyed",
         "elf", "furry", "furry_female", "oni", "android", "angel", "fairy", "vampire", "mermaid", "kitsune", "inkling", "draph",
-        "mole", "freckles", "scar", "facial_mark", "forehead_mark",
-        "muscular_female", "toned", "curvy", "plump", "petite", "thick_thighs", "wide_hips", "narrow_waist", "long_legs", "androgynous",
+        "mole", "freckles", "body_freckles", "scar", "facial_mark", "forehead_mark",
+        "muscular_female", "toned", "curvy", "plump", "petite", "skinny", "thick_thighs", "wide_hips", "narrow_waist", "long_legs", "androgynous",
+        // 사전 분류로 걸러지지 않던 피부색(설계 2026-12-28 R)
+        "very_dark_skin", "black_skin", "brown_skin", "pink_skin", "yellow_skin", "orange_skin", "gradient_skin", "patchwork_skin",
     };
+
+    private static readonly HashSet<string> HairColourWords = new(StringComparer.Ordinal)
+    {
+        "light", "dark", "very", "pale", "blonde", "black", "brown", "red", "silver", "white", "grey", "gray", "pink", "blue", "green", "purple",
+        "orange", "aqua", "yellow", "platinum", "auburn", "ginger",
+    };
+
+    /// <summary>머리색(<c>light_brown_hair</c> 등 — 사전에 분류가 없는 것도). 앞 낱말이 모두 색이어야 한다(<c>blonde_pubic_hair</c>는 아니다).
+    /// 캐릭터 쪽에서 정할 생김새다(설계 2026-12-28 R — 사용자 "머리색 및 특징").</summary>
+    public static bool IsHairColour(string key) =>
+        key.EndsWith("_hair", StringComparison.Ordinal) && key[..^"_hair".Length].Split('_') is { Length: > 0 } words && words.All(HairColourWords.Contains);
+
+    private static readonly HashSet<string> BrowShapes = new(StringComparer.Ordinal) { "thick", "short", "forked", "curly", "bushy", "thin", "colored", "multicolored" };
+
+    /// <summary>눈썹 · 속눈썹의 모양 · 색 — 사전은 '표정'으로 묶지만 생김새다(표정인 v-shaped · raised · furrowed는 아니다).</summary>
+    public static bool IsFaceLook(string key) =>
+        key.EndsWith("_eyebrows", StringComparison.Ordinal) && key[..^"_eyebrows".Length] is var brow && (BrowShapes.Contains(brow) || HairColourWords.Contains(brow))
+        || key.EndsWith("_eyelashes", StringComparison.Ordinal) && key[..^"_eyelashes".Length] is var lash && (lash is "long" or "colored" || HairColourWords.Contains(lash));
+
+    private static readonly HashSet<string> Fangs = new(StringComparer.Ordinal) { "fang", "fangs", "skin_fang", "skin_fangs", "fang_out", "fangs_out" };
+
+    /// <summary>분류와 상관없이 캐릭터 표식인 것: 헤일로(사전은 소품 · 의상 — <c>no_halo</c> · 가짜는 아니다)와 송곳니(사전은 표정).</summary>
+    public static bool IsCharacterMark(string key) =>
+        Fangs.Contains(key) || key == "halo" || key.EndsWith("_halo", StringComparison.Ordinal) && key != "no_halo" && !key.StartsWith("fake_", StringComparison.Ordinal);
 
     /// <summary>시각 축 분류(기존 제작 규칙: 매 줄 하나). 0개 줄 경고와 [+ 축 추가] 메뉴 순서에 쓴다.</summary>
     public static readonly IReadOnlyList<string> VisualAxisGroups = ["표정", "시점", "포즈", "체위"];

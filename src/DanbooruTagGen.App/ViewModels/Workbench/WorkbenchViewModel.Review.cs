@@ -18,7 +18,8 @@ namespace DanbooruTagGen.App.ViewModels.Workbench;
 public sealed partial class WorkbenchViewModel
 {
     /// <param name="Received">앱이 고친 줄이면 고치기 전에 받은 줄(<see cref="SentenceReading.MendAsync"/>).</param>
-    private sealed record Answer(SceneLine? Line, SceneLine? Received = null);
+    /// <param name="Owned">고친 쪽이 캐릭터 몫으로 던 것 — 받은 문장에서 무엇을 고쳤는지 알릴 때 같은 기준으로 잰다.</param>
+    private sealed record Answer(SceneLine? Line, SceneLine? Received = null, CharacterOwned Owned = default);
 
     private const string CaptionName = "JoyCaption";
 
@@ -184,7 +185,7 @@ public sealed partial class WorkbenchViewModel
     private ProblemJob? ProblemJobOf(PageNote page, bool story, IReadOnlyList<string>? unseen, string en)
     {
         var image = Document.Meta.Images.FirstOrDefault(i => i.Id == page.ImageId);
-        var problems = LineProblems.Of(en, image, unseen, _llm.SceneLength);
+        var problems = LineProblems.Of(en, image, unseen, _llm.SceneLength, Owned());
         return problems.Any ? new ProblemJob(page, en, problems, image, story, ReaderOf(SentenceElsewhere())) : null;
     }
 
@@ -206,7 +207,7 @@ public sealed partial class WorkbenchViewModel
         if (ProblemJobOf(page, story, unseen, en) is not { } job) return null;
         IReadOnlyList<string> missed = [MissingSource(page.Name)];
         var cast = job.Image is { } image ? PictureCast.Of(image) : PictureCast.Unknown;
-        return new PreparedFix(SentenceReading.FixProblemsCost(page, job.En, job.Problems, story, cast, _llm.SceneLength), (chat, token) => job.RunAsync(chat, null, missed, token));
+        return new PreparedFix(SentenceReading.FixProblemsCost(page, job.En, job.Problems, story, cast, _llm.SceneLength, Owned()), (chat, token) => job.RunAsync(chat, null, missed, token));
     }
 
     /// <summary>[문제 고치기]의 답을 줄에(설계 2026-12-26 F · 2026-12-27): 다 고침 · 일부 고침(남은 것과 더 줄이지 못한 까닭) · 못 받음(물은 수와 까닭) ·
@@ -300,7 +301,7 @@ public sealed partial class WorkbenchViewModel
         var reader = readerOf(chat);
         var line = story ? await reader.RetryLineAsync(premise, page, previous, token, jpeg) : await reader.RetryPictureLineAsync(page, previous, token, jpeg);
         if (!mend || line is not { NudeOrSex: true, En.Length: > 0 }) return new Answer(line);
-        return await reader.MendAsync(page, line, story, token) is { En.Length: > 0 } mended ? new Answer(mended, line) : new Answer(line);
+        return await reader.MendAsync(page, line, story, token) is { En.Length: > 0 } mended ? new Answer(mended, line, reader.Owned) : new Answer(line);
     };
 
     /// <summary>여러 줄 [다시 받기](설계 2026-12-26 H)의 그림 없이 묻는 줄: 화면 스레드에서 묻는 쪽 · 앞 문장 · 그 그림을 모아 둔다. 답과 알림은 하나씩 받을 때와 같다.
@@ -310,11 +311,12 @@ public sealed partial class WorkbenchViewModel
         var readerOf = LineReaderOf();
         var image = Document.Meta.Images.FirstOrDefault(i => i.Id == page.ImageId);
         var size = _llm.SceneLength;
+        var owned = Owned();
         var work = RetryWork(readerOf, page, story, premise, previous, jpeg: null, mend);
         return new PreparedFix(readerOf(CostOnly.Chat).RetryCost(page, story, premise, previous), async (chat, token) =>
         {
             var reply = AnswerReply(await work(chat, token).ConfigureAwait(false));
-            return WithLeft(missing is null ? reply : WithMissed(reply, missing), image, unseen, size);
+            return WithLeft(missing is null ? reply : WithMissed(reply, missing), image, unseen, size, owned);
         });
     }
 
@@ -336,14 +338,15 @@ public sealed partial class WorkbenchViewModel
     /// <summary>다시 받은 줄에 아직 남은 문제(<see cref="LineProblems"/> — ⚠와 같은 판단)를 알림 끝에 붙인다: [문제 고치기]로 그 곳만 고칠 수 있다고.
     /// 받지 못한 답 · 남은 것이 없는 답은 그대로.</summary>
     private FixReply WithLeft(FixReply reply, string imageId, IReadOnlyList<string>? unseen) =>
-        WithLeft(reply, Document.Meta.Images.FirstOrDefault(i => i.Id == imageId), unseen, _llm.SceneLength);
+        WithLeft(reply, Document.Meta.Images.FirstOrDefault(i => i.Id == imageId), unseen, _llm.SceneLength, Owned());
 
     /// <inheritdoc cref="WithLeft(FixReply, string, IReadOnlyList{string}?)"/>
     /// <param name="size">장면 문장 길이(너무 긴 글의 한도 — 화면 스레드에서 잡아 둔 것).</param>
-    private static FixReply WithLeft(FixReply reply, AnalyzedImage? image, IReadOnlyList<string>? unseen, SceneLength size)
+    /// <param name="owned">캐릭터 몫으로 덜 것(<see cref="Owned"/> — 화면 스레드에서 잡아 둔 것).</param>
+    private static FixReply WithLeft(FixReply reply, AnalyzedImage? image, IReadOnlyList<string>? unseen, SceneLength size, CharacterOwned owned)
     {
         if (reply.En is not { Length: > 0 } en) return reply;
-        var left = LineProblems.Of(en, image, unseen, size);
+        var left = LineProblems.Of(en, image, unseen, size, owned);
         if (!left.Any) return reply;
         return reply with { Message = $"{reply.Message ?? FixRowViewModel.RetriedMessage} 아직 남음: {string.Join(" · ", left.Names)} — [문제 고치기]로 그 곳만 고칠 수 있습니다." };
     }
@@ -398,14 +401,14 @@ public sealed partial class WorkbenchViewModel
             // 사용자가 본 "알림에 못 쓰는 낱말이 안 나왔다"(2026-12-27): 버린 답의 그 낱말을 말한다
             { En.Length: 0, Blocked: { Count: > 0 } words } => FixReply.Failed($"쓸 문장을 받지 못했습니다({BlockedText(words)}) — 원래 문장을 둡니다. 다시 받거나 [말로 고치기]로 그 낱말 없이 써 달라고 해 보세요."),
             { En.Length: 0 } => FixReply.Failed("쓸 문장을 받지 못했습니다(빈 문장이 옴) — 원래 문장을 둡니다."),
-            var line => new FixReply(line.En, line.Ko, answer.Received is { } received ? RetryMendedMessage(received.En, noMeaning: line.Ko.Length == 0) : null),
+            var line => new FixReply(line.En, line.Ko, answer.Received is { } received ? RetryMendedMessage(received.En, answer.Owned, noMeaning: line.Ko.Length == 0) : null),
         };
     }
 
     /// <summary>다시 받아 앱이 고친 줄의 알림: 받은 문장에서 무엇을 고쳤는지 · ↶ · 뜻을 못 받았으면 [뜻 받기].</summary>
-    private static string RetryMendedMessage(string receivedEn, bool noMeaning)
+    private static string RetryMendedMessage(string receivedEn, CharacterOwned owned, bool noMeaning)
     {
-        var what = IssueNames(LineIssues.Of(receivedEn));
+        var what = IssueNames(LineIssues.Of(receivedEn, owned));
         return $"새로 받아 앱이 고쳤습니다{(what.Count > 0 ? $"({string.Join(" · ", what)})" : "")} — 앞 문장은 ↶로 돌아갑니다." + (noMeaning ? " 뜻은 [뜻 받기]로." : "");
     }
 

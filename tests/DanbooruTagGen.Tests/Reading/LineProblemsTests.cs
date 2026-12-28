@@ -245,4 +245,27 @@ public class LineProblemsTests
         Assert.Null(await new SentenceReading(off).MendAsync(Note(), new SceneLine(false, "", ""), false, CancellationToken.None));
         Assert.Empty(off.Asks);
     }
+
+    // 옷이 빼기면 남은 옷 이름은 "옷" 문제 — 늘면 고친 답을 받지 않는다(설계 2026-12-28 R).
+    [Fact]
+    public void Problems_NamesClothing()
+    {
+        var clothing = new CharacterOwned(Clothing: true, BreastSize: false);
+        var p = LineProblems.Of("She holds the hem of her school uniform by the window", null, null, owned: clothing);
+        Assert.Equal(["옷"], p.Names);
+        Assert.Equal(1, p.Count);
+        Assert.Empty(LineProblems.Of("She holds the hem of her school uniform by the window", null, null).Names);
+        var before = LineProblems.Of("She smiles by the window", null, null, owned: clothing);
+        Assert.False(p.NoWorseThan(before));
+        Assert.True(before.NoWorseThan(p));
+    }
+
+    [Fact]
+    public void ProblemLines_AsksToTakeOutClothing()
+    {
+        var lines = ReadingPrompts.ProblemLines(LineIssues.Of("She holds the hem of her school uniform", new CharacterOwned(Clothing: true, BreastSize: false)), null);
+        var line = Assert.Single(lines);
+        Assert.Contains("\"school uniform\"", line);
+        Assert.Contains("keep how undressed she is", line);
+    }
 }

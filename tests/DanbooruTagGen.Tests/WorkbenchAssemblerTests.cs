@@ -151,8 +151,9 @@ public class WorkbenchAssemblerTests
         Assert.Equal(3, SceneOf(r).Groups.Count);
     }
 
+    // 모든 그림에 나오는 태그는 옷이 아닌 것으로 — 옷은 고르지 않으면 빼기라 다시 나누면 빠진다(설계 2026-12-28 R)
     private static WorkbenchMeta ThreePlaces() => Meta(
-        Image("a", ("maid", .9f), ("beach", .9f)), Image("b", ("maid", .9f), ("bedroom", .9f)), Image("c", ("maid", .9f), ("night", .9f)));
+        Image("a", ("sweat", .9f), ("beach", .9f)), Image("b", ("sweat", .9f), ("bedroom", .9f)), Image("c", ("sweat", .9f), ("night", .9f)));
 
     private static HashSet<string> Ids(WorkbenchMeta meta, params string[] names) =>
         meta.Images.Where(i => names.Contains(i.DisplayName)).Select(i => i.Id).ToHashSet();
@@ -175,7 +176,7 @@ public class WorkbenchAssemblerTests
         Assert.Empty(SceneLinks.Orphans(r, meta));
         Assert.Contains("night", Card(r, "c").Tags);
         Assert.Contains("sunset", Card(r, "c").Tags);
-        Assert.Equal(["maid"], FixedOf(r).Tags);
+        Assert.Equal(["sweat"], FixedOf(r).Tags);
         Assert.Empty(meta.AutoSentences);
         Assert.Empty(meta.KeptTogether);
     }
@@ -211,7 +212,7 @@ public class WorkbenchAssemblerTests
         Assert.Equal(["직접", "b"], SceneOf(r).Groups.Select(g => g.Label));
         Assert.Equal(["apron"], Card(r, "직접").Tags);
         Assert.Equal(["1girl"], FixedOf(r).Tags);
-        Assert.Equal(["bedroom", "maid"], Card(r, "b").Tags.Order());
+        Assert.Equal(["bedroom", "sweat"], Card(r, "b").Tags.Order());
         Assert.Empty(SceneLinks.Orphans(r, meta));
     }
 
@@ -479,16 +480,16 @@ public class WorkbenchAssemblerTests
     [Fact]
     public void ApplyNew_NoCards_PutsTheStrongestRatingInFixed()
     {
-        var meta = Meta(Rated(Image("a", ("maid", .9f)), "questionable"));
+        var meta = Meta(Rated(Image("a", ("sweat", .9f)), "questionable"));
         var r = new Recipe();
         Apply(r, meta, Ctx());
 
         Assert.Empty(r.Slots.OfType<AlternativeSlot>());
-        Assert.Equal(new[] { "nsfw", "maid" }, FixedOf(r).Tags);
+        Assert.Equal(new[] { "nsfw", "sweat" }, FixedOf(r).Tags);
         Assert.Contains(meta.AutoPlaced, a => a.Tag == "nsfw" && a.Column == WorkbenchColumn.Fixed);
 
         WorkbenchAssembler.Resplit(r, meta, meta.Settings, Ctx());
-        Assert.Equal(new[] { "nsfw", "maid" }, FixedOf(r).Tags);
+        Assert.Equal(new[] { "nsfw", "sweat" }, FixedOf(r).Tags);
     }
 
     [Fact]

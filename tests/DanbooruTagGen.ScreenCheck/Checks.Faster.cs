@@ -172,7 +172,9 @@ internal static partial class Checks
             var looksProblem = ConceptRequestWindow.Problems.First(p => p.Kinds == IssueKinds.Looks);
             var vagueProblem = ConceptRequestWindow.Problems.First(p => p.Kinds == IssueKinds.Vague);
             await Do("줄: 남은 생김새", () => problem.SelectedItem = looksProblem, window);
-            Expect("생김새가 든 줄만 · 맞는 요청을 채움", Seen().SequenceEqual([looks]) && request.Text == looksProblem.Request, string.Join(" / ", Seen()) + " | " + request.Text);
+            // 옷이 빼기인 컨셉(캐릭터 몫, 설계 2026-12-28 R)이면 옷 이름도 빼라고 채운다
+            var looksRequest = workbench.Owned().Clothing ? ConceptRequestWindow.LooksClothingRequest : looksProblem.Request;
+            Expect("생김새가 든 줄만 · 맞는 요청을 채움", Seen().SequenceEqual([looks]) && request.Text == looksRequest, string.Join(" / ", Seen()) + " | " + request.Text);
             Expect("몇 줄인지 알림", Find<TextBlock>(window).Any(t => t.Text.StartsWith(looksProblem.Name + ": ", StringComparison.Ordinal)));
             await Do("줄: 애매한 말", () => problem.SelectedItem = vagueProblem, window);
             Expect("애매한 말이 든 줄만 · 채운 요청은 바뀜", Seen().SequenceEqual([vague]) && request.Text == vagueProblem.Request, string.Join(" / ", Seen()) + " | " + request.Text);

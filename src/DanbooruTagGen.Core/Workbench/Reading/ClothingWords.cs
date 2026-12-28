@@ -1,0 +1,181 @@
+using System.Text.RegularExpressions;
+
+namespace DanbooruTagGen.Core.Workbench.Reading;
+
+/// <summary>옷을 캐릭터 쪽에서 정할 때(컨셉의 옷이 빼기 — 사용자 결정 2026-12-28) 모델이 쓴 문장에서 여자의 옷을 덜어 낸다.
+/// "wearing …", "dressed in …", "She wears …", 사람 바로 뒤의 "in a white bikini"를 지운다. 참고 그림 캐릭터의 옷이 문장에 남으면 그 옷이 그려진다.
+/// 벗은 정도(unbuttoned · pulled aside · lifted …)나 거의 벗은 상태("only a shirt")가 붙은 옷은 남긴다 — 그 상태는 컨셉의 것이다.
+/// 남자 쪽 옷은 건드리지 않는다.</summary>
+public static partial class ClothingWords
+{
+    private const string Mod =
+        "(?:" + LookWords.Colour + "|navy|beige|cream|khaki|maroon|" +
+        "lace|lacy|silk|silky|satin|leather|latex|vinyl|pvc|cotton|denim|wool|woolen|woollen|knit|knitted|velvet|mesh|fishnet|sheer|nylon|spandex|" +
+        "frilled|frilly|ruffled|pleated|tight|tight-fitting|form-fitting|skin-tight|skintight|loose|loose-fitting|short|long|mini|skimpy|revealing|" +
+        "low-cut|strapless|sleeveless|short-sleeved|long-sleeved|off-shoulder|off-the-shoulder|cropped|oversized|thigh-high|knee-high|" +
+        "striped|plaid|checkered|floral|polka-dot|ribbed|traditional|elegant|casual|formal|cute|sexy|simple|matching|thin|laced|" +
+        "button-up|button-down|collared|high-waisted|low-rise|v-neck|turtleneck|backless|halter|one-piece|two-piece|string|micro|" +
+        "school|maid|nurse|sailor|bunny|police|gym|wedding|cheerleader|nun|office|business|evening|cocktail|summer|swim|winter|" +
+        "china|chinese|japanese|french|victorian|gothic|lolita|playboy|competition|tennis|track|bridal|lingerie|kimono|bikini)";
+
+    // 다른 뜻도 있는 말(pants 헐떡이다, dress 입다, coat 바르다)은 Found에서 her · a · the 뒤일 때만 옷으로 본다.
+    private const string AmbigNoun = "(?:pants|dress|coat|robe|boots|suit)";
+
+    private const string KindNoun =
+        "(?:sundress|gown|skirts?|miniskirt|blouse|shirts?|t-shirt|tank\\s+top|crop\\s+top|tube\\s+top|bikini\\s+top|halter\\s+top|" +
+        "sweater|cardigan|hoodie|jacket|blazer|vest|uniforms?|serafuku|bikini|swimsuit|swimwear|leotard|bodysuit|lingerie|bra|panties|" +
+        "underwear|thong|stockings|thigh-?highs|knee-?highs|pantyhose|tights|socks|garter\\s+belt|garters|apron|kimono|yukata|qipao|cheongsam|" +
+        "hakama|leggings|shorts|jeans|trousers|bloomers|corset|bustier|negligee|nightgown|nightie|pajamas|bathrobe|gloves|" +
+        "high\\s+heels|stilettos|shoes|sneakers|sandals|loafers|hat|beret|headband|headdress|veil|necktie|bow\\s+tie)";
+
+    // 두루 말(outfit · clothes)은 Found에서 종류가 붙어야 옷 이름으로 본다.
+    private const string GenericNoun = "(?:outfits?|costumes?|attire|clothes|clothing|garments?|ensemble)";
+
+    private const string Noun = "(?:" + KindNoun + "|" + AmbigNoun + "|" + GenericNoun + ")\\b";
+
+    private const string Detail =
+        "(?:trim|frills|lace|ruffles|neckline|collar|bows?|ribbons?|buttons|straps|sleeves|slit|cutouts?|pattern|print|accents|details|hem|belt|" +
+        "ties|laces|zipper|hood|cape|embroidery|sequins|stripes)";
+
+    private const string ModJoin = @"(?:[\s-]+|\s*,\s*|\s+and\s+)";
+
+    // "a black and white maid outfit with lace trim" — 되풀이 수를 묶어 둔다(LookWords와 같은 까닭).
+    private const string Item =
+        @"(?:(?:an?|her|a\s+pair\s+of|matching|some)\s+)?(?:" + Mod + ModJoin + "){0,6}" + Noun +
+        @"(?:\s+with\s+(?:an?\s+)?(?:" + Mod + @"[\s-]+){0,4}(?:" + Noun + "|" + Detail + @"\b))?";
+
+    private const string Link = @"(?:\s*,\s*(?:and\s+)?|\s+and\s+)";
+
+    private const string List = Item + "(?:" + Link + Item + "){0,12}";
+
+    private const string Undress =
+        @"(?:unbutton(?:ed|s|ing)?|open|opened|opens|undone|unzip(?:ped|s)?|unfastened|unhooked|untied|loosened|" +
+        @"pulled\s+(?:up|down|aside|open|off|back|apart)|pull(?:s|ing)?\s+(?:up|down|aside|off)|pushed\s+(?:up|aside|down)|" +
+        @"lift(?:ed|s|ing)?|raised|hiked\s+up|rolled\s+up|torn|ripped|tattered|remov(?:ed|es|ing)|half-removed|half-off|" +
+        @"falling\s+off|slip(?:s|ping|ped)\s+off|takes?\s+off|taking\s+off|took\s+off|strip(?:s|ping|ped)?|undress(?:es|ing|ed)?|" +
+        @"disheveled|dishevelled|askew|around\s+her\s+(?:ankles|knees|thighs|waist)|down\s+to|off\s+one\s+shoulder|partially|half|barely|" +
+        // "without her shoes" · "without a bra"는 입은 옷이 아니라 벗은 정도다
+        @"nothing\s+but|only|just|naked|nude|topless|bottomless|except\s+for|without|aside|expos(?:ing|es|ed)|reveal(?:s|ing\s+her)|show(?:s|ing)\s+her|" +
+        // 손이 옷 속으로 — 입은 옷이 아니라 하는 일이다("her hand in her panties", "his fingers slip under her skirt", "up her skirt").
+        @"(?:hands?|fingers?|fist|thumbs?)\s+(?:[a-z]+\s+){0,2}(?:in|into|inside|under|beneath|down|up)\s+her|(?:under|beneath|up|into|inside)\s+her)";
+
+    // 옷 가게 · 옷장 · 옷 칸은 곳이다("a dress shop").
+    private const string NotPlace =
+        @"(?![\s-]+(?:shops?|stores?|rooms?|cafes?|bars?|clubs?|sections?|aisles?|racks?|closets?|wardrobes?|drawers?|pockets?|bags?|boxes|catalogs?|boutiques?|factory|department))";
+
+    [GeneratedRegex(@"\b" + Undress + @"\b", RegexOptions.IgnoreCase)]
+    private static partial Regex UndressWord();
+
+    // 옷 바로 뒤에 벗은 정도가 오면("a skirt pulled up to her waist") 그 옷은 남긴다. without은 그 옷이 아니라 다른 것이 없다는 말이다
+    // ("in a red dress without her shoes" — 원피스는 입은 옷).
+    [GeneratedRegex(@"^\s*(?:,\s*)?(?:(?:that|which)\s+(?:is|are)\s+|(?:is|are|was|were)\s+)?(?!without\b)" + Undress + @"\b", RegexOptions.IgnoreCase)]
+    private static partial Regex UndressAfter();
+
+    /// <summary>"She is wearing …", "The woman, who is wearing …", "… and is wearing …": 절째 덜어 낸다.</summary>
+    [GeneratedRegex(@"(?:(?<who>,\s*who\s+(?:is|was)\s+)|(?<and>\s+and\s+(?:is\s+|was\s+)?)|" +
+        @"(?<=(?:^|[.!?;]\s+))(?<subj>she|(?:the|this)\s+(?:[a-z-]+\s+){0,2}?(?:woman|girl|lady))\s+(?<be>(?:is|was)\s+)?)" +
+        @"(?<verb>wearing|wears|wore|dressed\s+in|clad\s+in|clothed\s+in)\s+(?<list>" + List + ")", RegexOptions.IgnoreCase)]
+    private static partial Regex WearsClause();
+
+    /// <summary>"A woman wearing …", ", clad in …,": 꾸미는 말째 덜어 낸다.</summary>
+    [GeneratedRegex(@"(?<lead>,\s*)?\b(?<verb>wearing|dressed\s+in|clad\s+in|clothed\s+in)\s+(?<list>" + List + @")(?<trail>\s*,)?", RegexOptions.IgnoreCase)]
+    private static partial Regex Wearing();
+
+    /// <summary>"A woman in a white bikini", "She lies on the bed in a white bikini": in 뒤가 옷 이름일 때만("in bed"는 그대로).
+    /// 몸 바로 뒤의 in("her hand in her panties")은 하는 일이고, 옷 가게 · 옷장("in a dress shop")은 곳이다.</summary>
+    [GeneratedRegex(@"(?<lead>,\s*)?(?<!\b(?:hands?|fingers?|fist|thumbs?|tongue|face|head|cock|penis|dick|arms?|feet|foot|toes?|legs?)\s+)\bin\s+(?<list>" + List + ")" +
+        NotPlace + @"(?<trail>\s*,)?", RegexOptions.IgnoreCase)]
+    private static partial Regex InClothes();
+
+    [GeneratedRegex(@"\b(?:is|was|are|were|who)\s+$", RegexOptions.IgnoreCase)]
+    private static partial Regex BeBefore();
+
+    [GeneratedRegex(@"^\s*(?:[.!?;]|$)")]
+    private static partial Regex ClauseEnd();
+
+    [GeneratedRegex(@"^\s+and\s+", RegexOptions.IgnoreCase)]
+    private static partial Regex AndNext();
+
+    [GeneratedRegex(@"^\s*,\s*(?:and\s+)?", RegexOptions.IgnoreCase)]
+    private static partial Regex CommaNext();
+
+    [GeneratedRegex(@"(?:\b(?:" + Mod + @"[\s-]+){1,3}(?:" + KindNoun + "|" + AmbigNoun + "|" + GenericNoun + @")\b" +
+        @"|\b" + KindNoun + @"\b|(?<=\b(?:her|a|an|the)\s+)" + AmbigNoun + @"\b)" + NotPlace, RegexOptions.IgnoreCase)]
+    private static partial Regex AnyClothing();
+
+    private static readonly char[] Stops = ['.', '!', '?', ';'];
+
+    /// <summary>영어 문장에서 여자의 옷을 지운다. 고칠 것이 없으면 그대로 돌려준다.</summary>
+    public static string Strip(string en)
+    {
+        if (string.IsNullOrWhiteSpace(en)) return en;
+        var text = en;
+        var clauses = WearsClause().Matches(text);
+        // 뒤에서부터 — 앞 절의 자리가 바뀌지 않는다.
+        for (int i = clauses.Count - 1; i >= 0; i--) text = StripClause(text, clauses[i]);
+        text = Wearing().Replace(text, m => WearingReplacement(m, text));
+        text = InClothes().Replace(text, m => Kept(text, m.Groups["list"]) ? m.Value : Gap(m));
+        return text == en ? en : LookWords.Tidy(text, en);
+    }
+
+    /// <summary>지우고도 남은 여자의 옷 이름들(나온 차례) — 확인 창 · 자동 다듬기가 "옷" 문제로 짚는다. 벗은 정도가 적힌 문장과 남자의 옷은 치지 않는다.</summary>
+    public static IReadOnlyList<string> Found(string en)
+    {
+        if (string.IsNullOrWhiteSpace(en)) return [];
+        var found = new List<string>();
+        // 문장마다 한 번만 잰다 — 옷 이름마다 문장을 다시 훑으면 긴 글에서 느리다(수백 줄을 한 번에 거른다).
+        int sentence = -1;
+        bool undress = false;
+        foreach (Match m in AnyClothing().Matches(en))
+        {
+            int start = m.Index == 0 ? 0 : en.LastIndexOfAny(Stops, m.Index - 1) + 1;
+            if (start != sentence)
+            {
+                int end = en.IndexOfAny(Stops, m.Index);
+                (sentence, undress) = (start, UndressWord().IsMatch(en.AsSpan(start, (end < 0 ? en.Length : end) - start)));
+            }
+            if (undress || LookWords.AboutMan(en, m.Index)) continue;
+            found.Add(m.Value);
+        }
+        return found;
+    }
+
+    // 벗은 정도가 앞에 붙은 옷("an unbuttoned shirt", "only a shirt")은 목록에 들지 않아 처음부터 남는다 — 뒤에 붙은 것만 본다.
+    private static bool Kept(string text, Group list) =>
+        LookWords.AboutMan(text, list.Index) || UndressAfter().IsMatch(text[(list.Index + list.Length)..]);
+
+    private static string StripClause(string text, Match m)
+    {
+        var list = m.Groups["list"];
+        if (Kept(text, list)) return text;
+        bool who = m.Groups["who"].Success, and = m.Groups["and"].Success;
+        var rest = text[(list.Index + list.Length)..];
+        int verbAt = m.Groups["be"].Success ? m.Groups["be"].Index : m.Groups["verb"].Index;
+        if (ClauseEnd().IsMatch(rest)) return text[..m.Index] + rest;
+
+        var andNext = AndNext().Match(rest);
+        if (andNext.Success && LookWords.VerbStart(rest[andNext.Length..]))
+            return and ? text[..m.Index] + rest : text[..verbAt] + rest[andNext.Length..];      // "She kneels on the bed."
+
+        var comma = CommaNext().Match(rest);
+        if (!comma.Success) return text;
+        var after = rest[comma.Length..];
+        if (LookWords.ClauseStarts(after))
+            return m.Groups["subj"].Success ? text[..m.Index] + LookWords.Capital(after) : text[..m.Index] + rest;
+        if (who) return text[..m.Index] + " " + after;                                            // "The woman sits …"
+        if (and) return text[..m.Index] + rest;                                                    // "She kneels, smiling …"
+        if (LookWords.NextWord(after) is { } w && w.EndsWith("ing", StringComparison.OrdinalIgnoreCase))
+            return text[..verbAt] + (m.Groups["be"].Success ? m.Groups["be"].Value : "is ") + after;  // "She is kneeling …"
+        return text;
+    }
+
+    private static string WearingReplacement(Match m, string text)
+    {
+        int verb = m.Groups["verb"].Index;
+        if (BeBefore().IsMatch(text[Math.Max(0, verb - 40)..verb]) || Kept(text, m.Groups["list"])) return m.Value;
+        return Gap(m);
+    }
+
+    // 꾸미는 말을 뺀 자리: 앞뒤 쉼표 둘이면 둘 다, 뒤 쉼표만이면 그 쉼표는 남긴다("A woman wearing a skirt, smiling" → "A woman, smiling").
+    private static string Gap(Match m) => m.Groups["trail"].Success && !m.Groups["lead"].Success ? "," : "";
+}

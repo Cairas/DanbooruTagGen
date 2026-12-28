@@ -65,28 +65,52 @@ public class ConceptPartsTests
         Assert.Equal(Elsewhere.Clothing | Elsewhere.Props, new ConceptParts(PartUse.Leave, PartUse.Leave).Elsewhere);
     }
 
+    // 옷은 고르지 않으면 빼기(설계 2026-12-28 R — 사용자: "캐릭터의 의상을 그리게 되어서 아쉬움"). 같은 옷 모음이면 까닭에 컨셉 것으로 바꾸라는 말을 단다.
     [Fact]
-    public void Guess_SameOutfitInMostPictures_IsConcept()
+    public void Guess_Clothing_SameOutfitInMostPictures_IsLeave_SaysConcept()
     {
-        var meta = Meta([.. Same(8, "school_uniform", "skirt", "sitting"), Img("hat", "school_uniform", "skirt", "hat"), Img("x", "bikini")]);   // 한 장은 다른 옷 — 같이 나온 옷은 절반 이상이면 된다
+        var meta = Meta([.. Same(8, "school_uniform", "skirt", "sitting"), Img("hat", "school_uniform", "skirt", "hat"), Img("x", "bikini")]);
         var (use, why) = ConceptParts.GuessOf(ConceptPart.Clothing, new Recipe(), meta, Ctx());
+        Assert.Equal(PartUse.Leave, use);
+        Assert.Contains("10장 중 10장", why);
+        Assert.Contains("'컨셉 것'으로", why);
+    }
+
+    [Fact]
+    public void Guess_Clothing_DifferentFewOrNone_IsLeave()
+    {
+        var choker = Meta(Img("a", "choker", "bikini"), Img("b", "choker", "school_uniform", "skirt"), Img("c", "choker", "maid", "apron"), Img("d", "choker", "dress"));
+        var half = Meta([.. Same(5, "school_uniform", "skirt"), .. Same(5, "nude").Select((im, i) => { im.DisplayName = "n" + i; return im; })]);
+        foreach (var meta in new[] { choker, half, Meta(Img("a", "school_uniform")), Meta(Img("a", "nude"), Img("b", "nude")) })
+        {
+            var (use, why) = ConceptParts.GuessOf(ConceptPart.Clothing, new Recipe(), meta, Ctx());
+            Assert.Equal(PartUse.Leave, use);
+            Assert.Contains("캐릭터 쪽에서", why);
+            Assert.DoesNotContain("컨셉 것", why);
+        }
+    }
+
+    [Fact]
+    public void Guess_Extras_SameInMostPictures_IsConcept()
+    {
+        var (use, why) = ConceptParts.GuessOf(ConceptPart.Extras, new Recipe(), Meta([.. Same(9, "dildo"), Img("x", "cup")]), Ctx());
         Assert.Equal(PartUse.Concept, use);
         Assert.Contains("컨셉 것", why);
     }
 
     [Fact]
-    public void Guess_OnlyACommonChokerWhileOutfitsDiffer_IsPicture()
+    public void Guess_Extras_DifferInEachPicture_IsPicture()
     {
-        var meta = Meta(Img("a", "choker", "bikini"), Img("b", "choker", "school_uniform", "skirt"), Img("c", "choker", "maid", "apron"), Img("d", "choker", "dress"));
-        Assert.Equal(PartUse.Picture, ConceptParts.GuessOf(ConceptPart.Clothing, new Recipe(), meta, Ctx()).Use);
+        var (use, why) = ConceptParts.GuessOf(ConceptPart.Extras, new Recipe(), Meta(Img("a", "cup"), Img("b", "dildo"), Img("c", "tattoo"), Img("d", "body_writing")), Ctx());
+        Assert.Equal(PartUse.Picture, use);
+        Assert.Contains("그림마다", why);
     }
 
     [Fact]
-    public void Guess_HalfThePicturesNude_IsPicture()
+    public void Guess_Extras_InHalfThePictures_IsPicture()
     {
-        // 같은 옷이어도 벗은 그림이 많으면 고정한 옷이 그 카드의 nude와 부딪힌다 — 그림대로
-        var meta = Meta([.. Same(5, "school_uniform", "skirt"), .. Same(5, "nude").Select((im, i) => { im.DisplayName = "n" + i; return im; })]);
-        var (use, why) = ConceptParts.GuessOf(ConceptPart.Clothing, new Recipe(), meta, Ctx());
+        var meta = Meta([.. Same(5, "dildo"), .. Same(5, "nude").Select((im, i) => { im.DisplayName = "n" + i; return im; })]);
+        var (use, why) = ConceptParts.GuessOf(ConceptPart.Extras, new Recipe(), meta, Ctx());
         Assert.Equal(PartUse.Picture, use);
         Assert.Contains("10장 중 5장", why);
     }
@@ -94,24 +118,25 @@ public class ConceptPartsTests
     [Fact]
     public void Guess_IgnoresTagsTheSplitExcludes()
     {
-        // 캐릭터 생김새 풀에 든 옷(늘 입는 옷)은 나누기가 빼므로 짐작에서도 세지 않는다 — 남는 옷이 한 장에만 있어 그림대로
-        var meta = Meta(Img("a", "school_uniform"), Img("b", "school_uniform"), Img("c", "school_uniform", "bikini"));
-        var looks = new WorkbenchContext(PartsLookup(), new HashSet<string> { "school_uniform" }, new Dictionary<string, Pool>());
-        Assert.Equal(PartUse.Concept, ConceptParts.GuessOf(ConceptPart.Clothing, new Recipe(), meta, Ctx()).Use);
-        var (use, why) = ConceptParts.GuessOf(ConceptPart.Clothing, new Recipe(), meta, looks);
+        // 나누기가 빼는 것(캐릭터 생김새 풀에 든 것 등)은 짐작에서도 세지 않는다 — 남는 것이 한 장에만 있어 그림대로
+        var meta = Meta(Img("a", "dildo"), Img("b", "dildo"), Img("c", "dildo", "cup"));
+        var looks = new WorkbenchContext(PartsLookup(), new HashSet<string> { "dildo" }, new Dictionary<string, Pool>());
+        Assert.Equal(PartUse.Concept, ConceptParts.GuessOf(ConceptPart.Extras, new Recipe(), meta, Ctx()).Use);
+        var (use, why) = ConceptParts.GuessOf(ConceptPart.Extras, new Recipe(), meta, looks);
         Assert.Equal(PartUse.Picture, use);
         Assert.Contains("한 장뿐", why);
     }
 
     [Fact]
-    public void Guess_NoTagsOrOnePicture_IsPicture()
+    public void Guess_NoTagsOrOnePicture()
     {
         Assert.Equal(PartUse.Picture, ConceptParts.GuessOf(ConceptPart.Extras, new Recipe(), Meta(Img("a", "school_uniform"), Img("b", "school_uniform")), Ctx()).Use);
-        Assert.Equal(PartUse.Picture, ConceptParts.GuessOf(ConceptPart.Clothing, new Recipe(), Meta(Img("a", "school_uniform")), Ctx()).Use);
+        Assert.Equal(PartUse.Picture, ConceptParts.GuessOf(ConceptPart.Extras, new Recipe(), Meta(Img("a", "dildo")), Ctx()).Use);
+        Assert.Equal(PartUse.Leave, ConceptParts.GuessOf(ConceptPart.Clothing, new Recipe(), Meta(Img("a", "school_uniform")), Ctx()).Use);
     }
 
     [Fact]
-    public void Guess_EnabledClothingAxis_IsLeave_DisabledIsNot()
+    public void Guess_EnabledClothingAxis_SaysTheAxis_DisabledSaysTheOutfit()
     {
         var outfits = new Pool { Name = "옷", Candidates = { "bikini", "dress", "school_uniform" } };
         var recipe = new Recipe { Slots = { new RandomPoolSlot { Label = "옷 축", PoolId = outfits.Id } } };
@@ -122,7 +147,10 @@ public class ConceptPartsTests
         Assert.Equal(PartUse.Picture, ConceptParts.GuessOf(ConceptPart.Extras, recipe, meta, Ctx(outfits)).Use);   // 옷 축은 부가 요소가 아니다
 
         ((RandomPoolSlot)recipe.Slots[0]).IsEnabled = false;
-        Assert.Equal(PartUse.Concept, ConceptParts.GuessOf(ConceptPart.Clothing, recipe, meta, Ctx(outfits)).Use);
+        (use, why) = ConceptParts.GuessOf(ConceptPart.Clothing, recipe, meta, Ctx(outfits));
+        Assert.Equal(PartUse.Leave, use);
+        Assert.DoesNotContain("옷 축", why);
+        Assert.Contains("'컨셉 것'으로", why);
     }
 
     [Fact]
@@ -135,10 +163,10 @@ public class ConceptPartsTests
     [Fact]
     public void For_ChosenBeatsGuess()
     {
-        var meta = Meta([.. Same(4, "school_uniform", "skirt")]);
-        Assert.Equal(new ConceptParts(PartUse.Concept, PartUse.Picture), ConceptParts.For(new Recipe(), meta, Ctx()));
-        meta.Settings = meta.Settings with { Parts = new(PartUse.Leave, PartUse.Leave) };
-        Assert.Equal(new ConceptParts(PartUse.Leave, PartUse.Leave), ConceptParts.For(new Recipe(), meta, Ctx()));
+        var meta = Meta([.. Same(4, "school_uniform", "skirt", "dildo")]);
+        Assert.Equal(new ConceptParts(PartUse.Leave, PartUse.Concept), ConceptParts.For(new Recipe(), meta, Ctx()));
+        meta.Settings = meta.Settings with { Parts = new(PartUse.Concept, PartUse.Leave) };
+        Assert.Equal(new ConceptParts(PartUse.Concept, PartUse.Leave), ConceptParts.For(new Recipe(), meta, Ctx()));
     }
 
     [Fact]
@@ -241,7 +269,8 @@ public class ConceptPartsTests
         var meta = Meta(Img("a", "school_uniform", "skirt", "beach"), Img("b", "school_uniform", "bedroom"), Img("c", "bikini", "night"));
         var ctx = Ctx();
         WorkbenchAssembler.Resplit(recipe, meta, meta.Settings, ctx);
-        Assert.Contains("school_uniform", CardTags(recipe));   // 짐작: 그림마다 달라 그림대로
+        Assert.DoesNotContain(CardTags(recipe).Concat(FixedTags(recipe)), t => t is "school_uniform" or "skirt" or "bikini");   // 짐작: 옷은 빼기
+        Assert.Contains(meta.Excluded, e => e.Tag == "school_uniform" && e.Reason == "옷(빼기) → 제외");
 
         WorkbenchAssembler.Resplit(recipe, meta, meta.Settings with { Parts = new(PartUse.Concept, PartUse.Picture) }, ctx);
         Assert.Contains("school_uniform", FixedTags(recipe));
@@ -265,7 +294,7 @@ public class ConceptPartsTests
         var meta = Meta([.. Same(4, "school_uniform", "skirt")]);
         Assert.Null(meta.SplitParts);
         WorkbenchAssembler.Resplit(recipe, meta, meta.Settings, Ctx());
-        Assert.Equal(new ConceptParts(PartUse.Concept, PartUse.Picture), meta.SplitParts);   // 그때의 짐작
+        Assert.Equal(new ConceptParts(PartUse.Leave, PartUse.Picture), meta.SplitParts);   // 그때의 짐작
         Assert.Null(meta.Settings.Parts);
         WorkbenchAssembler.Resplit(recipe, meta, meta.Settings with { Parts = new(PartUse.Leave, PartUse.Leave) }, Ctx());
         Assert.Equal(new ConceptParts(PartUse.Leave, PartUse.Leave), meta.SplitParts);
@@ -273,7 +302,7 @@ public class ConceptPartsTests
         var opened = new WorkbenchMeta();   // 연 레시피도 다시 나눌 때 남긴다
         opened.Images.Add(Img("a", "school_uniform"));
         WorkbenchAssembler.Resplit(new Recipe(), opened, opened.Settings, Ctx());
-        Assert.Equal(ConceptParts.AsPictures, opened.SplitParts);
+        Assert.Equal(new ConceptParts(PartUse.Leave, PartUse.Picture), opened.SplitParts);
 
         var back = JsonSerializer.Deserialize<WorkbenchMeta>(JsonSerializer.Serialize(meta, JsonStore.Options), JsonStore.Options)!;
         Assert.Equal(meta.SplitParts, back.SplitParts);
@@ -285,22 +314,23 @@ public class ConceptPartsTests
     public void Resplit_TakesBackOnlyFromTheColumnItFilled()
     {
         var recipe = new Recipe();
-        var meta = Meta(Img("a", "school_uniform", "beach"), Img("b", "bikini", "bedroom"));
+        // 부가 요소로 본다 — 옷은 고르지 않으면 늘 빼기라(설계 2026-12-28 R) 카드에 들어가지 않는다
+        var meta = Meta(Img("a", "cup", "beach"), Img("b", "dildo", "bedroom"));
         WorkbenchAssembler.Resplit(recipe, meta, meta.Settings, Ctx());
-        Assert.Contains("school_uniform", CardTags(recipe));
-        var axis = new RandomPoolSlot { Label = "옷 축", IsEnabled = false, Tags = { "school_uniform", "dress" } };
+        Assert.Contains("cup", CardTags(recipe));
+        var axis = new RandomPoolSlot { Label = "소품 축", IsEnabled = false, Tags = { "cup", "dildo" } };
         recipe.Slots.Add(axis);
         recipe.Slots.Insert(0, new FixedSlot { Tags = { "beach" } });   // 손으로 둔 것(핀 없이) — 카드에도 분석이 넣었다
         WorkbenchAssembler.Resplit(recipe, meta, meta.Settings, Ctx());
-        Assert.Equal(new[] { "school_uniform", "dress" }, axis.Tags);
+        Assert.Equal(new[] { "cup", "dildo" }, axis.Tags);
         Assert.Contains("beach", FixedTags(recipe));
-        Assert.Equal(1, CardTags(recipe).Count(t => t == "school_uniform"));   // 카드에는 다시 한 번만
+        Assert.Equal(1, CardTags(recipe).Count(t => t == "cup"));   // 카드에는 다시 한 번만
 
         axis.IsEnabled = true;   // 켜면 짐작이 빼기 — 다시 나눠도 축의 후보는 그대로, 카드에서만 빠진다
         WorkbenchAssembler.Resplit(recipe, meta, meta.Settings, Ctx());
-        Assert.Equal(new[] { "school_uniform", "dress" }, axis.Tags);
-        Assert.DoesNotContain("school_uniform", CardTags(recipe));
-        Assert.Equal(new ConceptParts(PartUse.Leave, PartUse.Picture), meta.SplitParts);
+        Assert.Equal(new[] { "cup", "dildo" }, axis.Tags);
+        Assert.DoesNotContain("cup", CardTags(recipe));
+        Assert.Equal(new ConceptParts(PartUse.Leave, PartUse.Leave), meta.SplitParts);
     }
 
     [Fact]

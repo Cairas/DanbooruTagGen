@@ -29,12 +29,15 @@ public sealed partial class WorkbenchViewModel
         ApplyRequested(chosen);
     }
 
-    /// <summary>컨셉의 문장마다 고치기 줄(<see cref="FixRowAt"/>). 고칠 수 없는 문장은 뺀다.</summary>
-    internal IReadOnlyList<ConceptRequestRow> RequestRowsOf(FixSession session) =>
-        ConceptSentences.Of(Document.Recipe)
-            .Select(s => FixRowAt(s.Raw, s.At, session) is { } fix ? new ConceptRequestRow(s, fix) : null)
+    /// <summary>컨셉의 문장마다 고치기 줄(<see cref="FixRowAt"/>). 고칠 수 없는 문장은 뺀다. 줄마다 이 컨셉의 캐릭터 몫(<see cref="Owned"/>)을 싣는다.</summary>
+    internal IReadOnlyList<ConceptRequestRow> RequestRowsOf(FixSession session)
+    {
+        var owned = Owned();
+        return ConceptSentences.Of(Document.Recipe)
+            .Select(s => FixRowAt(s.Raw, s.At, session) is { } fix ? new ConceptRequestRow(s, fix, owned) : null)
             .OfType<ConceptRequestRow>()
             .ToList();
+    }
 
     /// <summary>창에서 고른 줄을 그 자리에(되돌리기 한 번). 그사이 바뀐 자리는 넣지 않고 센다. 넣은 수.</summary>
     internal int ApplyRequested(IReadOnlyList<ConceptRequestRow> chosen)

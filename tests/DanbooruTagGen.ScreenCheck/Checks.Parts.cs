@@ -97,15 +97,21 @@ internal static partial class Checks
         var (recipeBefore, metaBefore, canUndo) = (Recipe(), Meta(), doc.CanUndo);
         IEnumerable<string> FixedTags() => workbench.Document.Recipe.Slots.OfType<FixedSlot>().SelectMany(s => s.Tags);
         int cardsBefore = InCards(outfit);
+        var splitBefore = doc.Meta.SplitParts;
         workbench.LookupOverride = new PartsLookup(workbench.Context.Lookup, outfit, prop);
         try
         {
+            // 옷은 늘 빼기로 짐작한다(설계 2026-12-28 R — 참고 그림의 옷은 캐릭터의 것이기 쉽다)
+            var guessed = new ConceptParts(PartUse.Leave, PartUse.Picture);
             var now = workbench.PartsChoiceNow();
-            Expect($"짐작: 둘 다 그림대로({outfit} {outfitCount.Count}장 · {prop})", now is { Guessed: true } && now.Current == ConceptParts.AsPictures
-                && now.ClothingWhy.Contains($"{total}장 중 {outfitCount.Count}장", StringComparison.Ordinal), $"{now.Current} · {now.ClothingWhy} · {now.ExtrasWhy}");
-            Expect("짐작이면 빼라는 말 없음 · 카드 힌트에 옷", !workbench.SentenceElsewhere().HasFlag(Elsewhere.Clothing) && Has(workbench.CardTagsOf(linked), outfitWord));
+            Expect($"짐작: 옷은 빼기 · 부가 요소는 그림대로({outfit} {outfitCount.Count}장 · {prop})", now is { Guessed: true } && now.Current == guessed
+                && now.ClothingWhy == ConceptParts.ClothingLeft && now.ExtrasWhy.Contains($"{total}장 중", StringComparison.Ordinal), $"{now.Current} · {now.ClothingWhy} · {now.ExtrasWhy}");
+            Expect("짐작이 빼기면 빼라는 말 · 카드 · JoyCaption 힌트에서 옷이 빠짐", workbench.SentenceElsewhere().HasFlag(Elsewhere.Clothing)
+                && !Has(workbench.CardTagsOf(linked), outfitWord) && !Has(workbench.CaptionTagsOf(linked), outfitWord));
+            // 켜진 칸 없이 만드는 쪽(맞대보기 · 점검 뒤 고치기 · 남자 덜기)도 옷을 던다
+            Expect("문장 분석이 옷을 덜어 냄(켜진 칸 없이 만들어도)", workbench.Owned().Clothing && workbench.NewReader(new ScriptedAnswer()).Owned.Clothing);
 
-            await Do("같은 것(짐작 그대로)으로 시작", () => workbench.ApplyParts(ConceptParts.AsPictures), _window);
+            await Do("같은 것(짐작 그대로)으로 시작", () => workbench.ApplyParts(guessed), _window);
             Expect("같으면 다시 나누지도 남기지도 않음", Recipe() == recipeBefore && workbench.Document.Meta.Settings.Parts is null && workbench.Document.CanUndo == canUndo);
 
             var concept = new ConceptParts(PartUse.Concept, PartUse.Picture);
@@ -116,6 +122,7 @@ internal static partial class Checks
             Expect("첫 창은 고른 것으로", workbench.PartsChoiceNow() is { Guessed: false } c && c.Current == concept);
             var reader = workbench.NewReader(new ScriptedAnswer());
             Expect("장면 문장이 옷을 고정 태그 낱말로 부름", Has(reader.Concept.Clothing, outfitWord) && reader.Concept.Extras.Length == 0, reader.Concept.ToString());
+            Expect("컨셉 옷이면 문장의 옷을 덜지 않음", !reader.Owned.Clothing);
             await Do("Ctrl+Z", () => workbench.UndoCommand.Execute(null), _window);
             Expect("한 번에 돌아옴(카드 · 기록)", Recipe() == recipeBefore && Meta() == metaBefore && InCards(outfit) == cardsBefore);
 
@@ -138,22 +145,23 @@ internal static partial class Checks
             Expect("분석하는 동안에는 그대로", workbench.Document.Meta.Settings.Parts == leave);
             await Do("Ctrl+Z", () => workbench.UndoCommand.Execute(null), _window);
             Expect("빼기도 한 번에 돌아옴", Recipe() == recipeBefore && Meta() == metaBefore && workbench.Document.CanUndo == canUndo);
-            Expect("나눌 때 쓴 값이 남음", workbench.Document.Meta.SplitParts == ConceptParts.AsPictures, $"{workbench.Document.Meta.SplitParts}");
+            Expect("나눌 때 쓴 값이 남음", workbench.Document.Meta.SplitParts == splitBefore, $"{workbench.Document.Meta.SplitParts}");
 
-            // 나눈 뒤 짐작이 바뀜(옷 축을 켬): 문장은 새 짐작을 따르는데 카드는 예전 나눔 — 첫 창이 알리고, 짐작 그대로 [시작]해도 그 값으로 다시 나눈다(남기지는 않음)
-            var axis = new RandomPoolSlot { Label = "옷 점검", IsEnabled = true, Tags = { outfit } };
+            // 나눈 뒤 짐작이 바뀜(소품 축을 켬): 문장은 새 짐작을 따르는데 카드는 예전 나눔 — 첫 창이 알리고, 짐작 그대로 [시작]해도 그 값으로 다시 나눈다(남기지는 않음).
+            // 옷은 늘 빼기라 옷 축으로는 짐작이 바뀌지 않는다 — 부가 요소로 본다
+            var axis = new RandomPoolSlot { Label = "소품 점검", IsEnabled = true, Tags = { prop } };
             workbench.Document.Recipe.Slots.Add(axis);
             try
             {
                 var stale = workbench.PartsChoiceNow();
-                Expect("옷 축을 켜면 짐작이 빼기 · 카드가 예전 짐작이라 알림", stale is { Guessed: true, Stale: true } && stale.Current == new ConceptParts(PartUse.Leave, PartUse.Picture)
-                    && stale.ClothingWhy.Contains("옷 점검", StringComparison.Ordinal), $"{stale}");
+                Expect("소품 축을 켜면 짐작이 빼기 · 카드가 예전 짐작이라 알림", stale is { Guessed: true, Stale: true } && stale.Current == new ConceptParts(PartUse.Leave, PartUse.Leave)
+                    && stale.ExtrasWhy.Contains("소품 점검", StringComparison.Ordinal), $"{stale}");
                 var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, _, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null, parts: stale), 520, 900);
                 await Do("창 열기(예전 짐작으로 나뉨)", dialog.Show, dialog);
                 Expect("첫 창이 [시작]하면 다시 나눈다고 알림", Find<TextBlock>(dialog).Any(t => t.Text.Contains(ReadKindDialog.StaleText, StringComparison.Ordinal)));
                 dialog.Close();
                 await Do("짐작 그대로 [시작]", () => workbench.ApplyParts(stale.Current), _window);
-                Expect("보인 값으로 다시 나눔 · 남기지는 않음 · 알림", InCards(outfit) == 0 && workbench.Document.Meta.Settings.Parts is null && workbench.Document.Meta.SplitParts == stale.Current
+                Expect("보인 값으로 다시 나눔 · 남기지는 않음 · 알림", InCards(prop) == 0 && workbench.Document.Meta.Settings.Parts is null && workbench.Document.Meta.SplitParts == stale.Current
                     && workbench.StatusText.Contains("짐작이 바뀌어", StringComparison.Ordinal), workbench.StatusText);
                 Expect("다시 나눈 뒤에는 알리지 않음 · 다시 [시작]해도 그대로", workbench.PartsChoiceNow() is { Stale: false });
                 string again = Recipe();
@@ -163,6 +171,21 @@ internal static partial class Checks
                 Expect("한 번에 돌아옴", Recipe() == recipeBefore && Meta() == metaBefore);
             }
             finally { workbench.Document.Recipe.Slots.Remove(axis); }
+
+            // 이 기능 전에 나눈 컨셉(나눈 값 기록 없음): 무엇으로 나눴는지 몰라 한 번 다시 나누게 한다 — 옷 기본이 빼기로 바뀌어(설계 R) 예전 카드에는 옷이 남아 있다
+            var split = workbench.Document.Meta.SplitParts;
+            workbench.Document.Meta.SplitParts = null;
+            try
+            {
+                var old = workbench.PartsChoiceNow();
+                Expect("나눈 값 기록이 없으면 다시 나눈다고 알림", old is { Guessed: true, Stale: true } && old.Current == guessed && InCards(outfit) > 0, $"{old}");
+                await Do("그대로 [시작](기록 없는 컨셉)", () => workbench.ApplyParts(old.Current), _window);
+                Expect("다시 나눠 옷이 카드에서 빠짐 · 값을 남김 · 고른 것으로 남기지는 않음", InCards(outfit) == 0 && workbench.Document.Meta.SplitParts == old.Current
+                    && workbench.Document.Meta.Settings.Parts is null, $"카드 {InCards(outfit)}장 · {workbench.Document.Meta.SplitParts}");
+                await Do("Ctrl+Z", () => workbench.UndoCommand.Execute(null), _window);
+                Expect("한 번에 돌아옴(카드)", Recipe() == recipeBefore);
+            }
+            finally { workbench.Document.Meta.SplitParts = split; }
         }
         finally { workbench.LookupOverride = null; }
     }

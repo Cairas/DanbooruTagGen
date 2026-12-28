@@ -18,12 +18,13 @@ public static class WriterReport
     }
 
     /// <summary>후보 줄 아래 표시(설계 2026-12-25): 덜어 낸 생김새와 살펴볼 말(<see cref="LineIssues"/>) — 거르지 않고 보여 준다. 할 말이 없으면 빈 문자열.</summary>
-    public static string Note(bool looksTrimmed, string en)
+    /// <param name="owned">캐릭터 몫(설계 2026-12-28 R) — 가슴 크기는 생김새로, 옷 이름은 '옷'으로 보인다. 기본값이면 보이지 않는다.</param>
+    public static string Note(bool looksTrimmed, string en, CharacterOwned owned = default)
     {
-        var issues = LineIssues.Of(en);
+        var issues = LineIssues.Of(en, owned);
         static string Words(string kind, IReadOnlyList<string> found) =>
             found.Count == 0 ? "" : kind + " " + string.Join(", ", found.Distinct(StringComparer.OrdinalIgnoreCase).Select(w => "'" + w + "'"));
-        var parts = new[] { Words("애매한 말", issues.Vague), Words("몸속 보기", issues.Inside), Words("없는 것", issues.Absent), Words("생김새", issues.Looks) }
+        var parts = new[] { Words("애매한 말", issues.Vague), Words("몸속 보기", issues.Inside), Words("없는 것", issues.Absent), Words("생김새", issues.Looks), Words("옷", issues.Clothing) }
             .Where(p => p.Length > 0).ToList();
         var check = parts.Count == 0 ? "" : "살펴볼 말: " + string.Join(" · ", parts) + " — 그대로 넣어도 되고, 다듬기로 고칠 수 있습니다.";
         var trimmed = looksTrimmed ? "여자의 생김새를 덜어 냈습니다(캐릭터 쪽에서 정함)." : "";

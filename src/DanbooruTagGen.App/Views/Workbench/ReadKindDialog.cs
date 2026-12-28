@@ -179,7 +179,7 @@ public sealed class ReadKindDialog : Window
     internal const string PartsLabel = "옷 · 부가 요소";
 
     /// <summary>카드가 예전 짐작으로 나눠져 있을 때의 안내.</summary>
-    internal const string StaleText = "지금 카드는 예전 짐작으로 나눠져 있어 [시작]하면 이 값으로 다시 나눕니다(Ctrl+Z로 되돌림).";
+    internal const string StaleText = "지금 카드는 다른 값(예전 짐작 · 예전 방식)으로 나눠져 있어 [시작]하면 이 값으로 다시 나눕니다(Ctrl+Z로 되돌림).";
     internal const string ClothingLabel = "옷 · 장신구";
     internal const string ExtrasLabel = "부가 요소";
 
@@ -301,7 +301,8 @@ public sealed class ReadKindDialog : Window
     {
         var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 4),
             ToolTip = "문장을 다 쓴 뒤 이 문제가 남은 줄만 같은 모델이 그 낱말을 고칩니다(고친 줄은 확인 창에 '앱이 고친 문장'으로 보이고 ↶로 돌아갑니다).\n" +
-                      "끈 것은 고치지 않고 확인 창에 '확인할 것'으로만 보입니다 — 직접 보고 [다시 받기] · 말로 고치기를 쓰세요." };
+                      "끈 것은 고치지 않고 확인 창에 '확인할 것'으로만 보입니다 — 직접 보고 [다시 받기] · 말로 고치기를 쓰세요.\n" +
+                      "'남은 생김새'에는 가슴 컨셉이 아니면 가슴 크기, 옷이 빼기면 옷 이름도 듭니다(캐릭터 쪽에서 정함)." };
         row.Children.Add(new TextBlock { Text = MendText, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
         foreach (var (kind, name) in MendKinds)
         {

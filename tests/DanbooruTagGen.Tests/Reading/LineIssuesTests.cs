@@ -97,4 +97,32 @@ public class LineIssuesTests
     [Fact]
     public void LookWords_Found_GivesHerLeftoverLooks_NotHis() =>
         Assert.Equal(new[] { "green-eyed", "curvy" }, LookWords.Found("A green-eyed, curvy woman kisses a man with short black hair"));
+
+    // 옷 · 가슴 크기(설계 2026-12-28 R): 기본값이면 지금과 같고, 캐릭터 몫으로 덜 때만 짚는다.
+    [Fact]
+    public void Of_Default_SameAsBefore()
+    {
+        var issues = LineIssues.Of("She kneels, her large breasts pressed against her school uniform");
+        Assert.Empty(issues.Clothing);
+        Assert.Empty(issues.Looks);
+        Assert.Equal(0, issues.Count);
+    }
+
+    [Fact]
+    public void Of_Clothing_FindsWornWords()
+    {
+        var issues = LineIssues.Of("She kneels, her large breasts pressed against her school uniform", new CharacterOwned(Clothing: true, BreastSize: true));
+        Assert.Equal(["school uniform"], issues.Clothing);
+        Assert.Equal(["large breasts"], issues.Looks);
+        Assert.Equal(2, issues.Count);
+    }
+
+    // 옷은 생김새 칸(<see cref="IssueKinds.Looks"/>)이 함께 켠다 — 저장된 설정값은 그대로다.
+    [Fact]
+    public void Only_Looks_KeepsClothing()
+    {
+        var issues = LineIssues.Of("She holds the hem of her school uniform", new CharacterOwned(Clothing: true, BreastSize: false));
+        Assert.Equal(["school uniform"], issues.Only(IssueKinds.Looks).Clothing);
+        Assert.Empty(issues.Only(IssueKinds.Absent | IssueKinds.Vague | IssueKinds.Inside).Clothing);
+    }
 }

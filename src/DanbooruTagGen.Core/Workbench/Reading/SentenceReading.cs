@@ -54,6 +54,16 @@ public sealed partial class SentenceReading(ILlmChat chat)
     /// <summary>레시피의 켜진 축이 고르는 시각 칸(<see cref="WorkbenchWarnings.VisualElsewhere"/>) — 문장에 쓰지 말라고 한다(한 줄에서 부딪힌다).</summary>
     public Elsewhere Elsewhere { get; init; }
 
+    /// <summary>가슴 컨셉이 아니다(<see cref="BreastRule.IsConcept"/>가 거짓) — 가슴 크기도 캐릭터 쪽 몸이라 문장에서 뺀다(설계 2026-12-28 R).</summary>
+    public bool StripBreastSize { get; init; }
+
+    /// <summary>옷을 빼기로 골랐다 — 문장에 남은 옷 이름을 덜어 낸다. 켜진 칸(<see cref="Elsewhere"/>) 없이 만드는 쪽(맞대보기 · 점검 뒤 고치기 · 남자 덜기)도 같게.</summary>
+    public bool StripClothing { get; init; }
+
+    /// <summary>문장에서 캐릭터 몫으로 덜 것: <see cref="StripClothing"/>이거나 <see cref="Elsewhere"/>에 <see cref="Reading.Elsewhere.Clothing"/>가 있으면 옷,
+    /// <see cref="StripBreastSize"/>면 가슴 크기. 받은 줄 다듬기 · 문제 재기 · 고치기 · 묻기 전 장면 묘사 덜기에 쓴다.</summary>
+    public CharacterOwned Owned => new(StripClothing || Elsewhere.HasFlag(Elsewhere.Clothing), StripBreastSize);
+
     /// <summary>컨셉 것으로 고른 옷 · 부가 요소의 고정 태그 낱말(<see cref="ConceptParts.WordsOf"/>) — 장면 문장 · 전제 · JoyCaption이 같은 말로 부르게(설계 2026-12-28 Q).
     /// 빼기는 <see cref="Elsewhere"/>의 <see cref="Reading.Elsewhere.Clothing"/> · <see cref="Reading.Elsewhere.Props"/>로 온다.</summary>
     public ConceptWords Concept { get; init; } = ConceptWords.None;
@@ -251,9 +261,10 @@ public sealed partial class SentenceReading(ILlmChat chat)
         {
             var reply = await AskAsync(new ChatAsk(null, prompt, null, temperature, 400), ct).ConfigureAwait(false);
             if (ReadingParser.Premise(reply.Content) is not { } raw) continue;
-            var en = LineFinish.En(raw.En);
+            // 캐릭터 몫을 덜었으면 뜻은 비운다 — 지운 옷이 든 뜻을 보이지 않고 [뜻 받기]로(받은 줄과 같게)
+            var (en, ko) = LineFinish.Line(raw.En, raw.Ko, Owned);
             if (string.IsNullOrEmpty(en) || result.Any(c => c.En.Equals(en, StringComparison.OrdinalIgnoreCase))) continue;
-            result.Add(new PremiseCandidate(en, LineFinish.Ko(raw.Ko)));
+            result.Add(new PremiseCandidate(en, ko));
         }
         return result;
     }
@@ -485,7 +496,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
     public async Task<SceneLine?> FixUnseenAsync(PageNote page, string en, IReadOnlyList<string> unseen, bool story, byte[] jpeg, CancellationToken ct)
     {
         if (unseen.Count == 0) return null;
-        LineProblems Measure(string s) => new(LineIssues.Of(s).Only(Mend), PictureCheck.Remaining(s, unseen), false, 0, null, Words(s), int.MaxValue);
+        LineProblems Measure(string s) => new(LineIssues.Of(s, Owned).Only(Mend), PictureCheck.Remaining(s, unseen), false, 0, null, Words(s), int.MaxValue);
         var start = Measure(en);
         if (start.Unseen.Count == 0) return null;
         var plan = new PatchPlan(Measure, FirstTemperatures, MendRounds, Least(en, story, cuts: true), story, "그림에 없는 것 고치기") { Jpeg = jpeg, AskIssues = false };
@@ -509,7 +520,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
         CancellationToken ct)
     {
         if (!problems.Any) return null;
-        LineProblems Measure(string s) => LineProblems.Of(s, image, problems.Unseen, Size);
+        LineProblems Measure(string s) => LineProblems.Of(s, image, problems.Unseen, Size, Owned);
         int least = Least(en, story, cuts: problems.Man || problems.Unseen.Count > 0 || problems.HandsOver > 0);
         int floor = (int)Math.Ceiling(least * ShrunkShare);
         string current = en;
@@ -567,10 +578,11 @@ public sealed partial class SentenceReading(ILlmChat chat)
     /// <summary>그림 없이 묻는 [문제 고치기] 하나가 문맥에서 차지할 어림 토큰 — 여러 줄을 함께 보낼 때 동시 개수를 정한다(설계 2026-12-26 G).
     /// 문장마다 묻는 질문의 가장 큰 꼴(<see cref="PatchCost"/>)과 남자 빼기 질문 가운데 큰 쪽. 답이 잘려 늘려 묻는 때(<see cref="More"/>) · 못 쓰는 낱말이나 짧은 답을
     /// 짚어 다시 묻는 때까지 덮는다. 뜻 받기는 그 뒤에 따로 묻는다(더 작다).</summary>
-    public static int FixProblemsCost(PageNote page, string en, LineProblems problems, bool story, PictureCast cast, SceneLength size = SceneLengths.Default)
+    public static int FixProblemsCost(PageNote page, string en, LineProblems problems, bool story, PictureCast cast, SceneLength size = SceneLengths.Default,
+        CharacterOwned owned = default)
     {
-        var scene = LookWords.Strip(page.Reading.Scene);
-        int patch = PatchCost(scene, en, problems, size, story, cast);
+        var scene = SceneText(page.Reading.Scene, owned);
+        int patch = PatchCost(scene, en, problems, size, story, cast, owned: owned);
         if (!problems.Man) return patch;
         int drop = ChatParallel.Cost(new ChatAsk(null, ReadingPrompts.DropMan(scene, en, size, story, cast) + ReadingPrompts.AvoidReserve + ReadingPrompts.LongerReserve, null,
             FirstTemperatures[0], FixRoom(size) * 2));
@@ -594,7 +606,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
     /// 고칠 것이 없거나 받을 답이 없으면 null. 고치면 뜻도 새로 받는다.</summary>
     public async Task<SceneLine?> MendAsync(PageNote page, SceneLine line, bool story, CancellationToken ct)
     {
-        if (!NeedsFix(line, Mend)) return null;
+        if (!NeedsFix(line, Mend, Owned)) return null;
         var mended = await FixLineAsync(page, line.En, story, ct).ConfigureAwait(false);
         return mended is null ? null : line with { En = mended, Ko = await MeaningAsync(mended, ct).ConfigureAwait(false) };
     }
@@ -604,7 +616,8 @@ public sealed partial class SentenceReading(ILlmChat chat)
     public const double DropShare = 0.7;
 
     /// <summary>고칠 것이 있는 줄의 수(<see cref="FixLinesAsync"/>가 묻는 줄) — 부르는 쪽이 진행 막대에 쓴다.</summary>
-    public static int ToFix(IReadOnlyList<SceneLine?> lines, IssueKinds kinds = IssueKinds.All) => lines.Count(l => NeedsFix(l, kinds));
+    public static int ToFix(IReadOnlyList<SceneLine?> lines, IssueKinds kinds = IssueKinds.All, CharacterOwned owned = default) =>
+        lines.Count(l => NeedsFix(l, kinds, owned));
 
     /// <summary>여러 줄을 다듬는다(<see cref="FixLineAsync"/>). 결과는 <paramref name="lines"/> 순서로 고친 줄, 고치지 않았거나 못 고친 줄은 null.
     /// 고친 줄은 같은 모델에게 고친 영어의 한국어 뜻을 새로 받는다(<see cref="KoreanAsync"/> — 고치기는 영어만 묻고, 처음 뜻은 고친 문장과 어긋난다).
@@ -616,7 +629,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
         CancellationToken ct, bool oneAtATime = false)
     {
         var result = new SceneLine?[lines.Count];
-        var todo = Enumerable.Range(0, Math.Min(pages.Count, lines.Count)).Where(i => NeedsFix(lines[i], Mend)).ToList();
+        var todo = Enumerable.Range(0, Math.Min(pages.Count, lines.Count)).Where(i => NeedsFix(lines[i], Mend, Owned)).ToList();
         if (todo.Count == 0) return result;
         int degree = oneAtATime ? 1 : ChatParallel.Degree(todo.Select(i => MendCost(pages[i], lines[i]!.En, story)).Max());
         var gate = new object();
@@ -661,7 +674,8 @@ public sealed partial class SentenceReading(ILlmChat chat)
         }
     }
 
-    private static bool NeedsFix(SceneLine? line, IssueKinds kinds) => line is { NudeOrSex: true, En.Length: > 0 } && LineIssues.Of(line.En).Only(kinds).Any;
+    private static bool NeedsFix(SceneLine? line, IssueKinds kinds, CharacterOwned owned) =>
+        line is { NudeOrSex: true, En.Length: > 0 } && LineIssues.Of(line.En, owned).Only(kinds).Any;
 
     /// <summary>고친 문장은 처음 낱말 수의 이만큼은 되어야 받는다 — 문제 낱말만 고치라고 했는데 많이 짧으면 자세한 것을 버린 것이다.
     /// 예전 0.6은 사용자가 본 "고치면 글이 너무 짧다"(2026-12-27)를 막지 못했다.</summary>
@@ -679,7 +693,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
         : (int)Math.Ceiling(Words(en) * (cuts ? CutShare : FixShare));
 
     /// <summary>자동 다듬기 하나(<see cref="FixLineAsync"/>)가 문맥에서 차지할 어림 토큰 — 문장마다 묻는 질문의 가장 큰 꼴(<see cref="PatchCost"/>).</summary>
-    private int MendCost(PageNote page, string en, bool story) => PatchCost(LookWords.Strip(page.Reading.Scene), en, Mended(en), Size, story, Cast(page));
+    private int MendCost(PageNote page, string en, bool story) => PatchCost(SceneOf(page), en, Mended(en), Size, story, Cast(page), owned: Owned);
 
     /// <summary>문장 하나의 한국어 뜻(손으로 고친 문장 · 앱이 고친 문장 · JoyCaption이 쓴 글에 쓴다). 한글로 안 오면 빈 글.
     /// 답 길이는 글 길이에 맞춘다(<see cref="KoreanTokens"/> — 긴 장면 설명은 짧은 한도면 잘려 못 받았다).</summary>
@@ -782,7 +796,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
     }
 
     /// <summary>넣을 수 있는 답인가(<see cref="Finished"/> 뒤에 영어가 남는다).</summary>
-    private static bool Usable(SceneLine line) => Finished(line).En.Length > 0;
+    private bool Usable(SceneLine line) => Finished(line).En.Length > 0;
 
     /// <summary>답의 영어를 버리게 한 못 쓰는 낱말(<see cref="SentenceGuard.Blocking"/>) — 다음 질문에 짚어 준다(설계 2026-12-27). 없으면 빈 목록.</summary>
     private static IReadOnlyList<string> BlockedIn(string en) => SentenceGuard.Blocking(SentenceGuard.Clean(en));
@@ -796,11 +810,11 @@ public sealed partial class SentenceReading(ILlmChat chat)
         line is { NudeOrSex: true, En.Length: 0 } && blocked.Count > 0 ? line with { Blocked = blocked } : line;
 
     /// <summary>받은 답을 넣을 꼴로: 이야기 쪽이면 빈 문장, 금지어를 못 고치면 참 + 빈 문장.</summary>
-    private static SceneLine Finished(SceneLine line)
+    private SceneLine Finished(SceneLine line)
     {
         if (!line.NudeOrSex) return new SceneLine(false, "", "");
-        var en = LineFinish.En(line.En);
-        return string.IsNullOrEmpty(en) ? new SceneLine(true, "", "") : new SceneLine(true, en, LineFinish.Ko(line.Ko));
+        var (en, ko) = LineFinish.Line(line.En, line.Ko, Owned);
+        return string.IsNullOrEmpty(en) ? new SceneLine(true, "", "") : new SceneLine(true, en, ko);
     }
 
     /// <param name="oneAtATime">그림을 싣는 단계처럼 서버의 처리 칸이 하나일 때.</param>
@@ -855,12 +869,20 @@ public sealed partial class SentenceReading(ILlmChat chat)
     /// <summary>고치기 답(영어만)의 토큰 한도.</summary>
     private static int FixRoom(SceneLength size) => size.Words(story: false) * 3 + 120;
 
-    // 읽어 둔 설명에 생김새가 있으면 모델이 따라 쓴다 — 묻기 전에 덜어 낸다(이미 읽어 둔 그림에도 바로 듣는다).
+    // 읽어 둔 설명에 생김새가 있으면 모델이 따라 쓴다 — 묻기 전에 덜어 낸다(이미 읽어 둔 그림에도 바로 듣는다). 캐릭터 몫(옷 · 가슴 크기)도 함께.
+    private string SceneOf(PageNote page) => SceneText(page.Reading.Scene, Owned);
+
+    private static string SceneText(string scene, CharacterOwned owned)
+    {
+        var looks = LookWords.Strip(scene, owned.BreastSize);
+        return owned.Clothing ? ClothingWords.Strip(looks) : looks;
+    }
+
     private string LinePrompt(string premise, PageNote page, bool seen = false) =>
-        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen, Cast(page), Size, Concept);
+        ReadingPrompts.Line(premise, string.Join(" / ", page.Reading.Text), SceneOf(page), Tags(page), Elsewhere, seen, Cast(page), Size, Concept);
 
     private string PicturePrompt(PageNote page, bool seen = false) =>
-        ReadingPrompts.Picture(LookWords.Strip(page.Reading.Scene), Tags(page), Elsewhere, seen, Cast(page), Size, Concept);
+        ReadingPrompts.Picture(SceneOf(page), Tags(page), Elsewhere, seen, Cast(page), Size, Concept);
 
     private string Tags(PageNote page) => TagsOf?.Invoke(page.ImageId) ?? "";
 

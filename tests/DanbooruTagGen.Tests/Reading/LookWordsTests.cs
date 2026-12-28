@@ -95,6 +95,115 @@ public class LookWordsTests
     [InlineData("She rides a dragon with a pair of large wings, her long blonde hair streaming", true)]
     public void Has_FindsWhatIsLeft(string en, bool has) => Assert.Equal(has, LookWords.Has(en));
 
+    // JoyCaption은 "She has …", "who has …", "Her hair is …" 꼴로 생김새를 따로 적는다(2026-12-28 측정) — 그 꼴도 지운다.
+    [Theory]
+    [InlineData("She has long, wavy blonde hair that falls past her shoulders and striking blue eyes.", "")]
+    [InlineData("The woman has fair skin and a slender figure. She kneels on the bed.", "She kneels on the bed.")]
+    [InlineData("The woman, who has short pink hair and cat ears, sits on the floor.", "The woman sits on the floor.")]
+    [InlineData("She kneels on the bed and has long black hair.", "She kneels on the bed.")]
+    [InlineData("She kneels on the bed, and she has long black hair.", "She kneels on the bed.")]
+    [InlineData("She has long blonde hair and wears a red dress.", "She wears a red dress.")]
+    [InlineData("She has long blonde hair and is wearing a red dress.", "She is wearing a red dress.")]
+    [InlineData("She has blonde hair and a tattoo on her thigh.", "She has a tattoo on her thigh.")]
+    [InlineData("She has long hair, and her eyes are a vivid green. She smiles.", "She smiles.")]
+    [InlineData("The woman, who has pink hair and a tattoo, sits.", "The woman, who has a tattoo, sits.")]
+    [InlineData("She has a tall, slender figure, kneeling on the bed.", "She is kneeling on the bed.")]
+    [InlineData("Her hair is long and silver, and her eyes are a vivid green.", "")]
+    [InlineData("Her hair is long, silky and black.", "")]
+    [InlineData("Her eyes are red and half-closed.", "Her eyes are half-closed.")]
+    [InlineData("Her hair is long and messy.", "Her hair is messy.")]
+    [InlineData("She smiles, and her hair is tied in a ponytail.", "She smiles.")]
+    [InlineData("Her hair is blonde, and her eyes are closed.", "Her eyes are closed.")]
+    [InlineData("Her long black hair is tied in a high ponytail with a red ribbon.", "")]
+    [InlineData("Her shoulder-length hair is dyed pink.", "")]
+    [InlineData("Her skin is tanned with visible tan lines. She stretches.", "She stretches.")]
+    [InlineData("Her purple hair is styled in two buns, and she has fox ears and a fluffy tail.", "")]
+    [InlineData("She wears her long hair in a messy bun. She kneels.", "She kneels.")]
+    [InlineData("The woman's long brown hair spills across the pillow.", "The woman's hair spills across the pillow.")]
+    [InlineData("The young woman's pale skin glistens with sweat.", "The young woman's skin glistens with sweat.")]
+    [InlineData("The woman, a blonde, is kneeling.", "The woman is kneeling.")]
+    [InlineData("Strands of her red hair stick to her forehead.", "Strands of her hair stick to her forehead.")]
+    [InlineData("Her wet black hair sticks to her cheeks.", "Her wet hair sticks to her cheeks.")]
+    [InlineData("She is a pale-skinned woman with a curvy body.", "")]
+    [InlineData("She lies on the bed. Her hair is blonde. The man kneels.", "She lies on the bed. The man kneels.")]
+    public void Strip_RemovesLooksTheCaptionerWritesApart(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en));
+
+    // 상태(젖은 · 헝클어진 머리, 감은 눈)와 동작, 남자 · 짐승의 몸, 머리끈 같은 소품은 그대로.
+    [Theory]
+    [InlineData("The man has short black hair.")]
+    [InlineData("The man, who has a beard and dark skin, stands.")]
+    [InlineData("The man kneels and has short black hair.")]
+    [InlineData("The dragon has large wings.")]
+    [InlineData("She has her hands on her hips.")]
+    [InlineData("She has her eyes closed.")]
+    [InlineData("She has a tattoo on her thigh.")]
+    [InlineData("Her hair is wet and messy.")]
+    [InlineData("Her eyes are closed.")]
+    [InlineData("Her hair spills across the pillow.")]
+    [InlineData("Her hair is pulled by the man.")]
+    [InlineData("She ties her hair into a ponytail.")]
+    [InlineData("She is a woman in her room.")]
+    [InlineData("She holds a hair stick in her hand.")]
+    [InlineData("Her large breasts bounce.")]
+    public void Strip_LeavesStatesTheManAndOthers(string en) => Assert.Equal(en, LookWords.Strip(en));
+
+    // 가슴 크기: 가슴 컨셉이 아닐 때만(부르는 쪽이 breastSize로 알린다) 지운다.
+    [Theory]
+    [InlineData("Her large breasts bounce.", "Her breasts bounce.")]
+    [InlineData("She has a slim build, small breasts and pale skin.", "")]
+    [InlineData("A woman with huge breasts sits on the sofa.", "A woman sits on the sofa.")]
+    [InlineData("A woman with long hair and huge breasts sits on the sofa.", "A woman sits on the sofa.")]
+    [InlineData("A woman with huge breasts bouncing rides him.", "A woman with her breasts bouncing rides him.")]
+    [InlineData("She covers her flat chest with her hands.", "She covers her chest with her hands.")]
+    [InlineData("The woman's very large, perky breasts press against the glass.", "The woman's breasts press against the glass.")]
+    [InlineData("She has large, perky breasts.", "")]
+    [InlineData("He squeezes her big tits.", "He squeezes her tits.")]
+    public void Strip_BreastSize_WhenAsked(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en, breastSize: true));
+
+    [Theory]
+    [InlineData("The man flexes his large chest.")]
+    [InlineData("She presses her breasts against the glass.")]
+    public void Strip_BreastSize_LeavesTheMan(string en) => Assert.Equal(en, LookWords.Strip(en, breastSize: true));
+
+    // 생김새 뒤에 동작이 이어지면 생김새만 덜고 동작은 그 머리 · 눈의 것으로 남긴다.
+    [Theory]
+    [InlineData("Her hair is long and flows down her back", "Her hair flows down her back")]
+    [InlineData("Her hair is long and blonde and spills over the pillow as she kneels on the bed", "Her hair spills over the pillow as she kneels on the bed")]
+    [InlineData("Her eyes are green and sparkle with tears.", "Her eyes sparkle with tears.")]
+    [InlineData("She kneels, and her hair is long and falls over her shoulders.", "She kneels, and her hair falls over her shoulders.")]
+    [InlineData("Her hair is wet and clings to her face.", "Her hair is wet and clings to her face.")]
+    [InlineData("Her hair is long and the man pulls it.", "Her hair is long and the man pulls it.")]
+    [InlineData("Her hair is silver, and she smiles at the viewer.", "She smiles at the viewer.")]
+    [InlineData("She lies on the bed. Her hair is silver, and she smiles.", "She lies on the bed. She smiles.")]
+    [InlineData("She smiles, and her hair is silver, and she waves.", "She smiles, and she waves.")]
+    [InlineData("Her hair is silver and her eyes are green.", "")]
+    [InlineData("Her eyes are green and twinkle.", "Her eyes are green and twinkle.")]
+    [InlineData("Her hair is long and wet.", "Her hair is wet.")]
+    [InlineData("Her eyes are blue and half-closed.", "Her eyes are half-closed.")]
+    [InlineData("Her hair is blonde and slightly messy.", "Her hair is slightly messy.")]
+    public void Strip_LookThenAction_KeepsTheAction(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en));
+
+    [Fact]
+    public void Strip_WithoutBreastSize_KeepsTheSize() =>
+        Assert.Equal("She has small breasts.", LookWords.Strip("She has a slim build, small breasts and pale skin."));
+
+    [Theory]
+    [InlineData("Her hair is silver", false, true)]
+    [InlineData("She smiles; her eyes are green", false, true)]
+    [InlineData("Her hair is long and flows down her back", false, true)]
+    [InlineData("Her hair spills across the pillow", false, false)]
+    [InlineData("Her eyes are closed", false, false)]
+    [InlineData("His hair is black", false, false)]
+    [InlineData("She has large breasts", false, false)]
+    [InlineData("She has large breasts", true, true)]
+    [InlineData("A huge-breasted woman", true, true)]
+    [InlineData("He flexes his large chest", true, false)]
+    public void Found_PredicatesAndBreastSize(string en, bool breastSize, bool has) => Assert.Equal(has, LookWords.Has(en, breastSize));
+
+    [Fact]
+    public void Found_BreastSize_InOrder() =>
+        Assert.Equal(["large breasts", "blonde hair"], LookWords.Found("She has large breasts and blonde hair", breastSize: true));
+
     [Theory]
     [InlineData("긴 금발의 여자가 벤치에 앉아 있다", "여자가 벤치에 앉아 있다")]
     [InlineData("푸른 눈과 갈색 피부를 가진 여자가 책을 읽는다", "여자가 책을 읽는다")]

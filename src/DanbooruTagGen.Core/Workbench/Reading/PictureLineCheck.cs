@@ -10,6 +10,7 @@ public static partial class PictureLineCheck
     public const string TooShort = "문장이 너무 짧음";
     public const string TooLong = "문장이 너무 김";
     public const string Looks = "생김새(머리 · 눈 · 몸 특징)가 남아 있음";
+    public const string Clothing = "옷 이름이 남아 있음(옷은 캐릭터 쪽에서 정함)";
     public const string ManNotTagged = "문장에는 남자가 있는데 태그 분석에는 없음";
     public const string Absent = "없는 것을 말하는 말이 있음(not · without 등)";
     public const string Vague = "추측 · 추상적인 말이 있음(seems · maybe · taboo 등)";
@@ -65,8 +66,9 @@ public static partial class PictureLineCheck
     public static bool MentionsMan(string en) => ManWords().IsMatch(en);
 
     /// <summary>이미지 Id → 확인할 까닭들. 걸리지 않은 그림은 들어 있지 않다.
-    /// <paramref name="size"/>: 장면 문장 길이 — 그 한도(<see cref="SceneLengths.MostWords"/>)보다 길면 너무 김.</summary>
-    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Find(IReadOnlyList<(AnalyzedImage Image, string En)> lines, SceneLength size = SceneLengths.Default)
+    /// <paramref name="size"/>: 장면 문장 길이 — 그 한도(<see cref="SceneLengths.MostWords"/>)보다 길면 너무 김. <paramref name="owned"/>: 캐릭터 몫(<see cref="LineIssues.Of"/>).</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Find(IReadOnlyList<(AnalyzedImage Image, string En)> lines, SceneLength size = SceneLengths.Default,
+        CharacterOwned owned = default)
     {
         int most = size.MostWords();
         var same = lines.Where(l => l.En.Trim().Length > 0)
@@ -76,13 +78,13 @@ public static partial class PictureLineCheck
         var found = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         foreach (var (image, raw) in lines)
         {
-            var reasons = Reasons(image, raw.Trim(), same, most).ToList();
+            var reasons = Reasons(image, raw.Trim(), same, most, owned).ToList();
             if (reasons.Count > 0) found[image.Id] = reasons;
         }
         return found;
     }
 
-    private static IEnumerable<string> Reasons(AnalyzedImage image, string en, IReadOnlyDictionary<string, List<AnalyzedImage>> same, int most)
+    private static IEnumerable<string> Reasons(AnalyzedImage image, string en, IReadOnlyDictionary<string, List<AnalyzedImage>> same, int most, CharacterOwned owned)
     {
         if (en.Length == 0) { yield return NoLine; yield break; }
         if (same.TryGetValue(en, out var group))
@@ -95,8 +97,9 @@ public static partial class PictureLineCheck
         int words = en.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
         if (words < FewestWords) yield return TooShort;
         else if (words > most) yield return TooLong;
-        var issues = LineIssues.Of(en);
+        var issues = LineIssues.Of(en, owned);
         if (issues.Looks.Count > 0) yield return Looks;
+        if (issues.Clothing.Count > 0) yield return Clothing;
         if (issues.Absent.Count > 0) yield return Absent;
         if (issues.Vague.Count > 0) yield return Vague;
         if (issues.Inside.Count > 0) yield return Inside;

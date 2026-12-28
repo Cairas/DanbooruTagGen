@@ -725,7 +725,7 @@ public sealed partial class WorkbenchViewModel
     /// 서버가 멎어 줄 쓰기를 그만두었으면 하지 않는다. <paramref name="oneAtATime"/>: 그림을 싣는 서버(처리 칸 하나)에서.</summary>
     private async Task MendAsync(SentenceReading reader, Composing into, bool story, WorkJobViewModel job, CancellationToken ct, bool oneAtATime = false)
     {
-        int total = SentenceReading.ToFix(into.Answers.Lines, reader.Mend);
+        int total = SentenceReading.ToFix(into.Answers.Lines, reader.Mend, reader.Owned);
         if (total == 0 || into.Answers.GaveUp) return;
         into.Mended = await reader.FixLinesAsync(into.Linked, into.Answers.Lines, story, LineProgress(total, job, "문장 다듬기", "문장 다듬기"), ct, oneAtATime);
     }
@@ -756,8 +756,9 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>카드 · 고정이 지금 값과 다른 값으로 나눠져 있는가 — 나눈 뒤 짐작이 바뀌었다(옷 축을 켬 · 그림을 바꿈 등).
-    /// 이 기능 전에 나눈 컨셉(<see cref="WorkbenchMeta.SplitParts"/> 없음)은 모른다 — 다시 나누라고 하지 않는다.</summary>
-    private bool StaleSplit(ConceptParts now) => Document.Meta.SplitParts is { } split && split != now;
+    /// 이 기능 전에 나눈 컨셉(<see cref="WorkbenchMeta.SplitParts"/> 없음)은 무엇으로 나눴는지 몰라 그림이 있으면 다르다고 본다 — 옷 기본이 빼기로 바뀌어
+    /// (설계 2026-12-28 R) 예전 카드에는 참고 캐릭터의 옷이 남아 있다. 한 번 다시 나누면 값이 남아 다시 묻지 않는다.</summary>
+    private bool StaleSplit(ConceptParts now) => Document.Meta.SplitParts is { } split ? split != now : Document.Meta.Images.Count > 0;
 
     /// <summary>첫 창에서 고른 옷 · 부가 요소(설계 2026-12-28 Q). 지금 쓰는 값(고른 것 · 짐작)과 다르면 이 컨셉에 남기고 저장해 둔 점수로 다시 나눈다(손으로 옮기거나 넣은 태그는 그대로).
     /// 같으면 남기지 않는다 — 짐작은 짐작으로 남아 그림 · 축이 바뀌면 다시 짐작한다. 다만 카드가 예전 짐작으로 나눠져 있으면 첫 창에 보인 값으로 다시 나눈다
@@ -773,6 +774,22 @@ public sealed partial class WorkbenchViewModel
     }
 
     private static string UseName(PartUse use) => use switch { PartUse.Concept => "컨셉 것", PartUse.Leave => "빼기", _ => "그림대로" };
+
+    /// <summary>문장에서 캐릭터 몫으로 덜 것(설계 2026-12-28 R): 옷이 빼기면 옷, 가슴 컨셉이 아니고(<see cref="BreastRule.IsConcept"/>) 켜진 고정 · 장면 카드에
+    /// 크기 태그가 없으면 가슴 크기 — 사용자가 제외 칸에서 크기를 끌어올렸으면 그 크기는 컨셉 것이다.</summary>
+    internal CharacterOwned Owned()
+    {
+        bool sizeChosen = Document.Recipe.Slots.Where(s => s.IsEnabled)
+            .SelectMany(s => s switch
+            {
+                Core.Models.FixedSlot f => f.Tags,
+                Core.Models.AlternativeSlot a => a.Groups.SelectMany(g => g.Tags),
+                _ => [],
+            })
+            .Any(t => BreastRule.IsSize(Core.Generation.TagKey.KeyOf(t)));
+        bool breastConcept = sizeChosen || new BreastRule(Document.Meta.Images, Document.Meta.Settings).IsConcept;
+        return new(Parts.Clothing == PartUse.Leave, BreastSize: !breastConcept);
+    }
 
     /// <summary>앱에서 문장 분석(<see cref="SentenceReading"/>)을 만드는 유일한 곳: 읽지 못한 답을 남기고(<see cref="LogUnreadable"/>),
     /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>) · JoyCaption 태그(<see cref="LlmService.CaptionTags"/>) · 장면 문장 길이(<see cref="LlmService.SceneLength"/>)를 싣는다.
@@ -791,10 +808,11 @@ public sealed partial class WorkbenchViewModel
         var kinds = mend ?? _llm.AutoMend;
         var size = _llm.SceneLength;
         var concept = ConceptParts.WordsOf(Document.Recipe, Parts, Context.Lookup);
+        var owned = Owned();
         return chat => new(chat)
         {
             Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = casts, Log = LogUnreadable, Faithful = faithful, Mend = kinds, CaptionTagsOf = captionTags, Size = size,
-            Concept = concept,
+            Concept = concept, StripClothing = owned.Clothing, StripBreastSize = owned.BreastSize,
         };
     }
 
@@ -979,8 +997,10 @@ public sealed partial class WorkbenchViewModel
     /// <summary>확인 창의 줄: 작업대 쪽 순서대로, 이야기 쪽은 흐리게. <paramref name="before"/>에 있는 줄은 앱이 고친 것 — 고친 문장으로 시작하고 ↶로 처음 문장.
     /// <paramref name="unseenFixed"/>: 그 가운데 그림에 없는 것을 고친 줄(알림에 그 종류를 보인다).</summary>
     private List<ReviewRow> ReviewRows(IReadOnlyDictionary<string, SceneLine> lines, ReviewFixHost host, IReadOnlyDictionary<string, SceneLine>? before = null,
-        IReadOnlySet<string>? unseenFixed = null) =>
-        Document.Meta.Images.Where(i => lines.ContainsKey(i.Id))
+        IReadOnlySet<string>? unseenFixed = null)
+    {
+        var owned = Owned();
+        return Document.Meta.Images.Where(i => lines.ContainsKey(i.Id))
             .OrderBy(i => i.DisplayName, Comparer<string>.Create(PageOrder.Compare))
             .Select(i =>
             {
@@ -995,17 +1015,18 @@ public sealed partial class WorkbenchViewModel
                     ExtraCommand = ReadingCommand(i.Id, host, () => fix!),
                 };
                 if (original is not null && fix.Current.Source == FixSource.Auto)
-                    fix.Message = AutoMessage(original.En, noMeaning: line.Ko.Length == 0, unseen: unseenFixed?.Contains(i.Id) == true);
+                    fix.Message = AutoMessage(original.En, owned, noMeaning: line.Ko.Length == 0, unseen: unseenFixed?.Contains(i.Id) == true);
                 else if (line is { NudeOrSex: true, En.Length: 0, Blocked: { Count: > 0 } words })   // 못 쓰는 낱말 탓에 빈 줄은 그 낱말을(2026-12-27)
                     fix.Message = $"문장을 만들지 못했습니다({BlockedText(words)}) — 답마다 그 낱말이 있어 버렸습니다. [다시 받기]로 받으세요.";
                 return new ReviewRow(i.Id, i.DisplayName, fix, ThumbnailOf, story: !line.NudeOrSex);
             })
             .ToList();
+    }
 
     /// <summary>앱이 고친 줄의 알림: 처음 문장에서 무엇을 고쳤는지(<paramref name="unseen"/>: 그림에 없는 것도) · ↶ · 뜻을 못 받았으면 [뜻 받기].</summary>
-    private static string AutoMessage(string originalEn, bool noMeaning, bool unseen = false)
+    private static string AutoMessage(string originalEn, CharacterOwned owned, bool noMeaning, bool unseen = false)
     {
-        var what = IssueNames(LineIssues.Of(originalEn));
+        var what = IssueNames(LineIssues.Of(originalEn, owned));
         if (unseen) what.Add("그림에 없는 것");
         return $"앱이 고쳤습니다{(what.Count > 0 ? $"({string.Join(" · ", what)})" : "")} — 처음 문장은 ↶로 돌아갑니다." + (noMeaning ? " 뜻은 [뜻 받기]로." : "");
     }
@@ -1015,6 +1036,7 @@ public sealed partial class WorkbenchViewModel
     {
         var what = new List<string>();
         if (issues.Looks.Count > 0) what.Add("생김새");
+        if (issues.Clothing.Count > 0) what.Add("옷");
         if (issues.Absent.Count > 0) what.Add("없는 것을 말하는 말");
         if (issues.Vague.Count > 0) what.Add("추측 · 추상 말");
         if (issues.Inside.Count > 0) what.Add("몸속 보기");
@@ -1034,7 +1056,7 @@ public sealed partial class WorkbenchViewModel
     private IReadOnlyDictionary<string, IReadOnlyList<string>> Doubts(IReadOnlyList<ReviewRow> rows, IReadOnlyDictionary<string, IReadOnlyList<string>>? unseen)
     {
         var images = Document.Meta.Images.ToDictionary(i => i.Id, StringComparer.Ordinal);
-        var found = PictureLineCheck.Find(rows.Where(r => images.ContainsKey(r.ImageId)).Select(r => (images[r.ImageId], r.Fix.En)).ToList(), _llm.SceneLength);
+        var found = PictureLineCheck.Find(rows.Where(r => images.ContainsKey(r.ImageId)).Select(r => (images[r.ImageId], r.Fix.En)).ToList(), _llm.SceneLength, Owned());
         var auto = rows.Where(r => r.Fix.Current.Source == FixSource.Auto).Select(r => r.ImageId).ToList();
         var left = unseen is not { Count: > 0 } ? []
             : rows.Select(r => (r.ImageId, Left: unseen.TryGetValue(r.ImageId, out var said) ? PictureCheck.Remaining(r.Fix.En, said) : []))
@@ -1046,10 +1068,16 @@ public sealed partial class WorkbenchViewModel
         return all;
     }
 
-    /// <summary>지우고도 여자의 생김새가 남은 전제 · 장면 문장을 알린다(캐릭터 쪽 생김새와 한 줄에서 부딪힌다). 카드 이름은 셋까지.</summary>
-    private string LooksNote(IReadOnlyList<PremiseCandidate> premises, IReadOnlyDictionary<string, SceneLine> lines)
+    /// <summary>지우고도 여자의 생김새가 남은 전제 · 장면 문장을 알린다(캐릭터 쪽 생김새와 한 줄에서 부딪힌다). 카드 이름은 셋까지.
+    /// 캐릭터 몫(<see cref="Owned"/>, 설계 2026-12-28 R): 가슴 크기는 생김새로, 옷이 빼기면 남은 옷 이름도 — 손으로 고친 줄은 덜지 않아 남을 수 있다.</summary>
+    internal string LooksNote(IReadOnlyList<PremiseCandidate> premises, IReadOnlyDictionary<string, SceneLine> lines)
     {
-        var ids = lines.Where(l => l.Value.NudeOrSex && LookWords.Has(l.Value.En)).Select(l => l.Key).ToHashSet(StringComparer.Ordinal);
+        var owned = Owned();
+        var left = lines.Where(l => l.Value.NudeOrSex).Select(l => (l.Key, Issues: LineIssues.Of(l.Value.En, owned)))
+            .Concat(premises.Select(p => (Key: "", Issues: LineIssues.Of(p.En, owned))))
+            .Where(l => l.Issues.Looks.Count > 0 || l.Issues.Clothing.Count > 0)
+            .ToList();
+        var ids = left.Where(l => l.Key.Length > 0).Select(l => l.Key).ToHashSet(StringComparer.Ordinal);
         var cards = Document.Meta.SceneLinks
             .Where(l => ids.Contains(l.ImageId))
             .Select(l => SceneLinks.Resolve(Document.Recipe, l))
@@ -1058,9 +1086,12 @@ public sealed partial class WorkbenchViewModel
             .Select(g => g.Label.Length > 0 ? g.Label : "(이름 없음)")
             .ToList();
         var parts = new List<string>();
-        if (premises.Any(p => LookWords.Has(p.En))) parts.Add("전제");
+        if (left.Any(l => l.Key.Length == 0)) parts.Add("전제");
         if (cards.Count > 0) parts.Add($"장면 카드 {cards.Count}장({string.Join(", ", cards.Take(3))}{(cards.Count > 3 ? " 외" : "")})");
-        return parts.Count == 0 ? "" : $" 생김새(머리 · 눈 · 몸 특징)가 남은 곳: {string.Join(" · ", parts)} — 확인해 주세요([모두에 요청…]의 줄: '남은 생김새'로 한꺼번에 고칠 수 있습니다).";
+        if (parts.Count == 0) return "";
+        bool looks = left.Any(l => l.Issues.Looks.Count > 0), clothing = left.Any(l => l.Issues.Clothing.Count > 0);
+        var what = looks && clothing ? "생김새(머리 · 눈 · 몸 특징) · 옷 이름이" : looks ? "생김새(머리 · 눈 · 몸 특징)가" : "옷 이름이";
+        return $" {what} 남은 곳: {string.Join(" · ", parts)} — 확인해 주세요([모두에 요청…]의 줄: '남은 생김새'로 한꺼번에 고칠 수 있습니다).";
     }
 
     /// <summary>서로 다른 그림: 확인 창(기본 모두 넣기) → 그림마다 제 카드에(되돌리기 한 번). 전에 자동으로 넣은 전제는 걷어 낸다.</summary>

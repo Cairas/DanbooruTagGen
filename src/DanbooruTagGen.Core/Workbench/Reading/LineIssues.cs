@@ -13,20 +13,31 @@ public enum IssueKinds { None = 0, Looks = 1, Absent = 2, Vague = 4, Inside = 8,
 /// 모델 없이 글로만 찾는다. 나온 만큼 담는다 — 고친 답이 나아졌는지 <see cref="Count"/>로 본다.</summary>
 public sealed partial record LineIssues(IReadOnlyList<string> Looks, IReadOnlyList<string> Absent, IReadOnlyList<string> Vague, IReadOnlyList<string> Inside)
 {
-    public int Count => Looks.Count + Absent.Count + Vague.Count + Inside.Count;
+    /// <summary>남은 옷 이름(<see cref="ClothingWords.Found"/>) — 옷이 캐릭터 몫일 때만(<see cref="CharacterOwned.Clothing"/>, 설계 2026-12-28 R).
+    /// 자동 다듬기 종류로는 생김새(<see cref="IssueKinds.Looks"/>)가 함께 켠다 — 저장된 설정값은 그대로다.</summary>
+    public IReadOnlyList<string> Clothing { get; init; } = [];
+
+    public int Count => Looks.Count + Absent.Count + Vague.Count + Inside.Count + Clothing.Count;
 
     public bool Any => Count > 0;
 
     /// <summary>고른 종류만 남긴 것 — 자동 다듬기가 짚어 줄 것.</summary>
     public LineIssues Only(IssueKinds kinds) => new(
         kinds.HasFlag(IssueKinds.Looks) ? Looks : [], kinds.HasFlag(IssueKinds.Absent) ? Absent : [],
-        kinds.HasFlag(IssueKinds.Vague) ? Vague : [], kinds.HasFlag(IssueKinds.Inside) ? Inside : []);
+        kinds.HasFlag(IssueKinds.Vague) ? Vague : [], kinds.HasFlag(IssueKinds.Inside) ? Inside : [])
+    {
+        Clothing = kinds.HasFlag(IssueKinds.Looks) ? Clothing : [],
+    };
 
     private static readonly LineIssues None = new([], [], [], []);
 
-    public static LineIssues Of(string en) =>
+    /// <param name="owned">캐릭터 몫 — 가슴 크기면 생김새에 크기 말을, 옷이면 <see cref="Clothing"/>에 옷 이름을 더한다. 기본값이면 지금과 같다.</param>
+    public static LineIssues Of(string en, CharacterOwned owned = default) =>
         string.IsNullOrWhiteSpace(en) ? None
-        : new(LookWords.Found(en), Found(AbsentWords(), en), Found(VagueWords(), en), Found(InsideWords(), en));
+        : new(LookWords.Found(en, owned.BreastSize), Found(AbsentWords(), en), Found(VagueWords(), en), Found(InsideWords(), en))
+        {
+            Clothing = owned.Clothing ? ClothingWords.Found(en) : [],
+        };
 
     // 낱말 전체만 — nose · knot · notice는 아니다.
     [GeneratedRegex(@"\b(?:not|no|without|never|nothing|none|neither|nor|nobody|nowhere|cannot|missing|absent|lacks?|lacking)\b|\b[a-z]+n['’]t\b",

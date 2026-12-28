@@ -1,3 +1,4 @@
+using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.Tests.Writing;
@@ -27,6 +28,16 @@ public class WriterReportTests
     public void Note_AbsentAndLooks() =>
         Assert.Equal("살펴볼 말: 없는 것 'without' · 생김새 'blonde' — 그대로 넣어도 되고, 다듬기로 고칠 수 있습니다.",
             WriterReport.Note(false, "A blonde stands without shoes"));
+
+    // 캐릭터 몫(설계 2026-12-28 R): 옷이 빼기면 옷 이름, 가슴 컨셉이 아니면 가슴 크기도 살펴볼 말 — 기본값이면 지금과 같다
+    [Fact]
+    public void Note_Owned_ClothingAndBreastSize()
+    {
+        const string en = "Her red dress clings to her large breasts";
+        Assert.Equal("살펴볼 말: 생김새 'large breasts' · 옷 'red dress' — 그대로 넣어도 되고, 다듬기로 고칠 수 있습니다.",
+            WriterReport.Note(false, en, new CharacterOwned(Clothing: true, BreastSize: true)));
+        Assert.Equal("", WriterReport.Note(false, en));
+    }
 
     [Fact]
     public void Batch_AvoidedWords_SaysSo() =>

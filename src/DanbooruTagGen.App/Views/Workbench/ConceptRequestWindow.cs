@@ -49,6 +49,9 @@ public sealed class ConceptRequestWindow : Window
         new("몸속 보기(x-ray 등)", IssueKinds.Inside, "몸속 보기(x-ray · 단면)는 빼고 겉에서 보이는 것만"),
     ];
 
+    /// <summary>옷이 빼기인 컨셉(캐릭터 몫, 설계 2026-12-28 R)의 '남은 생김새' 요청 — 그 거르기는 옷 이름이 남은 줄도 보인다.</summary>
+    internal const string LooksClothingRequest = "여자의 생김새(머리 · 눈 · 피부색 · 체형 · 동물 귀 · 꼬리 등)와 옷 이름은 빼고(벗은 정도는 그대로) 나머지는 그대로";
+
     internal const string SendText = "체크한 줄에 보내기";
     internal const string UnchangedText = "보낸 줄 중 안 바뀐 줄만 체크";
 
@@ -56,6 +59,8 @@ public sealed class ConceptRequestWindow : Window
     internal static string UndoLastLabel(int rows) => $"방금 바뀐 {rows}줄 되돌리기";
 
     private readonly IReadOnlyList<ConceptRequestRow> _rows;
+    /// <summary>옷이 캐릭터 몫인 컨셉 — '남은 생김새'가 옷 이름도 거르고 뺀다.</summary>
+    private readonly bool _clothing;
     private readonly FixSession? _session;
     private readonly ICollectionView _view;
     private readonly ComboBox _scope = new() { ItemsSource = Scopes, SelectedIndex = 0, MinWidth = 140, Margin = new Thickness(0, 0, 8, 0) };
@@ -79,6 +84,7 @@ public sealed class ConceptRequestWindow : Window
     internal ConceptRequestWindow(IReadOnlyList<ConceptRequestRow> rows, FixSession? session)
     {
         _rows = rows;
+        _clothing = rows.Any(r => r.Owned.Clothing);
         _session = session;
         Title = $"모두에 요청 — 컨셉의 문장 {rows.Count}개";
         Width = 940;
@@ -128,7 +134,7 @@ public sealed class ConceptRequestWindow : Window
 
         _view = CollectionViewSource.GetDefaultView(rows);
         _view.Filter = o => o is ConceptRequestRow r && (SelectedScope.Places is not { } places || places.Contains(r.Sentence.Place))
-            && (SelectedProblem.Kinds == IssueKinds.None || LineIssues.Of(r.Fix.En).Only(SelectedProblem.Kinds).Any);
+            && (SelectedProblem.Kinds == IssueKinds.None || r.Issues.Only(SelectedProblem.Kinds).Any);
         var list = new ItemsControl { ItemsSource = _view, ItemTemplate = RowTemplate(), Template = FixRowList.Scrolling(), Margin = new Thickness(12, 0, 12, 0) };
         list.ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(VirtualizingStackPanel)));
         VirtualizingPanel.SetIsVirtualizing(list, true);
@@ -206,13 +212,16 @@ public sealed class ConceptRequestWindow : Window
     {
         var problem = SelectedProblem;
         var request = _request.Text.Trim();
-        if (request.Length == 0 || Problems.Any(p => p.Request == request)) _request.Text = problem.Request ?? "";
+        if (request.Length == 0 || request == LooksClothingRequest || Problems.Any(p => p.Request == request)) _request.Text = RequestOf(problem) ?? "";
         _view.Refresh();
         if (_bulk is null)
             _progress.Text = problem.Kinds == IssueKinds.None ? ""
-                : $"{problem.Name}: {Visible().Count}줄" + (problem.Request is not null ? " — 고칠 말을 위 칸에 채웠습니다(고쳐 써도 됩니다)." : ".");
+                : $"{problem.Name}: {Visible().Count}줄" + (RequestOf(problem) is not null ? " — 고칠 말을 위 칸에 채웠습니다(고쳐 써도 됩니다)." : ".");
         Update();
     }
+
+    /// <summary>이 종류를 고르면 채울 요청 — 옷이 캐릭터 몫이면 '남은 생김새'는 옷 이름도 빼라고 한다.</summary>
+    private string? RequestOf(Problem problem) => problem.Kinds == IssueKinds.Looks && _clothing ? LooksClothingRequest : problem.Request;
 
     private List<ConceptRequestRow> Visible() => _view.Cast<ConceptRequestRow>().ToList();
 
@@ -324,12 +333,13 @@ public sealed class ConceptRequestWindow : Window
             _progress.Text = stopped ? $"멈췄습니다 — {rows.Count}줄 중 {sent}줄의 답을 받았고 {changed}줄이 바뀌었습니다. {took}{undo}"
                 : error is not null ? $"{error} — {rows.Count}줄 중 {changed}줄이 바뀌었습니다. 답을 못 받은 줄은 그대로입니다({UnchangedText} → 다시 보내기). {took}{undo}"
                 : $"{rows.Count}줄 중 {changed}줄이 바뀌었습니다. {took}{undo} 넣을 줄만 체크하고 [넣기]를 누르세요.";
-            if (stripped > 0) _progress.Text += $" 모델이 남긴 생김새는 {stripped}줄에서 앱이 마저 덜었습니다(↶면 모델의 답).";
+            if (stripped > 0) _progress.Text += $" 모델이 남긴 {(_clothing ? "생김새 · 옷은" : "생김새는")} {stripped}줄에서 앱이 마저 덜었습니다(↶면 모델의 답).";
             Update();
         }
     }
 
-    /// <summary>'남은 생김새'로 보내 답을 받은 줄에 아직 여자의 생김새가 남았으면 앱이 지운 판을 얹는다(↶면 모델의 답). 얹은 줄 수.
+    /// <summary>'남은 생김새'로 보내 답을 받은 줄에 아직 여자의 생김새(캐릭터 몫 — 옷 · 가슴 크기 포함, <see cref="ConceptRequestRow.Owned"/>)가 남았으면
+    /// 앱이 지운 판을 얹는다(↶면 모델의 답 · 캐릭터 몫을 지웠으면 뜻은 비움 — 분석이 넣는 줄과 같은 <see cref="LineFinish"/>). 얹은 줄 수.
     /// 받은 그대로인 줄이면 얹은 판까지 [방금 바뀐 줄 되돌리기]가 걷게 <paramref name="changes"/>를 늘린다.</summary>
     private static int StripLooks(IEnumerable<ConceptRequestRow> answered, Dictionary<ConceptRequestRow, (FixMark Before, FixMark After)> changes)
     {
@@ -337,10 +347,10 @@ public sealed class ConceptRequestWindow : Window
         foreach (var row in answered)
         {
             var current = row.Fix.Current;
-            if (!LookWords.Has(current.En)) continue;
-            var en = LookWords.Strip(current.En);
+            if (!LineIssues.Of(current.En, row.Owned).Only(IssueKinds.Looks).Any) continue;
+            if (LineFinish.Line(current.En, current.Ko, row.Owned) is not { En: { } en } finished) continue;
             bool clean = changes.TryGetValue(row, out var mark) && row.Fix.History.CanUndoTo(mark.Before, mark.After);
-            if (!row.Fix.Offer(new FixVersion(en, LookWords.StripKo(current.Ko), FixSource.Auto))) continue;
+            if (!row.Fix.Offer(new FixVersion(en, finished.Ko, FixSource.Auto))) continue;
             stripped++;
             if (clean) changes[row] = (mark.Before, row.Fix.History.Mark());
         }

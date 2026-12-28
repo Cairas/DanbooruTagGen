@@ -453,4 +453,63 @@ public class TagJudgeTests
         var keys = TagJudge.AppearanceKeys(AppearancePools());
         Assert.Equal(new HashSet<string> { "ponytail", "long_hair" }, keys);
     }
+
+    /// <summary>사전 분류로 걸러지지 않던 생김새 · 캐릭터 특징(설계 2026-12-28 R — 사용자 "머리색 및 특징"): 분류 없는 머리색 · 눈썹 모양은 외모,
+    /// 헤일로 · 송곳니 · 피부색 · 몸 주근깨 · 마른 체형 · 한쪽 날개는 몸 특징. 표정인 눈썹 · 형식 · 음모 · 가짜 날개는 그대로.</summary>
+    [Theory]
+    [InlineData("light_brown_hair", null, "외모")]
+    [InlineData("dark_blue_hair", null, "외모")]
+    [InlineData("thick_eyebrows", "표정", "외모")]
+    [InlineData("short_eyebrows", "표정", "외모")]
+    [InlineData("forked_eyebrows", "표정", "외모")]
+    [InlineData("curly_eyebrows", "표정", "외모")]
+    [InlineData("halo", "소품", "몸 특징")]
+    [InlineData("blue_halo", "의상", "몸 특징")]
+    [InlineData("broken_halo", "의상", "몸 특징")]
+    [InlineData("fang", "표정", "몸 특징")]
+    [InlineData("fangs", "표정", "몸 특징")]
+    [InlineData("skin_fang", "표정", "몸 특징")]
+    [InlineData("fang_out", "표정", "몸 특징")]
+    [InlineData("very_dark_skin", "신체", "몸 특징")]
+    [InlineData("black_skin", "신체", "몸 특징")]
+    [InlineData("pink_skin", "신체", "몸 특징")]
+    [InlineData("yellow_skin", "신체", "몸 특징")]
+    [InlineData("orange_skin", "신체", "몸 특징")]
+    [InlineData("gradient_skin", "신체", "몸 특징")]
+    [InlineData("patchwork_skin", "신체", "몸 특징")]
+    [InlineData("body_freckles", "신체", "몸 특징")]
+    [InlineData("skinny", "신체", "몸 특징")]
+    [InlineData("single_wing", "신체", "몸 특징")]
+    public void Classify_ExcludesLeakedLooks(string tag, string? group, string reason)
+    {
+        var lookup = new FakeTagLookup();
+        if (group is not null) lookup.Add(tag, 100, group); else lookup.Add(tag, 100);
+        var c = TagJudge.Classify(tag, lookup, NoAppearance);
+        Assert.Equal((TagKind.Excluded, reason), (c.Kind, c.ExcludeReason));
+        Assert.True(TagJudge.IsCharacterLook(tag, lookup, NoAppearance));
+    }
+
+    [Theory]
+    [InlineData("v-shaped_eyebrows", "표정", TagKind.Variation)]
+    [InlineData("raised_eyebrows", "표정", TagKind.Variation)]
+    [InlineData("no_halo", "형식", TagKind.ByFrequency)]
+    [InlineData("blonde_pubic_hair", "노출", TagKind.ByFrequency)]
+    [InlineData("pubic_hair", "신체", TagKind.ByFrequency)]
+    [InlineData("fake_wings", "의상", TagKind.SceneBound)]
+    [InlineData("hair_brush", "소품", TagKind.ByFrequency)]
+    public void Classify_KeepsLookAlikes(string tag, string group, TagKind kind)
+    {
+        var lookup = new FakeTagLookup().Add(tag, 100, group);
+        Assert.Equal(kind, TagJudge.Classify(tag, lookup, NoAppearance).Kind);
+    }
+
+    // 헤일로 · 송곳니는 캐릭터 표식 — 없음 · 가짜(머리띠 소품)는 아니다.
+    [Theory]
+    [InlineData("halo", true)]
+    [InlineData("broken_halo", true)]
+    [InlineData("fangs_out", true)]
+    [InlineData("no_halo", false)]
+    [InlineData("fake_halo", false)]
+    [InlineData("halo_(object)", false)]
+    public void CharacterMark_HaloAndFangsOnly(string key, bool mark) => Assert.Equal(mark, WorkbenchRules.IsCharacterMark(key));
 }

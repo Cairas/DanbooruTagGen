@@ -9,7 +9,8 @@ namespace DanbooruTagGen.ScreenCheck;
 /// ↶로 처음 문장 — 앱이 고친 것은 사람이 고친 것이 아니다. 남자 줄은 자동이 아니라 [남자 빼고 고치기]. 모델은 켜지 않는다 — 가짜 모델 · 가짜 호스트로.</summary>
 internal static partial class Checks
 {
-    private const string LooksLine = "The woman's long blonde hair spills over the pillow as she kneels on the bed and smiles at the camera";
+    // 앱이 덜 수 없는(동작에 붙은) 생김새 — 머리색처럼 덜 수 있는 것은 받을 때 이미 빠진다(설계 2026-12-28 R)
+    private const string LooksLine = "She spreads her huge wings over the pillow as she kneels on the bed and smiles at the camera";
     private const string LooksMended = "Her hair spills over the pillow as she kneels on the bed and smiles at the camera";
     private const string LooksKo = "베개 위로 머리가 흩어진 채 침대에 무릎을 꿇고 웃는다";
     private const string ManLine = "A woman kneels on the bed while a man holds her waist from behind";
@@ -118,6 +119,8 @@ internal static partial class Checks
         await NoMeaningAsync(workbench, pages, looks.Id);
         await DropManAsync();
         await ProblemFixAsync(workbench);
+        await CharacterLeakAsync(workbench);
+        await CharacterRequestAsync(workbench);
         await FixAllAsync(workbench);
         await ManyRowJobsAsync(workbench);
     }

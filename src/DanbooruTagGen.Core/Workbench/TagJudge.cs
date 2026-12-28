@@ -38,6 +38,9 @@ public static class TagJudge
         if (FormatTags.IsFormat(key)) return new(TagKind.Excluded, group, FormatReason);
         if (FormatTags.IsCensor(key)) return new(TagKind.Excluded, group, CensorReason);
         if (InsideViewKeys.Contains(key)) return new(TagKind.Excluded, group, InsideViewReason);
+        // 사전 분류로 걸러지지 않던 생김새 · 캐릭터 표식(설계 2026-12-28 R)
+        if (WorkbenchRules.IsHairColour(key) || WorkbenchRules.IsFaceLook(key)) return new(TagKind.Excluded, group, AppearanceReason);
+        if (WorkbenchRules.IsCharacterMark(key)) return new(TagKind.Excluded, group, BodyTraitReason);
         if (group is not null && WorkbenchRules.ExcludedGroups.Contains(group))
             return new(TagKind.Excluded, group, group is "머리" or "눈" ? AppearanceReason : group);
         if (appearanceKeys.Contains(key)) return new(TagKind.Excluded, group, AppearanceReason);

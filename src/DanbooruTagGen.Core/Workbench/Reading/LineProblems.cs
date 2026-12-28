@@ -22,6 +22,7 @@ public sealed record LineProblems(LineIssues Issues, IReadOnlyList<string> Unsee
         {
             var names = new List<string>();
             if (Issues.Looks.Count > 0) names.Add("생김새");
+            if (Issues.Clothing.Count > 0) names.Add("옷");
             if (Issues.Absent.Count > 0) names.Add("없는 것을 말하는 말");
             if (Issues.Vague.Count > 0) names.Add("추측 · 추상 말");
             if (Issues.Inside.Count > 0) names.Add("몸속 보기");
@@ -34,19 +35,21 @@ public sealed record LineProblems(LineIssues Issues, IReadOnlyList<string> Unsee
     }
 
     /// <summary><paramref name="en"/>의 문제. <paramref name="image"/>: 태거 점수(남자 · 사람 수 — 없으면 보지 않는다),
-    /// <paramref name="unseen"/>: 그림과 맞대보기가 짚은 말(글에 남은 것만 센다). <paramref name="size"/>: 장면 문장 길이(너무 김의 기준).</summary>
-    public static LineProblems Of(string en, AnalyzedImage? image, IReadOnlyList<string>? unseen, SceneLength size = SceneLengths.Default)
+    /// <paramref name="unseen"/>: 그림과 맞대보기가 짚은 말(글에 남은 것만 센다). <paramref name="size"/>: 장면 문장 길이(너무 김의 기준).
+    /// <paramref name="owned"/>: 캐릭터 몫(<see cref="LineIssues.Of"/>).</summary>
+    public static LineProblems Of(string en, AnalyzedImage? image, IReadOnlyList<string>? unseen, SceneLength size = SceneLengths.Default,
+        CharacterOwned owned = default)
     {
         en = en.Trim();
         bool man = image is { General.Count: > 0 } && PictureLineCheck.MentionsMan(en) && !PictureCast.ManTagged(image);
         int? persons = image is null ? null : PictureCast.Of(image).Persons;
-        return new(LineIssues.Of(en), unseen is { Count: > 0 } ? PictureCheck.Remaining(en, unseen) : [], man, PictureLineCheck.Hands(en), persons,
+        return new(LineIssues.Of(en, owned), unseen is { Count: > 0 } ? PictureCheck.Remaining(en, unseen) : [], man, PictureLineCheck.Hands(en), persons,
             en.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length, size.MostWords());
     }
 
     /// <summary>어느 종류도 <paramref name="before"/>보다 늘지 않았다(고친 답이 다른 문제를 새로 만들지 않았다).</summary>
     public bool NoWorseThan(LineProblems before) =>
-        Issues.Looks.Count <= before.Issues.Looks.Count && Issues.Absent.Count <= before.Issues.Absent.Count
+        Issues.Looks.Count <= before.Issues.Looks.Count && Issues.Clothing.Count <= before.Issues.Clothing.Count && Issues.Absent.Count <= before.Issues.Absent.Count
         && Issues.Vague.Count <= before.Issues.Vague.Count && Issues.Inside.Count <= before.Issues.Inside.Count
         && Unseen.Count <= before.Unseen.Count && (!Man || before.Man) && HandsOver <= before.HandsOver && (!TooLong || before.TooLong);
 }

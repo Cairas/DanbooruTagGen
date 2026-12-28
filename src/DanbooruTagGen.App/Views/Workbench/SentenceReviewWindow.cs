@@ -83,7 +83,7 @@ public sealed partial class ReviewRow : ObservableObject
     /// <summary>⚠ 가운데 [문제 고치기]가 고칠 수 있는 것(설계 2026-12-26 F). 못 만듦 · 너무 짧음 · 똑같음 · 앱이 고친 문장은 아니다.</summary>
     private static readonly HashSet<string> FixableDoubts = new(StringComparer.Ordinal)
     {
-        PictureLineCheck.Looks, PictureLineCheck.Absent, PictureLineCheck.Vague, PictureLineCheck.Inside,
+        PictureLineCheck.Looks, PictureLineCheck.Clothing, PictureLineCheck.Absent, PictureLineCheck.Vague, PictureLineCheck.Inside,
         PictureLineCheck.ManNotTagged, PictureLineCheck.TooManyHands, PictureLineCheck.TooLong,
     };
 

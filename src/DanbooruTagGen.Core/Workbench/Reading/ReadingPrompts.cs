@@ -414,6 +414,9 @@ public static class ReadingPrompts
     private const string FixLooks =
         "- It describes the woman's looks (hair, eyes, skin, body type or non-human features), which are chosen separately: @WORDS@. Take these words out.";
 
+    // 옷이 캐릭터 몫일 때(설계 2026-12-28 R) — 벗은 정도는 컨셉의 것이라 남기게 한다.
+    private const string FixClothing = "- These words name her clothing, which is chosen separately: @WORDS@. Take them out; keep how undressed she is.";
+
     private const string FixAbsent =
         "- It says what is absent or missing: @WORDS@. Say what is visible instead (name what is bare rather than what is missing), or leave that part out.";
 
@@ -570,6 +573,7 @@ public static class ReadingPrompts
     {
         var problems = new List<string>();
         if (issues.Looks.Count > 0) problems.Add(FixLooks.Replace("@WORDS@", Quoted(issues.Looks)));
+        if (issues.Clothing.Count > 0) problems.Add(FixClothing.Replace("@WORDS@", Quoted(issues.Clothing)));
         if (issues.Absent.Count > 0) problems.Add(FixAbsent.Replace("@WORDS@", Quoted(issues.Absent)));
         if (issues.Vague.Count > 0) problems.Add(FixVague.Replace("@WORDS@", Quoted(issues.Vague)));
         if (issues.Inside.Count > 0) problems.Add(FixInside.Replace("@WORDS@", Quoted(issues.Inside)));
