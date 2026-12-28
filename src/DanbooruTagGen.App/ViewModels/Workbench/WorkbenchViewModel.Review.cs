@@ -173,7 +173,7 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>[문제 고치기] 한 줄(설계 2026-12-26 F · G): 화면 스레드에서 그 그림 · 지금 문제 · 묻는 쪽을 모아 둔다. 보내기와 답 다듬기는 다른 스레드에서도 돈다.</summary>
-    private sealed record ProblemJob(PageNote Page, string En, LineProblems Problems, AnalyzedImage? Image, bool Story, Func<ILlmChat, SentenceReading> Reader)
+    private sealed record ProblemJob(PageNote Page, string En, LineProblems Problems, AnalyzedImage? Image, bool Story, CharacterOwned Owned, Func<ILlmChat, SentenceReading> Reader)
     {
         /// <param name="missed">그림을 싣지 못한 까닭(<paramref name="jpeg"/>가 없을 때 알린다 — 비면 그림 없이 물은 것).</param>
         public async Task<FixReply> RunAsync(ILlmChat chat, byte[]? jpeg, IReadOnlyList<string> missed, CancellationToken ct) =>
@@ -185,8 +185,9 @@ public sealed partial class WorkbenchViewModel
     private ProblemJob? ProblemJobOf(PageNote page, bool story, IReadOnlyList<string>? unseen, string en)
     {
         var image = Document.Meta.Images.FirstOrDefault(i => i.Id == page.ImageId);
-        var problems = LineProblems.Of(en, image, unseen, _llm.SceneLength, Owned());
-        return problems.Any ? new ProblemJob(page, en, problems, image, story, ReaderOf(SentenceElsewhere())) : null;
+        var now = Now();
+        var problems = LineProblems.Of(en, image, unseen, _llm.SceneLength, now.Owned);
+        return problems.Any ? new ProblemJob(page, en, problems, image, story, now.Owned, ReaderOf(SentenceElsewhere(now), now: now)) : null;
     }
 
     /// <summary>[문제 고치기](설계 2026-12-26 F): 그 줄의 지금 문제를 모두 짚어 그 곳만 고친다.
@@ -207,7 +208,7 @@ public sealed partial class WorkbenchViewModel
         if (ProblemJobOf(page, story, unseen, en) is not { } job) return null;
         IReadOnlyList<string> missed = [MissingSource(page.Name)];
         var cast = job.Image is { } image ? PictureCast.Of(image) : PictureCast.Unknown;
-        return new PreparedFix(SentenceReading.FixProblemsCost(page, job.En, job.Problems, story, cast, _llm.SceneLength, Owned()), (chat, token) => job.RunAsync(chat, null, missed, token));
+        return new PreparedFix(SentenceReading.FixProblemsCost(page, job.En, job.Problems, story, cast, _llm.SceneLength, job.Owned), (chat, token) => job.RunAsync(chat, null, missed, token));
     }
 
     /// <summary>[문제 고치기]의 답을 줄에(설계 2026-12-26 F · 2026-12-27): 다 고침 · 일부 고침(남은 것과 더 줄이지 못한 까닭) · 못 받음(물은 수와 까닭) ·
@@ -308,10 +309,11 @@ public sealed partial class WorkbenchViewModel
     /// <paramref name="missing"/>: 그림도 보고 받은 줄인데 원본이 없는 그림의 까닭(하나씩 받을 때처럼 알림에 붙인다).</summary>
     private PreparedFix PrepareRetryLine(PageNote page, bool story, string premise, string previous, bool mend, IReadOnlyList<string>? unseen, string? missing)
     {
-        var readerOf = LineReaderOf();
+        var now = Now();
+        var readerOf = LineReaderOf(now);
         var image = Document.Meta.Images.FirstOrDefault(i => i.Id == page.ImageId);
         var size = _llm.SceneLength;
-        var owned = Owned();
+        var owned = now.Owned;
         var work = RetryWork(readerOf, page, story, premise, previous, jpeg: null, mend);
         return new PreparedFix(readerOf(CostOnly.Chat).RetryCost(page, story, premise, previous), async (chat, token) =>
         {
@@ -379,7 +381,8 @@ public sealed partial class WorkbenchViewModel
         try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(path), ct); }
         catch (ImageLoadException ex) { return FixReply.Failed($"{ex.Reason} — 원래 문장을 둡니다."); }
         var cast = CastOf(imageId);
-        var readerOf = ReaderOf(SentenceElsewhere());   // 켜진 축(O) — 화면 스레드에서 모아 둔다
+        var now = Now();
+        var readerOf = ReaderOf(SentenceElsewhere(now), now: now);   // 켜진 축(O) — 화면 스레드에서 모아 둔다
         var call = await session.CaptionAsync(async (chat, token) =>
         {
             var reader = readerOf(chat);

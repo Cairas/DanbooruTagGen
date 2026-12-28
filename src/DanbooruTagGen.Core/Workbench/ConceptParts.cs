@@ -74,40 +74,85 @@ public sealed record ConceptParts(PartUse Clothing, PartUse Extras)
     /// <summary>지금 쓸 값: 고른 것, 고른 적이 없으면 짐작.</summary>
     public static ConceptParts For(Recipe recipe, WorkbenchMeta meta, WorkbenchContext ctx) => meta.Settings.Parts ?? Guess(recipe, meta, ctx);
 
-    public static ConceptParts Guess(Recipe recipe, WorkbenchMeta meta, WorkbenchContext ctx) =>
-        new(GuessOf(ConceptPart.Clothing, recipe, meta, ctx).Use, GuessOf(ConceptPart.Extras, recipe, meta, ctx).Use);
+    public static ConceptParts Guess(Recipe recipe, WorkbenchMeta meta, WorkbenchContext ctx)
+    {
+        var (clothing, extras) = GuessWhy(recipe, meta, ctx);
+        return new(clothing.Use, extras.Use);
+    }
+
+    /// <summary>두 칸의 짐작과 까닭(<see cref="GuessOf"/>)을 한 번에: 켜진 축과 그림 태그를 한 번만 훑고, 같은 태그는 그림이 몇 장이든 한 번만 가른다 —
+    /// 짐작은 [문제 있는 줄 모두 고치기] 등에서 줄마다 화면 스레드에서 돈다(설계 2026-12-28 AE: 칸마다 그림마다 사전을 찾아 그림 300장에서 한 번 17ms).</summary>
+    public static ((PartUse Use, string Why) Clothing, (PartUse Use, string Why) Extras) GuessWhy(Recipe recipe, WorkbenchMeta meta, WorkbenchContext ctx)
+    {
+        var axes = AxisParts(recipe, ctx);
+        (List<HashSet<string>> Clothing, List<HashSet<string>> Extras)? sets = null;
+        (PartUse Use, string Why) Of(ConceptPart part)
+        {
+            if (axes.TryGetValue(part, out var label)) return (PartUse.Leave, $"켜진 축 「{label}」이(가) {NameOf(part)}을(를) 줄마다 고르니 빼기로 짐작했습니다");
+            sets ??= PictureSets(meta, ctx);
+            var (use, why, total, shown) = ByPictures(part, part == ConceptPart.Clothing ? sets.Value.Clothing : sets.Value.Extras);
+            if (part != ConceptPart.Clothing) return (use, why);
+            return (PartUse.Leave, use == PartUse.Concept
+                ? $"그림 {total}장 중 {shown}장에 옷이 있고 대부분 같지만 참고 캐릭터의 옷일 수 있어 빼기로 두었습니다 — 컨셉 옷이면 '컨셉 것'으로 바꾸세요"
+                : ClothingLeft);
+        }
+        return (Of(ConceptPart.Clothing), Of(ConceptPart.Extras));
+    }
 
     /// <summary>한 칸의 짐작과 까닭(첫 창에 보인다). 켜진 축이 그 칸이면 빼기(축이 줄마다 고르니 카드 · 문장의 것과 부딪힌다).
     /// 옷은 그 밖에도 늘 빼기다(설계 2026-12-28 R — 사용자 "캐릭터의 의상을 그리게 되어서 아쉬움": 참고 그림의 옷은 그 캐릭터의 것이기 쉽고, 캐릭터 설정에 복장이 따로 있다) —
     /// 아래 판단이 컨셉 것이면 그렇게 바꾸라는 말만 까닭에 단다. 부가 요소는 그림 대부분(<see cref="ShownShare"/>)에 그 칸이 있고
-    /// 그림마다 그 칸 태그의 대부분(<see cref="SameShare"/>)이 절반 이상의 그림에 같이 나오면 컨셉 것, 아니면 그림대로.</summary>
+    /// 그림마다 그 칸 태그의 대부분(<see cref="SameShare"/>)이 절반 이상의 그림에 같이 나오면 컨셉 것, 아니면 그림대로. 두 칸 모두 필요하면 <see cref="GuessWhy"/>.</summary>
     public static (PartUse Use, string Why) GuessOf(ConceptPart part, Recipe recipe, WorkbenchMeta meta, WorkbenchContext ctx)
     {
-        string name = NameOf(part);
-        foreach (var slot in recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.IsEnabled))
-            if (GroupPart(AxisGroups.MajorityGroup(WildcardGenerator.ResolveCandidates(slot, ctx.PoolsById), ctx.Lookup)) == part)
-                return (PartUse.Leave, $"켜진 축 「{slot.Label}」이(가) {name}을(를) 줄마다 고르니 빼기로 짐작했습니다");
-        var (use, why, total, shown) = ByPictures(part, meta, ctx);
-        if (part != ConceptPart.Clothing) return (use, why);
-        return (PartUse.Leave, use == PartUse.Concept
-            ? $"그림 {total}장 중 {shown}장에 옷이 있고 대부분 같지만 참고 캐릭터의 옷일 수 있어 빼기로 두었습니다 — 컨셉 옷이면 '컨셉 것'으로 바꾸세요"
-            : ClothingLeft);
+        var (clothing, extras) = GuessWhy(recipe, meta, ctx);
+        return part == ConceptPart.Clothing ? clothing : extras;
     }
 
     /// <summary>옷을 빼기로 둔 까닭(같은 옷 모음이 아닐 때).</summary>
     public const string ClothingLeft = "참고 그림의 옷은 캐릭터 쪽에서 정하도록 빼기로 두었습니다";
 
-    /// <summary>그림만 보고 한 짐작: 컨셉 것 또는 그림대로와 그 까닭, 그림 수 · 그 칸이 있는 그림 수.</summary>
-    private static (PartUse Use, string Why, int Total, int Shown) ByPictures(ConceptPart part, WorkbenchMeta meta, WorkbenchContext ctx)
+    /// <summary>칸 → 그 칸을 고르는 첫 켜진 축의 이름(후보 분류 중 가장 많은 것으로 가른다).</summary>
+    private static Dictionary<ConceptPart, string> AxisParts(Recipe recipe, WorkbenchContext ctx)
+    {
+        var found = new Dictionary<ConceptPart, string>();
+        foreach (var slot in recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.IsEnabled))
+        {
+            if (found.Count == 2) break;
+            if (GroupPart(AxisGroups.MajorityGroup(WildcardGenerator.ResolveCandidates(slot, ctx.PoolsById), ctx.Lookup)) is { } part) found.TryAdd(part, slot.Label);
+        }
+        return found;
+    }
+
+    /// <summary>그림마다 칸별 태그(기준을 넘은 것). 나누기(TagJudge)가 빼는 것(생김새 · 형식 등)은 세지 않는다. 같은 태그는 한 번만 가른다.</summary>
+    private static (List<HashSet<string>> Clothing, List<HashSet<string>> Extras) PictureSets(WorkbenchMeta meta, WorkbenchContext ctx)
+    {
+        float threshold = meta.Settings.Threshold;
+        var partOf = new Dictionary<string, ConceptPart?>(StringComparer.Ordinal);
+        var clothing = new List<HashSet<string>>(meta.Images.Count);
+        var extras = new List<HashSet<string>>(meta.Images.Count);
+        foreach (var image in meta.Images)
+        {
+            var c = new HashSet<string>(StringComparer.Ordinal);
+            var e = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (tag, score) in image.General)
+            {
+                if (!(score > threshold)) continue;
+                if (!partOf.TryGetValue(tag, out var part))
+                    partOf[tag] = part = PartOf(tag, ctx.Lookup) is { } p && TagJudge.Classify(tag, ctx.Lookup, ctx.AppearanceKeys).Kind != TagKind.Excluded ? p : null;
+                if (part == ConceptPart.Clothing) c.Add(tag);
+                else if (part == ConceptPart.Extras) e.Add(tag);
+            }
+            clothing.Add(c);
+            extras.Add(e);
+        }
+        return (clothing, extras);
+    }
+
+    /// <summary>그림만 보고 한 짐작: 컨셉 것 또는 그림대로와 그 까닭, 그림 수 · 그 칸이 있는 그림 수. <paramref name="sets"/>: 그림마다 그 칸 태그.</summary>
+    private static (PartUse Use, string Why, int Total, int Shown) ByPictures(ConceptPart part, List<HashSet<string>> sets)
     {
         string name = NameOf(part);
-        float threshold = meta.Settings.Threshold;
-        // 나누기(TagJudge)가 빼는 것(생김새 · 형식 등)은 세지 않는다
-        var sets = meta.Images
-            .Select(img => img.General.Where(kv => kv.Value > threshold && PartOf(kv.Key, ctx.Lookup) == part
-                    && TagJudge.Classify(kv.Key, ctx.Lookup, ctx.AppearanceKeys).Kind != TagKind.Excluded)
-                .Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal))
-            .ToList();
         int total = sets.Count, shown = sets.Count(s => s.Count > 0);
         if (shown < 2) return (PartUse.Picture, shown == 0 ? $"그림에 {name} 태그가 없어 그림대로로 두었습니다" : $"{name}이(가) 있는 그림이 한 장뿐이라 그림대로로 두었습니다", total, shown);
         int min = WorkbenchRules.FixedMinCount(total, ConceptRatio);

@@ -160,6 +160,82 @@ public class ConceptPartsTests
         Assert.Equal(PartUse.Leave, ConceptParts.GuessOf(ConceptPart.Extras, toys, Meta([.. Same(3, "dildo")]), Ctx()).Use);
     }
 
+    /// <summary>사전을 찾은 횟수를 센다.</summary>
+    private sealed class CountingLookup(ITagLookup inner) : ITagLookup
+    {
+        public int Calls { get; private set; }
+
+        public Tag? Lookup(string tagName)
+        {
+            Calls++;
+            return inner.Lookup(tagName);
+        }
+    }
+
+    /// <summary>짐작은 [문제 있는 줄 모두 고치기] 등에서 줄마다 화면 스레드에서 돈다(설계 2026-12-28 AE — 그림 300장에서 한 번 17ms, 줄마다 여러 번).
+    /// 같은 태그는 그림이 몇 장이든 사전을 한 번만 찾고, 두 칸(옷 · 부가 요소)을 한 번에 훑는다.</summary>
+    [Fact]
+    public void Guess_LooksUpEachTagOnce_HoweverManyPictures()
+    {
+        int CallsFor(int pictures)
+        {
+            var lookup = new CountingLookup(PartsLookup());
+            var meta = Meta([.. Same(pictures, "school_uniform", "skirt", "dildo", "smile", "nude")]);
+            var (clothing, extras) = ConceptParts.GuessWhy(new Recipe(), meta, new WorkbenchContext(lookup, new HashSet<string>(), new Dictionary<string, Pool>()));
+            Assert.Equal(PartUse.Leave, clothing.Use);
+            Assert.Equal(PartUse.Concept, extras.Use);
+            return lookup.Calls;
+        }
+        int few = CallsFor(3);
+        Assert.Equal(few, CallsFor(300));
+    }
+
+    [Fact]
+    public void Guess_TwoAxesOfOnePart_SaysTheFirst()
+    {
+        var recipe = new Recipe { Slots = { new RandomPoolSlot { Label = "첫 도구", Tags = { "dildo", "cup" } }, new RandomPoolSlot { Label = "둘째 도구", Tags = { "cup" } } } };
+        var (_, extras) = ConceptParts.GuessWhy(recipe, Meta([.. Same(3, "dildo")]), Ctx());
+        Assert.Equal(PartUse.Leave, extras.Use);
+        Assert.Contains("첫 도구", extras.Why);
+        Assert.DoesNotContain("둘째 도구", extras.Why);
+    }
+
+    [Fact]
+    public void Guess_CountsOnlyScoresAboveTheThreshold()
+    {
+        var meta = Meta();
+        float at = meta.Settings.Threshold;
+        meta.Images.AddRange(Enumerable.Range(0, 4).Select(i => Image("t" + i, ("dildo", at), ("cup", at + 0.01f))));
+        var (_, extras) = ConceptParts.GuessWhy(new Recipe(), meta, Ctx());
+        Assert.Equal(PartUse.Concept, extras.Use);
+        meta.Images.Clear();
+        meta.Images.AddRange(Enumerable.Range(0, 4).Select(i => Image("t" + i, ("dildo", at))));
+        Assert.Equal(PartUse.Picture, ConceptParts.GuessWhy(new Recipe(), meta, Ctx()).Extras.Use);
+    }
+
+    [Fact]
+    public void GuessWhy_SameAsEachPart()
+    {
+        var outfits = new Pool { Name = "옷", Candidates = { "bikini", "dress", "school_uniform" } };
+        var axes = new Recipe { Slots = { new RandomPoolSlot { Label = "옷 축", PoolId = outfits.Id }, new RandomPoolSlot { Label = "도구", Tags = { "dildo", "cup" } } } };
+        var off = new Recipe { Slots = { new RandomPoolSlot { Label = "옷 축", PoolId = outfits.Id, IsEnabled = false } } };
+        foreach (var (r, meta, ctx) in new[]
+        {
+            (new Recipe(), Meta([.. Same(9, "dildo", "school_uniform"), Img("x", "cup")]), Ctx()),
+            (new Recipe(), Meta(Img("a", "cup"), Img("b", "dildo"), Img("c", "tattoo")), Ctx()),
+            (new Recipe(), Meta([.. Same(2, "skirt"), Img("c", "smile"), Img("d", "choker")]), Ctx()),
+            (axes, Meta([.. Same(4, "school_uniform", "cup")]), Ctx(outfits)),
+            (off, Meta([.. Same(4, "school_uniform", "cup")]), Ctx(outfits)),
+            (new Recipe(), Meta(), Ctx()),
+        })
+        {
+            var (clothing, extras) = ConceptParts.GuessWhy(r, meta, ctx);
+            Assert.Equal(ConceptParts.GuessOf(ConceptPart.Clothing, r, meta, ctx), clothing);
+            Assert.Equal(ConceptParts.GuessOf(ConceptPart.Extras, r, meta, ctx), extras);
+            Assert.Equal(new ConceptParts(clothing.Use, extras.Use), ConceptParts.Guess(r, meta, ctx));
+        }
+    }
+
     [Fact]
     public void For_ChosenBeatsGuess()
     {

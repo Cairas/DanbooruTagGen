@@ -490,7 +490,8 @@ public sealed partial class WorkbenchViewModel
     /// 켜진 축이 고르는 칸은 Qwen 문장처럼 쓰지 않게 한다(O).</summary>
     internal Task DirectLinesAsync(ILlmChat chat, Composing into, List<string> failures, WorkJobViewModel job, CancellationToken ct)
     {
-        var reader = NewReader(chat, SentenceElsewhere());
+        var now = Now();
+        var reader = ReaderOf(SentenceElsewhere(now), now: now)(chat);
         return reader.CaptionLinesAsync(into.Linked, JpegOf(failures), into.Answers, LineProgress(into.Linked.Count, job), ct);
     }
 
@@ -735,22 +736,40 @@ public sealed partial class WorkbenchViewModel
     /// 태그는 부를 때 한 번 모아 둔다 — 질문은 한꺼번에 돌아 다른 스레드에서 레시피를 읽지 않게.</summary>
     private SentenceReading Reader(ILlmChat chat) => LineReaderOf()(chat);
 
-    /// <summary><see cref="Reader"/>에 실을 것(켜진 축 · 카드 태그)을 지금(화면 스레드에서) 모아 두고 대화 통로마다 만든다 — 여러 줄을 함께 보낼 때(설계 2026-12-26 H).</summary>
-    private Func<ILlmChat, SentenceReading> LineReaderOf() => ReaderOf(SentenceElsewhere(), CardTags());
+    /// <summary><see cref="Reader"/>에 실을 것(켜진 축 · 카드 태그)을 지금(화면 스레드에서) 모아 두고 대화 통로마다 만든다 — 여러 줄을 함께 보낼 때(설계 2026-12-26 H).
+    /// <paramref name="now"/>: 부르는 쪽이 이미 잡아 둔 지금 값(없으면 여기서).</summary>
+    private Func<ILlmChat, SentenceReading> LineReaderOf(PartsNow? now = null)
+    {
+        now ??= Now();
+        return ReaderOf(SentenceElsewhere(now), CardTags(now), now: now);
+    }
 
-    /// <summary>장면 문장이 쓰지 않을 칸: 켜진 시각 축 · 빼기로 고른 옷 · 부가 요소(<see cref="WorkbenchWarnings.SentenceElsewhere"/>).</summary>
-    internal Elsewhere SentenceElsewhere() => WorkbenchWarnings.SentenceElsewhere(Document.Recipe, Document.Meta, Context);
+    /// <summary>장면 문장이 쓰지 않을 칸: 켜진 시각 축 · 빼기로 고른 옷 · 부가 요소(<see cref="WorkbenchWarnings.SentenceElsewhere(Core.Models.Recipe, ConceptParts, WorkbenchContext)"/>).</summary>
+    internal Elsewhere SentenceElsewhere(PartsNow? now = null)
+    {
+        var ctx = now?.Ctx ?? Context;
+        return WorkbenchWarnings.SentenceElsewhere(Document.Recipe, now?.Parts ?? ConceptParts.For(Document.Recipe, Document.Meta, ctx), ctx);
+    }
 
     /// <summary>지금 쓰는 옷 · 부가 요소: [문장 분석] 첫 창에서 고른 것, 고른 적이 없으면 짐작(<see cref="ConceptParts.For"/>).</summary>
     internal ConceptParts Parts => ConceptParts.For(Document.Recipe, Document.Meta, Context);
+
+    /// <summary>문장을 묻거나 고칠 준비에 쓰는 지금 값: 판단 정보 · 옷 · 부가 요소 · 캐릭터 몫. 짐작과 캐릭터 몫은 그림을 다 훑으므로 준비 한 번에 한 번만 잡는다 —
+    /// [문제 있는 줄 모두 고치기] · 여러 줄 [다시 받기]는 줄마다 화면 스레드에서 준비한다(설계 2026-12-28 AE: 그림 300장에서 줄마다 짐작을 여섯 번 해 약 100ms).</summary>
+    internal sealed record PartsNow(WorkbenchContext Ctx, ConceptParts Parts, CharacterOwned Owned);
+
+    internal PartsNow Now()
+    {
+        var ctx = Context;
+        var parts = ConceptParts.For(Document.Recipe, Document.Meta, ctx);
+        return new(ctx, parts, Owned(parts));
+    }
 
     /// <summary>첫 창의 [옷 · 부가 요소]에 골라 둘 것 — 고른 적이 없으면 짐작과 그 까닭, 지금 카드가 다른 값으로 나눠져 있는지.</summary>
     internal PartsChoice PartsChoiceNow()
     {
         if (Document.Meta.Settings.Parts is { } chosen) return new(chosen, Guessed: false);
-        var ctx = Context;
-        var (clothing, clothingWhy) = ConceptParts.GuessOf(ConceptPart.Clothing, Document.Recipe, Document.Meta, ctx);
-        var (extras, extrasWhy) = ConceptParts.GuessOf(ConceptPart.Extras, Document.Recipe, Document.Meta, ctx);
+        var ((clothing, clothingWhy), (extras, extrasWhy)) = ConceptParts.GuessWhy(Document.Recipe, Document.Meta, Context);
         ConceptParts guess = new(clothing, extras);
         return new(guess, Guessed: true, clothingWhy, extrasWhy) { Stale = StaleSplit(guess) };
     }
@@ -777,7 +796,11 @@ public sealed partial class WorkbenchViewModel
 
     /// <summary>문장에서 캐릭터 몫으로 덜 것(설계 2026-12-28 R): 옷이 빼기면 옷, 가슴 컨셉이 아니고(<see cref="BreastRule.IsConcept"/>) 켜진 고정 · 장면 카드에
     /// 크기 태그가 없으면 가슴 크기 — 사용자가 제외 칸에서 크기를 끌어올렸으면 그 크기는 컨셉 것이다.</summary>
-    internal CharacterOwned Owned()
+    internal CharacterOwned Owned() => Owned(Parts);
+
+    /// <inheritdoc cref="Owned()"/>
+    /// <param name="parts">이미 잡아 둔 옷 · 부가 요소.</param>
+    private CharacterOwned Owned(ConceptParts parts)
     {
         bool sizeChosen = Document.Recipe.Slots.Where(s => s.IsEnabled)
             .SelectMany(s => s switch
@@ -788,7 +811,7 @@ public sealed partial class WorkbenchViewModel
             })
             .Any(t => BreastRule.IsSize(Core.Generation.TagKey.KeyOf(t)));
         bool breastConcept = sizeChosen || new BreastRule(Document.Meta.Images, Document.Meta.Settings).IsConcept;
-        return new(Parts.Clothing == PartUse.Leave, BreastSize: !breastConcept);
+        return new(parts.Clothing == PartUse.Leave, BreastSize: !breastConcept);
     }
 
     /// <summary>앱에서 문장 분석(<see cref="SentenceReading"/>)을 만드는 유일한 곳: 읽지 못한 답을 남기고(<see cref="LogUnreadable"/>),
@@ -799,16 +822,17 @@ public sealed partial class WorkbenchViewModel
         ReaderOf(elsewhere, tagsOf, mend)(chat);
 
     /// <summary><see cref="NewReader"/>에 실을 것을 지금(화면 스레드에서) 한 번 모아 두고, 대화 통로마다 문장 분석을 만든다 —
-    /// 여러 줄을 함께 보낼 때 다른 스레드에서도 쓴다(모아 둔 것은 읽기만 한다).</summary>
-    private Func<ILlmChat, SentenceReading> ReaderOf(Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null, IssueKinds? mend = null)
+    /// 여러 줄을 함께 보낼 때 다른 스레드에서도 쓴다(모아 둔 것은 읽기만 한다). <paramref name="now"/>: 부르는 쪽이 이미 잡아 둔 지금 값(없으면 여기서).</summary>
+    private Func<ILlmChat, SentenceReading> ReaderOf(Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null, IssueKinds? mend = null, PartsNow? now = null)
     {
+        now ??= Now();
         var casts = Casts();
-        var captionTags = _llm.CaptionTags ? CaptionTags() : null;
+        var captionTags = _llm.CaptionTags ? CaptionTags(now) : null;
         bool faithful = _llm.FaithfulReading;
         var kinds = mend ?? _llm.AutoMend;
         var size = _llm.SceneLength;
-        var concept = ConceptParts.WordsOf(Document.Recipe, Parts, Context.Lookup);
-        var owned = Owned();
+        var concept = ConceptParts.WordsOf(Document.Recipe, now.Parts, now.Ctx.Lookup);
+        var owned = now.Owned;
         return chat => new(chat)
         {
             Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = casts, Log = LogUnreadable, Faithful = faithful, Mend = kinds, CaptionTagsOf = captionTags, Size = size,
@@ -818,10 +842,9 @@ public sealed partial class WorkbenchViewModel
 
     /// <summary>그림 Id → JoyCaption에 줄 태그 낱말(<see cref="TagHints.ForCaption"/>, 생김새는 뺀다). 그림 · 기준값 · 생김새 판단은 부를 때 한 번 잡아 두고
     /// 낱말은 물을 때 만든다 — 대부분의 질문은 JoyCaption이 아니고, 질문은 다른 스레드에서도 돈다(잡아 둔 것은 읽기만 한다).</summary>
-    private Func<string, string> CaptionTags()
+    private Func<string, string> CaptionTags(PartsNow now)
     {
-        var ctx = Context;
-        var parts = Parts;
+        var (ctx, parts) = (now.Ctx, now.Parts);
         float threshold = Document.Meta.Settings.Threshold;
         var images = new Dictionary<string, AnalyzedImage>(StringComparer.Ordinal);
         foreach (var image in Document.Meta.Images) images.TryAdd(image.Id, image);
@@ -843,15 +866,14 @@ public sealed partial class WorkbenchViewModel
         Document.Meta.Images.FirstOrDefault(i => i.Id == imageId) is { } image ? PictureCast.Of(image) : PictureCast.Unknown;
 
     /// <summary>그 그림의 JoyCaption 태그 낱말(화면 점검이 요청과 견준다).</summary>
-    internal string CaptionTagsOf(string imageId) => CaptionTags()(imageId);
+    internal string CaptionTagsOf(string imageId) => CaptionTags(Now())(imageId);
 
     /// <summary>그 그림의 첫 장면 카드와 켜진 고정 슬롯의 태그를 낱말로(<see cref="TagHints.Words"/> — 장면 문장 · 생김새는 뺀다).</summary>
-    internal string CardTagsOf(string imageId) => CardTags()(imageId);
+    internal string CardTagsOf(string imageId) => CardTags(Now())(imageId);
 
-    private Func<string, string> CardTags()
+    private Func<string, string> CardTags(PartsNow now)
     {
-        var ctx = Context;
-        var parts = Parts;
+        var (ctx, parts) = (now.Ctx, now.Parts);
         // 빼기로 고른 옷 · 부가 요소는 주지 않는다(연 레시피의 고정에 남은 것 등)
         bool IsLook(string tag) => TagJudge.IsCharacterLook(tag, ctx.Lookup, ctx.AppearanceKeys) || parts.Leaves(tag, ctx.Lookup);
         var fixedTags = Document.Recipe.Slots.OfType<Core.Models.FixedSlot>().Where(s => s.IsEnabled).SelectMany(s => s.Tags).ToList();

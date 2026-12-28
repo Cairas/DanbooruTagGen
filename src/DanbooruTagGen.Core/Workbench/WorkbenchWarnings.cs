@@ -46,7 +46,12 @@ public static class WorkbenchWarnings
 
     /// <summary>장면 문장이 쓰지 않을 칸: 켜진 시각 축(<see cref="VisualElsewhere"/>)과 빼기로 고른 옷 · 부가 요소(<see cref="ConceptParts"/>, 설계 2026-12-28 Q).</summary>
     public static Elsewhere SentenceElsewhere(Recipe recipe, WorkbenchMeta meta, WorkbenchContext ctx) =>
-        VisualElsewhere(recipe, ctx) | ConceptParts.For(recipe, meta, ctx).Elsewhere;
+        SentenceElsewhere(recipe, ConceptParts.For(recipe, meta, ctx), ctx);
+
+    /// <inheritdoc cref="SentenceElsewhere(Recipe, WorkbenchMeta, WorkbenchContext)"/>
+    /// <param name="parts">이미 잡아 둔 옷 · 부가 요소(<see cref="ConceptParts.For"/> — 짐작은 그림을 다 훑는다).</param>
+    public static Elsewhere SentenceElsewhere(Recipe recipe, ConceptParts parts, WorkbenchContext ctx) =>
+        VisualElsewhere(recipe, ctx) | parts.Elsewhere;
 
     /// <summary>시각 축(표정·시점·포즈·체위)이 0개인 줄을 만들 수 있으면 경고 문구(기존 제작 규칙: 시각 축은 매 줄 하나).</summary>
     public static string? GapWarning(RandomPoolSlot slot, string? axisGroup) =>
