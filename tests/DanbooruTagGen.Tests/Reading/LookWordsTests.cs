@@ -246,11 +246,25 @@ public class LookWordsTests
     [InlineData("주근깨가 있는 여자가 웃는다", "여자가 웃는다")]
     [InlineData("금발 여자가 춤춘다", "여자가 춤춘다")]
     [InlineData("침대 위의 긴 검은 머리의 여성이 누워 있다", "침대 위의 여성이 누워 있다")]
+    // 여자의 것이라고 써 있는 머리 · 눈 · 피부는 꾸밈말만 뺀다 — 영어에서는 빠지는데 뜻에 남으면 확인 창에서 헷갈린다(2026-12-28 W)
+    [InlineData("그녀의 긴 검은 머리카락이 어깨 위로 흘러내린다.", "그녀의 머리카락이 어깨 위로 흘러내린다.")]
+    [InlineData("그녀의 하얀 피부가 땀으로 빛난다.", "그녀의 피부가 땀으로 빛난다.")]
+    [InlineData("여자의 푸른 눈이 반쯤 감겨 있다", "여자의 눈이 반쯤 감겨 있다")]
+    [InlineData("그녀의 은발이 바람에 흩날린다", "그녀의 머리가 바람에 흩날린다")]
+    [InlineData("남자가 그녀의 긴 금발을 움켜쥔다", "남자가 그녀의 머리를 움켜쥔다")]
+    [InlineData("그녀의 금발머리가 바람에 날린다", "그녀의 머리가 바람에 날린다")]
+    [InlineData("그녀의 긴 은발 머리카락이 흩날린다", "그녀의 머리카락이 흩날린다")]
+    [InlineData("그녀의 금발도 젖어 있다", "그녀의 머리도 젖어 있다")]
+    [InlineData("그녀의 흑발의 끝이 어깨에 닿는다", "그녀의 머리의 끝이 어깨에 닿는다")]
     public void StripKo_RemovesClearForms(string ko, string expected) => Assert.Equal(expected, LookWords.StripKo(ko));
 
     [Theory]
     [InlineData("하얀 눈이 내리는 거리에서 여자가 걷는다")]
     [InlineData("짧은 머리의 남자와 여자가 키스한다")]
     [InlineData("젖은 머리의 여자가 욕실에 서 있다")]
+    [InlineData("그녀의 젖은 머리가 이마에 붙어 있다")]
+    [InlineData("그녀의 붉은 얼굴이 베개에 묻혀 있다")]
+    [InlineData("남자의 검은 머리를 그녀가 쓰다듬는다")]
+    [InlineData("그녀의 백발백중 솜씨가 빛난다")]
     public void StripKo_LeavesTheRest(string ko) => Assert.Equal(ko, LookWords.StripKo(ko));
 }

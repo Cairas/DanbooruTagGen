@@ -680,12 +680,27 @@ public static partial class LookWords
     [GeneratedRegex(KoPerson)]
     private static partial Regex KoPersonAny();
 
+    private const string KoPartMod = "(?:" + KoLength + "|" + KoColour + "|까무잡잡한|가무잡잡한|구릿빛|그을린|창백한|뽀얀)";
+
+    // "그녀의 긴 검은 머리카락이" → "그녀의 머리카락이": 여자의 것이라고 써 있는 머리 · 눈 · 피부는 꾸밈말만 뺀다(영어 HerHairOrEyes와 같은 꼴, 2026-12-28 W).
+    // 남자의 것("남자의 검은 머리")과 상태("젖은 머리")는 그대로.
+    [GeneratedRegex("(?<p>(?:그녀|여자|여성)의\\s+)(?:" + KoPartMod + "\\s*){1,6}(?<n>머리카락|머리칼|머리|눈동자|눈|피부)")]
+    private static partial Regex KoHerPart();
+
+    // "그녀의 은발이" → "그녀의 머리가": 색이 든 머리 이름은 "머리"로, 받침이 없어지니 조사를 맞춘다.
+    [GeneratedRegex("(?<p>(?:그녀|여자|여성)의\\s+)(?:" + KoPartMod + "\\s*){0,6}(?:금발|흑발|은발|백발|적발|청발|갈발|장발)(?<h>\\s*머리(?:카락|칼)?)?(?<j>이|은|을|과|가|는|를|와|의|도|만)?(?![가-힣])")]
+    private static partial Regex KoHerHairName();
+
+    private static string KoParticle(string j) => j switch { "이" => "가", "은" => "는", "을" => "를", "과" => "와", _ => j };
+
     /// <summary>한국어 문장에서 "금발의 여자", "푸른 눈을 가진 여자" 같은 꼴만 지운다(바로 뒤가 여자일 때만 — "하얀 눈이 내리는"은 그대로).</summary>
     public static string StripKo(string ko)
     {
         // 두 꼴 모두 뒤에 여자 낱말이 있어야 한다 — 없으면 훑지 않는다(꾸밈말이 길게 되풀이된 글에서 정규식이 헤매지 않게).
         if (string.IsNullOrWhiteSpace(ko) || !KoPersonAny().IsMatch(ko)) return ko;
         var text = KoAdj().Replace(KoLooks().Replace(ko, ""), "");
+        text = KoHerPart().Replace(text, m => m.Groups["p"].Value + m.Groups["n"].Value);
+        text = KoHerHairName().Replace(text, m => m.Groups["p"].Value + (m.Groups["h"].Success ? m.Groups["h"].Value.TrimStart() + m.Groups["j"].Value : "머리" + KoParticle(m.Groups["j"].Value)));
         return text == ko ? ko : Spaces().Replace(text, " ").Trim();
     }
 }
