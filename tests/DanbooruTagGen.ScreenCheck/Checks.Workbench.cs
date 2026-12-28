@@ -45,6 +45,7 @@ internal static partial class Checks
         await Do("세기 닫기", () => Bundle().IsStrengthOpen = false, _window);
         await ChipFixAsync(workbench, Bundle());
         await PlacedReviewAsync(workbench, Bundle());
+        await AxisNoteFollowsCardsAsync(workbench);
         await RetryWorkbenchAsync(workbench, Bundle());
         await PairBlocksAsync(workbench);
         await SceneLabelsAsync(workbench);

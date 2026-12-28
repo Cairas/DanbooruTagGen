@@ -81,11 +81,22 @@ public static class BundleTags
         new CardTagIndex(recipe, rules).Overlap(raw);
 }
 
-/// <summary>켜진 묶음의 켜진 카드(비중 &gt; 0)마다 태그 키를 한 번만 모아 둔다 — 보드를 다시 만들 때마다 축 후보 전부를 맞춰 보기 때문.</summary>
+/// <summary>켜진 묶음의 켜진 카드(비중 &gt; 0)마다 태그 키를 한 번만 모아 둔다 — 보드를 다시 만들 때마다 축 후보 전부를 맞춰 보기 때문.
+/// 맞춰 본 결과는 후보 글마다 기억한다. 카드의 키가 그대로면(<see cref="SameCards"/> — 세기만 바꾼 편집 등) 다시 그릴 때 지난 색인을 그대로 쓴다.</summary>
 public sealed class CardTagIndex
 {
     private readonly ConflictRules _rules;
     private readonly List<(HashSet<string> Keys, HashSet<string> RuleKeys)> _cards = new();
+    private readonly Dictionary<string, AxisCardOverlap> _overlaps = new(StringComparer.Ordinal);
+
+    /// <summary>같은 규칙에 켜진 카드마다 같은 태그 키인가(차례도 같게) — 그러면 <see cref="Overlap"/>의 답이 같다.</summary>
+    public bool SameCards(CardTagIndex other)
+    {
+        if (!ReferenceEquals(_rules, other._rules) || _cards.Count != other._cards.Count) return false;
+        for (int i = 0; i < _cards.Count; i++)
+            if (!_cards[i].Keys.SetEquals(other._cards[i].Keys) || !_cards[i].RuleKeys.SetEquals(other._cards[i].RuleKeys)) return false;
+        return true;
+    }
 
     public CardTagIndex(Recipe recipe, ConflictRules rules)
     {
@@ -97,6 +108,12 @@ public sealed class CardTagIndex
 
     /// <summary>이미 그 태그가 든 카드는 Same, 넣으면 새 모순이 생기는 카드는 Conflicting(카드에 원래 있던 모순은 세지 않는다).</summary>
     public AxisCardOverlap Overlap(string raw)
+    {
+        if (_overlaps.TryGetValue(raw, out var known)) return known;
+        return _overlaps[raw] = Count(raw);
+    }
+
+    private AxisCardOverlap Count(string raw)
     {
         var wanted = CandidateKeys.Of(raw).ToHashSet(StringComparer.Ordinal);
         if (wanted.Count == 0) return new AxisCardOverlap(0, 0);

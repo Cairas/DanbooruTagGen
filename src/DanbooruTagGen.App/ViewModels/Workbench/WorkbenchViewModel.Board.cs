@@ -29,6 +29,8 @@ public sealed partial class WorkbenchViewModel
     /// <summary>원문별 칩 표시 정보. 규칙 객체가 바뀌면(규칙 다시 읽기) 비운다. 사전은 작업대가 열려 있는 동안 바뀌지 않는다.</summary>
     private readonly Dictionary<string, ChipFacts> _chipFacts = new(StringComparer.Ordinal);
     private ConflictRules? _chipFactsRules;
+    /// <summary>지난번 다시 그릴 때 쓴 카드 색인 — 카드의 태그 키가 그대로면(<see cref="CardTagIndex.SameCards"/>) 그대로 써서 축 후보마다 맞춰 본 결과를 다시 세지 않는다.</summary>
+    private CardTagIndex? _cardIndex;
     private readonly Dictionary<int, bool> _expandedBySlot = new();
     /// <summary>장면 묶음마다 태그 모아 보기를 열었는가, 거기서 고른 태그 키(화면 상태).</summary>
     private readonly Dictionary<int, bool> _tagsOpenBySlot = new();
@@ -167,6 +169,8 @@ public sealed partial class WorkbenchViewModel
         var axes = new List<VariationAxisRowViewModel>();
         // 축 후보가 켜진 카드와 겹치는지 보려고 카드 태그를 한 번만 모아 둔다(축에 후보가 있을 때만).
         var cardIndex = recipe.Slots.Any(s => s is RandomPoolSlot { IsEnabled: true, Tags.Count: > 0 }) ? new CardTagIndex(recipe, rules) : null;
+        if (cardIndex is not null && _cardIndex is not null && cardIndex.SameCards(_cardIndex)) cardIndex = _cardIndex;
+        _cardIndex = cardIndex;
         int altOrdinal = 0;
         for (int i = 0; i < recipe.Slots.Count; i++)
         {

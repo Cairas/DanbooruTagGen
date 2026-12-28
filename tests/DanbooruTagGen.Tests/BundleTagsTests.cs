@@ -80,4 +80,26 @@ public class BundleTagsTests
         Assert.Equal(new AxisCardOverlap(1, 1), index.Overlap("(long_hair:1.2)"));
         Assert.False(index.Overlap("blush").Any);
     }
+
+    // 보드를 다시 그릴 때마다 축 후보 전부를 카드 전부와 맞춰 보았다(카드 300장 · 후보 300개면 한 번에 50~80ms) — 카드의 태그 키가 그대로면 지난 색인을 쓴다.
+    [Fact]
+    public void SameCards_OnlyWhenEveryEnabledCardHasTheSameKeys()
+    {
+        var rules = new ConflictRules(new[] { new ConflictGroup("머리 길이", new[] { "short_hair", "long_hair" }) });
+        Recipe Make(string sentence, string tag)
+        {
+            var recipe = new Recipe();
+            recipe.Slots.Add(Bundle(new[] { sentence, tag }, new[] { "long_hair" }));
+            return recipe;
+        }
+        var before = new CardTagIndex(Make("(she kneels on the bed and smiles at the camera:1.2)", "smile"), rules);
+
+        Assert.True(new CardTagIndex(Make("(she kneels on the bed and smiles at the camera:1.5)", "(smile:1.3)"), rules).SameCards(before));   // 세기만 바뀜
+        Assert.False(new CardTagIndex(Make("(she kneels on the bed and smiles at the camera:1.2)", "blush"), rules).SameCards(before));
+        Assert.False(new CardTagIndex(Make("(she kneels on the bed and smiles at the camera:1.2)", "smile"),
+            new ConflictRules(new[] { new ConflictGroup("머리 길이", new[] { "short_hair", "long_hair" }) })).SameCards(before));   // 규칙이 바뀜
+        var off = Make("(she kneels on the bed and smiles at the camera:1.2)", "smile");
+        off.Slots.OfType<AlternativeSlot>().First().Groups[1].Weight = 0;
+        Assert.False(new CardTagIndex(off, rules).SameCards(before));   // 켜진 카드가 바뀜
+    }
 }

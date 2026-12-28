@@ -78,11 +78,9 @@ internal static partial class Checks
         await Do("전체 1.4로", () => workbench.ChangeBoardStrength("가짜", bundle.Strength!.Rows, StrengthChange.Set, 1.4, whole: true), _window);
         Expect("전체를 한 값으로 맞추면 기억하고 알림", _main.SceneSentenceWeight == 1.4 && _main.Settings.SceneSentenceWeight == 1.4
             && workbench.StatusText.Contains("다음에 넣는 장면 문장도 세기 1.4로", StringComparison.Ordinal), workbench.StatusText);
-        await Do("한 장만 1.0으로 두고 전체 +0.1", () =>
-        {
-            workbench.ChangeBoardStrength("가짜", [bundle.Strength!.Rows[21]], StrengthChange.Set, 1.0);
-            workbench.ChangeBoardStrength("가짜", bundle.Strength!.Rows, StrengthChange.Up, 0.1, whole: true);
-        }, _window);
+        // 사용자는 둘을 따로 누른다 — 한 동작으로 묶어 재면 두 번 멈춘 시간이 더해진다.
+        await Do("한 장만 1.0으로", () => workbench.ChangeBoardStrength("가짜", [bundle.Strength!.Rows[21]], StrengthChange.Set, 1.0), _window);
+        await Do("전체 +0.1", () => workbench.ChangeBoardStrength("가짜", bundle.Strength!.Rows, StrengthChange.Up, 0.1, whole: true), _window);
         Expect("값이 갈리면 기억 그대로", _main.SceneSentenceWeight == 1.4, $"{_main.SceneSentenceWeight}");
         _main.Settings.SceneSentenceWeight = 9;
         Expect("설정 파일 값이 범위 밖이면 1.7", _main.SceneSentenceWeight == 1.7, $"{_main.SceneSentenceWeight}");
