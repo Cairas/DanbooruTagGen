@@ -460,11 +460,15 @@ public sealed partial class MainViewModel : ObservableObject
         IsLoading = false;
         var loadedStatus = $"태그 {db.Count:N0}개 로드됨";
         Status = loadedStatus;
-        // 문장 거르기(생김새 · 옷 · 금지어 …)는 처음 부를 때 정규식 코드를 컴파일해 모두 합쳐 3초 남짓 걸린다(2026-12-28 실측) —
-        // 화면 스레드에서 처음 부르면 그만큼 멈추므로 뒤에서 한 번 돌려 둔다.
+        // 문장 거르기(생김새 · 옷 · 금지어 …)는 처음 부를 때 정규식 코드를 컴파일해 모두 합쳐 2초 남짓 걸린다(2026-12-28 AD 실측) —
+        // 화면 스레드에서 처음 부르면 그만큼 멈추므로 뒤에서 모두 미리 컴파일하고 한 번 돌려 둔다.
         _ = Task.Run(() =>
         {
-            try { Core.Workbench.Reading.LineFinish.Warm(); }
+            try
+            {
+                Core.Workbench.Reading.LineFinish.CompileRegexes();
+                Core.Workbench.Reading.LineFinish.Warm();
+            }
             catch (Exception ex) { AppLog.Exception("문장 거르기 미리 돌리기", ex); }
         });
 

@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+
 namespace DanbooruTagGen.Core.Workbench.Reading;
 
 /// <summary>넣을 문장 다듬기 — 분석이 넣는 문장과 고치기 도구가 넣는 문장이 같은 거름을 지난다.
@@ -48,7 +51,30 @@ public static class LineFinish
     /// <summary>못 고치면 빈 글.</summary>
     public static string Ko(string ko) => SentenceGuard.Repair(SentenceGuard.Clean(ko)) is { } s ? LookWords.StripKo(s) : "";
 
-    /// <summary>글 거르기를 미리 한 번 돌린다. 정규식 코드는 처음 불릴 때 컴파일되어 모두 3~4초 걸린다(2026-12-28 AA 실측: 생김새 쪽 약 2.1초 · 옷 쪽 약 1.6초. 두 번째부터 1ms 미만 — X 실측) —
+    /// <summary>Core의 생성 정규식(GeneratedRegex)을 모두 미리 컴파일한다 — 앱을 켤 때 뒤에서 <see cref="Warm"/> 앞에 부른다(2026-12-28 AD).
+    /// 생김새 · 옷 거르기의 정규식은 메서드 하나가 1MB에 가깝다. 반복이 든 메서드를 빠른 JIT로 돌리면 쓰는 도중 그 자리에서 다시 컴파일(OSR)하며
+    /// 부른 스레드(화면 스레드)가 0.2초쯤 멈췄다 — 앱은 반복이 든 메서드를 처음부터 최적화해 컴파일하고(TieredCompilationQuickJitForLoops=false),
+    /// 그 컴파일을 여기서 한 번에 한다(앱 설정으로 약 2.3초, 예문이 지나지 않는 정규식까지). 그 뒤 처음 거르는 줄도 6ms 안쪽이었다(전에는 50ms 넘는 줄이 있었다).
+    /// 컴파일하지 못한 메서드는 건너뛴다 — 처음 쓸 때 컴파일될 뿐이다.</summary>
+    public static (int Compiled, IReadOnlyList<string> Types) CompileRegexes()
+    {
+        int compiled = 0;
+        var types = new List<string>();
+        foreach (var type in typeof(LineFinish).Assembly.GetTypes())
+        {
+            if (type.Namespace != "System.Text.RegularExpressions.Generated") continue;
+            types.Add(type.FullName ?? type.Name);
+            foreach (var method in type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            {
+                if (method.IsAbstract || method.ContainsGenericParameters) continue;
+                try { RuntimeHelpers.PrepareMethod(method.MethodHandle); compiled++; }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or NotSupportedException or TypeLoadException) { }
+            }
+        }
+        return (compiled, types);
+    }
+
+    /// <summary>글 거르기를 미리 한 번 돌린다. 정규식은 <see cref="CompileRegexes"/>가 미리 컴파일한다 — 이것은 그 밖의 거르는 코드를 한 번 지나게 한다(약 50ms).
     /// 화면 스레드에서 처음 부르면 그만큼 멈춘다(JoyCaption만 [다시 받기] 등). 앱을 켤 때 뒤에서 부른다. 캐릭터 몫까지 다듬은 예문을 돌려준다(점검용).</summary>
     public static (string? En, string Ko) Warm()
     {
