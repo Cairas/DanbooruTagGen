@@ -50,7 +50,10 @@ internal static partial class Checks
         await Do($"다시 {Picked}줄 고르기", () => { list.SelectedItems.Clear(); foreach (var line in picked) list.SelectedItems.Add(line); }, window);
 
         var hand = changed[3];
+        var panel = gen.PreviewLines.ToList();
         await Do("한 줄 손으로 고치기", () => gen.SetLine(hand, "1girl, solo, reading, window"), window);
+        Expect("미리보기 칸은 바뀐 자리만 새로(다시 채우지 않음)", gen.PreviewLines.Count == panel.Count && panel.Count > 100
+            && gen.PreviewLines.Where((p, i) => !ReferenceEquals(p, panel[i])).Count() <= 1, $"{panel.Count}칸");
         Expect("손으로 고친 줄은 되돌릴 수에서 빠짐", gen.UndoLinesText == GenerationViewModel.UndoLinesLabel(changed.Count - 1), gen.UndoLinesText);
         await Do("[방금 바뀐 줄 되돌리기]", () => Press(Named(gen.UndoLinesText)), window, until: () => !gen.HasUndoLines);
         Expect("다시 뽑기 앞 줄로 · 손으로 고친 줄은 그대로 · 잠금은 그대로", picked.Select((l, i) => l == hand ? l.RawText == "1girl, solo, reading, window" : l.RawText == first[i]).All(ok => ok)

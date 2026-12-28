@@ -296,17 +296,19 @@ public sealed partial class GenerationViewModel : ObservableObject
     /// <summary>미리보기 칸과 토큰 요약을 지금 토큰 기준으로 다시 그린다. 이미 센 수를 기준과 견줄 뿐 다시 세지 않는다.</summary>
     private void RefreshPreviewPanel()
     {
-        PreviewLines.Clear();
-        if (_lastOutputs.Count == 0) { TokenSummaryText = ""; return; }
+        if (_lastOutputs.Count == 0) { PreviewLines.Clear(); TokenSummaryText = ""; return; }
         int limit = CurrentTokenLimit();
         bool multi = _lastOutputs.Count > 1;
         int perRecipe = multi ? PreviewLinesPerRecipe : PreviewLinesSingle;
+        var next = new List<PreviewLine>();
         foreach (var o in _lastOutputs)
         {
-            if (multi) PreviewLines.Add(new PreviewLine(o.Recipe.Name, "", "", 0, false));
+            if (multi) next.Add(new PreviewLine(o.Recipe.Name, "", "", 0, false));
             for (int i = 0; i < Math.Min(perRecipe, o.Lines.Count); i++)
-                PreviewLines.Add(new PreviewLine("", o.Lines[i], o.Lines[i], o.Tokens[i], o.Tokens[i] > limit));
+                next.Add(new PreviewLine("", o.Lines[i], o.Lines[i], o.Tokens[i], o.Tokens[i] > limit));
         }
+        // 바뀐 자리만 바꾼다 — 레시피가 수백 개면 칸이 수천 개라, 줄 하나 · 토큰 기준 한 글자마다 다시 채우면 멎고 스크롤이 튄다.
+        Core.Output.ListSync.Apply(PreviewLines, next);
         var len = Core.Output.LineStats.FromTokens(
             _lastOutputs.SelectMany(o => o.Lines).ToList(), _lastOutputs.SelectMany(o => o.Tokens).ToList(), _lastOutputs[0].Counter, limit);
         TokenSummaryText = len.LineCount == 0 ? "" :
