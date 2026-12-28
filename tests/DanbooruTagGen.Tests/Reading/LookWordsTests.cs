@@ -326,4 +326,43 @@ public class LookWordsTests
     [InlineData("그녀의 검은 머리띠가 흘러내린다")]
     [InlineData("그녀의 손이 남자의 금발을 쓰다듬는다")]
     public void StripKo_LeavesTheRest(string ko) => Assert.Equal(ko, LookWords.StripKo(ko));
+
+    // 동물 귀는 "her ears"로 줄이고(사람 귀는 남아도 된다), 꼬리 · 날개 · 뿔이 주어인 문장은 통째로 뺀다 — 뒤의 그녀 절은 남긴다(2026-12-28 AB).
+    [Theory]
+    [InlineData("Her fox ears twitch as she listens.", "Her ears twitch as she listens.")]
+    [InlineData("Her cat ears perk up.", "Her ears perk up.")]
+    [InlineData("The woman's fluffy cat ears flatten against her head.", "The woman's ears flatten against her head.")]
+    [InlineData("Her fluffy tail sways behind her.", "")]
+    [InlineData("Her demon tail swishes as she walks.", "She walks.")]
+    [InlineData("Her black wings spread wide.", "")]
+    [InlineData("Her horns curl back over her head.", "")]
+    [InlineData("She kneels on the bed. Her wings are folded behind her back, and she smiles.", "She kneels on the bed. She smiles.")]
+    [InlineData("Her large bat wings and long demon tail twitch as she moans.", "She moans.")]
+    [InlineData("She has heterochromic eyes.", "")]
+    [InlineData("She has heterochromatic eyes, one blue and one red.", "")]
+    [InlineData("A woman with heterochromatic eyes sits on a bench.", "A woman sits on a bench.")]
+    [InlineData("Her heterochromatic eyes gaze at the viewer.", "Her eyes gaze at the viewer.")]
+    [InlineData("Her eyes are heterochromatic.", "")]
+    public void Strip_FeatureSentences(string en, string expected) => Assert.Equal(expected, LookWords.Strip(en));
+
+    [Theory]
+    [InlineData("His horns curl back over his head.")]
+    [InlineData("The demon's wings spread wide behind her.")]
+    [InlineData("Her ears turn red.")]
+    [InlineData("She grabs his horns.")]
+    [InlineData("The dragon spreads its wings over her.")]
+    [InlineData("Her hands rest on the dragon's horns.")]
+    [InlineData("Her tail of hair swings.")]
+    // 문장 가운데의 her wings · 날개 뒤에 이어진 다른 주어는 덜면 깨진다 — 남겨 짚는다
+    [InlineData("She spreads her wings wide.")]
+    [InlineData("Her wings and her hair flutter in the wind.")]
+    public void Strip_LeavesOtherFeatures(string en) => Assert.Equal(en, LookWords.Strip(en));
+
+    [Fact]
+    public void Found_Heterochromatic()
+    {
+        Assert.True(LookWords.Has("She has heterochromatic eyes, one blue and one red."));
+        Assert.True(LookWords.Has("Her heterochromatic gaze meets the viewer."));
+        Assert.True(LookWords.Has("She spreads her wings wide."));
+    }
 }

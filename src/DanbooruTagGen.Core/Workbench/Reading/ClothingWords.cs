@@ -169,10 +169,6 @@ public static partial class ClothingWords
         @"(?<list>" + List + ")" + NotPlace + @"(?<pred>(?:\s+(?!(?:and|or|with)\b)[^.!?;]*)?)(?<stop>[.!?;]|$)", RegexOptions.IgnoreCase)]
     private static partial Regex GarmentSentence();
 
-    // 옷 문장 뒤에 이어지는 그녀 · 남자의 다른 절("…, and her legs are spread", "… as she spins") — 그 절만 남긴다.
-    [GeneratedRegex(@"(?:,\s*(?:(?:and|but|while|as|when)\s+)?|\s+(?:and|but|while|as|when)\s+)(?=(?:she|her|he|his|the\s+man|they)\b)", RegexOptions.IgnoreCase)]
-    private static partial Regex OtherClauseNext();
-
     // 옷이 보이는 · 벗겨진 상태("Her panties are visible", "Her shoes are off")는 컨셉의 것이다.
     [GeneratedRegex(@"\b(?:visible|peek(?:s|ing)?\s+out|on\s+display|(?:is|are)\s+off)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ShowWord();
@@ -243,9 +239,7 @@ public static partial class ClothingWords
     {
         var list = m.Groups["list"];
         if (UndressWord().IsMatch(m.Value) || ShowWord().IsMatch(m.Value) || LeftAfter().IsMatch(text.AsSpan(list.Index + list.Length)) || Kept(text, list)) return m.Value;
-        var pred = m.Groups["pred"].Value;
-        var other = OtherClauseNext().Match(pred);
-        return other.Success ? LookWords.Capital(pred[(other.Index + other.Length)..]) + m.Groups["stop"].Value : "";
+        return LookWords.KeptClause(m.Groups["pred"].Value, m.Groups["stop"].Value);   // "Her red dress flows around her as she spins." → "She spins."
     }
 
     private static string StripClause(string text, Match m)

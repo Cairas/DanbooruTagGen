@@ -23,7 +23,7 @@ public static partial class LookWords
 
     private const string Shape =
         "(?:shoulder-length|waist-length|medium-length|chin-length|long|short|curly|straight|wavy|braided|flowing|silky|fluffy|bobbed|cropped|" +
-        "voluminous|lustrous|sleek)";
+        "voluminous|lustrous|sleek|heterochromatic|heterochromic)";
 
     private const string Look = "(?:" + Colour + "|" + Shape + ")";
     // 되풀이 수를 묶어 둔다 — 실제 꾸밈말은 몇 개뿐이고, 묶지 않으면 꾸밈말이 길게 되풀이된 글에서 정규식이 제곱으로 헤맨다.
@@ -70,7 +70,7 @@ public static partial class LookWords
         @"|(?:an?\s+|two\s+)?" + StyleMod + StyleNoun + @"\b" +
         @"|" + LookSeq + @"[\s-]+eyes\b" +
         @"|(?:an?\s+)?" + SkinAdj + @"(?:[\s,-]+" + SkinAdj + @")*[\s-]+(?:skin|complexion)\b" +
-        @"|heterochromia\b|(?:one|the\s+other|another)\s+" + Colour + @"[\s-]+eye\b" +
+        @"|heterochromia\b|(?:one|the\s+other|another)\s+" + Colour + @"(?:[\s-]+eye)?\b" +
         @"|(?:an?\s+)?(?:(?:small|tiny|little|single)\s+)?beauty\s+mark(?:" + MoleSpot + @")?\b|(?:an?\s+)?(?:(?:small|tiny|little|single)\s+)?mole" + MoleSpot +
         @"|tan\s?lines\b|an?\s+(?:deep\s+|dark\s+|light\s+)?tan\b" +
         @"|(?:a\s+pair\s+of\s+)?(?:(?:" + ColourWord + @"|small|large|big|long)\s+)*" + EarKind + @"[\s-]+ears\b" +
@@ -139,6 +139,33 @@ public static partial class LookWords
 
     [GeneratedRegex(HerP + @"\s+" + BodyAdj + @"(?:(?:\s*,\s*|\s+and\s+|\s+)" + BodyAdj + @")*\s+(?<n>" + BodyNoun + ")", RegexOptions.IgnoreCase)]
     private static partial Regex HerBody();
+
+    // "Her fox ears twitch" → "Her ears twitch": 동물 귀만 생김새다 — 사람 귀는 남아도 된다(2026-12-28 AB).
+    [GeneratedRegex(HerP + @"\s+(?:(?:" + ColourWord + @"|small|large|big|long|soft|twitching|perked)\s+)*(?:" + EarKind + @"[\s-]+)+ears\b", RegexOptions.IgnoreCase)]
+    private static partial Regex HerEars();
+
+    private const string FeatureMod =
+        @"(?:(?:a\s+pair\s+of|pair\s+of|two|" + ColourWord + @"|small|large|big|long|thin|soft|swishing|curled|curved|curling|feathered|feathery|demonic|angelic)\s+)*";
+
+    private const string Feature =
+        FeatureMod + @"(?:(?:" + TailKind + @"[\s-]+)+tails?|(?:(?:demon|devil|dragon|oni|goat|ram|sheep|bat|angel|fairy|butterfly)[\s-]+)?(?:horns|wings))\b";
+
+    /// <summary>꼬리 · 날개 · 뿔이 주어인 문장("Her fluffy tail sways behind her.", "Her black wings spread wide.") — 그 몸 자체가 생김새라
+    /// 줄일 수 없어 통째로 뺀다. 뒤에 그녀 · 남자의 다른 절이 붙으면 그 절만 남긴다(2026-12-28 AB). 남자 · 다른 것의 꼬리 · 날개는 her가 아니라 걸리지 않는다.</summary>
+    [GeneratedRegex(@"(?<=(?:^|[.!?;]\s+))" + HerP + @"\s+" + Feature + @"(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)(?:her\s+)?" + Feature + @"){0,2}" +
+        @"(?<pred>(?:\s+(?!(?:and|or|with)\b)[^.!?;]*)?)(?<stop>[.!?;]|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex FeatureSentence();
+
+    // 빼는 문장 뒤에 이어지는 그녀 · 남자의 다른 절("…, and her legs are spread", "… as she spins").
+    [GeneratedRegex(@"(?:,\s*(?:(?:and|but|while|as|when)\s+)?|\s+(?:and|but|while|as|when)\s+)(?=(?:she|her|he|his|the\s+man|they)\b)", RegexOptions.IgnoreCase)]
+    private static partial Regex OtherClauseNext();
+
+    /// <summary>통째로 빼는 문장(생김새 · 옷이 주어)의 술어 뒤에 그녀 · 남자의 다른 절이 있으면 그 절만 남긴다. 없으면 빈 글(<see cref="ClothingWords"/>도 쓴다).</summary>
+    internal static string KeptClause(string pred, string stop)
+    {
+        var other = OtherClauseNext().Match(pred);
+        return other.Success ? Capital(pred[(other.Index + other.Length)..]) + stop : "";
+    }
 
     // "Her hair, a deep shade of purple, falls": 머리 · 눈 뒤에 쉼표로 덧붙인 색은 뺀다.
     [GeneratedRegex(HerP + @"\s+(?<n>hair|eyes|locks|tresses|mane)\s*,\s*(?:(?:an?\s+)?(?:(?:deep|dark|light|pale|bright|rich|vibrant|striking|soft|vivid|beautiful|lovely|stunning)\s+){0,2}(?:shade|hue|tone|colou?r)\s+of\s+)?" + LookSeq + @"\s*,", RegexOptions.IgnoreCase)]
@@ -237,7 +264,7 @@ public static partial class LookWords
     [GeneratedRegex(
         @"\b" + LookSeq + @"[\s-]+(?:" + HairNoun + @"|haired\b|eyes\b|eyed\b)" +
         @"|\b(?:ponytails?|twin ?tails|twintails|pigtails|hairstyle|bangs|braids?|plaits?|hair\s+buns?|updo|ahoge|side\s?locks|odango|ringlets|(?:twin|hair)\s+drills|pixie\s+cut|bowl\s+cut|space\s+buns)\b" +
-        @"|\b" + SkinAdj + @"[\s-]+(?:skin(?:ned)?|complexion)\b|\btan\s?lines\b|\bheterochromi(?:a|c)\b" +
+        @"|\b" + SkinAdj + @"[\s-]+(?:skin(?:ned)?|complexion)\b|\btan\s?lines\b|\bheterochrom(?:ia|ic|atic)\b" +
         @"|\bbeauty\s+marks?\b|\bmoles?" + MoleSpot +
         @"|\b" + EarKind + @"[\s-]+ear(?:s|ed)\b|\b" + TailKind + @"[\s-]+tails?\b" +
         @"|\bhorn(?:s|ed)\b|\bwing(?:s|ed)\b|\bfreckle[sd]?\b" +
@@ -287,11 +314,13 @@ public static partial class LookWords
     public static string Strip(string en, bool breastSize = false)
     {
         if (string.IsNullOrWhiteSpace(en)) return en;
-        var text = (breastSize ? WithLooksB() : WithLooks()).Replace(en, m => WithReplacement(m, m.Result("$`"), breastSize));
+        var text = FeatureSentence().Replace(en, m => KeptClause(m.Groups["pred"].Value, m.Groups["stop"].Value));
+        text = (breastSize ? WithLooksB() : WithLooks()).Replace(text, m => WithReplacement(m, m.Result("$`"), breastSize));
         text = HerHairOrEyes().Replace(text, m => m.Groups["p"].Value + m.Groups["pre"].Value + " " + HairWord(m.Groups["n"].Value));
         text = HerStyle().Replace(text, m => m.Groups["p"].Value + " hair" + Singular(m.Groups["s"].Value, m.Groups["v"].Value));
         text = HerSkin().Replace(text, m => m.Groups["p"].Value + " skin");
         text = HerBody().Replace(text, m => m.Groups["p"].Value + " " + m.Groups["n"].Value);
+        text = HerEars().Replace(text, m => m.Groups["p"].Value + " ears");
         text = HairAppositive().Replace(text, m => m.Groups["p"].Value + " " + m.Groups["n"].Value);
         text = HairClause().Replace(text, m => m.Groups["trail"].Success ? " " : "");
         text = LookAppositive().Replace(text, "");
