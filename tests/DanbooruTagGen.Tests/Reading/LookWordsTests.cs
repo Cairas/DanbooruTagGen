@@ -256,6 +256,12 @@ public class LookWordsTests
     [InlineData("그녀의 긴 은발 머리카락이 흩날린다", "그녀의 머리카락이 흩날린다")]
     [InlineData("그녀의 금발도 젖어 있다", "그녀의 머리도 젖어 있다")]
     [InlineData("그녀의 흑발의 끝이 어깨에 닿는다", "그녀의 머리의 끝이 어깨에 닿는다")]
+    [InlineData("그녀의 헝클어진 금발이 얼굴을 덮는다", "그녀의 헝클어진 머리가 얼굴을 덮는다")]
+    [InlineData("그녀의 땀에 젖은 긴 검은 머리카락이 흘러내린다", "그녀의 땀에 젖은 머리카락이 흘러내린다")]
+    [InlineData("그녀의 파란색 눈동자가 그를 본다", "그녀의 눈동자가 그를 본다")]
+    [InlineData("그녀의 금발과 푸른 눈이 빛난다", "그녀의 머리와 눈이 빛난다")]
+    [InlineData("그녀의 푸른 눈과 긴 금발이 빛난다", "그녀의 눈과 머리가 빛난다")]
+    [InlineData("그녀의 긴 금발, 푸른 눈, 하얀 피부가 드러난다", "그녀의 머리, 눈, 피부가 드러난다")]
     public void StripKo_RemovesClearForms(string ko, string expected) => Assert.Equal(expected, LookWords.StripKo(ko));
 
     [Theory]
@@ -266,5 +272,9 @@ public class LookWordsTests
     [InlineData("그녀의 붉은 얼굴이 베개에 묻혀 있다")]
     [InlineData("남자의 검은 머리를 그녀가 쓰다듬는다")]
     [InlineData("그녀의 백발백중 솜씨가 빛난다")]
+    [InlineData("그녀의 헝클어진 머리가 얼굴을 덮는다")]
+    [InlineData("그녀의 붉은 눈가에 눈물이 맺힌다")]
+    [InlineData("그녀의 검은 머리띠가 흘러내린다")]
+    [InlineData("그녀의 손이 남자의 금발을 쓰다듬는다")]
     public void StripKo_LeavesTheRest(string ko) => Assert.Equal(ko, LookWords.StripKo(ko));
 }
