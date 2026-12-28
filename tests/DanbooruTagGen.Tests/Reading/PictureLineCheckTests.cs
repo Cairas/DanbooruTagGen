@@ -70,6 +70,15 @@ public class PictureLineCheckTests
         Assert.Empty(PictureLineCheck.Find(new[] { (Image("a"), en) }));   // 점수가 없으면 판단하지 않는다
     }
 
+    // he · himself · guy도 남자다(2026-12-28 V). she · the · her 속의 he는 아니다.
+    [Theory]
+    [InlineData("He holds her hips from behind as she kneels on the bed", true)]
+    [InlineData("She kneels on the bed while he's behind her", true)]
+    [InlineData("A guy watches her from the doorway", true)]
+    [InlineData("She kneels on the bed and touches herself in the shower", false)]
+    [InlineData("The woman lies there with her head on the pillow", false)]
+    public void MentionsMan_HeAndGuy(string en, bool man) => Assert.Equal(man, PictureLineCheck.MentionsMan(en));
+
     /// <summary>설계 D: 한 사람에 손은 둘 — 사람 수를 아는 그림에서 문장의 손이 더 많으면 보인다(고치지는 않는다).</summary>
     [Fact]
     public void TooManyHands_FlaggedOnlyWhenThePeopleAreKnown()

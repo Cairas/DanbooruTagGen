@@ -19,7 +19,8 @@ public static partial class PictureLineCheck
 
     private const int FewestWords = 6;
 
-    [GeneratedRegex(@"\b(?:man|men|male|males|his|him)\b", RegexOptions.IgnoreCase)]
+    // he · himself · guy도 — 전에는 빠져 "He holds her hips"를 남자 없는 글로 보았다(남자 빼기의 확인도 이것을 쓴다, 2026-12-28 V).
+    [GeneratedRegex(@"\b(?:man|men|male|males|his|him|he|himself|guy|guys)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ManWords();
 
     // 손 하나의 말: 누구의(her · his · the woman's …) + 꾸밈말 둘까지(both · left · other …) + hand(s). handjob · hand-held는 아니다.
@@ -62,7 +63,7 @@ public static partial class PictureLineCheck
         return new HandMention(owner, side, pair);
     }
 
-    /// <summary>문장에 남자 말이 있나(man · men · male · his · him).</summary>
+    /// <summary>문장에 남자 말이 있나(man · men · male · he · his · him · himself · guy).</summary>
     public static bool MentionsMan(string en) => ManWords().IsMatch(en);
 
     /// <summary>이미지 Id → 확인할 까닭들. 걸리지 않은 그림은 들어 있지 않다.

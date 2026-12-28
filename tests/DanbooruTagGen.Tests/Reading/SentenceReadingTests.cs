@@ -1423,6 +1423,14 @@ public class SentenceReadingTests
         Assert.DoesNotContain(chat.Asks, a => a.User.Contains("Translate", StringComparison.Ordinal));
     }
 
+    // he만 남긴 답도 남자가 남은 답이다 — 전에는 man · his · him만 보아 "He holds her waist …"를 남자를 뺀 답으로 받았다(2026-12-28 V).
+    [Fact]
+    public async Task DropMan_OnlyHeLeft_IsStillAMan()
+    {
+        var chat = DropChat(WithMan, "She kneels on the bed by the window as he holds her waist from behind and she grips the white sheets");
+        Assert.Null(await new SentenceReading(chat).DropManAsync(Note("1", "s"), WithMan, story: false, CancellationToken.None));
+    }
+
     /// <summary>둘 다 많이 짧으면(처음의 0.7 미만) 남자 없는 더 긴 쪽 — 부르는 쪽이 짧아졌다고 알린다.</summary>
     [Fact]
     public async Task DropMan_BothShort_TakesTheLonger()
