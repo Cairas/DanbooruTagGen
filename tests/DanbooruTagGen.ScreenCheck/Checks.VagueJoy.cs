@@ -82,6 +82,29 @@ internal static partial class Checks
                 && BulkLine(window).StartsWith("문제 있는 3줄 중 ", StringComparison.Ordinal), BulkLine(window));
             window.Finish();
 
+            // JoyCaption이 다시 본 답에도 흐릿한 말이 남으면: 알림대로 [문제 고치기]가 그 곳만 고치게 — 다음은 글 모델(JoyCaption이 또 통째로 받지 않음)
+            const string stillVague = "A woman seems to kneel on a rumpled bed by the window, smiling at the camera with her knees apart";
+            var vagueJoy = new RecordingChat(ask => ask.Plain ? stillVague
+                : ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? $$"""{"korean":"{{JoyKo}}"}""" : $$"""{"line":"{{BetterLine}}"}""");
+            session.ChatOverride = _ => vagueJoy;
+            var again = workbench.PicturesReviewOf(text, pages, session);
+            var twice = OffScreen(new SentenceReviewWindow(again), 920, 760);
+            await Do("확인 창(JoyCaption 답도 흐릿함)", twice.Show, twice);
+            await Do("전체 보기", () => twice.ShowRows(ReviewFilter.All), twice);
+            var row2 = again.Rows.First(r => r.ImageId == a.Id);
+            await Do("[문제 고치기] — 첫 번째(JoyCaption)", () => { row2.FixProblemsCommand.Execute(null); return Task.CompletedTask; }, twice,
+                until: () => !row2.Fix.IsBusy && vagueJoy.Asks.Count > 0);
+            Expect("JoyCaption 답에 남은 흐릿한 말을 알림", row2.Fix.En == LineFinish.En(stillVague) && row2.Fix.Message.Contains("아직 남음: 추측 · 추상 말", StringComparison.Ordinal),
+                row2.Fix.Message);
+            await Do("까닭 다시 보기", () => Task.CompletedTask, twice, until: () => row2.HasFixable);
+            int plainBefore = vagueJoy.Asks.Count(x => x.Plain);
+            await Do("[문제 고치기] — 두 번째(글 모델이 그 곳만)", () => { row2.FixProblemsCommand.Execute(null); return Task.CompletedTask; }, twice,
+                until: () => !row2.Fix.IsBusy && vagueJoy.Asks.Any(IsProblemFix));
+            Expect("두 번째는 글 모델이 그 곳만 고침(JoyCaption을 다시 부르지 않음)", vagueJoy.Asks.Count(x => x.Plain) == plainBefore && vagueJoy.Asks.Any(IsProblemFix)
+                && row2.Fix.En == LineFinish.En(BetterLine), $"{row2.Fix.En} · {row2.Fix.Message}");
+            twice.Finish();
+            session.ChatOverride = phase => { lock (phases) phases.Add(phase); return chat; };
+
             // 글 모델만 받아 둔 때: 흐릿해도 지금처럼 글 모델이 그림과 함께 고친다
             workbench.RetryModelsReadyOverride = false;
             chat.Asks.Clear();

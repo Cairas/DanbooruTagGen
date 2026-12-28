@@ -144,8 +144,14 @@ public sealed partial class WorkbenchViewModel
             if (row.Key is not string id || !pages.TryGetValue(id, out var page))
                 return FixReply.Failed("이 줄은 그림 설명이 없어 고칠 수 없습니다 — 말로 고치거나 손으로 고치세요.");
             if (!FixesWithCaption(row)) return await owner.FixProblemsAsync(session, page, story, Unseen.GetValueOrDefault(id), row.En, ct);
-            return owner.WithLeft(CaptionNoted(await owner.DirectRetryAsync(session, id, row.En, ct)), id, Unseen.GetValueOrDefault(id));
+            var reply = CaptionNoted(await owner.DirectRetryAsync(session, id, row.En, ct));
+            if (reply.En is { Length: > 0 } en) _captionSaw.Add(en.Trim());
+            return owner.WithLeft(reply, id, Unseen.GetValueOrDefault(id));
         }
+
+        /// <summary>JoyCaption이 다시 보고 준 문장 — 그 답에도 흐릿한 말이 남았으면 다음 [문제 고치기]는 알림대로 글 모델이 그 곳만 고친다
+        /// (JoyCaption이 또 통째로 받지 않게).</summary>
+        private readonly HashSet<string> _captionSaw = new(StringComparer.Ordinal);
 
         /// <summary>원본 파일이 있는 그림의 줄(못 열면 한 줄씩 고칠 때처럼 설명만으로 고치고 알린다).</summary>
         public bool FixesWithPicture(FixRowViewModel row) => CanFixProblems(row) && HasFile((string)row.Key!);
@@ -154,7 +160,8 @@ public sealed partial class WorkbenchViewModel
 
         /// <summary>두 모델을 받아 두었는지는 창마다 한 번 본다(파일을 본다 — 모두 고치기가 줄마다 묻는다).</summary>
         public bool FixesWithCaption(FixRowViewModel row) =>
-            row.Key is string id && pages.ContainsKey(id) && WorkbenchViewModel.FixesWithCaption(story, () => _bothReady ??= owner.RetryModelsReady, () => HasFile(id), row.En);
+            row.Key is string id && pages.ContainsKey(id) && !_captionSaw.Contains(row.En.Trim())
+            && WorkbenchViewModel.FixesWithCaption(story, () => _bothReady ??= owner.RetryModelsReady, () => HasFile(id), row.En);
 
         public PreparedFix? PrepareFixProblems(FixRowViewModel row) =>
             row.Key is string id && pages.TryGetValue(id, out var page) && !FixesWithCaption(row) ? owner.PrepareFixProblems(page, story, Unseen.GetValueOrDefault(id), row.En) : null;
