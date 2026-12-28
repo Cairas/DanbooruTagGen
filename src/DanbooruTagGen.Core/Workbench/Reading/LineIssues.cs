@@ -36,7 +36,7 @@ public sealed partial record LineIssues(IReadOnlyList<string> Looks, IReadOnlyLi
         string.IsNullOrWhiteSpace(en) ? None
         : new(LookWords.Found(en, owned.BreastSize), Found(AbsentWords(), en), Found(VagueWords(), en), Found(InsideWords(), en))
         {
-            Clothing = owned.Clothing ? ClothingWords.Found(en) : [],
+            Clothing = owned.Clothing ? ClothingWords.Found(en, owned.Keep) : [],
         };
 
     // 낱말 전체만 — nose · knot · notice는 아니다.

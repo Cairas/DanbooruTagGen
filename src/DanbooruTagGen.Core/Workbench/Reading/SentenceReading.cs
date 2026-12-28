@@ -62,7 +62,10 @@ public sealed partial class SentenceReading(ILlmChat chat)
 
     /// <summary>문장에서 캐릭터 몫으로 덜 것: <see cref="StripClothing"/>이거나 <see cref="Elsewhere"/>에 <see cref="Reading.Elsewhere.Clothing"/>가 있으면 옷,
     /// <see cref="StripBreastSize"/>면 가슴 크기. 받은 줄 다듬기 · 문제 재기 · 고치기 · 묻기 전 장면 묘사 덜기에 쓴다.</summary>
-    public CharacterOwned Owned => new(StripClothing || Elsewhere.HasFlag(Elsewhere.Clothing), StripBreastSize);
+    public CharacterOwned Owned => new(StripClothing || Elsewhere.HasFlag(Elsewhere.Clothing), StripBreastSize) { Keep = KeepWorn };
+
+    /// <summary>옷을 덜어도 남길 걸친 것(<see cref="ClothingWords.KeepOf"/>) — 컨셉 태그에 가면 · 헤드폰이 있다.</summary>
+    public WornKeep KeepWorn { get; init; }
 
     /// <summary>컨셉 것으로 고른 옷 · 부가 요소의 고정 태그 낱말(<see cref="ConceptParts.WordsOf"/>) — 장면 문장 · 전제 · JoyCaption이 같은 말로 부르게(설계 2026-12-28 Q).
     /// 빼기는 <see cref="Elsewhere"/>의 <see cref="Reading.Elsewhere.Clothing"/> · <see cref="Reading.Elsewhere.Props"/>로 온다.</summary>
@@ -186,7 +189,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
         if ((fuller ?? first) is { } got) return got;
         if (banned is null) return null;
         // 덜어 낼 옷 이름 안의 못 쓰는 낱말로 그 문장까지 빼지 않게 옷부터 던다(2026-12-28 T)
-        var repaired = SentenceGuard.RepairLong(Owned.Clothing ? ClothingWords.Strip(banned) : banned);
+        var repaired = SentenceGuard.RepairLong(Owned.Clothing ? ClothingWords.Strip(banned, Owned.Keep) : banned);
         return repaired.Length == 0 ? new SceneLine(true, "", "") { Blocked = blocked } : Finished(new SceneLine(true, repaired, ""));
     }
 
@@ -876,7 +879,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
     private static string SceneText(string scene, CharacterOwned owned)
     {
         var looks = LookWords.Strip(scene, owned.BreastSize);
-        return owned.Clothing ? ClothingWords.Strip(looks) : looks;
+        return owned.Clothing ? ClothingWords.Strip(looks, owned.Keep) : looks;
     }
 
     private string LinePrompt(string premise, PageNote page, bool seen = false) =>

@@ -343,4 +343,60 @@ public class ClothingWordsTests
     [InlineData("She is wearing a red dress, and her hands rest on her thighs.", "Her hands rest on her thighs.")]
     [InlineData("She is wearing a white shirt, and her legs dangle off the bed.", "Her legs dangle off the bed.")]
     public void Strip_HerPartClauseAfter(string en, string expected) => Assert.Equal(expected, ClothingWords.Strip(en));
+
+    // 가면 · 헤드폰도 걸친 것이다 — 옷이 빼기면 참고 캐릭터의 것이 그려지지 않게 덜어 낸다(사용자 요청 2026-12-29 AF).
+    [Theory]
+    [InlineData("A woman wearing a black gas mask kneels.", "A woman kneels.")]
+    [InlineData("She wears headphones around her neck and smiles.", "She smiles.")]
+    [InlineData("A woman wearing a masquerade mask sits on the sofa.", "A woman sits on the sofa.")]
+    [InlineData("She kneels on the bed, wearing a surgical mask.", "She kneels on the bed.")]
+    [InlineData("A woman in white earmuffs stands in the snow.", "A woman stands in the snow.")]
+    [InlineData("She is wearing a headset, sitting at a desk.", "She is sitting at a desk.")]
+    [InlineData("She lies on the bed. A black mask covers her face. The man kneels.", "She lies on the bed. The man kneels.")]
+    public void Strip_TakesMaskAndHeadphones(string en, string expected) => Assert.Equal(expected, ClothingWords.Strip(en));
+
+    [Fact]
+    public void Strip_KeepsMaskWhenTheConceptHasIt()
+    {
+        const string masked = "A woman wearing a black gas mask kneels.";
+        Assert.Equal(masked, ClothingWords.Strip(masked, WornKeep.Mask));
+        Assert.Equal("She smiles.", ClothingWords.Strip("She wears headphones around her neck and smiles.", WornKeep.Mask));
+        Assert.Equal("She wears headphones around her neck and smiles.", ClothingWords.Strip("She wears headphones around her neck and smiles.", WornKeep.Headphones));
+    }
+
+    // 지킬 가면이 옷 목록 안에 있으면 목록째 남긴다 — 목록을 갈라 가면만 남기는 덜기는 문장을 깨기 쉽다(나머지 옷은 옷 문제로 짚는다).
+    [Fact]
+    public void Strip_KeptMaskInAListKeepsTheList()
+    {
+        const string en = "She wears a red dress and a black mask.";
+        Assert.Equal(en, ClothingWords.Strip(en, WornKeep.Mask));
+        Assert.Equal(["red dress"], ClothingWords.Found(en, WornKeep.Mask));
+    }
+
+    [Fact]
+    public void Found_ListsMaskUnlessKept()
+    {
+        Assert.Equal(["mask", "headphones"], ClothingWords.Found("Her mask slips as she kneels. Big headphones sit on her ears."));
+        Assert.Equal(["headphones"], ClothingWords.Found("Her mask slips as she kneels. Big headphones sit on her ears.", WornKeep.Mask));
+        Assert.Empty(ClothingWords.Found("Her mask slips as she kneels. Big headphones sit on her ears.", WornKeep.Mask | WornKeep.Headphones));
+    }
+
+    // 벗은 정도가 붙은 가면은 컨셉의 상태다. "a mask of pleasure"는 얼굴 표정이다.
+    [Theory]
+    [InlineData("She kneels, her mask pulled down to her chin.")]
+    [InlineData("She pulls her mask down and smiles.")]
+    [InlineData("Her face is a mask of pleasure.")]
+    public void Strip_LeavesUndressedMaskAndFigures(string en)
+    {
+        Assert.Equal(en, ClothingWords.Strip(en));
+        Assert.Empty(ClothingWords.Found(en));
+    }
+
+    [Theory]
+    [InlineData(new[] { "gas_mask", "1girl" }, WornKeep.Mask)]
+    [InlineData(new[] { "(Mouth Mask:1.2)" }, WornKeep.Mask)]
+    [InlineData(new[] { "cat_ear_headphones" }, WornKeep.Headphones)]
+    [InlineData(new[] { "headset", "fox_mask" }, WornKeep.Mask | WornKeep.Headphones)]
+    [InlineData(new[] { "no_mask", "earrings" }, WornKeep.None)]
+    public void KeepOf_ReadsConceptTags(string[] tags, WornKeep expected) => Assert.Equal(expected, ClothingWords.KeepOf(tags));
 }

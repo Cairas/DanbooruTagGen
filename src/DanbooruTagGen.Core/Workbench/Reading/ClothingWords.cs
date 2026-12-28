@@ -1,6 +1,11 @@
 using System.Text.RegularExpressions;
+using DanbooruTagGen.Core.Generation;
 
 namespace DanbooruTagGen.Core.Workbench.Reading;
+
+/// <summary>옷을 덜 때도 남길 걸친 것 — 컨셉 태그(켜진 고정 · 카드 · 축)에 가면 · 헤드폰이 있으면 그것은 컨셉의 것이다(2026-12-29 AF).</summary>
+[Flags]
+public enum WornKeep { None = 0, Mask = 1, Headphones = 2 }
 
 /// <summary>옷을 캐릭터 쪽에서 정할 때(컨셉의 옷이 빼기 — 사용자 결정 2026-12-28) 모델이 쓴 문장에서 여자의 옷을 덜어 낸다.
 /// "wearing …", "dressed in …", "She wears …", 사람 바로 뒤의 "in a white bikini"를 지운다. 참고 그림 캐릭터의 옷이 문장에 남으면 그 옷이 그려진다.
@@ -26,8 +31,12 @@ public static partial class ClothingWords
     // 뚜껑도 cap이다("the cap off the bottle") — Found에서는 her · a 뒤이거나 종류가 붙을 때만 옷으로 본다.
     private const string CapNoun = "(?:caps?)";
 
+    // 가면 · 헤드폰도 걸친 것이다(2026-12-29 AF). "a mask of pleasure"는 표정, "masks her moans"는 감추다.
+    private const string WornNoun =
+        "(?:(?:gas|face|eye|surgical|mouth|half|masquerade|domino|fox|oni|hannya)\\s+)?masks?(?!\\s+(?:of|her|his|their)\\b)|headphones|headsets?|earphones|earbuds|earmuffs";
+
     private const string KindNoun =
-        "(?:sundress|gown|skirts?|miniskirt|blouse|shirts?|t-shirt|tank\\s+top|crop\\s+top|tube\\s+top|bikini\\s+top|halter\\s+top|" +
+        "(?:" + WornNoun + "|sundress|gown|skirts?|miniskirt|blouse|shirts?|t-shirt|tank\\s+top|crop\\s+top|tube\\s+top|bikini\\s+top|halter\\s+top|" +
         "sweater|cardigan|hoodie|jacket|blazer|vest|uniforms?|serafuku|bikini|swimsuit|swimwear|leotard|bodysuit|lingerie|bra|panties|" +
         "underwear|thong|g-string|sports\\s+bra|stockings|thigh-?highs|knee-?highs|pantyhose|tights|socks|garter\\s+belts?|garters|apron|kimono|yukata|qipao|cheongsam|" +
         "hakama|leggings|shorts|jeans|trousers|bloomers|corset|bustier|negligee|nightgown|nightie|pajamas|bathrobe|gloves|" +
@@ -184,28 +193,30 @@ public static partial class ClothingWords
     private static readonly char[] Stops = ['.', '!', '?', ';'];
 
     /// <summary>영어 문장에서 여자의 옷을 지운다. 고칠 것이 없으면 그대로 돌려준다.</summary>
-    public static string Strip(string en)
+    /// <param name="keep">컨셉의 것이라 남길 걸친 것(<see cref="KeepOf"/>) — 그것이 든 옷 목록은 목록째 남긴다.</param>
+    public static string Strip(string en, WornKeep keep = WornKeep.None)
     {
         if (string.IsNullOrWhiteSpace(en) || !AnyClothingHint().IsMatch(en)) return en;
         var text = en;
         // 옷 문장을 빼고 남긴 절이 다시 옷 문장일 수 있다("Her shirt is white, her skirt is black, and she smiles.").
         for (int round = 0; round < 3; round++)
         {
-            var next = GarmentSentence().Replace(text, m => GarmentReplacement(m, text));
+            var next = GarmentSentence().Replace(text, m => GarmentReplacement(m, text, keep));
             if (next == text) break;
             text = next;
         }
         var clauses = WearsClause().Matches(text);
         // 뒤에서부터 — 앞 절의 자리가 바뀌지 않는다.
-        for (int i = clauses.Count - 1; i >= 0; i--) text = StripClause(text, clauses[i]);
-        text = Wearing().Replace(text, m => WearingReplacement(m, text));
+        for (int i = clauses.Count - 1; i >= 0; i--) text = StripClause(text, clauses[i], keep);
+        text = Wearing().Replace(text, m => WearingReplacement(m, text, keep));
         // be 바로 뒤의 in은 입은 옷 절이 덜지 못한 것(술어라 빼면 "The woman is while …") — 그대로 두고 옷 문제로 짚는다
-        text = InClothes().Replace(text, m => Kept(text, m.Groups["list"]) || AfterBe(text, m.Index) ? m.Value : Gap(m));
+        text = InClothes().Replace(text, m => Kept(text, m.Groups["list"], keep) || AfterBe(text, m.Index) ? m.Value : Gap(m));
         return text == en ? en : LookWords.Tidy(text, en);
     }
 
     /// <summary>지우고도 남은 여자의 옷 이름들(나온 차례) — 확인 창 · 자동 다듬기가 "옷" 문제로 짚는다. 벗은 정도가 적힌 문장과 남자의 옷은 치지 않는다.</summary>
-    public static IReadOnlyList<string> Found(string en)
+    /// <param name="keep">컨셉의 것이라 치지 않을 걸친 것(<see cref="KeepOf"/>).</param>
+    public static IReadOnlyList<string> Found(string en, WornKeep keep = WornKeep.None)
     {
         if (string.IsNullOrWhiteSpace(en)) return [];
         var found = new List<string>();
@@ -221,7 +232,7 @@ public static partial class ClothingWords
                 var span = en.AsSpan(start, (end < 0 ? en.Length : end) - start);
                 (sentence, undress) = (start, UndressWord().IsMatch(span) || ShowWord().IsMatch(span));   // 덜기가 남기는 상태와 같은 판단
             }
-            if (undress || LookWords.AboutMan(en, m.Index) || Handled(en, m)) continue;
+            if (undress || Worn(m.ValueSpan, keep) || LookWords.AboutMan(en, m.Index) || Handled(en, m)) continue;
             found.Add(m.Value);
         }
         return found;
@@ -231,21 +242,44 @@ public static partial class ClothingWords
     private static bool Handled(string en, Match m) =>
         HeldBefore().IsMatch(en.AsSpan(Math.Max(0, m.Index - 60), Math.Min(m.Index, 60))) || LeftAfter().IsMatch(en.AsSpan(m.Index + m.Length));
 
-    // 벗은 정도가 앞에 붙은 옷("an unbuttoned shirt", "only a shirt")은 목록에 들지 않아 처음부터 남는다 — 뒤에 붙은 것만 본다.
-    private static bool Kept(string text, Group list) =>
-        UndressAfter().IsMatch(text.AsSpan(list.Index + list.Length)) || LookWords.AboutMan(text, list.Index);
+    /// <summary>컨셉 태그에서 남길 걸친 것: 태그 이름에 mask가 있으면 가면, headphone · headset · earphone · earbud · earmuff가 있으면 헤드폰.
+    /// no_mask처럼 없다는 태그는 치지 않는다.</summary>
+    public static WornKeep KeepOf(IEnumerable<string> conceptTags)
+    {
+        var keep = WornKeep.None;
+        foreach (var tag in conceptTags)
+        {
+            var key = TagKey.KeyOf(tag);
+            if (key.StartsWith("no_", StringComparison.Ordinal)) continue;
+            if (key.Contains("mask", StringComparison.Ordinal)) keep |= WornKeep.Mask;
+            if (HeadphoneKeys.Any(h => key.Contains(h, StringComparison.Ordinal))) keep |= WornKeep.Headphones;
+        }
+        return keep;
+    }
 
-    private static string GarmentReplacement(Match m, string text)
+    private static readonly string[] HeadphoneKeys = ["headphone", "headset", "earphone", "earbud", "earmuff"];
+
+    /// <summary>남길 걸친 것이 든 글인가 — 옷 목록 · 찾은 옷 이름에.</summary>
+    private static bool Worn(ReadOnlySpan<char> text, WornKeep keep) =>
+        keep.HasFlag(WornKeep.Mask) && text.Contains("mask", StringComparison.OrdinalIgnoreCase)
+        || keep.HasFlag(WornKeep.Headphones) && (text.Contains("headphone", StringComparison.OrdinalIgnoreCase) || text.Contains("headset", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("earphone", StringComparison.OrdinalIgnoreCase) || text.Contains("earbud", StringComparison.OrdinalIgnoreCase) || text.Contains("earmuff", StringComparison.OrdinalIgnoreCase));
+
+    // 벗은 정도가 앞에 붙은 옷("an unbuttoned shirt", "only a shirt")은 목록에 들지 않아 처음부터 남는다 — 뒤에 붙은 것만 본다.
+    private static bool Kept(string text, Group list, WornKeep keep) =>
+        Worn(list.ValueSpan, keep) || UndressAfter().IsMatch(text.AsSpan(list.Index + list.Length)) || LookWords.AboutMan(text, list.Index);
+
+    private static string GarmentReplacement(Match m, string text, WornKeep keep)
     {
         var list = m.Groups["list"];
-        if (UndressWord().IsMatch(m.Value) || ShowWord().IsMatch(m.Value) || LeftAfter().IsMatch(text.AsSpan(list.Index + list.Length)) || Kept(text, list)) return m.Value;
+        if (UndressWord().IsMatch(m.Value) || ShowWord().IsMatch(m.Value) || LeftAfter().IsMatch(text.AsSpan(list.Index + list.Length)) || Kept(text, list, keep)) return m.Value;
         return LookWords.KeptClause(m.Groups["pred"].Value, m.Groups["stop"].Value);   // "Her red dress flows around her as she spins." → "She spins."
     }
 
-    private static string StripClause(string text, Match m)
+    private static string StripClause(string text, Match m, WornKeep keep)
     {
         var list = m.Groups["list"];
-        if (Kept(text, list)) return text;
+        if (Kept(text, list, keep)) return text;
         bool who = m.Groups["who"].Success, and = m.Groups["and"].Success;
         var rest = text[(list.Index + list.Length)..];
         if (BodySpotNext().Match(rest) is { Success: true } spot) rest = rest[spot.Length..];             // "She wears black heels on her feet."
@@ -284,8 +318,8 @@ public static partial class ClothingWords
         return text;
     }
 
-    private static string WearingReplacement(Match m, string text) =>
-        AfterBe(text, m.Groups["verb"].Index) || Kept(text, m.Groups["list"]) ? m.Value : Gap(m);
+    private static string WearingReplacement(Match m, string text, WornKeep keep) =>
+        AfterBe(text, m.Groups["verb"].Index) || Kept(text, m.Groups["list"], keep) ? m.Value : Gap(m);
 
     private static bool AfterBe(string text, int at) => BeBefore().IsMatch(text[Math.Max(0, at - 40)..at]);
 

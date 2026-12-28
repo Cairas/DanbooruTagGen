@@ -795,23 +795,31 @@ public sealed partial class WorkbenchViewModel
     private static string UseName(PartUse use) => use switch { PartUse.Concept => "컨셉 것", PartUse.Leave => "빼기", _ => "그림대로" };
 
     /// <summary>문장에서 캐릭터 몫으로 덜 것(설계 2026-12-28 R): 옷이 빼기면 옷, 가슴 컨셉이 아니고(<see cref="BreastRule.IsConcept"/>) 켜진 고정 · 장면 카드에
-    /// 크기 태그가 없으면 가슴 크기 — 사용자가 제외 칸에서 크기를 끌어올렸으면 그 크기는 컨셉 것이다.</summary>
+    /// 크기 태그가 없으면 가슴 크기 — 사용자가 제외 칸에서 크기를 끌어올렸으면 그 크기는 컨셉 것이다. 옷을 덜어도 켜진 고정 · 카드 · 축 태그에 있는
+    /// 가면 · 헤드폰은 남긴다(<see cref="ClothingWords.KeepOf"/>, 2026-12-29 AF).</summary>
     internal CharacterOwned Owned() => Owned(Parts);
 
     /// <inheritdoc cref="Owned()"/>
     /// <param name="parts">이미 잡아 둔 옷 · 부가 요소.</param>
     private CharacterOwned Owned(ConceptParts parts)
     {
-        bool sizeChosen = Document.Recipe.Slots.Where(s => s.IsEnabled)
-            .SelectMany(s => s switch
+        // 고정 · 카드 태그(가슴 크기)와 축 태그(걸친 것)를 한 번에 모은다 — 줄마다 준비에서 부른다.
+        var sceneTags = new List<string>();
+        var axisTags = new List<string>();
+        foreach (var slot in Document.Recipe.Slots)
+        {
+            if (!slot.IsEnabled) continue;
+            switch (slot)
             {
-                Core.Models.FixedSlot f => f.Tags,
-                Core.Models.AlternativeSlot a => a.Groups.SelectMany(g => g.Tags),
-                _ => [],
-            })
-            .Any(t => BreastRule.IsSize(Core.Generation.TagKey.KeyOf(t)));
+                case Core.Models.FixedSlot f: sceneTags.AddRange(f.Tags); break;
+                case Core.Models.AlternativeSlot a: foreach (var g in a.Groups) sceneTags.AddRange(g.Tags); break;
+                case Core.Models.RandomPoolSlot r: axisTags.AddRange(r.Tags); break;
+            }
+        }
+        bool clothing = parts.Clothing == PartUse.Leave;
+        bool sizeChosen = sceneTags.Any(t => BreastRule.IsSize(Core.Generation.TagKey.KeyOf(t)));
         bool breastConcept = sizeChosen || new BreastRule(Document.Meta.Images, Document.Meta.Settings).IsConcept;
-        return new(parts.Clothing == PartUse.Leave, BreastSize: !breastConcept);
+        return new(clothing, BreastSize: !breastConcept) { Keep = clothing ? ClothingWords.KeepOf(sceneTags.Concat(axisTags)) : WornKeep.None };
     }
 
     /// <summary>앱에서 문장 분석(<see cref="SentenceReading"/>)을 만드는 유일한 곳: 읽지 못한 답을 남기고(<see cref="LogUnreadable"/>),
@@ -836,7 +844,7 @@ public sealed partial class WorkbenchViewModel
         return chat => new(chat)
         {
             Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = casts, Log = LogUnreadable, Faithful = faithful, Mend = kinds, CaptionTagsOf = captionTags, Size = size,
-            Concept = concept, StripClothing = owned.Clothing, StripBreastSize = owned.BreastSize,
+            Concept = concept, StripClothing = owned.Clothing, StripBreastSize = owned.BreastSize, KeepWorn = owned.Keep,
         };
     }
 

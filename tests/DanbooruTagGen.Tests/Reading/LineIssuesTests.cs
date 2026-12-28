@@ -109,6 +109,14 @@ public class LineIssuesTests
     }
 
     [Fact]
+    public void Of_Clothing_RespectsKeep()
+    {
+        const string en = "She kneels on the bed, a black gas mask over her face";
+        Assert.Equal(["black gas mask"], LineIssues.Of(en, new CharacterOwned(Clothing: true, BreastSize: false)).Clothing);
+        Assert.Empty(LineIssues.Of(en, new CharacterOwned(Clothing: true, BreastSize: false) { Keep = WornKeep.Mask }).Clothing);
+    }
+
+    [Fact]
     public void Of_Clothing_FindsWornWords()
     {
         var issues = LineIssues.Of("She kneels, her large breasts pressed against her school uniform", new CharacterOwned(Clothing: true, BreastSize: true));

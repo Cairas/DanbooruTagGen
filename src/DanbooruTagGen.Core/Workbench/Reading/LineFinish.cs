@@ -29,14 +29,14 @@ public static class LineFinish
     {
         var clean = SentenceGuard.Clean(en);
         if (SentenceGuard.Repair(clean) is { } s) return (s, false);
-        return owned.Clothing && SentenceGuard.Repair(ClothingWords.Strip(clean)) is { } dressed ? (dressed, true) : (null, false);
+        return owned.Clothing && SentenceGuard.Repair(ClothingWords.Strip(clean, owned.Keep)) is { } dressed ? (dressed, true) : (null, false);
     }
 
     /// <summary>받은 줄에 못 쓰는 낱말이 있는가(다시 물을까) — 덜어 낼 옷 이름 안의 낱말은 치지 않는다(<see cref="Guard"/>).
     /// 옷을 덜었으면 뜻은 비우므로 뜻의 낱말도 치지 않는다. 고칠 수 있는 낱말(girl)도 친다 — 그대로 받아 고치기보다 한 번 더 묻는 쪽이다(전과 같다).</summary>
     public static bool HasBanned(string en, string ko, CharacterOwned owned)
     {
-        var kept = owned.Clothing ? ClothingWords.Strip(en) : en;
+        var kept = owned.Clothing ? ClothingWords.Strip(en, owned.Keep) : en;
         return SentenceGuard.FindBanned(kept).Count > 0 || kept == en && SentenceGuard.FindBanned(ko).Count > 0;
     }
 
@@ -44,7 +44,7 @@ public static class LineFinish
     {
         var looks = LookWords.Strip(s);
         var sized = owned.BreastSize ? LookWords.Strip(s, breastSize: true) : looks;
-        var dressed = owned.Clothing ? ClothingWords.Strip(sized) : sized;
+        var dressed = owned.Clothing ? ClothingWords.Strip(sized, owned.Keep) : sized;
         return (dressed, dressed != looks);
     }
 

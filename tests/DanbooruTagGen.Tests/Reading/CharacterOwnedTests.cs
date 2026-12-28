@@ -9,6 +9,15 @@ public class CharacterOwnedTests
     private static readonly CharacterOwned Both = new(Clothing: true, BreastSize: true);
     private const string Said = "She lies on the bed in a white bikini, her large breasts bouncing.";
 
+    // 컨셉 태그에 가면이 있으면(Keep) 옷을 덜어도 가면은 남는다 — 받은 줄 다듬기도 같은 판단.
+    [Fact]
+    public void Finish_KeepsTheConceptMask()
+    {
+        const string en = "She kneels on the bed, wearing a fox mask.";
+        Assert.Equal("She kneels on the bed", LineFinish.En(en, Both));
+        Assert.Equal("She kneels on the bed, wearing a fox mask", LineFinish.En(en, Both with { Keep = WornKeep.Mask }));
+    }
+
     [Fact]
     public void Finish_AllLooks_IsEmpty() => Assert.Equal("", LineFinish.En("She has long blonde hair and striking blue eyes."));
 
