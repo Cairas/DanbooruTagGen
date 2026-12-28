@@ -75,6 +75,9 @@ public interface IProblemFixHost : IFixHost
 /// <summary>[다시 받기]에 쓸 모델(설계 2026-12-23): 글 모델(읽은 내용으로) · JoyCaption(원본 그림을 다시 봄) · 둘 다(나란히 받아 고름).</summary>
 public enum RetryModel { Writer, Caption, Both }
 
+/// <summary>고치기 창(<c>FixDialog</c>)의 "다시 받을 모델" 칸(2026-12-29 AF): 고를 것 · 처음 값 · 고르면 알릴 곳(맡은 쪽에 알리고 기억).</summary>
+public sealed record RetryChoice(IReadOnlyList<RetryOption> Options, RetryModel First, Action<RetryModel> Changed);
+
 /// <summary>고르기 칸의 한 줄. <see cref="Name"/>은 진행 글 · 고를 문장의 제목에도 쓴다.</summary>
 public sealed record RetryOption(RetryModel Model, string Name, string Note)
 {

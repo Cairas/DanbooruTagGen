@@ -16,23 +16,48 @@ public sealed partial class WorkbenchViewModel
     /// <summary>칩 문장의 고치기 줄이 맡기는 일: 다시 받기는 그림이 이어진 카드일 때 첫 창의 방식대로(설계 2026-12-25) — JoyCaption만이면 원본이 있을 때
     /// JoyCaption이 다시 보고, 아니면 읽은 내용이 있을 때 글 모델이(그림도 보기면 그 그림도 함께). 말로 고치기는 그 자리의 맥락으로.
     /// 생김새는 그림이 이어진 카드의 문장에서만 뺀다(사람이 쓴 전제 · 축 문장은 일부러 쓴 것일 수 있다).</summary>
+    /// 두 모델을 받아 두었으면 창의 "다시 받을 모델" 칸으로 고른다(<see cref="ChipRetryChoice"/>, 2026-12-29 AF) — 고르지 않으면 첫 창의 방식대로.</summary>
     private sealed class ChipFixHost(WorkbenchViewModel owner, FixSession session, WriterTarget target, string request, int maxWords,
-        PageNote? page, bool linked, bool story, string premise, RewriteWay way, string? imageId, bool hasFile) : IBatchFixHost
+        PageNote? page, bool linked, bool story, string premise, RewriteWay way, string? imageId, bool hasFile) : IBatchFixHost, IRetryModelHost
     {
-        public bool CanRetry(FixRowViewModel row) => way == RewriteWay.Direct ? linked && hasFile : page is not null;
+        /// <summary>글 모델로 받을 때의 방식 — 첫 창이 JoyCaption만이면 그림도 보기 설정대로.</summary>
+        private readonly RewriteWay _writerWay = way == RewriteWay.Direct ? owner.QwenWay : way;
+
+        public RetryModel Model { get; set; } = way == RewriteWay.Direct ? RetryModel.Caption : RetryModel.Writer;
+
+        public bool Direct => way == RewriteWay.Direct;
+
+        public bool Seen => _writerWay == RewriteWay.Seen;
+
+        public string NameOf(RetryModel model) => model == RetryModel.Caption ? CaptionName : owner._llm.Writer.Name;
+
+        public bool CanRetry(FixRowViewModel row) => CanRetryWith(row, Model);
+
+        /// <summary>JoyCaption: 그림이 이어진 카드이고 원본이 있다. 글 모델: 읽은 내용이 있다.</summary>
+        public bool CanRetryWith(FixRowViewModel row, RetryModel model) => model switch
+        {
+            RetryModel.Caption => linked && hasFile && imageId is not null,
+            RetryModel.Writer => page is not null,
+            _ => CanRetryWith(row, RetryModel.Caption) || CanRetryWith(row, RetryModel.Writer),
+        };
 
         public bool CanRefine(FixRowViewModel row) => true;
 
-        public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct)
+        public Task<FixReply> RetryAsync(FixRowViewModel row, CancellationToken ct) =>
+            RetryWithAsync(row, Model == RetryModel.Caption ? RetryModel.Caption : RetryModel.Writer, ct);
+
+        public Task<FixReply> RetryWithAsync(FixRowViewModel row, RetryModel model, CancellationToken ct)
         {
-            if (way == RewriteWay.Direct)
+            if (model == RetryModel.Caption)
                 return linked && hasFile && imageId is not null ? owner.DirectRetryAsync(session, imageId, row.En, ct)
                     : Task.FromResult(FixReply.Failed("이 문장은 이어진 원본 그림이 없어 다시 받을 수 없습니다 — 말로 고치거나 손으로 고치세요."));
             if (page is null) return Task.FromResult(FixReply.Failed("이 문장은 읽은 그림이 없어 다시 받을 수 없습니다 — 말로 고치거나 손으로 고치세요."));
             // 글 모델로 받은 줄은 처음 분석처럼 고른 종류를 앱이 고친다(설계 2026-12-26 F)
-            return way == RewriteWay.Seen ? owner.SeenRetryAsync(session, page, story, premise, row.En, ct, mend: true)
+            return _writerWay == RewriteWay.Seen ? owner.SeenRetryAsync(session, page, story, premise, row.En, ct, mend: true)
                 : RetryLineAsync(session, owner.Reader, page, story, premise, row.En, ct, mend: true);
         }
+
+        public Task<FixReply> KoreanOfAsync(string en, CancellationToken ct) => owner.KoreanOf(session, en, ct);
 
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct) =>
             owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: linked, maxWords, ct);
@@ -55,11 +80,34 @@ public sealed partial class WorkbenchViewModel
             StatusText = "이 문장은 고치기 도구로 고칠 수 없습니다 — [원문 고치기…]를 쓰세요.";
             return;
         }
+        var retry = ChipRetryChoice(row);
         var where = WhereOf(chip.Location!.Value);
         var note = $"{where} · 세기 {chip.StrengthText}는 그대로 둡니다." + (row.CanRetry ? ""
             : CurrentRewriteWay == RewriteWay.Direct ? " 이어진 원본 그림이 없어 [다시 받기]는 없습니다." : " 이어진 그림의 읽은 내용이 없어 [다시 받기]는 없습니다.");
-        if (FixDialog.Ask(OwnerWindow, "문장 고치기", row, "넣기", session, note) is not { } picked || _closed) return;
+        if (FixDialog.Ask(OwnerWindow, "문장 고치기", row, "넣기", session, note, retry: retry) is not { } picked || _closed) return;
         ApplyChipFix(chip, picked);
+    }
+
+    /// <summary>칩 [고치기…]의 "다시 받을 모델" 칸(2026-12-29 AF): 두 모델을 받아 두었고 그 문장을 두 모델로 다 받을 수 있을 때만(아니면 null — 첫 창의 방식대로).
+    /// 고르기는 글 모델 · JoyCaption 둘(한 문장이라 둘 다는 없다), 처음 값은 기억한 것(둘 다였으면 글 모델). 고르면 기억한다(확인 창과 같은 값).</summary>
+    internal RetryChoice? ChipRetryChoice(FixRowViewModel row)
+    {
+        if (row.Host is not ChipFixHost host || !RetryModelsReady || !host.CanRetryWith(row, RetryModel.Writer) || !host.CanRetryWith(row, RetryModel.Caption)) return null;
+        var first = FirstRetryModel(_llm.RetryModel, host.Direct);
+        if (first == RetryModel.Both) first = RetryModel.Writer;
+        host.Model = first;
+        row.Refresh();
+        return new RetryChoice(
+            [
+                new(RetryModel.Writer, _llm.Writer.Name, host.Seen ? "읽은 내용과 그림으로" : "읽은 내용으로"),
+                new(RetryModel.Caption, CaptionName, "원본 그림을 다시 봄"),
+            ],
+            first,
+            model =>
+            {
+                host.Model = model;
+                _llm.RetryModel = Remembered(model);
+            });
     }
 
     /// <summary>칩 문장의 고치기 줄(세기를 뺀 본문에서 시작). 고칠 수 없는 칩이면 null.</summary>

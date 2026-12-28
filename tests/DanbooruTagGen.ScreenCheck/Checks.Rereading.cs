@@ -97,6 +97,7 @@ internal static partial class Checks
         Expect("세기를 뺀 문장 · 뜻에서 시작, 읽은 그림이 없으면 다시 받기 없음", row.Current.En == "A woman reads by the window" && row.Ko == "창가에서 읽는다" && !row.CanRetry && row.CanRefine,
             row.Current.En);
         await ChipRewriteWayAsync(workbench, chip, link.ImageId, session);
+        await CardJoyAsync(workbench, bundle, chip, link.ImageId, session);
 
         int steps = workbench.Document.ChangeCount;
         await Do("고친 문장 넣기", () => workbench.ApplyChipFix(chip, new FixVersion("A woman reads on the sofa", "", FixSource.Hand)), _window);

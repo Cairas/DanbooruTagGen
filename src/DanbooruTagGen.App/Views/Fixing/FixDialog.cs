@@ -15,7 +15,14 @@ public sealed class FixDialog : Window
 {
     private readonly FixRowViewModel _row;
 
-    internal FixDialog(string title, FixRowViewModel row, string okText, FixSession? session, string? note, bool startRetry = false, string? startRefine = null)
+    /// <summary>"다시 받을 모델" 칸의 이름(확인 창과 같은 말).</summary>
+    internal const string RetryModelText = "다시 받을 모델";
+
+    private const string RetryModelTip =
+        "[다시 받기]가 쓸 모델입니다. 글 모델은 읽은 내용으로(문장 쓸 때 그림도 보고 받았으면 그 그림도 함께), JoyCaption은 원본 그림을 다시 봅니다. 고른 값은 기억합니다.";
+
+    internal FixDialog(string title, FixRowViewModel row, string okText, FixSession? session, string? note, bool startRetry = false, string? startRefine = null,
+        RetryChoice? retry = null)
     {
         _row = row;
         Title = title;
@@ -28,6 +35,7 @@ public sealed class FixDialog : Window
         var panel = new StackPanel { Margin = new Thickness(12) };
         if (!string.IsNullOrWhiteSpace(note))
             panel.Children.Add(new TextBlock { Text = note, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, Margin = new Thickness(0, 0, 0, 8) });
+        if (retry is { Options.Count: > 1 }) panel.Children.Add(RetryPicker(retry, row));
         panel.Children.Add(new FixRowView { DataContext = row });
         if (session is not null)
         {
@@ -58,6 +66,24 @@ public sealed class FixDialog : Window
             Loaded += (_, _) => { if (!_row.IsBusy && _row.CanRefine) _ = _row.RefineWithAsync(startRefine); };
     }
 
+    /// <summary>"다시 받을 모델" 칸: 고르면 맡은 쪽에 알리고 줄의 [다시 받기]를 다시 맞춘다.</summary>
+    private static StackPanel RetryPicker(RetryChoice retry, FixRowViewModel row)
+    {
+        var pick = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        pick.Children.Add(new TextBlock { Text = RetryModelText, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), ToolTip = RetryModelTip });
+        var picker = new ComboBox { MinWidth = 210, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = RetryModelTip };
+        foreach (var option in retry.Options) picker.Items.Add(option);
+        picker.SelectedItem = retry.Options.FirstOrDefault(o => o.Model == retry.First) ?? retry.Options[0];
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedItem is not RetryOption option) return;
+            retry.Changed(option.Model);
+            row.Refresh();
+        };
+        pick.Children.Add(picker);
+        return pick;
+    }
+
     /// <summary>[넣기]로 닫았으면 그때의 판.</summary>
     internal FixVersion? Result { get; private set; }
 
@@ -79,9 +105,9 @@ public sealed class FixDialog : Window
     /// <param name="startRetry">열자마자 [다시 받기]를 누른다(문장 다시 만들기).</param>
     /// <param name="startRefine">열자마자 이 지시로 말로 고친다(지시 칸과 최근 말에는 남기지 않는다).</param>
     public static FixVersion? Ask(Window? owner, string title, FixRowViewModel row, string okText = "넣기", FixSession? session = null, string? note = null,
-        bool startRetry = false, string? startRefine = null)
+        bool startRetry = false, string? startRefine = null, RetryChoice? retry = null)
     {
-        var dialog = new FixDialog(title, row, okText, session, note, startRetry, startRefine) { Owner = owner ?? Application.Current.MainWindow };
+        var dialog = new FixDialog(title, row, okText, session, note, startRetry, startRefine, retry) { Owner = owner ?? Application.Current.MainWindow };
         dialog.ShowDialog();
         return dialog.Result;
     }

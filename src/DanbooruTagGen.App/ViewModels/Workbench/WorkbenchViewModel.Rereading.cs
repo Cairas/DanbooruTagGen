@@ -33,7 +33,30 @@ public sealed partial class WorkbenchViewModel
     /// 글 = 읽은 내용으로, 그림도 보기 = 글 모델이 그 그림도 함께, JoyCaption만 = JoyCaption이 원본을 보고.</summary>
     internal enum RewriteWay { Text, Seen, Direct }
 
-    internal RewriteWay CurrentRewriteWay => _llm.Direct ? RewriteWay.Direct : _llm.LinesSeePicture ? RewriteWay.Seen : RewriteWay.Text;
+    internal RewriteWay CurrentRewriteWay => _llm.Direct ? RewriteWay.Direct : QwenWay;
+
+    /// <summary>글 모델로 다시 쓸 때의 방식(그림도 보기 설정대로).</summary>
+    private RewriteWay QwenWay => _llm.LinesSeePicture ? RewriteWay.Seen : RewriteWay.Text;
+
+    /// <summary>[문장 다시 만들기] 고르기에서 첫 창의 방식에 붙이는 말.</summary>
+    internal const string CurrentWayMark = " (지금 방식)";
+
+    /// <summary>[문장 다시 만들기]의 방식 고르기(2026-12-29 AF): 두 모델을 받아 두었을 때만 글 모델(그림도 보기 설정대로) · JoyCaption 둘, 첫 창의 방식에 표시.
+    /// 하나만이면 빈 목록 — 버튼이 지금처럼 바로 첫 창의 방식으로 만든다.</summary>
+    internal IReadOnlyList<(RewriteWay Way, string Text)> RemakeChoices()
+    {
+        if (!RetryModelsReady) return [];
+        var (now, qwen) = (CurrentRewriteWay, QwenWay);
+        return
+        [
+            (qwen, $"{_llm.Writer.Name}으로 — {(qwen == RewriteWay.Seen ? "읽은 내용과 그림으로" : "읽은 내용으로")}" + (now != RewriteWay.Direct ? CurrentWayMark : "")),
+            (RewriteWay.Direct, $"{CaptionName}으로 — 원본 그림을 다시 봄" + (now == RewriteWay.Direct ? CurrentWayMark : "")),
+        ];
+    }
+
+    /// <summary>[문장 다시 만들기] 확인 창 제목(고른 방식을 붙인다).</summary>
+    internal static string RemakeTitle(int count, RewriteWay way) =>
+        $"문장 다시 만들기 — 고른 카드 {count}장" + way switch { RewriteWay.Direct => " · JoyCaption", RewriteWay.Seen => " · 그림도 보며", _ => "" };
 
     /// <summary>묶음 안에서 센 수에 묶음 시작 수를 더해 알린다.</summary>
     private sealed class Offset(IProgress<int> inner, int start) : IProgress<int>
@@ -282,16 +305,15 @@ public sealed partial class WorkbenchViewModel
         ReportFailures(failures);
     }
 
-    /// <summary>여러 장 고르기 [문장 다시 만들기].</summary>
-    internal Task RemakePickedAsync(int slotIndex, IReadOnlyList<int> groupIndexes) =>
-        StartAnalysisWork(() => RemakeCoreAsync(ImagesOfCards(slotIndex, groupIndexes)));
+    /// <summary>여러 장 고르기 [문장 다시 만들기]. <paramref name="way"/>: 고른 방식(<see cref="RemakeChoices"/> — 없으면 첫 창의 방식).</summary>
+    internal Task RemakePickedAsync(int slotIndex, IReadOnlyList<int> groupIndexes, RewriteWay? way = null) =>
+        StartAnalysisWork(() => RemakeCoreAsync(ImagesOfCards(slotIndex, groupIndexes), way ?? CurrentRewriteWay));
 
-    /// <summary>고른 카드의 그림마다 문장을 새로 받아 문장 확인 창에 보이고, 넣는 것만 그 카드에(되돌리기 한 번). 받는 방식은 첫 창에서 고른 것
-    /// (<see cref="CurrentRewriteWay"/>). 이어지는 작품이면 지금 들어 있는 첫 전제를 맥락으로(JoyCaption만은 그림마다 따로). 카드는 켜고 끄지 않는다.</summary>
-    private async Task RemakeCoreAsync(List<AnalyzedImage> images)
+    /// <summary>고른 카드의 그림마다 문장을 새로 받아 문장 확인 창에 보이고, 넣는 것만 그 카드에(되돌리기 한 번). 받는 방식은 <paramref name="way"/>
+    /// (고르지 않았으면 첫 창의 방식 — <see cref="CurrentRewriteWay"/>). 이어지는 작품이면 지금 들어 있는 첫 전제를 맥락으로(JoyCaption만은 그림마다 따로). 카드는 켜고 끄지 않는다.</summary>
+    private async Task RemakeCoreAsync(List<AnalyzedImage> images, RewriteWay way)
     {
         if (images.Count == 0) { StatusText = "고른 카드에 이어진 그림이 없습니다."; return; }
-        var way = CurrentRewriteWay;
         var pages = RemakePages(images, way);
         if (pages.Count == 0)
         {
@@ -345,7 +367,7 @@ public sealed partial class WorkbenchViewModel
         {
             Session = session,
             LinesOnly = true,
-            Title = $"문장 다시 만들기 — 고른 카드 {lines.Count}장" + way switch { RewriteWay.Direct => " · JoyCaption", RewriteWay.Seen => " · 그림도 보며", _ => "" },
+            Title = RemakeTitle(lines.Count, way),
         }, host);
         if (SentenceReviewWindow.Ask(OwnerWindow, setup) is not { } choice || _closed || Document.Recipe.Id != recipeId)
         {

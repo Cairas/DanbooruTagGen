@@ -245,6 +245,12 @@ public sealed partial class SceneBundleViewModel : ObservableObject, IScrollMemo
     [RelayCommand]
     private Task RemakePicked() => _owner.RemakePickedAsync(SlotIndex, PickedIndexes);
 
+    /// <summary>[문장 다시 만들기]의 방식 고르기(두 모델일 때만 — 비면 버튼이 바로 <see cref="RemakePickedCommand"/>).</summary>
+    internal IReadOnlyList<(WorkbenchViewModel.RewriteWay Way, string Text)> RemakeChoices() => _owner.RemakeChoices();
+
+    /// <summary>고른 방식으로 [문장 다시 만들기].</summary>
+    internal Task RemakePickedAsync(WorkbenchViewModel.RewriteWay way) => _owner.RemakePickedAsync(SlotIndex, PickedIndexes, way);
+
     /// <summary>고른 카드를 저장해 둔 점수로 다시 나눈다(설계 2026-12-26 J — 모델은 돌리지 않음, 되돌리기 한 번).</summary>
     [RelayCommand]
     private void ReanalyzePicked() => _owner.ReanalyzeCards(SlotIndex, PickedIndexes);
