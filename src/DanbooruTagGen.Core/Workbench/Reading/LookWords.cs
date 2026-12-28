@@ -268,6 +268,10 @@ public static partial class LookWords
     [GeneratedRegex(@"([.!?])\s*[,;]\s*")]
     private static partial Regex CommaAfterStop();
 
+    // "The woman sits on a chair;." — 뒤 절을 덜고 남은 쉼표 · 쌍반점(2026-12-28 Z).
+    [GeneratedRegex(@"\s*[,;]+\s*([.!?])")]
+    private static partial Regex CommaBeforeStop();
+
     [GeneratedRegex(@"^[\s,;]+|[\s,;]+$")]
     private static partial Regex EdgeCommas();
 
@@ -313,6 +317,7 @@ public static partial class LookWords
         text = DropEmptySentences(text);
         text = SpaceBeforeMark().Replace(text, "$1");
         text = RepeatedComma().Replace(text, "$1");
+        text = CommaBeforeStop().Replace(text, "$1");
         text = CommaAfterStop().Replace(text, "$1 ");
         text = EdgeCommas().Replace(text, "");
         text = Spaces().Replace(text, " ").Trim();

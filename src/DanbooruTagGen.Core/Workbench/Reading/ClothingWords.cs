@@ -16,22 +16,29 @@ public static partial class ClothingWords
         "striped|plaid|checkered|floral|polka-dot|ribbed|traditional|elegant|casual|formal|cute|sexy|simple|matching|thin|laced|" +
         "button-up|button-down|collared|high-waisted|low-rise|v-neck|turtleneck|backless|halter|one-piece|two-piece|string|micro|" +
         "school|maid|nurse|sailor|bunny|police|gym|wedding|cheerleader|nun|office|business|evening|cocktail|summer|swim|winter|" +
-        "china|chinese|japanese|french|victorian|gothic|lolita|playboy|competition|tennis|track|bridal|lingerie|kimono|bikini)";
+        "china|chinese|japanese|french|victorian|gothic|lolita|playboy|competition|tennis|track|bridal|lingerie|kimono|bikini|" +
+        "pencil|a-line|maxi|midi|wrap|cargo|yoga|sports|trench|bomber|puffer|baseball|crew-neck|scoop-neck|sweetheart|bodycon|tiered|layered|" +
+        "see-through|transparent|chunky|fuzzy)";
 
     // 다른 뜻도 있는 말(pants 헐떡이다, dress 입다, coat 바르다)은 Found에서 her · a · the 뒤일 때만 옷으로 본다.
     private const string AmbigNoun = "(?:pants|dress|coat|robe|boots|suit)";
 
+    // 뚜껑도 cap이다("the cap off the bottle") — Found에서는 her · a 뒤이거나 종류가 붙을 때만 옷으로 본다.
+    private const string CapNoun = "(?:caps?)";
+
     private const string KindNoun =
         "(?:sundress|gown|skirts?|miniskirt|blouse|shirts?|t-shirt|tank\\s+top|crop\\s+top|tube\\s+top|bikini\\s+top|halter\\s+top|" +
         "sweater|cardigan|hoodie|jacket|blazer|vest|uniforms?|serafuku|bikini|swimsuit|swimwear|leotard|bodysuit|lingerie|bra|panties|" +
-        "underwear|thong|stockings|thigh-?highs|knee-?highs|pantyhose|tights|socks|garter\\s+belt|garters|apron|kimono|yukata|qipao|cheongsam|" +
+        "underwear|thong|g-string|sports\\s+bra|stockings|thigh-?highs|knee-?highs|pantyhose|tights|socks|garter\\s+belts?|garters|apron|kimono|yukata|qipao|cheongsam|" +
         "hakama|leggings|shorts|jeans|trousers|bloomers|corset|bustier|negligee|nightgown|nightie|pajamas|bathrobe|gloves|" +
-        "high\\s+heels|stilettos|shoes|sneakers|sandals|loafers|hat|beret|headband|headdress|veil|necktie|bow\\s+tie|armou?r)";
+        "high\\s+heels|stilettos|shoes|sneakers|sandals|loafers|hat|beret|beanie|headband|headdress|veil|necktie|bow\\s+tie|armou?r|" +
+        "neckerchief|scarf|scarves|choker|camisole|chemise|babydoll|tunic|poncho|parka|raincoat|overcoat|windbreaker|overalls|jumpsuit|romper|" +
+        "tracksuit|sarong|obi|wetsuit|plugsuit|mittens)";
 
     // 두루 말(outfit · clothes)은 Found에서 종류가 붙어야 옷 이름으로 본다.
     private const string GenericNoun = "(?:outfits?|costumes?|attire|clothes|clothing|garments?|ensemble)";
 
-    private const string Noun = "(?:" + KindNoun + "|" + AmbigNoun + "|" + GenericNoun + ")\\b";
+    private const string Noun = "(?:" + KindNoun + "|" + AmbigNoun + "|" + CapNoun + "|" + GenericNoun + ")\\b";
 
     private const string Detail =
         "(?:trim|frills|lace|ruffles|neckline|collar|bows?|ribbons?|buttons|straps|sleeves|slit|cutouts?|pattern|print|accents|details|hem|belt|" +
@@ -94,8 +101,8 @@ public static partial class ClothingWords
 
     /// <summary>"She is wearing …", "The woman, who is wearing …", "… and is wearing …", "She is in a maid outfit": 절째 덜어 낸다.
     /// be 뒤의 in은 입은 옷 절이다 — in 덜기(<see cref="InClothes"/>)로 두면 "She is, kneeling"처럼 is만 남았다(2026-12-28 T).</summary>
-    [GeneratedRegex(@"(?:(?<who>,\s*who\s+(?:is|was)\s+)|(?<and>\s+and\s+(?:is\s+|was\s+)?)|" +
-        @"(?<=(?:^|[.!?;]\s+))(?<subj>she|(?:the|this)\s+(?:[a-z-]+\s+){0,2}?(?:woman|girl|lady))\s+(?<be>(?:is|was)\s+)?)" +
+    [GeneratedRegex(@"(?:(?<who>,\s*who\s+(?:is|was)\s+)|(?<and>\s+and\s+(?<be>is\s+|was\s+)?)|" +
+        @"(?<=(?:^|[.!?;]\s+))(?<subj>she|(?:the|this|an?)\s+(?:[a-z-]+\s+){0,2}?(?:woman|girl|lady))\s+(?<be>(?:is|was)\s+)?)" +
         @"(?<verb>wearing|wears|wore|dressed\s+in|clad\s+in|clothed\s+in|(?<=\b(?:is|was)\s+)in)\s+(?<list>" + List + ")", RegexOptions.IgnoreCase)]
     private static partial Regex WearsClause();
 
@@ -125,8 +132,12 @@ public static partial class ClothingWords
     [GeneratedRegex(@"^\s*,\s*(?:and\s+)?", RegexOptions.IgnoreCase)]
     private static partial Regex CommaNext();
 
-    [GeneratedRegex(@"(?:\b(?:" + Mod + @"[\s-]+){1,3}(?:" + KindNoun + "|" + AmbigNoun + "|" + GenericNoun + @")\b" +
-        @"|\b" + KindNoun + @"\b|(?<=\b(?:her|a|an|the)\s+)" + AmbigNoun + @"\b)" + NotPlace, RegexOptions.IgnoreCase)]
+    // "She wears a bikini as she leans against a car" → "She leans against a car": she 뒤는 늘 동사다.
+    [GeneratedRegex(@"^\s*,?\s*(?:as|while|and)\s+she\s+(?=[a-z])", RegexOptions.IgnoreCase)]
+    private static partial Regex AsSheNext();
+
+    [GeneratedRegex(@"(?:\b(?:" + Mod + @"[\s-]+){1,3}(?:" + KindNoun + "|" + AmbigNoun + "|" + CapNoun + "|" + GenericNoun + @")\b" +
+        @"|\b" + KindNoun + @"\b|(?<=\b(?:her|a|an|the)\s+)" + AmbigNoun + @"\b|(?<=\b(?:her|a)\s+)" + CapNoun + @"\b)" + NotPlace, RegexOptions.IgnoreCase)]
     private static partial Regex AnyClothing();
 
     private static readonly char[] Stops = ['.', '!', '?', ';'];
@@ -188,7 +199,16 @@ public static partial class ClothingWords
 
         var andNext = AndNext().Match(rest);
         if (andNext.Success && LookWords.VerbStart(rest[andNext.Length..]))
-            return and ? text[..m.Index] + rest : text[..verbAt] + rest[andNext.Length..];      // "She kneels on the bed."
+        {
+            // and 절의 is도 be로 잡는다 — verbAt 앞은 "She kneels on the bed and "다.
+            var next = rest[andNext.Length..];
+            bool ing = m.Groups["be"].Success && LookWords.NextWord(next) is { } nw && nw.EndsWith("ing", StringComparison.OrdinalIgnoreCase);
+            return text[..verbAt] + (ing ? m.Groups["be"].Value : "") + next;                    // "She kneels on the bed." · "She is lying on a bed."
+        }
+
+        // who 절 안의 as she는 두 절이 엉킨다("who dances, sits") — 그대로 두고 옷 문제로 짚는다.
+        if (!who && AsSheNext().Match(rest) is { Success: true } asShe)
+            return text[..verbAt] + rest[asShe.Length..];                                          // "She leans against a car." · "… on the bed and smiles."
 
         var comma = CommaNext().Match(rest);
         if (!comma.Success) return text;

@@ -84,6 +84,10 @@ public class ClothingWordsTests
     [InlineData("She is in a pool, the water up to her waist.")]
     [InlineData("She is in a kneeling position on the floor.")]
     [InlineData("She is in bed with the man.")]
+    // 뚜껑 cap — 옷 cap은 her · a 뒤이거나 종류가 붙을 때만(2026-12-28 Z)
+    [InlineData("She twists the cap off the bottle.")]
+    [InlineData("The cap of the bottle lies on the table.")]
+    [InlineData("She opens the bottle cap with her teeth.")]
     [InlineData("")]
     public void Strip_LeavesTheRest(string en)
     {
@@ -159,5 +163,101 @@ public class ClothingWordsTests
         var watch = System.Diagnostics.Stopwatch.StartNew();
         foreach (var t in texts) { ClothingWords.Strip(t); ClothingWords.Found(t); }
         Assert.True(watch.ElapsedMilliseconds < 2000, $"{watch.ElapsedMilliseconds} ms");
+    }
+    // 캡션에 흔한데 덜지 못하던 꼴(2026-12-28 Z): 옷 이름 · 꾸밈말이 모자라 목록이 끊기거나, 주어가 "A woman"이거나, 뒤가 "as she …"였다.
+    [Theory]
+    [InlineData("The woman sits on a wooden chair; she wears a sailor uniform with a red neckerchief and white thigh-high socks.", "The woman sits on a wooden chair.")]
+    [InlineData("The woman sits on a chair; she wears a sailor uniform.", "The woman sits on a chair.")]
+    [InlineData("A woman wears a bikini top and denim shorts.", "")]
+    [InlineData("A young woman wears a bikini top and denim shorts as she leans against a car on a sunny beach.", "A young woman leans against a car on a sunny beach.")]
+    [InlineData("She wears a white sundress while she waters the flowers.", "She waters the flowers.")]
+    [InlineData("She is wearing black stockings and garter belts, sitting on the edge of a bed with her legs crossed.", "She is sitting on the edge of a bed with her legs crossed.")]
+    [InlineData("A woman, dressed in a business suit with a tight pencil skirt, stands by an office window.", "A woman stands by an office window.")]
+    [InlineData("The image shows a woman in a nurse outfit with a white cap leaning over a hospital bed.", "The image shows a woman leaning over a hospital bed.")]
+    [InlineData("A woman wearing a plaid scarf and a beanie walks through the snow.", "A woman walks through the snow.")]
+    [InlineData("She wears a see-through camisole.", "")]
+    [InlineData("She is wearing black stockings and lying on a bed.", "She is lying on a bed.")]
+    [InlineData("The woman was wearing a black dress and holding a glass of wine.", "The woman was holding a glass of wine.")]
+    [InlineData("She wears a white chemise; the man stands behind her.", "The man stands behind her.")]
+    [InlineData("She wears a tight jumpsuit, and she kneels on the floor.", "She kneels on the floor.")]
+    [InlineData("A girl in a baseball cap sits on the bleachers.", "A girl sits on the bleachers.")]
+    [InlineData("She wears a jumpsuit and she smiles.", "She smiles.")]
+    [InlineData("She wears a red bikini, while she leans against a car.", "She leans against a car.")]
+    [InlineData("She sits on the bed and is wearing a red dress as she smiles.", "She sits on the bed and smiles.")]
+    [InlineData("She sits on the bed and wears a red dress while she smiles.", "She sits on the bed and smiles.")]
+    [InlineData("She kneels on the bed and is wearing a red dress and smiling at the viewer.", "She kneels on the bed and is smiling at the viewer.")]
+    [InlineData("She smiles and is wearing a red dress and kneels on the bed.", "She smiles and kneels on the bed.")]
+    [InlineData("She kneels and wears a red dress and smiles.", "She kneels and smiles.")]
+    public void Strip_MoreCaptionerClothes(string en, string expected) => Assert.Equal(expected, ClothingWords.Strip(en));
+
+    [Theory]
+    [InlineData("She opens the bottle cap with her teeth.")]
+    [InlineData("She wears a poncho while the rain falls.")]
+    [InlineData("The woman wears a choker as a symbol of submission.")]
+    [InlineData("A man wears a cap as he watches her.")]
+    [InlineData("She takes off her scarf as she enters the room.")]
+    [InlineData("The woman, who is wearing a red dress as she dances, sits down.")]
+    [InlineData("A woman wears a smile as she looks at the viewer.")]
+    [InlineData("The man wears a black suit as he watches her.")]
+    [InlineData("She wears nothing but a smile as she lies on the bed.")]
+    public void Strip_LeavesMoreLookalikes(string en) => Assert.Equal(en, ClothingWords.Strip(en));
+
+    // 캡션 모델이 자주 쓰는 옷 이름 · 꾸밈말 — 하나씩 묶어 둔다(빠지면 그 옷이 문장에 남는다).
+    [Theory]
+    [InlineData("She wears a g-string.")]
+    [InlineData("She wears a sports bra.")]
+    [InlineData("She wears a neckerchief.")]
+    [InlineData("She wears a scarf.")]
+    [InlineData("She wears scarves.")]
+    [InlineData("She wears a choker.")]
+    [InlineData("She wears a beanie.")]
+    [InlineData("She wears a camisole.")]
+    [InlineData("She wears a chemise.")]
+    [InlineData("She wears a babydoll.")]
+    [InlineData("She wears a tunic.")]
+    [InlineData("She wears a poncho.")]
+    [InlineData("She wears a parka.")]
+    [InlineData("She wears a raincoat.")]
+    [InlineData("She wears an overcoat.")]
+    [InlineData("She wears a windbreaker.")]
+    [InlineData("She wears overalls.")]
+    [InlineData("She wears a jumpsuit.")]
+    [InlineData("She wears a romper.")]
+    [InlineData("She wears a tracksuit.")]
+    [InlineData("She wears a sarong.")]
+    [InlineData("She wears an obi.")]
+    [InlineData("She wears a wetsuit.")]
+    [InlineData("She wears a plugsuit.")]
+    [InlineData("She wears mittens.")]
+    [InlineData("She wears a cap.")]
+    [InlineData("She wears a pencil skirt.")]
+    [InlineData("She wears an a-line skirt.")]
+    [InlineData("She wears a maxi dress.")]
+    [InlineData("She wears a midi skirt.")]
+    [InlineData("She wears a wrap dress.")]
+    [InlineData("She wears cargo shorts.")]
+    [InlineData("She wears yoga pants.")]
+    [InlineData("She wears a sports jacket.")]
+    [InlineData("She wears a trench coat.")]
+    [InlineData("She wears a bomber jacket.")]
+    [InlineData("She wears a puffer jacket.")]
+    [InlineData("She wears a baseball cap.")]
+    [InlineData("She wears a crew-neck sweater.")]
+    [InlineData("She wears a scoop-neck shirt.")]
+    [InlineData("She wears a dress with a sweetheart neckline.")]
+    [InlineData("She wears a bodycon dress.")]
+    [InlineData("She wears a tiered skirt.")]
+    [InlineData("She wears a layered skirt.")]
+    [InlineData("She wears a see-through blouse.")]
+    [InlineData("She wears a transparent raincoat.")]
+    [InlineData("She wears a chunky sweater.")]
+    [InlineData("She wears fuzzy socks.")]
+    public void Strip_CaptionerClothingNames(string en) => Assert.Equal("", ClothingWords.Strip(en));
+
+    [Fact]
+    public void Found_CapSheWears()
+    {
+        Assert.Equal(["cap"], ClothingWords.Found("She adjusts her cap."));
+        Assert.Equal(["baseball cap"], ClothingWords.Found("She tips the baseball cap back."));
     }
 }
