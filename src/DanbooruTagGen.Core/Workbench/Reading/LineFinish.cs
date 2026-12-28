@@ -7,15 +7,34 @@ public static class LineFinish
 {
     /// <summary>못 고치는 금지어가 있으면 null.</summary>
     public static string? En(string en, CharacterOwned owned = default) =>
-        SentenceGuard.Repair(SentenceGuard.Clean(en)) is { } s ? Strip(s, owned).En : null;
+        Guard(en, owned).En is { } s ? Strip(s, owned).En : null;
 
     /// <summary>영어와 뜻을 함께 다듬는다. 영어에서 캐릭터 몫을 지웠으면 뜻은 빈 글 — 지운 옷 · 크기가 든 뜻을 보이지 않고 다시 받는다(뜻 단계 · [뜻 받기]).
     /// 못 고치는 금지어면 (null, "").</summary>
     public static (string? En, string Ko) Line(string en, string ko, CharacterOwned owned)
     {
-        if (SentenceGuard.Repair(SentenceGuard.Clean(en)) is not { } s) return (null, "");
+        var (s, tookClothes) = Guard(en, owned);
+        if (s is null) return (null, "");
         var (stripped, took) = Strip(s, owned);
-        return (stripped, took ? "" : Ko(ko));
+        return (stripped, took || tookClothes ? "" : Ko(ko));
+    }
+
+    /// <summary>금지어 거르기. 못 고치는 낱말이 덜어 낼 옷 이름 안에만 있으면("A woman in a school uniform sits") 옷을 먼저 덜고 본다 —
+    /// 그 낱말은 어차피 빠지는데 줄째 버리고 다시 묻던 것(2026-12-28 T). 옷을 남기는 컨셉이거나 옷이 남으면(벗은 정도) 전처럼 null.
+    /// <c>TookClothes</c>: 그렇게 옷을 덜었는가(뜻은 비운다).</summary>
+    private static (string? En, bool TookClothes) Guard(string en, CharacterOwned owned)
+    {
+        var clean = SentenceGuard.Clean(en);
+        if (SentenceGuard.Repair(clean) is { } s) return (s, false);
+        return owned.Clothing && SentenceGuard.Repair(ClothingWords.Strip(clean)) is { } dressed ? (dressed, true) : (null, false);
+    }
+
+    /// <summary>받은 줄에 못 쓰는 낱말이 있는가(다시 물을까) — 덜어 낼 옷 이름 안의 낱말은 치지 않는다(<see cref="Guard"/>).
+    /// 옷을 덜었으면 뜻은 비우므로 뜻의 낱말도 치지 않는다. 고칠 수 있는 낱말(girl)도 친다 — 그대로 받아 고치기보다 한 번 더 묻는 쪽이다(전과 같다).</summary>
+    public static bool HasBanned(string en, string ko, CharacterOwned owned)
+    {
+        var kept = owned.Clothing ? ClothingWords.Strip(en) : en;
+        return SentenceGuard.FindBanned(kept).Count > 0 || kept == en && SentenceGuard.FindBanned(ko).Count > 0;
     }
 
     private static (string En, bool TookOwned) Strip(string s, CharacterOwned owned)

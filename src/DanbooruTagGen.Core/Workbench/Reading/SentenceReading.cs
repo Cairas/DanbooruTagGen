@@ -173,7 +173,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
                 .ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("JoyCaption 문장", reply); continue; }
-            if (HasBanned(text)) { banned = text; blocked = Join(blocked, BlockedIn(text)); continue; }
+            if (LineFinish.HasBanned(text, "", Owned)) { banned = text; blocked = Join(blocked, BlockedIn(text)); continue; }
             var line = Finished(new SceneLine(true, text, ""));
             if (!again) return line;
             if (line.En.Length > 0 && !Same(line.En, previousEn))
@@ -185,7 +185,8 @@ public sealed partial class SentenceReading(ILlmChat chat)
         }
         if ((fuller ?? first) is { } got) return got;
         if (banned is null) return null;
-        var repaired = SentenceGuard.RepairLong(banned);
+        // 덜어 낼 옷 이름 안의 못 쓰는 낱말로 그 문장까지 빼지 않게 옷부터 던다(2026-12-28 T)
+        var repaired = SentenceGuard.RepairLong(Owned.Clothing ? ClothingWords.Strip(banned) : banned);
         return repaired.Length == 0 ? new SceneLine(true, "", "") { Blocked = blocked } : Finished(new SceneLine(true, repaired, ""));
     }
 
@@ -286,7 +287,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
             tokens = More(reply, LineTokens);
             if (ReadingParser.Line(reply.Content) is not { } parsed) { Unreadable("장면 문장", reply); continue; }
             if (line is null || !Usable(line) || Usable(parsed)) line = parsed;   // 쓸 수 있던 답(뜻만 못 쓰는 낱말)을 못 쓰는 답으로 바꾸지 않는다
-            if (!parsed.NudeOrSex || !HasBanned(parsed.En, parsed.Ko)) break;
+            if (!parsed.NudeOrSex || !LineFinish.HasBanned(parsed.En, parsed.Ko, Owned)) break;
             blocked = Join(blocked, BlockedIn(parsed.En));
         }
         return line is null ? null : WithBlocked(Finished(line), blocked);
@@ -342,7 +343,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
             tokens = More(reply, PictureTokens);
             if (ReadingParser.Picture(reply.Content) is not { } parsed) { Unreadable("장면 문장", reply); continue; }
             if (line is null || parsed.En.Length > 0 && (Usable(parsed) || !Usable(line))) line = parsed;   // 쓸 수 있던 답을 못 쓰는 답으로 바꾸지 않는다
-            if (parsed.En.Length > 0 && !HasBanned(parsed.En, parsed.Ko)) break;
+            if (parsed.En.Length > 0 && !LineFinish.HasBanned(parsed.En, parsed.Ko, Owned)) break;
             blocked = Join(blocked, BlockedIn(parsed.En));
         }
         return line is null ? null : WithBlocked(Finished(line), blocked);

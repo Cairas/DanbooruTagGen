@@ -27,8 +27,10 @@ internal static partial class Checks
     /// <summary>생김새만 뺀 답(베개는 남음) — 일부 고침.</summary>
     private const string PartLine = "She kneels on the bed, rests her head on the pillow and smiles at the camera";
 
-    /// <summary>못 쓰는 낱말이 든 답 — 통째로 버린다.</summary>
-    private const string BlockedLine = "She kneels on the bed in a school uniform and smiles at the camera";
+    /// <summary>못 쓰는 낱말이 든 답 — 통째로 버린다. 옷 이름 안의 낱말("in a school uniform")은 옷 빼기가 기본이라 옷째 덜고 받는다(2026-12-28 T) — 옷이 아닌 낱말로.</summary>
+    private const string BlockedLine = "She kneels on the bed in the student lounge and smiles at the camera";
+
+    private const string BlockedWord = "student";
 
     private const string AvoidMark = "could not be used";
 
@@ -81,11 +83,11 @@ internal static partial class Checks
         await Do("[다시 받기] — JoyCaption · 답마다 못 쓰는 낱말", () => row.Fix.RetryWithAsync(RetryModel.Caption), window, until: () => !row.Fix.IsBusy);
         var joy = blocked.Asks.Skip(asked).ToList();
         Expect("JoyCaption도 그 낱말을 짚어 한 번 더 · 알림이 그 낱말을 말함", row.Fix.En == kept && joy.Count == 3 && joy.All(a => a.Plain)
-            && joy.Skip(1).All(a => a.User.Contains("Do NOT use these words: \"school uniform\".", StringComparison.Ordinal))
+            && joy.Skip(1).All(a => a.User.Contains($"Do NOT use these words: \"{BlockedWord}\".", StringComparison.Ordinal))
             && row.Fix.Message.StartsWith(BlockedRetryNote, StringComparison.Ordinal), $"{joy.Count}번 · {row.Fix.Message}");
     }
 
-    private const string BlockedRetryNote = "쓸 문장을 받지 못했습니다(못 쓰는 낱말 'school uniform')";
+    private const string BlockedRetryNote = "쓸 문장을 받지 못했습니다(못 쓰는 낱말 '" + BlockedWord + "')";
 
     /// <summary>설계 G: 실제로 맡는 쪽으로 [문제 있는 줄 모두 고치기] — 원본이 없는 줄은 먼저 설명만으로(한 줄씩 고칠 때와 같은 알림), 원본이 있는 줄은 그 뒤에
     /// 그림과 함께(그림 읽기 차림). 새 창으로(원본이 있는지는 창마다 한 번 본다).</summary>
@@ -203,7 +205,7 @@ internal static partial class Checks
             Expect("한 번 눌러 끝까지 고침 · 둘째는 고친 글로 · 셋째는 그 낱말을 짚어 · 뜻은 한 번",
                 row.Fix.En == LineFinish.En(BetterLine) && row.Fix.Message.StartsWith("문제를 고쳤습니다", StringComparison.Ordinal) && steps.Count == 3
                 && steps[1].User.Contains("text: " + LineFinish.En(PartLine), StringComparison.Ordinal) && !steps[1].User.Contains(AvoidMark, StringComparison.Ordinal)
-                && steps[2].User.Contains("\"school uniform\"", StringComparison.Ordinal) && stepwise.Asks.Count(a => a.User.Contains(KoreanMark, StringComparison.Ordinal)) == 1,
+                && steps[2].User.Contains($"\"{BlockedWord}\"", StringComparison.Ordinal) && stepwise.Asks.Count(a => a.User.Contains(KoreanMark, StringComparison.Ordinal)) == 1,
                 $"{steps.Count}번 · {row.Fix.En} · {row.Fix.Message}");
             await Do("↶ 한 번에 처음 문장", () => { row.Fix.UndoCommand.Execute(null); return Task.CompletedTask; }, window, until: () => row.HasFixable);
             Expect("이어 고친 것도 판 하나", row.Fix.En == LineFinish.En(LooksLine), row.Fix.En);
@@ -213,7 +215,7 @@ internal static partial class Checks
             await Do("[문제 고치기] — 답마다 못 쓰는 낱말(가짜 모델)", () => { row.FixProblemsCommand.Execute(null); return Task.CompletedTask; }, window,
                 until: () => !row.Fix.IsBusy && stuck.Asks.Count > 0);
             Expect("원래 문장 그대로 · 그 낱말을 알림", row.Fix.En == LineFinish.En(LooksLine)
-                && row.Fix.Message.StartsWith("문제를 줄인 답을 받지 못했습니다(3번 물음 · 못 쓰는 낱말 'school uniform')", StringComparison.Ordinal), row.Fix.Message);
+                && row.Fix.Message.StartsWith($"문제를 줄인 답을 받지 못했습니다(3번 물음 · 못 쓰는 낱말 '{BlockedWord}')", StringComparison.Ordinal), row.Fix.Message);
 
             var better = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? $$"""{"korean":"{{BetterKo}}"}""" : $$"""{"line":"{{BetterLine}}"}""");
             session.ChatOverride = _ => better;

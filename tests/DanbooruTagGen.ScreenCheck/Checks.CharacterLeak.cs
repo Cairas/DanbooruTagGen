@@ -13,6 +13,9 @@ internal static partial class Checks
     private const string DressLine = "She kneels on the bed in a red dress and smiles at the camera";
     private const string DressStripped = "She kneels on the bed and smiles at the camera";
     private const string DressKo = "빨간 원피스를 입고 침대에 무릎을 꿇고 웃는다";
+    /// <summary>못 쓰는 낱말이 옷 이름 안에만 있는 답 — 옷째 덜면 쓸 수 있다(2026-12-28 T).</summary>
+    private const string UniformLine = "She sits on the bed in a school uniform and smiles at the camera";
+    private const string UniformStripped = "She sits on the bed and smiles at the camera";
     private const string ClingLine = "Her red dress clings to her hips as she kneels on the bed and smiles at the camera";
     private const string ClingMended = "She kneels on the soft bed with her hips raised high as she smiles at the camera";
     private const string ClothingMark = "These words name her clothing";
@@ -115,6 +118,17 @@ internal static partial class Checks
             session.ChatOverride = _ => retry;
             await Do("[다시 받기] — 덜 수 있는 옷이 든 답(가짜 모델)", () => row.Fix.RetryWithAsync(RetryModel.Writer), window, until: () => !row.Fix.IsBusy);
             Expect("다시 받은 줄도 옷을 덞 · 처음 뜻은 버림", row.Fix.En == DressStripped && row.Fix.Ko != DressKo, $"{row.Fix.En} · {row.Fix.Ko} · {row.Fix.Message}");
+
+            // 못 쓰는 낱말이 옷 이름 안에만 있으면 옷째 덜고 받는다 — 전에는 줄을 버리고 그 낱말을 짚어 두 번 더 물었다(2026-12-28 T)
+            // (이 점검의 그림은 원본이 없어 글 모델로 — JoyCaption 쪽은 Core 시험이 본다)
+            var uniform = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"뜻"}"""
+                : IsProblemFix(ask) ? $$"""{"line":"{{UniformStripped}}"}""" : $$"""{"line":"{{UniformLine}}","line_ko":"교복 차림으로 침대에 앉아 웃는다"}""");
+            session.ChatOverride = _ => uniform;
+            await Do("[다시 받기] — 옷 이름 안에만 못 쓰는 낱말(가짜 모델)", () => row.Fix.RetryWithAsync(RetryModel.Writer), window, until: () => !row.Fix.IsBusy);
+            var lines = uniform.Asks.Where(a => !IsProblemFix(a) && !a.User.Contains(KoreanMark, StringComparison.Ordinal)).ToList();
+            Expect("옷째 덜고 받음 · 다시 묻지 않음 · 교복이 든 뜻은 버림", row.Fix.En == UniformStripped && lines.Count == 1
+                && !lines[0].User.Contains("could not be used", StringComparison.Ordinal) && !row.Fix.Ko.Contains("교복", StringComparison.Ordinal),
+                $"{lines.Count}번 · {row.Fix.En} · {row.Fix.Ko} · {row.Fix.Message}");
 
             var mendRetry = new RecordingChat(ask => ask.User.Contains(KoreanMark, StringComparison.Ordinal) ? """{"korean":"뜻"}"""
                 : IsProblemFix(ask) ? $$"""{"line":"{{ClingMended}}"}""" : $$"""{"line":"{{ClingLine}}","line_ko":"뜻"}""");

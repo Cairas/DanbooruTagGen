@@ -24,6 +24,17 @@ public class ClothingWordsTests
     // 옷 뒤의 without은 그 옷이 아니라 다른 것이 없다는 말 — 옷은 덜고 without 쪽은 남는다
     [InlineData("She kneels on the bed in a red dress without her shoes.", "She kneels on the bed without her shoes.")]
     [InlineData("She smiles in her school uniform, kneeling on the bed.", "She smiles, kneeling on the bed.")]
+    // "is in a … outfit"도 입은 옷 절이다 — 전에는 in 덜기만 돌아 "She is, kneeling"으로 깨졌다(2026-12-28 T)
+    [InlineData("She is in a maid outfit, kneeling.", "She is kneeling.")]
+    [InlineData("She is in a red dress and stands by the door.", "She stands by the door.")]
+    [InlineData("The woman is in a bunny suit, standing with one hand on her hip.", "The woman is standing with one hand on her hip.")]
+    [InlineData("She lies on the bed. She is in a white bikini.", "She lies on the bed.")]
+    [InlineData("The woman, who is in a black dress, sits on the sofa.", "The woman sits on the sofa.")]
+    [InlineData("She is clad in armor, holding a sword.", "She is holding a sword.")]
+    // 곳 · 자리 말이 이어지면 옷만 뺀다
+    [InlineData("She is in a black leotard on the stage.", "She is on the stage.")]
+    [InlineData("She is in her underwear on the bed.", "She is on the bed.")]
+    [InlineData("She is in a red dress in the kitchen.", "She is in the kitchen.")]
     public void Strip_RemovesHerClothes(string en, string expected) => Assert.Equal(expected, ClothingWords.Strip(en));
 
     // 벗은 정도 · 거의 벗은 상태("only a shirt", "naked except for")는 컨셉의 것이다.
@@ -43,6 +54,9 @@ public class ClothingWordsTests
     [InlineData("She kneels barefoot on the bed.")]
     [InlineData("A woman in a skirt pulled up to her waist kneels.")]
     [InlineData("She kneels on the bed in panties pulled aside.")]
+    // "… and nothing else"는 그 옷 하나만 걸친 상태다
+    [InlineData("A woman in a hoodie and nothing else sits on the floor.")]
+    [InlineData("She is in a white shirt and nothing else.")]
     public void Strip_KeepsUndress(string en)
     {
         Assert.Equal(en, ClothingWords.Strip(en));
@@ -66,12 +80,59 @@ public class ClothingWordsTests
     [InlineData("Her heels dig into his back.")]
     [InlineData("A woman in bed reads.")]
     [InlineData("She works in a dress shop.")]
+    [InlineData("She is in a dress shop.")]
+    [InlineData("She is in a pool, the water up to her waist.")]
+    [InlineData("She is in a kneeling position on the floor.")]
+    [InlineData("She is in bed with the man.")]
     [InlineData("")]
     public void Strip_LeavesTheRest(string en)
     {
         Assert.Equal(en, ClothingWords.Strip(en));
         Assert.Empty(ClothingWords.Found(en));
     }
+
+    // be 뒤의 옷이 문장의 술어면 덜 수 없다 — 덜면 "The woman is while …"처럼 깨진다. 그대로 두고 옷 문제로 짚는다(2026-12-28 T).
+    [Theory]
+    [InlineData("The woman is in a red dress while the man watches.", "red dress")]
+    [InlineData("She was in a bikini when the man arrived.", "bikini")]
+    [InlineData("She is in a red dress, her hands behind her back.", "red dress")]
+    public void Strip_KeepsWhatItCannotTakeOutWhole_AndNamesIt(string en, string left)
+    {
+        Assert.Equal(en, ClothingWords.Strip(en));
+        Assert.Equal([left], ClothingWords.Found(en));
+    }
+
+    // 손에 든 옷 · 벗어 둔 옷 · 남자의 옷 · "pulls her skirt up" 꼴로 벗기는 옷은 입은 옷이 아니라 하는 일이다 — 짚으면 고치기가 그 낱말을 빼 컨셉의 동작이 사라진다(2026-12-28 T).
+    [Theory]
+    [InlineData("She holds her panties in her hand.")]
+    [InlineData("She clutches a pair of panties to her chest.")]
+    [InlineData("The man holds her panties up to his face.")]
+    [InlineData("Her bra lies on the floor next to the bed.")]
+    [InlineData("A pair of panties lies on the floor.")]
+    [InlineData("Her panties hang from one ankle.")]
+    [InlineData("She sniffs the man's shirt.")]
+    [InlineData("She pulls her panties down.")]
+    [InlineData("She pulls her skirt up with both hands.")]
+    [InlineData("She slides her lace panties down her thighs.")]
+    [InlineData("She steps out of her panties.")]
+    public void Found_SkipsClothesSheHandles(string en)
+    {
+        Assert.Equal(en, ClothingWords.Strip(en));
+        Assert.Empty(ClothingWords.Found(en));
+    }
+
+    // 다른 옷을 벗기는 말이 뒤에 와도 입은 옷은 덜어 낸다 — 벗기는 것은 그 옷이 아니다.
+    [Theory]
+    [InlineData("She kneels in a red dress, pulling her panties down.", "She kneels, pulling her panties down.")]
+    [InlineData("She kneels in a red dress, pulling the man down.", "She kneels, pulling the man down.")]
+    public void Strip_OtherGarmentPulled_StillTakesHerDress(string en, string expected) => Assert.Equal(expected, ClothingWords.Strip(en));
+
+    // 입고 있는 옷의 단 · 끈을 잡는 것은 여전히 그 옷이 그려진다(R 설계 그대로).
+    [Theory]
+    [InlineData("She grips the edge of her skirt.", "skirt")]
+    [InlineData("Her skirt flutters in the wind.", "skirt")]
+    [InlineData("She holds the hem of her skirt.", "skirt")]
+    public void Found_StillNamesWhatSheWears(string en, string left) => Assert.Equal([left], ClothingWords.Found(en));
 
     [Fact]
     public void Found_NamesWhatIsLeft() =>

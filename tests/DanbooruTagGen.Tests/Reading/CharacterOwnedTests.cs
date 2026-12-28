@@ -31,6 +31,47 @@ public class CharacterOwnedTests
         Assert.Equal(("She smiles in a white bikini", "흰 비키니 차림으로 웃는다"), LineFinish.Line("She smiles in a white bikini.", "흰 비키니 차림으로 웃는다", default));
     }
 
+    // 못 쓰는 낱말이 덜어 낼 옷 이름 안에만 있으면 문장을 버리지 않는다 — 옷을 덜면 그 낱말도 빠진다(2026-12-28 T).
+    // 옷을 남기는 컨셉이거나 벗은 정도가 붙어 옷이 남으면 전처럼 버린다.
+    [Fact]
+    public void Finish_BannedWordOnlyInHerClothes_StripsInsteadOfDropping()
+    {
+        var clothing = new CharacterOwned(Clothing: true, BreastSize: false);
+        Assert.Equal("A woman sits at a desk", LineFinish.En("A woman in a school uniform sits at a desk.", clothing));
+        Assert.Equal(("A woman sits at a desk", ""), LineFinish.Line("A woman in a school uniform sits at a desk.", "제복 차림의 여자가 책상에 앉아 있다", clothing));
+        Assert.Equal("A woman sits at a desk", LineFinish.En("A girl in a school uniform sits at a desk.", clothing));
+        Assert.Null(LineFinish.En("A woman in a school uniform sits at a desk."));
+        Assert.Null(LineFinish.En("She lifts the skirt of her school uniform.", clothing));
+        Assert.Null(LineFinish.En("A young woman in a red dress sits at a desk.", clothing));
+    }
+
+    // 문장 받기도 그 줄을 버리고 다시 묻지 않는다 — 수백 장이면 묻는 수만큼 느려진다.
+    [Fact]
+    public async Task Reader_BannedWordOnlyInHerClothes_DoesNotAskAgain()
+    {
+        var chat = new ScriptedChat(new ChatReply("A woman in a school uniform sits at a desk.", "stop"), new ChatReply("A woman sits at a desk.", "stop"));
+        var line = await new SentenceReading(chat) { StripClothing = true }.CaptionLineAsync([1], again: false, CancellationToken.None);
+        Assert.Equal("A woman sits at a desk", line?.En);
+        Assert.Single(chat.Asks);
+
+        var picture = new ScriptedChat(ScriptedChat.Ok("""{"line":"A woman in a school uniform reads","line_ko":"교복 차림의 여자가 읽는다"}"""));
+        var read = Assert.Single(await new SentenceReading(picture) { StripClothing = true }.PictureLinesAsync([new PageNote("id-1", "1", new ImageReading { Scene = "s" })], null, CancellationToken.None));
+        Assert.Equal(new SceneLine(true, "A woman reads", ""), read);
+        Assert.Single(picture.Asks);
+    }
+
+    // 끝까지 못 쓰는 낱말이 남아 문장마다 고칠 때도 옷부터 던다 — 옷 이름 안의 낱말로 그 문장까지 빼지 않는다.
+    [Fact]
+    public async Task Reader_RepairsSentenceBySentence_AfterTakingHerClothes()
+    {
+        var chat = new ScriptedChat(new ChatReply("A woman in a school uniform kneels on the bed. She looks young.", "stop"));
+        var owned = await new SentenceReading(chat) { StripClothing = true }.CaptionLineAsync([1], again: false, CancellationToken.None);
+        Assert.Equal("A woman kneels on the bed", owned?.En);
+        var plain = await new SentenceReading(new ScriptedChat(new ChatReply("A woman in a school uniform kneels on the bed. She looks young.", "stop")))
+            .CaptionLineAsync([1], again: false, CancellationToken.None);
+        Assert.Equal("", plain?.En);
+    }
+
     [Fact]
     public async Task Reader_UsesOwned()
     {
