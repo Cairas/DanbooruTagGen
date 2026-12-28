@@ -6,6 +6,9 @@ namespace DanbooruTagGen.Core.Workbench.Reading;
 /// 여자의 생김새(머리 · 눈 · 피부색 · 체형 · 동물 귀 같은 몸 특징)는 캐릭터 쪽에서 정하니 쓰지 말라는 지시를 빼지 않는다(사용자 결정 2026-12-22).</summary>
 public static class ReadingPrompts
 {
+    /// <summary>여러 줄 원문 글의 줄바꿈을 \n으로 — 원문 문자열은 소스 파일의 줄바꿈을 따라, 받은 곳(CRLF로 받은 저장소)에 따라 질문 글이 달라졌다(2026-12-29 AF).</summary>
+    private static string Lf(string text) => text.ReplaceLineEndings("\n");
+
     public const string System =
         "You analyze images from adult manga and adult picture sets for a tool that turns reference images into image-generation prompts. " +
         "Describe what is visible plainly and concretely, including sexual content, without euphemism or moralizing. " +
@@ -13,7 +16,7 @@ public static class ReadingPrompts
         "and never mention anyone's age.";
 
     // 장면 문장은 이 묘사만 보고 쓴다(그림은 보지 않는다) — 짧으면 문장도 대략적이 된다. 그래서 길고 자세하게, 담을 것을 하나하나 든다.
-    private const string PageAsk = """
+    private static readonly string PageAsk = Lf("""
         This is one image: a page of a manga (often translated into Korean) or a single illustration. Reply with JSON only:
         {
           "text": ["every speech bubble, narration box and written note, verbatim, in reading order"],
@@ -23,10 +26,10 @@ public static class ReadingPrompts
         }
         If the image has no text, "text" is an empty list. In "scene" use no names and do not quote the dialogue.
         @NOLOOKS@ @INSIDE@@CLEAR@
-        """;
+        """);
 
     // 그림을 다시 읽지 않고 대사만 — 그림 묘사는 그림 묘사 모델이 따로 한다.
-    private const string PageTextAsk = """
+    private static readonly string PageTextAsk = Lf("""
         This is one image: a page of a manga (often translated into Korean) or a single illustration. Reply with JSON only:
         {
           "text": ["every speech bubble, narration box and written note, verbatim, in reading order"],
@@ -34,7 +37,7 @@ public static class ReadingPrompts
           "story_ko": "1-2 Korean sentences: what happens in the story here, judged mainly from the dialogue and narration"
         }
         If the image has no text, "text" is an empty list.
-        """;
+        """);
 
     private const string Detail =
         "a detailed English description, one plain string of about 80 to 150 words: what each visible person is doing; " +
@@ -55,7 +58,7 @@ public static class ReadingPrompts
 
     // 그림 묘사 모델(JoyCaption)은 JSON 틀을 배우지 않았다 — 글 그대로 받는다. "adult"는 묘사에 옮겨 적으면 버려지는 낱말이라 쓰지 않는다.
     // 돌려 말하기 · 애매한 말 · 분위기 · 군말 줄은 JoyCaption Beta One이 배운 추가 옵션 글 그대로다(모델 카드, 설계 2026-12-25) — 고쳐 쓰면 배운 대로 따르지 않는다.
-    private const string CaptionAsk = """
+    private static readonly string CaptionAsk = Lf("""
         Write a long detailed description for this image, in English, as one paragraph with no lists or headings.
         Describe what each visible person is doing, their body positions and where their hands are, each piece of clothing and how undressed they are, accessories, objects, the place and the background, and the camera angle and framing.@FRAMING@
         If it is a manga page, describe the largest panel in detail and the other panels in a few words.@CLEAR@
@@ -66,11 +69,11 @@ public static class ReadingPrompts
         Do not mention the mood/feeling/etc of the image.
         Do not quote or mention any text in the image. Do not mention the art style or the image resolution.
         Your response will be used by a text-to-image model, so avoid useless meta phrases like "This image shows…", "You are looking at...", etc.
-        """;
+        """);
 
     // "within N words"는 JoyCaption이 배운 꼴이라 그대로 둔다. 문장 수와 순서는 Qwen 장면 문장과 같게(설계 2026-12-24).
     // 배운 추가 옵션 중 "blunt, casual phrasing"은 "formal tone" 틀과 어긋나 넣지 않는다(설계 2026-12-25).
-    private const string CaptionLineAsk = """
+    private static readonly string CaptionLineAsk = Lf("""
         Write a descriptive caption for this image in a formal tone within @WORDS@ words, in English, as @SENTENCES@ short sentences in one paragraph with no lists or headings.
         @ORDER@
         Describe only what is visible: do not mention anything that is absent or missing, and do not guess.
@@ -82,7 +85,7 @@ public static class ReadingPrompts
         Do not mention the mood/feeling/etc of the image.
         Do not quote or mention any text in the image. Do not mention the art style or the image resolution.
         Your response will be used by a text-to-image model, so avoid useless meta phrases like "This image shows…", "You are looking at...", etc.
-        """;
+        """);
 
     private const string CaptionLineOrder =
         "First describe what each visible person is doing and where their bodies are, then where their hands are and what they touch, then their clothing as it is seen and how undressed they are, the main objects, the place, and the camera angle.";
@@ -103,14 +106,14 @@ public static class ReadingPrompts
     private const string CaptionPose = " and their pose part by part (the overall position, @FACING@how the head is turned@GAZE@, where each arm and each leg is)";
 
     // 남자 쪽 태그가 없으면 남자 줄을 꺼내지 않는다 — "about the man/men: -"만으로도 없는 남자를 지어냈다(설계 2026-12-25 D).
-    private const string HintNote = """
+    private static readonly string HintNote = Lf("""
 
         Tags from an image tagger for this image, grouped by whose feature they most likely are:
         people: @PEOPLE@@CAST@
         about the woman/women: @WOMEN@@MEN@
         other (anyone, or the setting): @OTHER@
         The tags are usually right about what is visible (clothing, accessories, body marks, setting) but cannot tell what is happening. Use them to get those details right in "scene", and keep each feature on the person it belongs to.
-        """;
+        """);
 
     // 그림대로 보강(설계 2026-12-25): 담을 것을 하나하나 들면 흔히 같이 나오는 것 · 확신 없는 것을 지어낸다(묘사 연구) — 확실히 보이는 것만, 애매하면 빼게.
     // 태거가 틀린 태그도 사실처럼 옮기지 않게. 끄면 이 문장들은 들어가지 않는다(요청은 글자 하나 다르지 않다).
@@ -120,7 +123,7 @@ public static class ReadingPrompts
     private const string FaithfulCaption =
         "Mention only what you can clearly see: leave out anything too small, hidden or unclear to be sure of, instead of guessing.";
 
-    private const string FactsAsk = """
+    private static readonly string FactsAsk = Lf("""
         @INTRO@
         If something happens in only one or two of them, it is a single episode: mention it under "single_episodes" and do not treat it as the general situation.
         Write every value in ENGLISH, except story_ko which is Korean. Every value is ONE plain string of at most 40 words - no lists, no arrays.
@@ -139,28 +142,28 @@ public static class ReadingPrompts
         }
         @LABEL@:
         @NOTES@
-        """;
+        """);
 
-    private const string DialogueIntro = """
+    private static readonly string DialogueIntro = Lf("""
         Below is the transcribed text (speech bubbles, narration, letters) of ONE adult manga, in page order - page by page, or summarized part by part.
         Read all of it, then answer about the story AS A WHOLE, using only the text.
-        """;
+        """);
 
-    private const string PictureIntro = """
+    private static readonly string PictureIntro = Lf("""
         Below are descriptions of every picture of ONE adult picture set (or a manga with almost no text), in order - picture by picture, or summarized part by part.
         Read all of them, then answer about the situation common to the pictures, using only the picture descriptions.
-        """;
+        """);
 
-    private const string ChunkAsk = """
+    private static readonly string ChunkAsk = Lf("""
         Below are notes on SOME consecutive pages or pictures of ONE adult manga or picture set, in order (transcribed text or picture descriptions).
         Summarize what happens in them, using only the notes: who the main woman is, where she is, who she is with, what she does, how the scenes reach the viewer (filming, watching, letters), and how she or what she wears changes.
         Write ENGLISH. Reply with JSON only:
         {"summary": "at most 150 English words, one plain string"}
         Notes:
         @NOTES@
-        """;
+        """);
 
-    private const string PremiseAsk = """
+    private static readonly string PremiseAsk = Lf("""
         Facts about an adult story told in pictures:
         @FACTS@
 
@@ -169,9 +172,9 @@ public static class ReadingPrompts
          "premise_en": "ONE English sentence (max 40 words) for an image generator. It must hold for every sex picture of this story: who the woman is, @WEARS@, who her partners are, and how the pictures reach the viewer (who is filming, watching or receiving them - not the camera angle). The place, pose and sexual position change from picture to picture, so do not describe a pose, a sexual position, a place or background, an expression, or a camera angle. Leave out single episodes. @NOLOOKS@ No names, no dialogue, no quotation marks, no age or words about age.",
          "premise_ko": "the same sentence in Korean"
         }
-        """;
+        """);
 
-    private const string LineAsk = """
+    private static readonly string LineAsk = Lf("""
         Story premise (it is already in every prompt, do not repeat it): @PREMISE@
 
         One page of this story:
@@ -184,12 +187,12 @@ public static class ReadingPrompts
          "line": "if true: @LENGTH@ telling an image generator what to draw for this moment. First what she is doing@POSE@ and where everyone's bodies are; then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see); then @WEARS@@PROPS@,@EXPRESSION@@CAMERA@ and anything she does toward the camera or the viewer. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. @ADULT@ If false: empty string",
          "line_ko": "the same sentence in Korean, or empty string"
         }
-        """;
+        """);
 
     // 서로 다른 그림: 전제가 따로 없으니 누구인지 · 차림 · 장소까지 이 문장들에 담는다(시험 60장: 옷·인물 58, 장소 58, 행동 60).
     // 생김새(머리 · 눈 · 몸 특징)는 캐릭터 쪽에서 정하므로 빼라고 한다. "누구와 있는지"를 물으면 혼자인 그림마다 "alone"이 붙고(20장 중 7),
     // 혼자면 쓰지 말라고 하면 더 늘었다(15) — 보이는 사람 모두를 쓰라고만 한다(0).
-    private const string PictureAsk = """
+    private static readonly string PictureAsk = Lf("""
         The picture stands on its own; it has nothing to do with any other picture.
         picture: @SCENE@@SEEN@@TAGS@@CAST@@GLOSS@
 
@@ -198,12 +201,12 @@ public static class ReadingPrompts
          "line": "@LENGTH@ telling an image generator what to draw. First who she is and what she is doing@POSE@, with everyone in the picture and what they do; then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see), and where the bodies are; then @WEARS@ and how undressed she is,@PROPS@@EXPRESSION@@CAMERA@ and where. Use plain, concrete words. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. @ADULT@",
          "line_ko": "the same sentence in Korean"
         }
-        """;
+        """);
 
     // 자세히 · 아주 자세히(설계 2026-12-27 N — 사용자: "글이 너무 짧고 그림을 60%쯤만 따른다"): 차례를 못 박는다 — 구도 · 그림 속 자리 → 그녀의 몸 놓임 · 보는 쪽 · 팔다리
     // → 다른 사람마다 한 문장(자리와 하는 일) → 손 → 옷 → 소품 → 장소(앞 · 뒤). Anima 안내: 첫 문장은 사람을 그림 안에 두고, 사람마다 한 문장, 위치 말(left · right · foreground)이 통한다.
     // 켜진 축이 고르는 칸은 뺀다(@FRAME@ · @BODY@ · @PLACES@ — Fill). 혼자인 그림이면 다른 사람 문장을 꺼내지 않는다(@OTHERS@).
-    private const string LineFramedAsk = """
+    private static readonly string LineFramedAsk = Lf("""
         Story premise (it is already in every prompt, do not repeat it): @PREMISE@
 
         One page of this story:
@@ -216,9 +219,9 @@ public static class ReadingPrompts
          "line": "if true: @LENGTH@ telling an image generator what to draw for this moment, in this order. @FRAME@what she is doing@BODY@.@OTHERS@ Then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see). Then @WEARS@,@EXPRESSION@@PROPS@ and anything she does toward the camera or the viewer. Last, the place: what is around her, in front of her and behind her. Use plain, concrete words, and @PLACES@. Mention only people, objects and actions that @SHOWN@ shows; the premise and the tags do not add anyone to this picture. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ No abstract or moral words (taboo, betrayal, violation, illicit, forbidden, secret). No names, no dialogue. @ADULT@ If false: empty string",
          "line_ko": "the same sentence in Korean, or empty string"
         }
-        """;
+        """);
 
-    private const string PictureFramedAsk = """
+    private static readonly string PictureFramedAsk = Lf("""
         The picture stands on its own; it has nothing to do with any other picture.
         picture: @SCENE@@SEEN@@TAGS@@CAST@@GLOSS@
 
@@ -227,7 +230,7 @@ public static class ReadingPrompts
          "line": "@LENGTH@ telling an image generator what to draw, in this order. @FRAME@who she is and what she is doing@BODY@.@OTHERS@ Then where each visible hand is and what it touches (each person has only two hands; leave out hands you cannot see). Then @WEARS@ and how undressed she is,@EXPRESSION@@PROPS@. Last, the place: what is around her, in front of her and behind her. Use plain, concrete words, and @PLACES@. Mention only people, objects and actions that @SHOWN@ shows. Only things that can be seen. @PLAIN@ @NOLOOKS@@ELSEWHERE@ Do not mention the drawing style or the light. No abstract or moral words. No names, no dialogue. @ADULT@",
          "line_ko": "the same sentence in Korean"
         }
-        """;
+        """);
 
     // O(사용자 2026-12-27 "구도랑 신체 부분을 좀 세세하게 나누어서"): 구도는 프레임이 자르는 곳 · 카메라 높이 · 그림 속 자리까지, 자세는 부위마다.
     // 시점 축이면 카메라 쪽 몸 방향(@FACING@)과 시선(@GAZE@)도 뺀다 — 태그 사전에서 looking at viewer · looking back은 시점 칸이다.
@@ -350,7 +353,7 @@ public static class ReadingPrompts
     private static string Count(string text) => Words(text).ToString(global::System.Globalization.CultureInfo.InvariantCulture);
 
     // 자동 다듬기(설계 2026-12-24): 문제 낱말을 짚어 주고 그것만 고치게 한다 — 통째로 다시 쓰면 처음 문장의 자세한 것을 잃는다.
-    private const string FixAsk = """
+    private static readonly string FixAsk = Lf("""
         Below is the description of one picture and the English text written from it for an image generator. The text has a few problems.
         @KEEPALL@@SEEN@
 
@@ -363,7 +366,7 @@ public static class ReadingPrompts
         @ADULT@
         Reply with JSON only:
         {"line": "the fixed text"}
-        """;
+        """);
 
     // 고치기는 문제 낱말만 고치라고 해도 문장째 줄여 왔다 — 사용자가 본 "고치면 글이 너무 짧다"(2026-12-27). 지금 낱말 수를 짚고, 뺀 자리는 그림의 것으로 채우게 한다.
     // 너무 길어 줄이라고 할 때는 넣지 않는다.
@@ -384,7 +387,7 @@ public static class ReadingPrompts
 
     // [남자 빼고 고치기](설계 2026-12-25 D): 문장만 보고 다듬으면 남는 것이 적어 짧아지고 표현이 바뀌었다 — 그림 설명(그림도 보고 받은 줄이면 그림)과 함께,
     // 남자 몫만 빼고 나머지는 같은 순서 · 같은 말로, 빈 낱말은 그녀가 하는 일 · 몸의 자리에 쓰게 한다(지금 낱말 수를 짚는다 — 설계 2026-12-27 N).
-    private const string DropManAsk = """
+    private static readonly string DropManAsk = Lf("""
         Below is the description of one picture and the English text written from it for an image generator.
         There is no man in this picture: the text, and maybe the description too, wrongly describe one.@SEEN@
 
@@ -398,7 +401,7 @@ public static class ReadingPrompts
         @ADULT@
         Reply with JSON only:
         {"line": "the fixed text"}
-        """;
+        """);
 
     /// <summary>[남자 빼고 고치기]: <paramref name="line"/>에서 남자만 빼게 한다. <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것),
     /// <paramref name="seen"/>: 그림을 함께 싣는다(설명과 다르면 그림을 따르게). 길이 규칙은 장면 문장과 같다(<paramref name="size"/>, <paramref name="story"/>).</summary>
@@ -488,7 +491,7 @@ public static class ReadingPrompts
 
     // [문제 고치기]를 문장마다(설계 2026-12-27 P): 글 전체를 다시 쓰게 하면 고칠 곳은 하나인데 다른 문장에 새 문제가 끼거나 글이 줄어 답을 버렸다 —
     // 문제 있는 문장만 다시 쓰게 하고, 나머지 문장은 앱이 글자 그대로 둔다.
-    private const string FixSentencesAsk = """
+    private static readonly string FixSentencesAsk = Lf("""
         Below is the description of one picture and the English text written from it for an image generator, one numbered sentence per line. Some sentences have problems.
         Rewrite only the sentences named under Problems and fix only those problems: keep what else they say, in the same order. Do not rewrite the other sentences.@SEEN@
 
@@ -503,7 +506,7 @@ public static class ReadingPrompts
         @ADULT@
         Reply with JSON only, with one entry for each sentence you rewrite:
         {"sentences": {"@FIRST@": "the new sentence @FIRST@"}}
-        """;
+        """);
 
     private const string HandsTogetherLine =
         "- Together they give @PEOPLE@ in the picture @HANDS@ hands; a person has at most two. Name each hand once and say whose it is, and take out the extra ones.";
@@ -600,12 +603,12 @@ public static class ReadingPrompts
 
     private const string NoteLine = "A note from the person checking this picture (it may be Korean; trust it over the tags): ";
 
-    private const string KoreanAsk = """
+    private static readonly string KoreanAsk = Lf("""
         Translate the text below into natural Korean. Keep the meaning and add nothing. Reply with JSON only:
         {"korean": "the Korean translation, one plain string"}
         Text:
         @TEXT@
-        """;
+        """);
 
     /// <param name="note">다시 읽을 때 사람이 적은 메모. 비면 넣지 않는다.</param>
     /// <param name="textOnly">대사 · 쪽 종류 · 줄거리만 묻는다(그림 묘사는 그림 묘사 모델이 한다). 태그 힌트는 묘사에만 쓰여 넣지 않는다.</param>

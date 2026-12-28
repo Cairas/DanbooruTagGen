@@ -10,13 +10,16 @@ public sealed record LineCheck(IReadOnlyList<string> Unseen, SceneLine? Fixed);
 /// 모델이 문장에 없는 말을 보내면 버린다 — 짚은 곳이 문장 밖이면 고칠 수도 보일 수도 없다. 모델 답도 틀릴 수 있어 확인 창에는 "확인할 것"으로만 보인다.</summary>
 public static partial class PictureCheck
 {
+    /// <summary>여러 줄 원문 글의 줄바꿈을 \n으로 — 원문 문자열은 소스 파일의 줄바꿈을 따라, 받은 곳(CRLF로 받은 저장소)에 따라 질문 글이 달라졌다(2026-12-29 AF).</summary>
+    private static string Lf(string text) => text.ReplaceLineEndings("\n");
+
     /// <summary>한 줄에 짚는 곳의 수 — 많으면 고치기가 문장을 통째로 다시 쓴다.</summary>
     public const int Most = 4;
 
     /// <summary>이보다 짧은 말은 짚은 곳으로 치지 않는다("he" · "a" 같은 것은 문장 어디에나 있다).</summary>
     private const int MinLength = 3;
 
-    private const string Ask = """
+    private static readonly string Ask = Lf("""
         The picture is attached. Below is English text that another model wrote from this picture for an image generator. It can be wrong.
         Compare the text with the picture. Find the parts of the text that the picture does not show, or shows differently: a person, a body part, a hand, an object, a piece of clothing, an action, a pose or a place that is not in the picture, or not the way the text says.
         Copy each such part word for word from the text, a few words each. Do not list what the picture shows correctly, and do not list what the text leaves out.@CAST@
@@ -26,7 +29,7 @@ public static partial class PictureCheck
         Reply with JSON only:
         {"not_in_picture": ["words copied from the text"]}
         If the whole text matches the picture: {"not_in_picture": []}
-        """;
+        """);
 
     /// <summary>그림(부르는 쪽이 싣는다)과 함께 물을 글. <paramref name="cast"/>: 그림 속 사람(태거) — 확실할 때만 한 줄 더한다.</summary>
     public static string Prompt(string line, PictureCast? cast = null) =>
