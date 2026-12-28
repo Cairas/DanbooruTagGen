@@ -46,12 +46,15 @@ public static class ReadingParser
         return new StoryFacts(values, Str(o, "story_ko"), JsonSerializer.Serialize(values, FactsJson));
     });
 
-    public static PremiseCandidate? Premise(string json) => Read(json, o => new PremiseCandidate(Str(o, "premise_en"), Str(o, "premise_ko")));
+    public static PremiseCandidate? Premise(string json) => Read(json, o => new PremiseCandidate(Str(o, "premise_en"), KoOf(Str(o, "premise_ko"))));
 
-    public static SceneLine? Line(string json) => Read(json, o => new SceneLine(Bool(o, "nude_or_sex"), Str(o, "line"), Str(o, "line_ko")));
+    public static SceneLine? Line(string json) => Read(json, o => new SceneLine(Bool(o, "nude_or_sex"), Str(o, "line"), KoOf(Str(o, "line_ko"))));
 
     /// <summary>서로 다른 그림의 문장. 노출 여부로 가리지 않으므로 늘 넣을 것(<see cref="SceneLine.NudeOrSex"/> 참)으로 준다.</summary>
-    public static SceneLine? Picture(string json) => Read(json, o => new SceneLine(true, Str(o, "line"), Str(o, "line_ko")));
+    public static SceneLine? Picture(string json) => Read(json, o => new SceneLine(true, Str(o, "line"), KoOf(Str(o, "line_ko"))));
+
+    /// <summary>한국어 뜻으로 받을 글: 한국어가 아니면(중국어 · 일본어가 섞임) 빈 뜻 — 부르는 쪽의 [뜻 받기]로 다시 받는다.</summary>
+    private static string KoOf(string ko) => ko.Length == 0 || IsKorean(ko) ? ko : "";
 
     public static string? Summary(string json) => Read(json, o => Str(o, "summary"));
 
@@ -110,6 +113,14 @@ public static class ReadingParser
 
     /// <summary>한글이 한 글자라도 있는가.</summary>
     public static bool HasHangul(string text) => text.Any(c => c is >= '가' and <= '힣');
+
+    /// <summary>한국어로 받을 글인가(설계 2026-12-29 AF): 한글이 있고 한자(CJK 통합 · 확장 A · 호환) · 가나가 없다 — Qwen이 한국어 대신 중국어로,
+    /// 또는 한국어에 한자를 섞어 답하기도 한다. 영어 낱말(LED 등)이 섞인 것은 한국어다.</summary>
+    public static bool IsKorean(string text) => HasHangul(text) && !HasHanOrKana(text);
+
+    /// <summary>한자(CJK 통합 · 확장 A · 호환)나 가나가 있는가.</summary>
+    public static bool HasHanOrKana(string text) =>
+        text.Any(c => c is >= '\u3400' and <= '\u4DBF' or >= '\u4E00' and <= '\u9FFF' or >= '\uF900' and <= '\uFAFF' or >= '\u3040' and <= '\u30FF');
 
     private static T? Read<T>(string json, Func<JsonElement, T?> map) where T : class
     {

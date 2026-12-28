@@ -13,7 +13,11 @@ public sealed record ExpressionIdea(string Label, string Request, IdeaPlace Plac
 
 /// <summary>제안 한 번의 결과. <see cref="Dropped"/>: 이미 있는 이름 · 겹침 · 생김새 · 나이 낱말로 뺀 수.
 /// <see cref="Failure"/>는 답을 끝내 못 읽었을 때만 None이 아니다.</summary>
-public sealed record IdeasResult(IReadOnlyList<ExpressionIdea> Ideas, int Dropped, WriterFailure Failure);
+public sealed record IdeasResult(IReadOnlyList<ExpressionIdea> Ideas, int Dropped, WriterFailure Failure)
+{
+    /// <summary>뺀 것 가운데 이름이나 요청이 한국어가 아니었던 수(<see cref="Dropped"/>에 든다 — 설계 2026-12-29 AF).</summary>
+    public int NotKorean { get; init; }
+}
 
 /// <summary>[표현 제안…](설계 2026-12-25, 부가 표현 — 앱 쪽): 컨셉을 보이고 아직 없는 표현을 이름 · 요청 · 자리로 받는다.
 /// 고르면 문장 만들기가 그 자리와 요청으로 열린다 — 넣는 것은 늘 사람이 고른 문장이다(자율 정책 C: 보이기만 한다).
@@ -58,7 +62,8 @@ public static partial class ExpressionIdeas
                       "never suggest the woman's looks (hair, eye colour, skin colour, body type, animal ears, a tail, horns or wings) - they are chosen separately, " +
                       "but the body of the man or of a creature in the scene may be described; " +
                       "no x-ray, cross-section or other views of the inside of a body; name body parts and sexual acts plainly, never with euphemisms.");
-        sb.AppendLine("\"label\" is a short Korean name of at most 12 characters. \"request\" is one direct, concrete line in Korean that asks a sentence writer for this expression. " +
+        sb.AppendLine("\"label\" is a short name of at most 12 characters and \"request\" is one direct, concrete line that asks a sentence writer for this expression, " +
+                      "both in " + KoreanOnly + ". " +
                       "\"en\" is the same request in English. \"place\" is \"axis\" or \"card\".");
         sb.AppendLine($"Reply with JSON only: {{\"ideas\":[{{\"label\":\"...\",\"request\":\"...\",\"en\":\"...\",\"place\":\"axis\"}}]}} with exactly {count} items.");
         return sb.ToString();
@@ -70,13 +75,24 @@ public static partial class ExpressionIdeas
         "\"en\":{\"type\":\"string\",\"maxLength\":300},\"place\":{\"type\":\"string\",\"enum\":[\"axis\",\"card\"]}}," +
         "\"required\":[\"label\",\"request\",\"en\",\"place\"]}}},\"required\":[\"ideas\"]}";
 
-    public static IReadOnlyList<ExpressionIdea>? Parse(string content, IReadOnlyCollection<string> existingLabels) =>
-        Parse(content, existingLabels, out _);
+    /// <summary>이름 · 요청을 쓸 말(설계 2026-12-29 AF — Qwen이 "Korean"이라고만 하면 중국어로 답하기도 했다).</summary>
+    public const string KoreanOnly = "Korean (Hangul only - never Chinese characters, never Chinese or Japanese)";
 
-    /// <summary>제안 목록(뺀 것은 <paramref name="dropped"/>로 센다). 답에 제안 목록이 없으면 null.</summary>
-    public static IReadOnlyList<ExpressionIdea>? Parse(string content, IReadOnlyCollection<string> existingLabels, out int dropped)
+    /// <summary>모두 한국어가 아니어서 다시 물을 때 붙이는 말.</summary>
+    public const string NotKoreanAgain = "Your last answer was not in Korean. Write every label and request in Korean (Hangul) only.";
+
+    public static IReadOnlyList<ExpressionIdea>? Parse(string content, IReadOnlyCollection<string> existingLabels) =>
+        Parse(content, existingLabels, out _, out _);
+
+    public static IReadOnlyList<ExpressionIdea>? Parse(string content, IReadOnlyCollection<string> existingLabels, out int dropped) =>
+        Parse(content, existingLabels, out dropped, out _);
+
+    /// <summary>제안 목록(뺀 것은 <paramref name="dropped"/>로, 그 가운데 이름이나 요청이 한국어가 아닌 것은 <paramref name="notKorean"/>으로 센다).
+    /// 답에 제안 목록이 없으면 null.</summary>
+    public static IReadOnlyList<ExpressionIdea>? Parse(string content, IReadOnlyCollection<string> existingLabels, out int dropped, out int notKorean)
     {
         dropped = 0;
+        notKorean = 0;
         using var doc = WriterParser.Json(content);
         if (doc is null || ItemsOf(doc.RootElement) is not { } items) return null;
 
@@ -89,6 +105,8 @@ public static partial class ExpressionIdeas
             if (request.Length > WriterPrompts.MaxRequest) request = request[..WriterPrompts.MaxRequest];
             var label = SentenceInsert.AxisLabelOf(Text(item, "label") is { Length: > 0 } named ? named : request);
             var en = Text(item, "en");
+            // 요청은 한국어여야 하고, 이름은 한자 · 가나만 막는다(짧은 이름은 "POV"처럼 영어일 수 있다)
+            if (ReadingParser.HasHanOrKana(label) || request.Length > 0 && !ReadingParser.IsKorean(request)) { dropped++; notKorean++; continue; }
             if (request.Length == 0 || !seen.Add(Key(label)) || IsLooksOrAge(label, request, en)) { dropped++; continue; }
             ideas.Add(new ExpressionIdea(label, request, PlaceOf(Text(item, "place"))));
         }

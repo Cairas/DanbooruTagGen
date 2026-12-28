@@ -248,9 +248,9 @@ public sealed partial class SentenceReading(ILlmChat chat)
     /// <summary>확인 창에 보일 줄거리는 한국어여야 한다. 영어로 왔으면 옮겨 달라고 한 번 묻고, 그래도 아니면 영어 그대로 둔다.</summary>
     private async Task<StoryFacts> KoreanStoryAsync(StoryFacts facts, CancellationToken ct)
     {
-        if (facts.StoryKo.Length == 0 || ReadingParser.HasHangul(facts.StoryKo)) return facts;
+        if (facts.StoryKo.Length == 0 || ReadingParser.IsKorean(facts.StoryKo)) return facts;
         var reply = await AskAsync(new ChatAsk(null, ReadingPrompts.ToKorean(facts.StoryKo), null, 0.2, 800), ct).ConfigureAwait(false);
-        return ReadingParser.Korean(reply.Content) is { } ko && ReadingParser.HasHangul(ko) ? facts with { StoryKo = ko } : facts;
+        return ReadingParser.Korean(reply.Content) is { } ko && ReadingParser.IsKorean(ko) ? facts with { StoryKo = ko } : facts;
     }
 
     /// <summary>전제 후보를 세 온도로 받는다. 같은 문장은 하나로, 고칠 수 없는 금지어가 있는 것은 버린다.</summary>
@@ -702,7 +702,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
     {
         if (string.IsNullOrWhiteSpace(en)) return "";
         var reply = await AskAsync(KoreanAsk(en), ct).ConfigureAwait(false);
-        return ReadingParser.Korean(reply.Content) is { } ko && ReadingParser.HasHangul(ko) ? LineFinish.Ko(ko) : "";
+        return ReadingParser.Korean(reply.Content) is { } ko && ReadingParser.IsKorean(ko) ? LineFinish.Ko(ko) : "";
     }
 
     private static ChatAsk KoreanAsk(string en) => new(null, ReadingPrompts.ToKorean(en.Trim()), null, 0.2, KoreanTokens(en));

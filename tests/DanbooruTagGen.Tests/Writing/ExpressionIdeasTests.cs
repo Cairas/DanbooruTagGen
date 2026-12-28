@@ -147,6 +147,44 @@ public class ExpressionIdeasTests
         Assert.True(chat.Asks[1].Temperature < chat.Asks[0].Temperature);
     }
 
+    private static readonly string ChineseLabel = Idea("表情变化", "표정이 바뀌는 순간", "her expression changes", "axis");
+    private static readonly string ChineseRequest = Idea("눈물", "她的眼泪流下来", "tears run down her face", "axis");
+
+    [Fact]
+    public void Parse_DropsIdeasNotInKorean()
+    {
+        var ideas = ExpressionIdeas.Parse(Ideas(Sweat, ChineseLabel, ChineseRequest), Array.Empty<string>(), out int dropped, out int notKorean);
+        Assert.Equal(["땀과 열기"], ideas!.Select(i => i.Label));
+        Assert.Equal(2, dropped);
+        Assert.Equal(2, notKorean);
+    }
+
+    [Fact]
+    public void Prompt_AsksForHangulOnly() =>
+        Assert.Contains("Korean (Hangul only - never Chinese characters, never Chinese or Japanese)", ExpressionIdeas.Prompt(Ctx, Array.Empty<string>(), 5));
+
+    [Fact]
+    public async Task IdeasAsync_AsksAgainOnceWhenAllCameInChinese()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Ideas(ChineseLabel, ChineseRequest)), ScriptedChat.Ok(Ideas(Sweat)));
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, CancellationToken.None);
+        Assert.Single(result.Ideas);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.Contains("Your last answer was not in Korean", chat.Asks[1].User);
+        Assert.DoesNotContain("Your last answer was not in Korean", chat.Asks[0].User);
+    }
+
+    [Fact]
+    public async Task IdeasAsync_TwiceChinese_CountsThemWithoutFailing()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Ideas(ChineseLabel)), ScriptedChat.Ok(Ideas(ChineseRequest)), ScriptedChat.Ok(Ideas(Sweat)));
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, CancellationToken.None);
+        Assert.Empty(result.Ideas);
+        Assert.Equal(WriterFailure.None, result.Failure);
+        Assert.True(result.NotKorean > 0);
+        Assert.Equal(2, chat.Asks.Count);
+    }
+
     [Fact]
     public async Task IdeasAsync_TwiceUnreadable_SaysSo()
     {

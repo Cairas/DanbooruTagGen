@@ -110,6 +110,23 @@ internal static partial class Checks
             string.Join(" / ", Find<TextBlock>(broken).Select(t => t.Text)));
         broken.Close();
 
+        // 모델이 중국어로 답한 제안은 빼고, 몇 개 뺐는지 한국어로 알린다
+        var chinese = new IdeasHost(withBundle: true);
+        chinese.Replies.Enqueue(new(new IdeasResult([], 2, WriterFailure.None) { NotKorean = 2 }, null));
+        chinese.Replies.Enqueue(new(new IdeasResult([newIdea], 3, WriterFailure.None) { NotKorean = 1 }, null));
+        var foreign = OffScreen(new IdeasWindow((shown, ct) => chinese.IdeasAsync(shown, ct)), 620, 520);
+        await Do("중국어로 온 제안 창", foreign.Show, foreign);
+        await Do("제안 받기(모두 중국어)", () => Task.CompletedTask, foreign, () => foreign.Pending.IsCompleted && chinese.Asked.Count > 0);
+        Expect("모두 중국어면 뺐다고 · 다시 제안 안내", foreign.Shown.Count == 0
+            && Find<TextBlock>(foreign).Any(t => t.Text.StartsWith(IdeasWindow.AllForeignText, StringComparison.Ordinal) && t.Text.Contains(IdeasWindow.AgainText, StringComparison.Ordinal)),
+            string.Join(" / ", Find<TextBlock>(foreign).Select(t => t.Text)));
+        await Do("다시 제안(하나는 중국어)", () => Click(Find<Button>(foreign).First(b => Equals(b.Content, IdeasWindow.AgainText))), foreign,
+            () => foreign.Pending.IsCompleted && chinese.Asked.Count == 2);
+        Expect("중국어로 온 수와 다른 까닭으로 뺀 수를 따로 알림", foreign.Shown.SequenceEqual([newIdea])
+            && Find<TextBlock>(foreign).Any(t => t.Text.Contains("한국어가 아닌 말(중국어 등)로 온 1개", StringComparison.Ordinal) && t.Text.Contains(" 2개는 이미 있는 이름", StringComparison.Ordinal)),
+            string.Join(" / ", Find<TextBlock>(foreign).Select(t => t.Text)));
+        foreign.Close();
+
         var writer = OffScreen(new SentenceWriterWindow(host, new WriteToNewAxis()), 800, 680);
         await Do("문장 만들기 열기", writer.Show, writer);
         Expect("[표현 제안…] 버튼", Find<Button>(writer).Any(b => Equals(b.Content, "표현 제안…") && b.IsEnabled));

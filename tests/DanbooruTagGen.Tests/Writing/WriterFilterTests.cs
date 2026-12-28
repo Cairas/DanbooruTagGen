@@ -9,6 +9,14 @@ public class WriterFilterTests
     private static (WriterCandidate? Kept, DropReason? Reason) Check(string en, string ko = "여자", params string[] against) =>
         WriterFilter.Check(new WriterCandidate(en, ko), against.Length == 0 ? None : against);
 
+    [Fact]
+    public void ChineseKo_IsDroppedButTheSentenceStays()
+    {
+        var (kept, reason) = Check("A woman kneels on the floor.", "一个女人跪在地上");
+        Assert.Null(reason);
+        Assert.Equal("", kept!.Ko);
+    }
+
     [Theory]
     [InlineData("I'm sorry, but I can't create that content.")]
     [InlineData("As an AI, I cannot write explicit material")]

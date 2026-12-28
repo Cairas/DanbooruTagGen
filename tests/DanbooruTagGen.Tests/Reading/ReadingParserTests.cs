@@ -4,6 +4,27 @@ namespace DanbooruTagGen.Tests.Reading;
 
 public class ReadingParserTests
 {
+    // 한국어여야 할 답에 한자 · 가나가 섞이면 받지 않는다(설계 2026-12-29 AF — Qwen이 중국어로 답하기도 한다)
+    [Theory]
+    [InlineData("그녀는 침대에 누워 있다", true)]
+    [InlineData("그녀는 LED 불빛 아래 서 있다", true)]
+    [InlineData("그녀는 床에 누워 있다", false)]
+    [InlineData("彼女はベッドに", false)]
+    [InlineData("她躺在床上", false)]
+    [InlineData("a woman lies on a bed", false)]
+    [InlineData("", false)]
+    public void IsKorean_RejectsHanAndKana(string text, bool korean) => Assert.Equal(korean, ReadingParser.IsKorean(text));
+
+    [Fact]
+    public void Line_DropsChineseMeaning()
+    {
+        var line = ReadingParser.Line("""{"nude_or_sex":true,"line":"A woman lies on a bed.","line_ko":"一个女人躺在床上"}""");
+        Assert.Equal("A woman lies on a bed.", line!.En);
+        Assert.Equal("", line.Ko);
+        Assert.Equal("", ReadingParser.Picture("""{"line":"A woman lies on a bed.","line_ko":"她躺在床上"}""")!.Ko);
+        Assert.Equal("침대에 누운 여자", ReadingParser.Line("""{"nude_or_sex":true,"line":"A woman lies on a bed.","line_ko":"침대에 누운 여자"}""")!.Ko);
+    }
+
     [Fact]
     public void Page_ParsesAllFields()
     {

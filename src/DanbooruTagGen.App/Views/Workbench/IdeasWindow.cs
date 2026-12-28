@@ -14,6 +14,7 @@ namespace DanbooruTagGen.App.Views.Workbench;
 public sealed class IdeasWindow : Window
 {
     internal const string AgainText = "다시 제안";
+    internal const string AllForeignText = "제안이 한국어가 아닌 말(중국어 등)로 와서 모두 뺐습니다.";
     internal const string UseText = "이걸로";
     internal const string OlderText = "앞서 받은 제안";
 
@@ -145,8 +146,11 @@ public sealed class IdeasWindow : Window
     {
         if (call.Value is not { } result) return call.Error ?? "제안을 받지 못했습니다.";
         if (result.Failure != WriterFailure.None) return "모델의 답을 읽지 못했습니다 — [다시 제안]을 눌러 보세요.";
-        string dropped = result.Dropped > 0 ? $" {result.Dropped}개는 이미 있는 이름이거나 생김새 · 나이 낱말이 들어 뺐습니다." : "";
-        if (result.Ideas.Count == 0) return "보일 제안이 없습니다." + dropped + " [다시 제안]을 눌러 보세요.";
+        int other = Math.Max(0, result.Dropped - result.NotKorean);
+        string dropped = (other > 0 ? $" {other}개는 이미 있는 이름이거나 생김새 · 나이 낱말이 들어 뺐습니다." : "")
+            + (result.NotKorean > 0 && result.Ideas.Count > 0 ? $" 한국어가 아닌 말(중국어 등)로 온 {result.NotKorean}개는 뺐습니다." : "");
+        if (result.Ideas.Count == 0)
+            return (result.NotKorean > 0 ? AllForeignText : "보일 제안이 없습니다.") + dropped + $" [{AgainText}]을 눌러 보세요.";
         var older = _list.Children.OfType<UIElement>().Where(e => !ReferenceEquals(e, _olderNote)).ToList();
         _list.Children.Clear();
         foreach (var idea in result.Ideas)

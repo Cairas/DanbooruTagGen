@@ -257,10 +257,16 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
         for (int calls = 0; calls < 2; calls++)
         {
             var reply = await AskAsync(system, prompt, temp, TokensFor(size), schema, ct);
-            if (ExpressionIdeas.Parse(reply.Content, existingLabels, out int dropped) is { } ideas)
+            if (ExpressionIdeas.Parse(reply.Content, existingLabels, out int dropped, out int notKorean) is { } ideas)
             {
-                if (dropped > 0) Log($"ideas dropped {dropped}");
-                return new IdeasResult(ideas, dropped, WriterFailure.None);
+                if (dropped > 0) Log($"ideas dropped {dropped} (not Korean {notKorean})");
+                // 모두 한국어가 아니었으면(중국어로 답함) 한 번만 더 묻는다(설계 2026-12-29 AF)
+                if (ideas.Count == 0 && notKorean > 0 && calls == 0)
+                {
+                    prompt += "\n" + ExpressionIdeas.NotKoreanAgain;
+                    continue;
+                }
+                return new IdeasResult(ideas, dropped, WriterFailure.None) { NotKorean = notKorean };
             }
             Log("unreadable ideas");
             system = WriterPrompts.System;
