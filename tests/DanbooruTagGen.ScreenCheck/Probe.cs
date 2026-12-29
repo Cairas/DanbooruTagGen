@@ -13,6 +13,9 @@ internal static class Probe
     /// <summary>느린(또는 바쁜) 컴퓨터일수록 커지는 배수. 정해진 일을 재서 정한다.</summary>
     private static double _slowness = 1;
 
+    /// <summary>시간을 직접 재는 확인이 한도에 곱할 배수(<see cref="CalibrateAsync"/>).</summary>
+    public static double Slowness => _slowness;
+
     private static readonly List<string> Failures = new();
     public static bool Failed => Failures.Count > 0;
 

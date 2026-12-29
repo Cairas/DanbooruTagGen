@@ -117,6 +117,7 @@ internal static partial class Checks
         await PictureCheckAsync(workbench, job);
         await ConceptRequestAsync(workbench);
         await IdeasAsync(workbench);
+        await ClashPrepAsync(workbench);
         await FasterRequestAsync(workbench);
         await ClearReadingsAsync(workbench);
         await PictureStrengthAsync(workbench);

@@ -211,6 +211,72 @@ public sealed partial class WorkbenchViewModel
         return new(WriterDirections.For(target, basis), WriterDirections.Skipped(target, basis));
     }
 
+    /// <summary>후보 옆 표시의 준비물(설계 2026-12-29 AH B). <see cref="Cards"/>: 켜진 장면 카드(레시피 순서)와 기억해 둔 자세 · 장소(없으면 null — 읽을 것).
+    /// <see cref="Candidates"/>: 후보마다 읽을 조각(빈 글은 읽지 않는다).</summary>
+    internal sealed record ClashPrep(bool ForAxis, bool PoseOwned, IReadOnlyList<(LinePart Scene, SceneLabel? Kept)> Cards,
+        IReadOnlyList<LinePart> Candidates, string RecipeId)
+    {
+        /// <summary>기억이 없는 카드(같은 글은 한 장만).</summary>
+        public IReadOnlyList<LinePart> Unread { get; } = Cards.Where(c => c.Kept is null).Select(c => c.Scene).DistinctBy(s => s.Text).ToList();
+
+        /// <summary>읽을 후보(빈 글 · 같은 글은 빼고).</summary>
+        public IReadOnlyList<LinePart> CandidatesToRead { get; } = Candidates.Where(c => c.Text.Length > 0).Distinct().ToList();
+
+        /// <summary>모델에게 읽힐 것: 기억이 없는 카드, 그다음 후보.</summary>
+        public IReadOnlyList<LinePart> ToRead => [.. Unread, .. CandidatesToRead];
+    }
+
+    private const string CandidateWhere = "후보";
+
+    /// <summary>기억이 없는 카드를 한 번에 읽는 수 — 묶음마다 기억해 두어, 수백 장 도중에 멈추거나 모델이 꺼져도 읽은 만큼은 남는다.</summary>
+    internal const int ClashCardChunk = 40;
+
+    /// <summary>후보 옆 표시 준비(화면 스레드). 축 · 새 축 · 공용 풀 자리는 켜진 장면 카드와, 어느 자리든 켜진 자세 · 체위 축(쓰는 축 자신은 빼고)과 견준다.
+    /// 견줄 것이 없으면(전제, 카드 자리인데 자세 축이 없음, 카드도 자세 축도 없음) null — 모델을 부르지 않는다.</summary>
+    internal ClashPrep? PrepareClash(WriterTarget target, IReadOnlyList<string> candidates)
+    {
+        if (target is WriteToPremise || candidates.All(c => c.Length == 0)) return null;
+        bool forAxis = target is WriteToAxis or WriteToNewAxis or WriteToPool;
+        var ctx = Context;
+        var visual = WorkbenchWarnings.VisualElsewhere(Document.Recipe, ctx, (target as WriteToAxis)?.Axis);
+        bool poseOwned = (visual & (Elsewhere.Pose | Elsewhere.Position)) != 0;
+        var cards = new List<(LinePart, SceneLabel?)>();
+        if (forAxis)
+        {
+            var kept = Document.Meta.SceneLabels;
+            foreach (var scene in CoherenceCheck.Plan(Document.Recipe, ctx.PoolsById, []).Scenes)
+                cards.Add((scene, kept.TryGetValue(scene.Text, out var label) ? label : null));
+        }
+        if (!poseOwned && cards.Count == 0) return null;
+        return new ClashPrep(forAxis, poseOwned, cards, candidates.Select(c => new LinePart(CandidateWhere, c)).ToList(), Document.Recipe.Id);
+    }
+
+    /// <summary>처음 읽은 카드를 카드의 자세 · 장소 표시와 같은 곳에 기억한다(화면 스레드, 편집 기록 없음 — 같은 컨셉일 때만). 읽은 카드 수.</summary>
+    internal int KeepClashCards(ClashPrep prep, SceneReading read)
+    {
+        var readCards = prep.Unread.Where(read.Labels.ContainsKey).ToDictionary(s => s, s => read.Labels[s]);
+        if (readCards.Count > 0 && Document.Recipe.Id == prep.RecipeId) KeepSceneLabels(readCards);
+        return readCards.Count;
+    }
+
+    /// <summary>읽은 것으로 후보마다 표시를 매긴다(화면 스레드). 처음 읽은 카드는 기억한다(<see cref="KeepClashCards"/>).</summary>
+    internal ClashNotes FinishClash(ClashPrep prep, SceneReading read)
+    {
+        int readCards = KeepClashCards(prep, read);
+        var readByText = prep.Unread.Where(read.Labels.ContainsKey).ToDictionary(s => s.Text, s => read.Labels[s], StringComparer.Ordinal);
+        var known = prep.Cards
+            .Select(c => (c.Scene.Where, Label: c.Kept ?? readByText.GetValueOrDefault(c.Scene.Text)))
+            .Where(c => c.Label is not null).Select(c => (c.Where, c.Label!)).ToList();
+        var notes = prep.Candidates
+            .Select(c => c.Text.Length > 0 && read.Labels.TryGetValue(c, out var label) ? CandidateClash.Note(label, known, prep.ForAxis, prep.PoseOwned) : null)
+            .ToList();
+        var asked = prep.CandidatesToRead;
+        int marked = notes.Count(n => n is not null);
+        int unreadCards = prep.Unread.Count - readCards;
+        WriterLog.Append($"clash marked {marked}/{asked.Count}, cards known {known.Count}/{prep.Cards.Count} (read {readCards}/{prep.Unread.Count}), pose axis {(prep.PoseOwned ? "on" : "off")}");
+        return new ClashNotes(notes, CandidateClash.Summary(asked.Count, marked, unreadCards, asked.Count(c => !read.Labels.ContainsKey(c))));
+    }
+
     /// <summary>상태 줄·기록에 쓰는 자리 이름.</summary>
     private string PlaceOf(WriterTarget target) => target switch
     {
@@ -260,6 +326,28 @@ public sealed partial class WorkbenchViewModel
         }
 
         public WriterDirectionPlan DirectionsFor(WriterTarget target) => owner.DirectionsFor(target);
+
+        public async Task<WriterCall<ClashNotes>> ClashNotesAsync(WriterTarget target, IReadOnlyList<string> candidates, IProgress<string>? status, CancellationToken ct)
+        {
+            if (owner.PrepareClash(target, candidates) is not { } prep) return new(null, null);
+            WriterLog.Append($"clash {owner.PlaceOf(target)}: candidates={candidates.Count} cards={prep.Cards.Count} unread={prep.Unread.Count}");
+            var calls = new ModelCalls(owner._llm, session, () => owner._writerWindow ?? owner.OwnerWindow, "문장 만들기");
+            var labels = new Dictionary<LinePart, SceneLabel>();
+            int total = prep.ToRead.Count, at = 0;
+            // 카드는 묶음마다 읽고 바로 기억한다, 후보는 맨 끝에 한 번
+            foreach (var part in prep.Unread.Chunk(ClashCardChunk).Append([.. prep.CandidatesToRead]))
+            {
+                if (part.Length == 0) continue;
+                int from = at;
+                var call = await calls.RunAsync((chat, token) =>
+                    CoherenceCheck.ReadScenesAsync(chat, part, status, token, s => WriterLog.Append("clash " + s), "장면 자세 읽는 중", from, total), ct);
+                if (call.Value is not { } read) return new(null, call.Error);   // 앞 묶음에서 읽은 카드는 이미 기억했다
+                foreach (var (scene, label) in read.Labels) labels[scene] = label;
+                owner.KeepClashCards(prep, read);
+                at += part.Length;
+            }
+            return new(owner.FinishClash(prep, new SceneReading(labels, new Dictionary<LinePart, string>(), 0)), null);
+        }
 
         public async Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct)
         {

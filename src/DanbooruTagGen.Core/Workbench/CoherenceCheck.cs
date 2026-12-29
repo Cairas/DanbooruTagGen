@@ -36,6 +36,10 @@ public sealed record Clash(LinePart Scene, LinePart Option, string Why, ClashKin
 /// <summary>모델이 읽은 장면의 큰 자세(<see cref="CoherenceCheck.Postures"/> 중 하나 또는 none)와 장소(또는 none).</summary>
 public sealed record SceneLabel(string Posture, string Place);
 
+/// <summary>장면 읽기(<see cref="CoherenceCheck.ReadScenesAsync"/>)의 결과. <see cref="Labels"/>: 읽은 조각마다 자세 · 장소,
+/// <see cref="PoseWords"/>: 자세가 정해진 조각의 근거 문구, <see cref="Unread"/>: 답을 읽지 못한 조각 수.</summary>
+public sealed record SceneReading(IReadOnlyDictionary<LinePart, SceneLabel> Labels, IReadOnlyDictionary<LinePart, string> PoseWords, int Unread);
+
 /// <summary><see cref="Checked"/>: 답을 읽은 짝 수. <see cref="Unread"/>: 읽지 못한 답 수(장면 읽기 · 후보 질문).
 /// <see cref="Skipped"/>: 괜찮다고 해 두어 묻지 않은 짝 수. <see cref="Labels"/>: 읽은 장면마다 자세 · 장소(<see cref="SameScenes"/>가 쓴다).</summary>
 public sealed record CoherenceResult(IReadOnlyList<Clash> Clashes, int Checked, int Unread, int Skipped)
@@ -261,22 +265,7 @@ public static class CoherenceCheck
     {
         var questions = Questions(plan, ok);
         int skipped = plan.Pairs - questions.Sum(q => q.Options.Count);
-        var scenes = plan.Scenes.Distinct().ToList();
-        int unread = 0;
-
-        var sceneAsks = scenes.Select(sc => new ChatAsk(null, ScenePrompt(sc), null, 0, SceneTokens, SceneSchema)).ToList();
-        var sceneReplies = await AskAllAsync(chat, sceneAsks, "장면 읽는 중", "scene", status, log, ct).ConfigureAwait(false);
-        var labels = new Dictionary<LinePart, SceneLabel>();
-        var poseWords = new Dictionary<LinePart, string>();
-        for (int i = 0; i < scenes.Count; i++)
-        {
-            if (Label(scenes[i], sceneReplies[i].Content, out var words) is { } label)
-            {
-                labels[scenes[i]] = label;
-                if (words.Length > 0 && Stated(label.Posture)) poseWords[scenes[i]] = words;
-            }
-            else unread++;
-        }
+        var (labels, poseWords, unread) = await ReadScenesAsync(chat, plan.Scenes, status, ct, log).ConfigureAwait(false);
 
         var asks = questions.Select(q => new ChatAsk(null, Prompt(plan.Background, q.Scene, labels.GetValueOrDefault(q.Scene), q.Options),
             null, Temperature, ReplyTokens, Schema)).ToList();
@@ -302,6 +291,31 @@ public static class CoherenceCheck
             }
         }
         return new CoherenceResult(clashes, checkedPairs, unread, skipped) { Labels = labels, PoseWords = poseWords };
+    }
+
+    /// <summary>조각마다(같은 조각은 한 번) 큰 자세 · 장소를 읽는다(<see cref="ScenePrompt"/>). 옮겨 적은 근거 문구가 글에 없으면 자세는 none.
+    /// [어긋난 조합 찾기]와 문장 만들기의 후보 표시(설계 2026-12-29 AH)가 함께 쓴다 — 카드든 후보든 같은 질문이라 서로 견줄 수 있다.</summary>
+    /// <param name="doing">상태 줄에 끝난 수와 함께 보일 말.</param>
+    /// <param name="offset">나눠 읽을 때 앞 묶음까지 읽은 수 — 상태 줄 숫자가 전체(<paramref name="total"/>)로 이어진다.</param>
+    public static async Task<SceneReading> ReadScenesAsync(ILlmChat chat, IReadOnlyList<LinePart> scenes, IProgress<string>? status, CancellationToken ct,
+        Action<string>? log = null, string doing = "장면 읽는 중", int offset = 0, int? total = null)
+    {
+        var distinct = scenes.Distinct().ToList();
+        var asks = distinct.Select(sc => new ChatAsk(null, ScenePrompt(sc), null, 0, SceneTokens, SceneSchema)).ToList();
+        var replies = await AskAllAsync(chat, asks, doing, "scene", status, log, ct, offset, total).ConfigureAwait(false);
+        var labels = new Dictionary<LinePart, SceneLabel>();
+        var poseWords = new Dictionary<LinePart, string>();
+        int unread = 0;
+        for (int i = 0; i < distinct.Count; i++)
+        {
+            if (Label(distinct[i], replies[i].Content, out var words) is { } label)
+            {
+                labels[distinct[i]] = label;
+                if (words.Length > 0 && Stated(label.Posture)) poseWords[distinct[i]] = words;
+            }
+            else unread++;
+        }
+        return new SceneReading(labels, poseWords, unread);
     }
 
     /// <summary>둘 다 정해진 큰 자세(<see cref="Postures"/>)이고 서로 다른가. 모델이 적은 두 낱말을 견줄 뿐이다 —
@@ -363,17 +377,17 @@ public static class CoherenceCheck
 
     /// <summary>요청들을 한꺼번에 묻고 답을 같은 순서로 돌려준다. 상태에는 끝난 수를, 기록에는 요청 번호를 붙여 남긴다(동시에 섞여 쓰이므로).</summary>
     private static async Task<ChatReply[]> AskAllAsync(ILlmChat chat, IReadOnlyList<ChatAsk> asks, string doing, string kind,
-        IProgress<string>? status, Action<string>? log, CancellationToken ct)
+        IProgress<string>? status, Action<string>? log, CancellationToken ct, int offset = 0, int? total = null)
     {
         var gate = new object();
-        int done = 0;
-        if (asks.Count > 0) status?.Report($"{doing} 0/{asks.Count}");
+        int done = offset, all = total ?? offset + asks.Count;
+        if (asks.Count > 0) status?.Report($"{doing} {done}/{all}");
         return await ChatParallel.MapAsync(asks, ChatParallel.Degree(asks), async (ask, i, token) =>
         {
             log?.Invoke($"{kind} {i + 1}/{asks.Count}\n{ask.User}");
             var reply = await chat.AskAsync(ask, token).ConfigureAwait(false);
             log?.Invoke($"reply {kind} {i + 1}/{asks.Count} finish={reply.FinishReason}\n{reply.Content}");
-            lock (gate) status?.Report($"{doing} {++done}/{asks.Count}");   // 잠가서 보고 순서가 숫자 순서와 같게
+            lock (gate) status?.Report($"{doing} {++done}/{all}");   // 잠가서 보고 순서가 숫자 순서와 같게
             return reply;
         }, ct).ConfigureAwait(false);
     }

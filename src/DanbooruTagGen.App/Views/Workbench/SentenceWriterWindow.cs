@@ -49,6 +49,11 @@ public interface ISentenceWriterHost
 
     /// <summary>[여러 방향으로]의 방향과 컨셉 바탕 때문에 뺀 방향(설계 2026-12-29 AG). 기본: 빼지 않는다.</summary>
     WriterDirectionPlan DirectionsFor(WriterTarget target) => new(WriterDirections.For(target), []);
+
+    /// <summary>후보 옆 표시(설계 2026-12-29 AH B): 후보마다 장면 카드 · 켜진 자세 축과 부딪히는 자세 · 장소 한 줄(<see cref="CandidateClash"/>).
+    /// 견줄 것이 없으면 Value도 Error도 null(창은 아무 말도 하지 않는다). 기본: 보지 않는다.</summary>
+    Task<WriterCall<ClashNotes>> ClashNotesAsync(WriterTarget target, IReadOnlyList<string> candidates, IProgress<string>? status, CancellationToken ct) =>
+        Task.FromResult(new WriterCall<ClashNotes>(null, null));
 }
 
 /// <summary>말로 문장 만들기(설계: 후보 여러 개 + 한 줄 다듬기). 요청 한 줄 → 후보(영어 + 한국어 뜻) → 덜 맞는 것은 [다듬기],
@@ -136,6 +141,11 @@ public sealed class SentenceWriterWindow : Window
         /// <summary>덜어 낸 생김새 · 살펴볼 말(<see cref="WriterReport.Note"/>) — 거르지 않고 보여 준다. 없으면 접는다.</summary>
         public TextBlock IssueNote { get; } = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SaddleBrown, FontSize = 11,
             Margin = new Thickness(0, 3, 0, 0), Visibility = Visibility.Collapsed };
+        /// <summary>장면 카드 · 켜진 자세 축과 부딪히는 자세 · 장소(설계 2026-12-29 AH B). 그 글에 매긴 표시만 보인다 — 손으로 고치면 접힌다. 없으면 접는다.</summary>
+        public TextBlock ClashNote { get; } = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SaddleBrown, FontSize = 11,
+            Margin = new Thickness(0, 3, 0, 0), Visibility = Visibility.Collapsed };
+        /// <summary>글(정리한 것)마다 받은 표시 — ↶로 그 글에 돌아가면 다시 보인다. null = 견주었고 부딪히는 것 없음.</summary>
+        public Dictionary<string, string?> Clashes { get; } = new(StringComparer.Ordinal);
         public TextBox Instruction { get; } = new() { MinWidth = 200, ToolTip = "예: 카메라를 보게 / 더 노골적으로 / 배경을 숲으로 (한국어로)" };
         public DockPanel RefineBox { get; } = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0) };
         public Button Refine { get; } = MakeButton("다듬기");
@@ -549,6 +559,7 @@ public sealed class SentenceWriterWindow : Window
             bool many = !spread && count > WriterBulk.ChunkSize;
             _status.Text = many ? $"0/{count} 받는 중…" : "후보를 만드는 중…";
             int got = 0;
+            var added = new List<Row>();
             var result = await _host.CandidatesAsync(request, target, ShowConcept, spread, shown, count, banned, part =>
             {
                 if (_closed || part.Candidates.Count == 0) return;
@@ -559,7 +570,7 @@ public sealed class SentenceWriterWindow : Window
                         foreach (var row in _rows.Where(r => r.Use.IsChecked != true).ToList()) RemoveRow(row);
                         ShowRepeats([], [], []);   // 지운 후보에서 나온 낱말이다
                     }
-                    foreach (var candidate in part.Candidates) AddRow(request, candidate);
+                    foreach (var candidate in part.Candidates) added.Add(AddRow(request, candidate));
                 });
                 got += part.Candidates.Count;
                 if (many) _status.Text = $"{got}/{count} 받는 중… [멈추기]를 눌러도 받은 후보는 남습니다." + Understood(part);
@@ -571,7 +582,45 @@ public sealed class SentenceWriterWindow : Window
             if (batch.Candidates.Count == 0 && result.Stop == WriterBulkStop.Failed) return;
             ShowRepeats(spread ? Array.Empty<WriterRepeat>() : batch.Repeats, spread ? Array.Empty<string>() : _banned.ToList(),
                 spread ? Array.Empty<string>() : _alsoAvoid.ToList());
+            await MarkClashesAsync(target, added, ct);
         });
+    }
+
+    /// <summary>후보 옆 표시를 뒤에 채운다(설계 2026-12-29 AH B) — 후보는 이미 보이고, 표시는 보이기만 한다(거르지 않고 넣기를 막지 않는다).
+    /// 상태 줄은 앞 줄(받은 수 · 걸린 시간)을 두고 다음 줄에 견주는 중 · 결과를 적는다. 멈추면 표시만 빠진다.</summary>
+    private async Task MarkClashesAsync(WriterTarget target, IReadOnlyList<Row> rows, CancellationToken ct)
+    {
+        rows = rows.Where(_rows.Contains).ToList();
+        var texts = rows.Select(r => SentenceGuard.Clean(r.En.Text)).ToList();
+        if (_closed || ct.IsCancellationRequested || rows.Count == 0 || texts.All(t => t.Length == 0)) return;   // [멈추기]로 받기를 끊었으면 견주지도 않는다
+        var before = _status.Text;
+        bool done = false;
+        _status.Text = before + Environment.NewLine + "장면과 견주는 중…";
+        // 진행 알림은 나중에 도착할 수 있다 — 끝난 뒤에는 결과 줄을 덮지 않게
+        var progress = new Progress<string>(s => { if (!done && !_closed) _status.Text = before + Environment.NewLine + s; });
+        try
+        {
+            var call = await _host.ClashNotesAsync(target, texts, progress, ct);
+            done = true;
+            if (_closed) return;
+            if (call.Value is not { } notes)
+            {
+                _status.Text = call.Error is { } error ? before + Environment.NewLine + "장면과 견주지 못했습니다 — " + error : before;
+                return;
+            }
+            for (int i = 0; i < rows.Count && i < notes.Notes.Count; i++)
+            {
+                if (texts[i].Length == 0) continue;
+                rows[i].Clashes[texts[i]] = notes.Notes[i];
+                ShowMeaning(rows[i]);
+            }
+            _status.Text = before + Environment.NewLine + notes.Summary;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            done = true;
+            if (!_closed) _status.Text = before + Environment.NewLine + "장면과 견주기를 멈췄습니다 — 후보는 그대로 있습니다.";
+        }
     }
 
     /// <summary>모델이 요청을 어떻게 읽었는지 함께 보인다 — "사후"를 죽은 뒤로 읽은 일이 있었다(실측).</summary>
@@ -631,14 +680,17 @@ public sealed class SentenceWriterWindow : Window
                 _status.Text = call.Error ?? "";
                 return;
             }
+            bool refined = false;
             if (result is { Outcome: RefineOutcome.Changed, Candidate: { } changed } && _rows.Contains(row))   // 꼬리표는 Row가 들고 있다
             {
                 row.Previous.Push(en == row.Model.En ? row.Model : original);   // 그대로였으면 표시(뜻이 같은 문장)도 함께 되돌린다
                 Show(row, changed);
                 InstructionStore?.Used(instruction);   // 고쳤을 때만 최근 말에
                 row.RefineBox.Visibility = Visibility.Collapsed;
+                refined = true;
             }
             _status.Text = WriterReport.Refine(result);
+            if (refined) await MarkClashesAsync(target, [row], ct);   // 다듬은 그 줄만 다시 견준다
         });
     }
 
@@ -788,7 +840,7 @@ public sealed class SentenceWriterWindow : Window
         }
     }
 
-    private void AddRow(string request, WriterCandidate candidate)
+    private Row AddRow(string request, WriterCandidate candidate)
     {
         var row = new Row(request, candidate);
         Show(row, candidate);
@@ -837,6 +889,7 @@ public sealed class SentenceWriterWindow : Window
         body.Children.Add(row.Ko);
         body.Children.Add(row.CloseNote);
         body.Children.Add(row.IssueNote);
+        body.Children.Add(row.ClashNote);
         body.Children.Add(row.RefineBox);
         var side = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
         side.Children.Add(row.Refine);
@@ -852,6 +905,7 @@ public sealed class SentenceWriterWindow : Window
         row.Root.Children.Add(side);
 
         PutRow(row);
+        return row;
     }
 
     private void PutRow(Row row)
@@ -964,6 +1018,10 @@ public sealed class SentenceWriterWindow : Window
         var note = WriterReport.Note(asGiven && row.Model.LooksTrimmed, row.En.Text);
         row.IssueNote.Text = note;
         row.IssueNote.Visibility = note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        // 부딪힘 표시는 그 글에 매긴 것만(손으로 고친 글에는 맞지 않을 수 있다)
+        var clash = row.Clashes.Count > 0 ? row.Clashes.GetValueOrDefault(SentenceGuard.Clean(row.En.Text)) : null;
+        row.ClashNote.Text = clash ?? "";
+        row.ClashNote.Visibility = clash is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static string CloseText(WriterClose close) =>
