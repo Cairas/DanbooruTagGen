@@ -4,6 +4,7 @@ using DanbooruTagGen.Core.Models;
 using DanbooruTagGen.Core.Persistence;
 using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
+using DanbooruTagGen.Core.Workbench.Writing;
 using static DanbooruTagGen.Tests.TagJudgeTests;
 
 namespace DanbooruTagGen.Tests;
@@ -353,7 +354,24 @@ public class WorkbenchEditingTests
         var view = new RandomPoolSlot { Label = "시점", Tags = { "from_side" } };
         var recipe = new Recipe { Slots = { face, view } };
         Assert.Equal(Elsewhere.Expression | Elsewhere.Viewpoint, WorkbenchWarnings.VisualElsewhere(recipe, Ctx()));
-        Assert.Equal(Elsewhere.Viewpoint, WorkbenchWarnings.VisualElsewhere(recipe, Ctx(), except: face));
+        Assert.Equal(Elsewhere.Viewpoint, WorkbenchWarnings.VisualElsewhere(recipe, Ctx(), except: [face]));
+        Assert.Equal(Elsewhere.None, WorkbenchWarnings.VisualElsewhere(recipe, Ctx(), except: [face, view]));
+    }
+
+    // 공용 풀에 쓸 때는 이 컨셉에서 그 풀을 쓰는 축이 "지금 쓰는 축"이다(표정 풀에 표정을 더하는데 표정 칸을 맡았다고 막지 않게)
+    [Fact]
+    public void AxesBeingWritten_TheAxisItself_OrTheAxesUsingThePool()
+    {
+        var pool = new Pool { Id = "p-face" };
+        var face = new RandomPoolSlot { Label = "얼굴", PoolId = "p-face" };
+        var chained = new RandomPoolSlot { Label = "덧붙임", ExtraPoolIds = { "p-face" } };
+        var other = new RandomPoolSlot { Label = "다른 축", Tags = { "from_side" } };
+        var recipe = new Recipe { Slots = { face, chained, other } };
+
+        Assert.Equal([face], ConceptBase.AxesBeingWritten(recipe, new WriteToAxis(face)));
+        Assert.Equal([face, chained], ConceptBase.AxesBeingWritten(recipe, new WriteToPool(pool)));
+        Assert.Empty(ConceptBase.AxesBeingWritten(recipe, new WriteToNewAxis()));
+        Assert.Empty(ConceptBase.AxesBeingWritten(recipe, null));
     }
 
     [Fact]

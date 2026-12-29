@@ -32,6 +32,18 @@ public class CandidateClashTests
         Assert.Null(room);   // [어긋난 조합 찾기]와 같이 한쪽이 다른 쪽을 품으면 같은 장소
     }
 
+    // 모델이 적는 장소는 "on the bed" · "in a dark forest"처럼 앞말이 붙는다 — 떼고 견준다(같은 곳을 다르다고 하지 않게)
+    [Theory]
+    [InlineData("on the bed", "bedroom", false)]
+    [InlineData("in her bedroom", "the bed", false)]
+    [InlineData("in a dark forest", "bedroom", true)]
+    [InlineData("at the beach", "on a sandy beach", false)]
+    public void Axis_PlaceWords_AreComparedWithoutLeadingWords(string candidate, string card, bool marked)
+    {
+        var note = CandidateClash.Note(new SceneLabel(CoherenceCheck.NoPosture, candidate), Cards(("장면 › 침대", new SceneLabel("kneeling", card))), forAxis: true, poseOwned: false);
+        Assert.Equal(marked, note is not null);
+    }
+
     [Fact]
     public void Axis_SamePosture_OrNoPosture_IsNotMarked()
     {

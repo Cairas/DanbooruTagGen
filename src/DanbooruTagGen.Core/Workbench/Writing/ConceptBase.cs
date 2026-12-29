@@ -4,8 +4,8 @@ using DanbooruTagGen.Core.Workbench.Reading;
 namespace DanbooruTagGen.Core.Workbench.Writing;
 
 /// <summary>컨셉 바탕(설계 2026-12-29 AG — 사용자: "그림 ref일 경우는 base 표현이 있을 거고, 처음부터 자연어로 제작할 때 base 표현이 존재하잖아, 그걸 구별해서").
-/// <see cref="Owned"/>: 켜진 축이 맡은 시각 칸과 빼기로 고른 옷 · 소품(<see cref="WorkbenchWarnings.SentenceElsewhere(Recipe, ConceptParts, WorkbenchContext, RandomPoolSlot?)"/>) —
-/// 축에 쓸 때는 그 축 자신을 뺀 것. <see cref="PictureCards"/> · <see cref="WrittenCards"/>: 켜진 카드 중 그림이 이어진 것과 나머지.
+/// <see cref="Owned"/>: 켜진 축이 맡은 시각 칸과 빼기로 고른 옷 · 소품(<see cref="WorkbenchWarnings.SentenceElsewhere(Recipe, ConceptParts, WorkbenchContext, IReadOnlyCollection{RandomPoolSlot}?)"/>) —
+/// 축 · 공용 풀에 쓸 때는 지금 쓰는 축(<see cref="AxesBeingWritten"/>)을 뺀 것. <see cref="PictureCards"/> · <see cref="WrittenCards"/>: 켜진 카드 중 그림이 이어진 것과 나머지.
 /// 문장 만들기 · 고치기 · 표현 제안이 이것을 보고 맡은 칸을 쓰지 않고, 그림 바탕이면 축에 장면이 비워 둔 것만 더한다.</summary>
 public sealed record ConceptBase(Elsewhere Owned, int PictureCards, int WrittenCards)
 {
@@ -28,6 +28,15 @@ public sealed record ConceptBase(Elsewhere Owned, int PictureCards, int WrittenC
         }
         return (pictures, written);
     }
+
+    /// <summary>지금 문장을 쓰는 축 — 맡은 칸에서 뺀다: 축 자리면 그 축, 공용 풀 자리면 이 컨셉에서 그 풀을 쓰는 축(<see cref="RandomPoolSlot.PoolId"/> ·
+    /// <see cref="RandomPoolSlot.ExtraPoolIds"/>) — 표정 축이 쓰는 풀에 표정을 더하는데 표정 칸을 맡았다고 막지 않게. 그 밖의 자리는 없음.</summary>
+    public static IReadOnlyList<RandomPoolSlot> AxesBeingWritten(Recipe recipe, WriterTarget? target) => target switch
+    {
+        WriteToAxis axis => [axis.Axis],
+        WriteToPool pool => recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.PoolId == pool.Pool.Id || s.ExtraPoolIds.Contains(pool.Pool.Id)).ToList(),
+        _ => [],
+    };
 
     /// <summary>[표현 제안…]의 상태 줄에 붙일 한 줄: 무엇을 기준으로 제안했는지. 카드도 맡은 칸도 없으면 빈 문자열.</summary>
     public string Describe()

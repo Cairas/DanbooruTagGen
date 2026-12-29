@@ -29,11 +29,11 @@ public static class WorkbenchWarnings
 
     /// <summary>켜진 변주 축이 맡은 시각 칸(표정·시점·포즈·체위). 장면 문장에는 그 칸의 내용을 쓰지 않게 한다.
     /// 포즈·체위 축은 그림을 넣어도 저절로 생기지 않는다 — 켜져 있으면 사람이 만든 것이다.
-    /// <paramref name="except"/>: 지금 문장을 쓰는 축 — 그 축 자신이 맡은 칸은 빼야 한다(설계 2026-12-29 AG).</summary>
-    public static Elsewhere VisualElsewhere(Recipe recipe, WorkbenchContext ctx, RandomPoolSlot? except = null)
+    /// <paramref name="except"/>: 지금 문장을 쓰는 축(<see cref="Writing.ConceptBase.AxesBeingWritten"/>) — 그 축 자신이 맡은 칸은 빼야 한다(설계 2026-12-29 AG).</summary>
+    public static Elsewhere VisualElsewhere(Recipe recipe, WorkbenchContext ctx, IReadOnlyCollection<RandomPoolSlot>? except = null)
     {
         var result = Elsewhere.None;
-        foreach (var slot in recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.IsEnabled && !ReferenceEquals(s, except)))
+        foreach (var slot in recipe.Slots.OfType<RandomPoolSlot>().Where(s => s.IsEnabled && (except is null || !except.Any(e => ReferenceEquals(e, s)))))
             result |= AxisGroups.MajorityGroup(WildcardGenerator.ResolveCandidates(slot, ctx.PoolsById), ctx.Lookup) switch
             {
                 "표정" => Elsewhere.Expression,
@@ -52,7 +52,7 @@ public static class WorkbenchWarnings
     /// <inheritdoc cref="SentenceElsewhere(Recipe, WorkbenchMeta, WorkbenchContext)"/>
     /// <param name="parts">이미 잡아 둔 옷 · 부가 요소(<see cref="ConceptParts.For"/> — 짐작은 그림을 다 훑는다).</param>
     /// <param name="except">지금 문장을 쓰는 축(<see cref="VisualElsewhere"/>).</param>
-    public static Elsewhere SentenceElsewhere(Recipe recipe, ConceptParts parts, WorkbenchContext ctx, RandomPoolSlot? except = null) =>
+    public static Elsewhere SentenceElsewhere(Recipe recipe, ConceptParts parts, WorkbenchContext ctx, IReadOnlyCollection<RandomPoolSlot>? except = null) =>
         VisualElsewhere(recipe, ctx, except) | parts.Elsewhere;
 
     /// <summary>시각 축(표정·시점·포즈·체위)이 0개인 줄을 만들 수 있으면 경고 문구(기존 제작 규칙: 시각 축은 매 줄 하나).</summary>

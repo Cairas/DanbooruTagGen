@@ -189,13 +189,13 @@ public sealed partial class WorkbenchViewModel
         });
     }
 
-    /// <summary>컨셉 바탕(설계 2026-12-29 AG): 맡은 칸(축 자리면 그 축 자신은 뺀다) · 그림 카드 / 글 카드 수. 화면 스레드에서.
+    /// <summary>컨셉 바탕(설계 2026-12-29 AG): 맡은 칸(축 · 공용 풀 자리면 지금 쓰는 축은 뺀다 — <see cref="ConceptBase.AxesBeingWritten"/>) · 그림 카드 / 글 카드 수. 화면 스레드에서.
     /// <paramref name="now"/>: 여러 줄을 준비할 때 한 번 잡아 둔 값(짐작은 그림을 다 훑는다 — 줄마다 다시 하지 않게).</summary>
     internal ConceptBase BaseFor(WriterTarget? target, PartsNow? now = null)
     {
         var ctx = now?.Ctx ?? Context;
         var parts = now?.Parts ?? ConceptParts.For(Document.Recipe, Document.Meta, ctx);
-        var owned = WorkbenchWarnings.SentenceElsewhere(Document.Recipe, parts, ctx, (target as WriteToAxis)?.Axis);
+        var owned = WorkbenchWarnings.SentenceElsewhere(Document.Recipe, parts, ctx, ConceptBase.AxesBeingWritten(Document.Recipe, target));
         var (pictures, written) = ConceptBase.CountCards(Document.Recipe, Document.Meta);
         return new ConceptBase(owned, pictures, written);
     }
@@ -238,7 +238,7 @@ public sealed partial class WorkbenchViewModel
         if (target is WriteToPremise || candidates.All(c => c.Length == 0)) return null;
         bool forAxis = target is WriteToAxis or WriteToNewAxis or WriteToPool;
         var ctx = Context;
-        var visual = WorkbenchWarnings.VisualElsewhere(Document.Recipe, ctx, (target as WriteToAxis)?.Axis);
+        var visual = WorkbenchWarnings.VisualElsewhere(Document.Recipe, ctx, ConceptBase.AxesBeingWritten(Document.Recipe, target));
         bool poseOwned = (visual & (Elsewhere.Pose | Elsewhere.Position)) != 0;
         var cards = new List<(LinePart, SceneLabel?)>();
         if (forAxis)

@@ -91,6 +91,7 @@ public class WriterPromptsTests
     public void Axis_FromPictures_AddsOnlyWhatScenesLeaveOpen()
     {
         Assert.Contains(PictureNote, Batch(Axis(Elsewhere.None, pictures: 2, written: 1)));
+        Assert.Contains("unless the request asks for them, a sentence here does not state any of them", Batch(Axis(Elsewhere.None, pictures: 2, written: 1)));
         Assert.DoesNotContain(PictureNote, Batch(Axis(Elsewhere.None, pictures: 1, written: 2)));
         Assert.DoesNotContain(PictureNote, Batch(Card(Elsewhere.None, pictures: 2, written: 0)));   // 카드는 제 장면이다
         Assert.Contains(OwnedNote + " the sex position", Batch(Axis(Elsewhere.Position)));
@@ -105,6 +106,10 @@ public class WriterPromptsTests
         Assert.Contains(PictureNote, spread);
         var refine = WriterPrompts.Refine(new WriterCandidate("She trembles", "뜻"), "더 세게", "떨림", Card(Elsewhere.Pose));
         Assert.Contains(OwnedNote + " her body pose", refine);
+        // 다듬기에서 사용자의 말은 "Requested change"다 — 고칠 말이 시킨 자세 · 표정은 막지 않는다
+        Assert.Contains("do not describe them unless the requested change or the original request asks for them", refine);
+        Assert.Contains("unless the requested change or the original request asks for them, a sentence here",
+            WriterPrompts.Refine(new WriterCandidate("She trembles", "뜻"), "다른 자세로", "떨림", Axis(Elsewhere.None, pictures: 2, written: 0)));
     }
 
     [Fact]

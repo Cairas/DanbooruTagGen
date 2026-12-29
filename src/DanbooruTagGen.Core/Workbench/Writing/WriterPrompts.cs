@@ -72,19 +72,24 @@ public static class WriterPrompts
         (Elsewhere.Props, "props, toys and body decorations"),
     ];
 
-    /// <summary>그림 바탕의 축(설계 2026-12-29 AG): 그림에서 온 장면은 자세 · 구도 · 옷 · 장소를 자세히 정한다 — 축은 그것을 말하지 않는다.</summary>
-    private const string PictureScenes =
+    /// <summary>그림 바탕의 축(설계 2026-12-29 AG): 그림에서 온 장면은 자세 · 구도 · 옷 · 장소를 자세히 정한다 — 축은 시키지 않으면 그것을 말하지 않는다.</summary>
+    private static string PictureScenes(string asks) =>
         "Most scenes of this concept come from reference pictures and already describe the body pose, the framing, the clothing and the place in detail; " +
-        "a sentence here must not state any of them and adds only what such a scene leaves open.";
+        $"unless {asks} asks for them, a sentence here does not state any of them and adds only what such a scene leaves open.";
 
-    /// <summary>자리 규칙: 맡은 칸(전제는 옷 · 소품만 — 나머지는 전제 지시가 이미 뺀다), 그림 바탕의 축이면 그림 문구.</summary>
-    private static void AppendBase(StringBuilder sb, WriterContext ctx)
+    private const string RequestAsks = "the request";
+
+    /// <summary>다듬기에서 사용자의 말은 "Requested change"다 — 고칠 말이 시킨 것도 막지 않는다.</summary>
+    private const string ChangeAsks = "the requested change or the original request";
+
+    /// <summary>자리 규칙: 맡은 칸(전제는 옷 · 소품만 — 나머지는 전제 지시가 이미 뺀다), 그림 바탕의 축이면 그림 문구. 모두 <paramref name="asks"/>가 시키면 막지 않는다.</summary>
+    private static void AppendBase(StringBuilder sb, WriterContext ctx, string asks = RequestAsks)
     {
         var owned = ctx.IsPremise ? ctx.Base.Owned & (Elsewhere.Clothing | Elsewhere.Props) : ctx.Base.Owned;
         var parts = OwnedNames(owned);
         if (parts.Count > 0)
-            sb.AppendLine("Other parts of the prompt already choose " + And(parts) + "; do not describe them unless the request asks for them.");
-        if (ctx.ForAxis && ctx.Base.FromPictures) sb.AppendLine(PictureScenes);
+            sb.AppendLine("Other parts of the prompt already choose " + And(parts) + $"; do not describe them unless {asks} asks for them.");
+        if (ctx.ForAxis && ctx.Base.FromPictures) sb.AppendLine(PictureScenes(asks));
     }
 
     /// <summary>맡은 칸의 영어 이름(<see cref="ExpressionIdeas"/>도 쓴다).</summary>
@@ -198,7 +203,7 @@ public static class WriterPrompts
         if (repeated) sb.AppendLine("Your last answer repeated the original sentence unchanged. This time you must apply the change.");
         sb.AppendLine("First write the requested change in plain English in \"change\". Then write the new sentence in \"en\": " +
                       "apply the change fully and keep the other parts of the original. The new sentence must be different from the original.");
-        AppendBase(sb, ctx);
+        AppendBase(sb, ctx, ChangeAsks);
         sb.AppendLine(Rules);
         sb.AppendLine("Reply with JSON only: {\"change\":\"...\",\"en\":\"...\",\"ko\":\"...\"}");
         return sb.ToString();

@@ -28,13 +28,25 @@ public static class CandidateClash
                 parts.Add($"장면 {cards.Count}개 중 {differ.Count}개와 자세가 다름(후보: {CoherenceCheck.PostureKo[posture]} · " +
                           $"예: {differ[0].Where} — {CoherenceCheck.PostureKo[differ[0].Label.Posture]})");
             var away = CoherenceCheck.Stated(place)
-                ? cards.Where(c => CoherenceCheck.Stated(c.Label.Place) && !CoherenceCheck.SamePlace(c.Label.Place, place)).ToList()
+                ? cards.Where(c => CoherenceCheck.Stated(c.Label.Place) && !CoherenceCheck.SamePlace(PlaceCore(c.Label.Place), PlaceCore(place))).ToList()
                 : [];
             if (away.Count > 0)
                 parts.Add($"장면 {cards.Count}개 중 {away.Count}개와 장소가 다름(후보: {place} · 예: {away[0].Where} — {away[0].Label.Place})");
         }
         if (poseOwned && CoherenceCheck.Stated(posture)) parts.Add(PoseOwnedNote);
         return parts.Count > 0 ? string.Join(" / ", parts) : null;
+    }
+
+    private static readonly HashSet<string> LeadingWords = new(StringComparer.OrdinalIgnoreCase)
+        { "in", "on", "at", "inside", "by", "near", "under", "the", "a", "an", "her", "his", "their" };
+
+    /// <summary>장소 말의 앞말(전치사 · 관사 · 소유격)을 뗀 것 — 모델은 "on the bed" · "bedroom"처럼 적어 글자로만 견주면 같은 곳도 다르다고 나온다.</summary>
+    private static string PlaceCore(string place)
+    {
+        var words = place.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        int i = 0;
+        while (i < words.Length - 1 && LeadingWords.Contains(words[i])) i++;
+        return string.Join(' ', words.Skip(i));
     }
 
     /// <summary>상태 줄 한 줄: 견준 후보 수와 표시한 수, 읽지 못해 견주지 않은 카드 · 후보 수.</summary>
