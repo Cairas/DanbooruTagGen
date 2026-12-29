@@ -52,10 +52,18 @@ public static class LlmModels
     public static readonly LlmModelSpec Qwen3Vl4B = new("qwen3-vl-4b", "Qwen3-VL 4B", "Qwen/Qwen3-VL-4B-Instruct-GGUF", "qwen3-vl-4b",
         "Qwen3VL-4B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-4B-Instruct-F16.gguf", 2.50, 0.84, 4400, 4000, []);
 
-    public static IReadOnlyList<LlmModelSpec> Writers { get; } = [Qwen3Vl8B, Qwen35_9B, Qwen3Vl4B];
+    /// <summary>Qwen3.5 9B의 무검열판(사용자 요청 2026-12-30): HauhauCS "Aggressive" — 거절을 없앤 개인 판(공식 아님). 바탕 Qwen/Qwen3.5-9B, Apache-2.0.
+    /// 2026-12-30 기준 이 갈래에서 가장 많이 받은 판(약 120만 회)이고 그림 투영도 같은 저장소에 있다. 바탕과 같은 옵션(생각 끔)과
+    /// 바탕의 어림 필요량을 쓴다(파일 크기가 거의 같다 — 측정하지 않음). 바탕과 따로 받는다(폴더가 다르다).</summary>
+    public static readonly LlmModelSpec Qwen35_9BUncensored = new("qwen3.5-9b-uncensored", "Qwen3.5 9B 무검열", "HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive",
+        "qwen3.5-9b-uncensored", "Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf", "mmproj-Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-BF16.gguf",
+        5.63, 0.92, Qwen35_9B.PageNeedMb, Qwen35_9B.TextNeedMb, Qwen35_9B.Extra);
+
+    /// <summary>글 모델들(문장 분석 창 · 언어 모델 창의 순서). 새 것은 끝에 붙인다 — 앞 것의 차례가 바뀌지 않게.</summary>
+    public static IReadOnlyList<LlmModelSpec> Writers { get; } = [Qwen3Vl8B, Qwen35_9B, Qwen3Vl4B, Qwen35_9BUncensored];
 
     /// <summary>받을 수 있는 모델 모두(언어 모델 창의 순서).</summary>
-    public static IReadOnlyList<LlmModelSpec> All { get; } = [Qwen3Vl8B, Qwen35_9B, Qwen3Vl4B, JoyCaption];
+    public static IReadOnlyList<LlmModelSpec> All { get; } = [Qwen3Vl8B, Qwen35_9B, Qwen3Vl4B, Qwen35_9BUncensored, JoyCaption];
 
     /// <summary>설정의 이름 → 글 모델. 모르는 이름(옛 판 · 손으로 고친 설정)이면 처음부터 쓰던 Qwen3-VL 8B.</summary>
     public static LlmModelSpec WriterOf(string? id) => Writers.FirstOrDefault(w => w.Id == id) ?? Qwen3Vl8B;
