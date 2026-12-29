@@ -55,7 +55,7 @@ internal static partial class Checks
         public WriterInserted Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight) => new("", target);
         public WriterTarget? ChoosePool() => null;
         public string PoolNote(WriteToPool pool) => "";
-        public Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct) =>
+        public Task<WriterCall<IdeasResult>> IdeasAsync(IdeaAsk ask, CancellationToken ct) =>
             Task.FromResult(new WriterCall<IdeasResult>(null, "제안 없음"));
     }
 

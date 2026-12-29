@@ -252,11 +252,12 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
     /// <summary>[표현 제안…]: 컨셉에 더할 표현을 받는다(<see cref="ExpressionIdeas"/>). 못 읽으면(거절 글 포함) 성인 도구 지시를 붙이고
     /// 차게 한 번 더 묻는다. 그래도 못 읽으면 <see cref="WriterFailure.Unreadable"/>.</summary>
     /// <param name="existingLabels">이미 있는 축 · 카드 이름 — 같은 이름의 제안은 뺀다.</param>
+    /// <param name="ask">보인 제안과 의견 칸 글(설계 2026-12-30 AI) — 프롬프트에 싣는다.</param>
     public async Task<IdeasResult> IdeasAsync(WriterContext ctx, IReadOnlyList<string> axisLabels, IReadOnlyCollection<string> existingLabels, int count,
-        CancellationToken ct)
+        IdeaAsk ask, CancellationToken ct)
     {
         int size = Math.Clamp(count, 1, MaxCount);
-        var prompt = ExpressionIdeas.Prompt(ctx, axisLabels, size);
+        var prompt = ExpressionIdeas.Prompt(ctx, axisLabels, size, ask);
         var schema = ExpressionIdeas.Schema(size);
         string? system = null;
         double temp = IdeasTemp;

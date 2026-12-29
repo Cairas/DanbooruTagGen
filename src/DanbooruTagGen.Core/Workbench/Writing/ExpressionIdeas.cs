@@ -13,6 +13,15 @@ public sealed record ExpressionIdea(string Label, string Request, IdeaPlace Plac
 {
     /// <summary>이 컨셉에 왜 맞는지 한국어 한 줄(설계 2026-12-29 AG — 창이 요청 아래 보인다). 없거나 한국어가 아니면 빈 문자열.</summary>
     public string Why { get; init; } = "";
+
+    /// <summary>창이 받은 차례로 붙이는 번호(1부터 — 새 묶음이 위로 와도 바뀌지 않아 의견 칸의 "2번"이 늘 같은 제안이다. 설계 2026-12-30 AI). 0이면 아직 없음.</summary>
+    public int No { get; init; }
+}
+
+/// <summary>[다시 제안]에 함께 주는 것(설계 2026-12-30 AI): 보이는 제안(번호 포함 — 되풀이하지 말라고 알린다)과 의견 칸 글.</summary>
+public sealed record IdeaAsk(IReadOnlyList<ExpressionIdea> Shown, string Feedback)
+{
+    public static IdeaAsk None { get; } = new([], "");
 }
 
 /// <summary>제안 한 번의 결과. <see cref="Dropped"/>: 이미 있는 이름 · 겹침 · 생김새 · 나이 낱말로 뺀 수.
@@ -41,6 +50,12 @@ public static partial class ExpressionIdeas
     /// <summary>까닭 글자 수 상한(창의 한 줄).</summary>
     public const int MaxWhy = 80;
 
+    /// <summary>의견 칸 글자 수 상한.</summary>
+    public const int MaxFeedback = 300;
+
+    /// <summary>프롬프트에 싣는 보인 제안 수 상한: 의견이 번호로 가리킨 것 + 가장 최근 것.</summary>
+    public const int MaxShownInPrompt = 30;
+
     // 한국어 요청 · 이름의 생김새: 문장 거름(StripKo)은 "금발의 여자" 꼴만 보지만, 제안은 짧은 말이라 낱말만 봐도 된다.
     // 맨 "꼬리 · 뿔 · 날개"는 넣지 않는다 — 용의 날개 · 꼬리처럼 상대 쪽 표현이 많다(누구 것인지는 영어 줄을 LookWords가 가린다).
     [GeneratedRegex(@"머리카락|머리칼|머리\s*모양|머리\s*색|헤어|금발|흑발|은발|백발|적발|단발|장발|포니테일|트윈테일|양갈래|눈동자|" +
@@ -52,7 +67,11 @@ public static partial class ExpressionIdeas
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
 
-    public static string Prompt(WriterContext ctx, IReadOnlyList<string> axisLabels, int count)
+    [GeneratedRegex(@"\d+")]
+    private static partial Regex Digits();
+
+    /// <param name="ask">보인 제안과 의견(설계 2026-12-30 AI). 없으면 둘 다 싣지 않는다.</param>
+    public static string Prompt(WriterContext ctx, IReadOnlyList<string> axisLabels, int count, IdeaAsk? ask = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("You help build a concept for an image generator that makes adult artwork. Each prompt of the concept is the premise plus one scene card plus one entry from each variation axis.");
@@ -69,6 +88,7 @@ public static partial class ExpressionIdeas
         sb.AppendLine("Each idea is either \"axis\" (a small visible variation that fits any scene of the concept) or \"card\" (a new scene of the concept: a moment, a place or an act).");
         AppendBase(sb, ctx.Base);
         sb.AppendLine("Spread the ideas over different kinds: " + string.Join(", ", Kinds(ctx.Base)) + ".");
+        AppendAsk(sb, ask ?? IdeaAsk.None);
         sb.AppendLine("Rules: only things that can be seen in a picture; no dialogue, no written text; everyone is an adult (woman, man), never girl or boy, never mention age; " +
                       "never suggest the woman's looks (hair, eye colour, skin colour, body type, animal ears, a tail, horns or wings) - they are chosen separately, " +
                       "but the body of the man or of a creature in the scene may be described; " +
@@ -91,6 +111,38 @@ public static partial class ExpressionIdeas
                           "an axis idea must not change or add any of these and adds only what such scenes leave open; a card idea is a new scene that will be written from words.");
         else if (basis.PictureCards + basis.WrittenCards > 0)
             sb.AppendLine("The scenes of this concept are short sentences written from words, so axis ideas may add details they leave open and card ideas may add new moments, places or acts.");
+    }
+
+    /// <summary>보인 제안(번호 · 이름 · 자리 · 요청)과 의견. 의견은 맡은 칸 · 퍼뜨릴 종류 메모보다 앞서지만 규칙(생김새 · 나이 등)은 넘지 못한다.</summary>
+    private static void AppendAsk(StringBuilder sb, IdeaAsk ask)
+    {
+        var shown = ShownForPrompt(ask);
+        if (shown.Count > 0)
+        {
+            sb.AppendLine("Ideas already suggested, numbered as the user sees them - do not repeat them:");
+            foreach (var idea in shown)
+                sb.AppendLine($"{idea.No}. {idea.Label} ({(idea.Place == IdeaPlace.Card ? "card" : "axis")}) - {idea.Request}");
+        }
+        if (FeedbackOf(ask.Feedback) is { Length: > 0 } feedback)
+            sb.AppendLine($"The user's feedback on these ideas (in Korean; it may refer to ideas by number): \"{feedback.Replace('"', '\'')}\". " +
+                          "Follow it - new ideas may go the same way as the ideas it likes, without repeating them - " +
+                          "even where it differs from the notes above about what is already chosen and which kinds to spread over, but never break the rules below.");
+    }
+
+    /// <summary>실을 보인 제안: 의견이 번호로 가리킨 것 먼저, 남은 자리는 가장 최근 것(번호가 큰 것) — 번호 차례로.</summary>
+    internal static IReadOnlyList<ExpressionIdea> ShownForPrompt(IdeaAsk ask)
+    {
+        var named = Digits().Matches(ask.Feedback ?? "").Select(m => int.TryParse(m.Value, out int n) ? n : -1).ToHashSet();
+        var picked = ask.Shown.Where(i => named.Contains(i.No)).OrderBy(i => i.No).Take(MaxShownInPrompt).ToList();
+        var latest = ask.Shown.Where(i => !named.Contains(i.No)).OrderByDescending(i => i.No).Take(MaxShownInPrompt - picked.Count);
+        return picked.Concat(latest).OrderBy(i => i.No).ToList();
+    }
+
+    /// <summary>의견 칸 글: 줄바꿈 · 겹친 빈칸은 한 칸, <see cref="MaxFeedback"/>자까지.</summary>
+    public static string FeedbackOf(string? feedback)
+    {
+        var text = Spaces().Replace(feedback ?? "", " ").Trim();
+        return text.Length <= MaxFeedback ? text : text[..MaxFeedback];
     }
 
     /// <summary>고루 퍼뜨릴 종류: 맡은 칸 · 그림이 정한 칸(자세 디테일 · 구도)은 뺀다.</summary>

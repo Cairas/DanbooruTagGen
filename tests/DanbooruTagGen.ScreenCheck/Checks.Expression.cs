@@ -32,7 +32,7 @@ internal static partial class Checks
         public WriterInserted Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight) => new("", target);
         public WriterTarget? ChoosePool() => null;
         public string PoolNote(WriteToPool pool) => "";
-        public Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct) =>
+        public Task<WriterCall<IdeasResult>> IdeasAsync(IdeaAsk ask, CancellationToken ct) =>
             Task.FromResult(new WriterCall<IdeasResult>(null, "제안 없음"));
     }
 
@@ -57,7 +57,7 @@ internal static partial class Checks
         public WriterInserted Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight) => _inner.Insert(target, sentences, weight);
         public WriterTarget? ChoosePool() => null;
         public string PoolNote(WriteToPool pool) => "";
-        public Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct) => _inner.IdeasAsync(shown, ct);
+        public Task<WriterCall<IdeasResult>> IdeasAsync(IdeaAsk ask, CancellationToken ct) => _inner.IdeasAsync(ask, ct);
     }
 
     /// <summary>[여러 방향으로]: 축이 맡은 칸 · 그림 장면이 정한 칸을 바꾸는 방향은 빼고, 창이 그 수와 까닭을 보인다(설계 2026-12-29 AG).</summary>

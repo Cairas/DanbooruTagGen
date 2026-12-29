@@ -44,8 +44,9 @@ public interface ISentenceWriterHost
     /// <summary>자리 설명 중 작업대만 아는 것(풀을 쓰는 레시피 수). 없으면 빈 문자열.</summary>
     string PoolNote(WriteToPool pool);
 
-    /// <summary>[표현 제안…]: 이 컨셉에 더할 표현(<see cref="ExpressionIdeas"/>). <paramref name="shown"/>은 이미 보인 제안 이름(빼라고 알린다).</summary>
-    Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct);
+    /// <summary>[표현 제안…]: 이 컨셉에 더할 표현(<see cref="ExpressionIdeas"/>). <paramref name="ask"/>는 이미 보인 제안(번호 포함 — 빼라고 알린다)과
+    /// 의견 칸 글(설계 2026-12-30 AI).</summary>
+    Task<WriterCall<IdeasResult>> IdeasAsync(IdeaAsk ask, CancellationToken ct);
 
     /// <summary>[여러 방향으로]의 방향과 컨셉 바탕 때문에 뺀 방향(설계 2026-12-29 AG). 기본: 빼지 않는다.</summary>
     WriterDirectionPlan DirectionsFor(WriterTarget target) => new(WriterDirections.For(target), []);
@@ -108,6 +109,8 @@ public sealed class SentenceWriterWindow : Window
     /// <summary>[표현 제안…]에서 고른 요청과 그 제안 이름 — 그 요청으로 새 축 · 새 카드에 넣으면 이름이 된다(요청을 고쳐 쓰면 요청으로 짓는다).</summary>
     private readonly Dictionary<string, string> _ideaNames = new(StringComparer.Ordinal);
     private List<ExpressionIdea> _keptIdeas = [];
+    private string _ideaFeedback = "";
+    private int _ideaNext = 1;
     private readonly Button _ideas;
     private readonly TextBlock _count = new() { Foreground = Brushes.Gray, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
     private readonly StackPanel _list = new();
@@ -338,10 +341,19 @@ public sealed class SentenceWriterWindow : Window
         if (!_closed && window.Chosen is { } idea) UseIdea(idea);
     }
 
-    internal IdeasWindow NewIdeasWindow() => new((shown, ct) => _host.IdeasAsync(shown, ct), _keptIdeas) { IsModelOn = () => _host.IsModelOn, ModelReadyAt = () => _host.ModelReadyAt };
+    internal IdeasWindow NewIdeasWindow() => new((ask, ct) => _host.IdeasAsync(ask, ct), _keptIdeas, _ideaFeedback, _ideaNext)
+        { IsModelOn = () => _host.IsModelOn, ModelReadyAt = () => _host.ModelReadyAt };
 
-    /// <summary>제안 창이 닫힌 뒤: 보인 제안 중 고르지 않은 것을 기억한다(다음에 열면 모델 없이 바로).</summary>
-    internal void AfterIdeas(IdeasWindow window) => _keptIdeas = window.Shown.Where(i => !Equals(i, window.Chosen)).ToList();
+    /// <summary>제안 창이 닫힌 뒤: 보인 제안 중 고르지 않은 것(번호째) · 의견 칸 글 · 다음 번호를 기억한다(다음에 열면 모델 없이 바로).</summary>
+    internal void AfterIdeas(IdeasWindow window)
+    {
+        _keptIdeas = window.Shown.Where(i => !Equals(i, window.Chosen)).ToList();
+        _ideaFeedback = window.Feedback;
+        _ideaNext = window.NextNo;
+    }
+
+    /// <summary>기억한 의견 칸 글(화면 점검용).</summary>
+    internal string IdeaFeedback => _ideaFeedback;
 
     /// <summary>기억한 제안(화면 점검용).</summary>
     internal IReadOnlyList<ExpressionIdea> KeptIdeas => _keptIdeas;

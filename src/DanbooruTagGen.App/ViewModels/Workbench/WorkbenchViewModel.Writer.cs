@@ -349,10 +349,10 @@ public sealed partial class WorkbenchViewModel
             return new(owner.FinishClash(prep, new SceneReading(labels, new Dictionary<LinePart, string>(), 0)), null);
         }
 
-        public async Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct)
+        public async Task<WriterCall<IdeasResult>> IdeasAsync(IdeaAsk ask, CancellationToken ct)
         {
-            var (ctx, axes, labels) = owner.IdeaInputs(shown);
-            var call = await owner.CallWriterAsync(session, (writer, token) => writer.IdeasAsync(ctx, axes, labels, ExpressionIdeas.DefaultCount, token), ct);
+            var (ctx, axes, labels) = owner.IdeaInputs(ask.Shown.Select(i => i.Label).ToList());
+            var call = await owner.CallWriterAsync(session, (writer, token) => writer.IdeasAsync(ctx, axes, labels, ExpressionIdeas.DefaultCount, ask, token), ct);
             // 무엇을 기준으로 제안했는지(설계 2026-12-29 AG) — 창이 상태 줄 끝에 보인다
             return call.Value is { } result ? call with { Value = result with { Basis = ctx.Base.Describe() } } : call;
         }

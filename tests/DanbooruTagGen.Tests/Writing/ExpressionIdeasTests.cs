@@ -129,7 +129,7 @@ public class ExpressionIdeasTests
     public async Task IdeasAsync_ReadsOneReply()
     {
         var chat = new ScriptedChat(ScriptedChat.Ok(Ideas(Sweat, Hoard)));
-        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, new[] { "표정" }, new[] { "표정" }, 5, CancellationToken.None);
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, new[] { "표정" }, new[] { "표정" }, 5, IdeaAsk.None, CancellationToken.None);
         Assert.Equal(WriterFailure.None, result.Failure);
         Assert.Equal(2, result.Ideas.Count);
         var ask = Assert.Single(chat.Asks);
@@ -141,7 +141,7 @@ public class ExpressionIdeasTests
     public async Task IdeasAsync_Unreadable_AsksOnceMoreWithTheAdultNote()
     {
         var chat = new ScriptedChat(ScriptedChat.Ok("I'm sorry, but I can't help with that."), ScriptedChat.Ok(Ideas(Sweat)));
-        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, CancellationToken.None);
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, IdeaAsk.None, CancellationToken.None);
         Assert.Single(result.Ideas);
         Assert.Equal(2, chat.Asks.Count);
         Assert.NotNull(chat.Asks[1].System);
@@ -226,7 +226,7 @@ public class ExpressionIdeasTests
     public async Task IdeasAsync_AsksAgainOnceWhenAllCameInChinese()
     {
         var chat = new ScriptedChat(ScriptedChat.Ok(Ideas(ChineseLabel, ChineseRequest)), ScriptedChat.Ok(Ideas(Sweat)));
-        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, CancellationToken.None);
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, IdeaAsk.None, CancellationToken.None);
         Assert.Single(result.Ideas);
         Assert.Equal(2, chat.Asks.Count);
         Assert.Contains("Your last answer was not in Korean", chat.Asks[1].User);
@@ -237,7 +237,7 @@ public class ExpressionIdeasTests
     public async Task IdeasAsync_TwiceChinese_CountsThemWithoutFailing()
     {
         var chat = new ScriptedChat(ScriptedChat.Ok(Ideas(ChineseLabel)), ScriptedChat.Ok(Ideas(ChineseRequest)), ScriptedChat.Ok(Ideas(Sweat)));
-        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, CancellationToken.None);
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, IdeaAsk.None, CancellationToken.None);
         Assert.Empty(result.Ideas);
         Assert.Equal(WriterFailure.None, result.Failure);
         Assert.True(result.NotKorean > 0);
@@ -248,17 +248,86 @@ public class ExpressionIdeasTests
     public async Task IdeasAsync_TwiceUnreadable_SaysSo()
     {
         var chat = new ScriptedChat(ScriptedChat.Ok("no"), ScriptedChat.Ok("still no"));
-        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, CancellationToken.None);
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, IdeaAsk.None, CancellationToken.None);
         Assert.Empty(result.Ideas);
         Assert.Equal(WriterFailure.Unreadable, result.Failure);
         Assert.Equal(2, chat.Asks.Count);
+    }
+
+    // 의견 칸(설계 2026-12-30 AI): 보인 제안을 번호와 함께 알리고, 의견은 바탕 메모보다 앞선다
+    private static ExpressionIdea Numbered(int no, string label = "") =>
+        new(label.Length > 0 ? label : $"제안{no}", $"요청 {no}번", no % 2 == 0 ? IdeaPlace.Card : IdeaPlace.Axis) { No = no };
+
+    [Fact]
+    public void Prompt_ShownIdeas_AreListedWithTheirNumbers()
+    {
+        var prompt = ExpressionIdeas.Prompt(Ctx, Array.Empty<string>(), 5, new IdeaAsk([Numbered(1, "땀과 열기"), Numbered(2, "보물 더미 위")], ""));
+        Assert.Contains("Ideas already suggested", prompt);
+        Assert.Contains("do not repeat them", prompt);
+        Assert.Contains("1. 땀과 열기 (axis) - 요청 1번", prompt);
+        Assert.Contains("2. 보물 더미 위 (card) - 요청 2번", prompt);
+        Assert.DoesNotContain("feedback", prompt);
+    }
+
+    [Fact]
+    public void Prompt_Feedback_ComesBeforeTheNotesButNotTheRules()
+    {
+        var prompt = ExpressionIdeas.Prompt(Ctx with { Base = new ConceptBase(Elsewhere.Expression, 3, 0) }, Array.Empty<string>(), 5,
+            new IdeaAsk([Numbered(1)], "1번 같은 쪽으로 더, 장소 말고 표정 쪽"));
+        Assert.Contains("The user's feedback", prompt);
+        Assert.Contains("\"1번 같은 쪽으로 더, 장소 말고 표정 쪽\"", prompt);
+        Assert.Contains("even where it differs from the notes above", prompt);
+        Assert.Contains("never break the rules below", prompt);
+        Assert.True(prompt.IndexOf("The user's feedback", StringComparison.Ordinal) < prompt.IndexOf("Rules:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Prompt_NoAsk_HasNeitherLine()
+    {
+        var prompt = ExpressionIdeas.Prompt(Ctx, Array.Empty<string>(), 5, IdeaAsk.None);
+        Assert.Equal(ExpressionIdeas.Prompt(Ctx, Array.Empty<string>(), 5), prompt);
+        Assert.DoesNotContain("Ideas already suggested", prompt);
+        Assert.DoesNotContain("The user's feedback", prompt);
+    }
+
+    [Fact]
+    public void Prompt_ManyShown_KeepsTheNamedNumbersAndTheLatest()
+    {
+        var shown = Enumerable.Range(1, 100).Select(n => Numbered(n)).Reverse().ToList();   // 창처럼 새 것이 위
+        var prompt = ExpressionIdeas.Prompt(Ctx, Array.Empty<string>(), 5, new IdeaAsk(shown, "3번이랑 #50 같은 쪽"));
+        var listed = prompt.Split('\n').Where(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^\d+\. 제안\d+ ")).ToList();
+        Assert.Equal(ExpressionIdeas.MaxShownInPrompt, listed.Count);
+        Assert.StartsWith("3. ", listed[0]);
+        Assert.StartsWith("50. ", listed[1]);
+        Assert.StartsWith("73. ", listed[2]);
+        Assert.StartsWith("100. ", listed[^1]);
+    }
+
+    [Fact]
+    public void Prompt_Feedback_IsOneLineAndCut()
+    {
+        var prompt = ExpressionIdeas.Prompt(Ctx, Array.Empty<string>(), 5, new IdeaAsk([], "첫 줄\n둘째 줄   " + new string('가', 400)));
+        var line = prompt.Split('\n').Single(l => l.Contains("The user's feedback", StringComparison.Ordinal));
+        Assert.Contains("\"첫 줄 둘째 줄 가", line);
+        Assert.Equal(ExpressionIdeas.MaxFeedback, ExpressionIdeas.FeedbackOf("첫 줄\n둘째 줄   " + new string('가', 400)).Length);
+    }
+
+    [Fact]
+    public async Task IdeasAsync_SendsTheShownIdeasAndTheFeedback()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Ideas(Sweat)));
+        await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), ["보물 더미 위"], 5,
+            new IdeaAsk([Numbered(4, "보물 더미 위")], "더 과감하게"), CancellationToken.None);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Contains("4. 보물 더미 위 (card)", ask.User);
+        Assert.Contains("\"더 과감하게\"", ask.User);
     }
 
     [Fact]
     public async Task IdeasAsync_AllDropped_CountsThem()
     {
         var chat = new ScriptedChat(ScriptedChat.Ok(Ideas(Idea("교복", "교복 차림", "a school uniform", "axis"))));
-        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, CancellationToken.None);
+        var result = await new SentenceWriter(chat).IdeasAsync(Ctx, Array.Empty<string>(), Array.Empty<string>(), 5, IdeaAsk.None, CancellationToken.None);
         Assert.Empty(result.Ideas);
         Assert.Equal(1, result.Dropped);
         Assert.Equal(WriterFailure.None, result.Failure);

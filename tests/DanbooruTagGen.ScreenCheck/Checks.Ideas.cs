@@ -1,3 +1,5 @@
+using System.Windows;
+using System.Windows.Input;
 using DanbooruTagGen.App.ViewModels.Workbench;
 using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Models;
@@ -16,7 +18,7 @@ internal static partial class Checks
     {
         private readonly AlternativeSlot _bundle = new() { Label = "점검 묶음" };
         public Queue<WriterCall<IdeasResult>> Replies { get; } = new();
-        public List<IReadOnlyCollection<string>> Asked { get; } = new();
+        public List<IdeaAsk> Asked { get; } = new();
         public List<WriterTarget> Inserted { get; } = new();
 
         public IReadOnlyList<WriterTargetOption> Targets() => withBundle
@@ -61,9 +63,9 @@ internal static partial class Checks
         public WriterTarget? ChoosePool() => null;
         public string PoolNote(WriteToPool pool) => "";
 
-        public Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct)
+        public Task<WriterCall<IdeasResult>> IdeasAsync(IdeaAsk ask, CancellationToken ct)
         {
-            Asked.Add(shown.ToList());
+            Asked.Add(ask);
             return Task.FromResult(Replies.Count > 0 ? Replies.Dequeue() : new WriterCall<IdeasResult>(null, "제안 없음"));
         }
     }
@@ -71,6 +73,8 @@ internal static partial class Checks
     /// <summary>제안 창: 이름 · 자리 · 요청과 뺀 수, [다시 제안]은 보인 이름을 빼라고 알리고 못 읽으면 한국어 한 줄(보인 제안은 그대로),
     /// [이걸로]면 그 제안으로 닫힘. 문장 만들기: 고른 제안이 자리 · 요청이 되고, 넣으면 제안 이름의 새 카드 · 새 축(요청을 고치면 요청으로 지음),
     /// 묶음이 없으면 새 변주 축으로 알림. 작업대: 제안에 줄 축 이름 · 뺄 이름.</summary>
+    private static string LabelsOf(IEnumerable<ExpressionIdea> ideas) => string.Join("/", ideas.Select(i => $"{i.No}.{i.Label}"));
+
     private static async Task IdeasAsync(WorkbenchViewModel workbench)
     {
         Section("표현 제안");
@@ -84,10 +88,12 @@ internal static partial class Checks
         var newIdea = new ExpressionIdea("거친 숨", "숨이 거칠어지고 입김이 보이게", IdeaPlace.Axis);
         host.Replies.Enqueue(new(new IdeasResult([newIdea], 0, WriterFailure.None), null));
 
-        var ideas = OffScreen(new IdeasWindow((shown, ct) => host.IdeasAsync(shown, ct)), 620, 520);
+        var ideas = OffScreen(new IdeasWindow((ask, ct) => host.IdeasAsync(ask, ct)), 620, 520);
         await Do("제안 창 열기", ideas.Show, ideas);
         await Do("제안 받기", () => Task.CompletedTask, ideas, () => ideas.Pending.IsCompleted && host.Asked.Count > 0);
-        Expect("제안 둘 · 자리 표시 · 요청", ideas.Shown.SequenceEqual([axisIdea, cardIdea])
+        Expect("처음엔 보인 제안 · 의견 없이 묻기", host.Asked[0].Shown.Count == 0 && host.Asked[0].Feedback.Length == 0);
+        Expect("제안 둘(받은 차례 번호) · 자리 표시 · 요청", LabelsOf(ideas.Shown) == "1.땀과 열기/2.보물 더미 위"
+            && Find<TextBlock>(ideas).Count(t => t.Text is "1." or "2.") == 2
             && Find<TextBlock>(ideas).Count(t => t.Text == IdeasWindow.PlaceText(IdeaPlace.Card)) == 1 && Find<TextBlock>(ideas).Any(t => t.Text == "보물 더미 위")
             && Find<TextBlock>(ideas).Any(t => t.Text == axisIdea.Request), string.Join(" / ", Find<TextBlock>(ideas).Select(t => t.Text)));
         Expect("뺀 수 · 걸린 시간을 알림", Find<TextBlock>(ideas).Any(t => t.Text.StartsWith("제안 2개", StringComparison.Ordinal) && t.Text.Contains("1개는 이미 있는 이름", StringComparison.Ordinal)
@@ -96,17 +102,27 @@ internal static partial class Checks
         Expect("무엇을 기준으로 제안했는지 상태 줄에", basis.StartsWith("그림에서 온 장면 3장", StringComparison.Ordinal)
             && Find<TextBlock>(ideas).Any(t => t.Text.StartsWith("제안 2개", StringComparison.Ordinal) && t.Text.EndsWith(basis, StringComparison.Ordinal)), basis);
         var again = Find<Button>(ideas).First(b => Equals(b.Content, IdeasWindow.AgainText));
+        // 의견 칸(설계 2026-12-30 AI): 쓴 말과 보인 제안(번호째)을 같이 보내고, 칸의 글은 남는다
+        const string feedback = "1번 같은 쪽으로 더";
+        var box = Find<TextBox>(ideas).Single(t => t.MaxLength == ExpressionIdeas.MaxFeedback);
+        await Do("의견 쓰기", () => box.Text = feedback, ideas);
         await Do("다시 제안", () => Click(again), ideas, () => ideas.Pending.IsCompleted && host.Asked.Count == 2);
-        Expect("보인 이름을 빼라고 알림", host.Asked.Count == 2 && host.Asked[1].Contains("땀과 열기") && host.Asked[1].Contains("보물 더미 위"));
+        Expect("보인 제안(번호째)과 의견을 같이 알림", host.Asked.Count == 2 && LabelsOf(host.Asked[1].Shown) == "1.땀과 열기/2.보물 더미 위"
+            && host.Asked[1].Feedback == feedback, host.Asked.Count == 2 ? LabelsOf(host.Asked[1].Shown) + " | " + host.Asked[1].Feedback : "");
         Expect("못 읽으면 한국어 한 줄 · 보인 제안은 그대로", ideas.Shown.Count == 2
             && Find<TextBlock>(ideas).Any(t => t.Text.StartsWith("모델의 답을 읽지 못했습니다", StringComparison.Ordinal)));
-        await Do("다시 제안(새 제안)", () => Click(again), ideas, () => ideas.Pending.IsCompleted && host.Asked.Count == 3);
-        Expect("새 제안은 위 · 앞서 받은 제안은 아래에 남음", ideas.Shown.SequenceEqual([newIdea, axisIdea, cardIdea])
-            && Find<TextBlock>(ideas).Count(t => t.Text.StartsWith(IdeasWindow.OlderText, StringComparison.Ordinal)) == 1,
-            string.Join(" / ", ideas.Shown.Select(i => i.Label)));
-        var useCard = Find<Button>(ideas).First(b => Equals(b.Content, IdeasWindow.UseText) && ReferenceEquals(b.Tag, cardIdea));
+        await Do("의견 칸에서 Enter(새 제안)", () =>
+        {
+            box.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(box)!, 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            return Task.CompletedTask;
+        }, ideas, () => ideas.Pending.IsCompleted && host.Asked.Count == 3);
+        Expect("새 제안은 다음 번호로 위 · 앞서 받은 제안은 번호 그대로 아래에", LabelsOf(ideas.Shown) == "3.거친 숨/1.땀과 열기/2.보물 더미 위"
+            && Find<TextBlock>(ideas).Count(t => t.Text.StartsWith(IdeasWindow.OlderText, StringComparison.Ordinal)) == 1, LabelsOf(ideas.Shown));
+        Expect("의견 칸의 글은 남고 · 보냈다고 알림", box.Text == feedback && host.Asked[2].Feedback == feedback
+            && Find<TextBlock>(ideas).Any(t => t.Text.StartsWith("제안 1개", StringComparison.Ordinal) && t.Text.Contains(IdeasWindow.FeedbackSentText, StringComparison.Ordinal)));
+        var useCard = Find<Button>(ideas).First(b => Equals(b.Content, IdeasWindow.UseText) && b.Tag is ExpressionIdea { Label: "보물 더미 위" });
         await Do("[이걸로] — 새 장면", () => Click(useCard), _window);
-        Expect("고른 제안으로 닫힘", ideas.Chosen == cardIdea && !ideas.IsVisible);
+        Expect("고른 제안으로 닫힘", ideas.Chosen is { Label: "보물 더미 위", No: 2 } && !ideas.IsVisible);
 
         var broken = OffScreen(new IdeasWindow((_, _) => Task.FromException<WriterCall<IdeasResult>>(new InvalidOperationException("점검 오류"))), 620, 520);
         await Do("오류 나는 제안 창", broken.Show, broken);
@@ -120,7 +136,7 @@ internal static partial class Checks
         var chinese = new IdeasHost(withBundle: true);
         chinese.Replies.Enqueue(new(new IdeasResult([], 2, WriterFailure.None) { NotKorean = 2 }, null));
         chinese.Replies.Enqueue(new(new IdeasResult([newIdea], 3, WriterFailure.None) { NotKorean = 1 }, null));
-        var foreign = OffScreen(new IdeasWindow((shown, ct) => chinese.IdeasAsync(shown, ct)), 620, 520);
+        var foreign = OffScreen(new IdeasWindow((ask, ct) => chinese.IdeasAsync(ask, ct)), 620, 520);
         await Do("중국어로 온 제안 창", foreign.Show, foreign);
         await Do("제안 받기(모두 중국어)", () => Task.CompletedTask, foreign, () => foreign.Pending.IsCompleted && chinese.Asked.Count > 0);
         Expect("모두 중국어면 뺐다고 · 다시 제안 안내", foreign.Shown.Count == 0
@@ -128,7 +144,7 @@ internal static partial class Checks
             string.Join(" / ", Find<TextBlock>(foreign).Select(t => t.Text)));
         await Do("다시 제안(하나는 중국어)", () => Click(Find<Button>(foreign).First(b => Equals(b.Content, IdeasWindow.AgainText))), foreign,
             () => foreign.Pending.IsCompleted && chinese.Asked.Count == 2);
-        Expect("중국어로 온 수와 다른 까닭으로 뺀 수를 따로 알림", foreign.Shown.SequenceEqual([newIdea])
+        Expect("중국어로 온 수와 다른 까닭으로 뺀 수를 따로 알림", LabelsOf(foreign.Shown) == "1.거친 숨"
             && Find<TextBlock>(foreign).Any(t => t.Text.Contains("한국어가 아닌 말(중국어 등)로 온 1개", StringComparison.Ordinal) && t.Text.Contains(" 2개는 이미 있는 이름", StringComparison.Ordinal)),
             string.Join(" / ", Find<TextBlock>(foreign).Select(t => t.Text)));
         foreign.Close();
@@ -158,25 +174,38 @@ internal static partial class Checks
 
         // 받은 제안은 글쓰기 창이 기억한다 — 다시 열면 고른 것을 뺀 나머지를 모델 없이 바로, [다시 제안]이면 그것도 빼고 새로.
         await Do("앞의 제안 창(보물 더미 위를 고름)을 기억", () => writer.AfterIdeas(ideas), writer);
-        Expect("고른 것은 빼고 기억", writer.KeptIdeas.SequenceEqual([newIdea, axisIdea]), string.Join(" / ", writer.KeptIdeas.Select(i => i.Label)));
+        Expect("고른 것은 빼고 번호째 기억 · 의견도 기억", LabelsOf(writer.KeptIdeas) == "3.거친 숨/1.땀과 열기" && writer.IdeaFeedback == feedback, LabelsOf(writer.KeptIdeas));
         int asked = host.Asked.Count;
         var reopened = OffScreen(writer.NewIdeasWindow(), 620, 520);
         await Do("제안 창 다시 열기", reopened.Show, reopened);
-        Expect("다시 열면 남은 제안을 바로(모델에 묻지 않음)", host.Asked.Count == asked && reopened.Shown.SequenceEqual([newIdea, axisIdea])
-            && Find<TextBlock>(reopened).Any(t => t.Text.StartsWith("앞서 받은 제안 2개", StringComparison.Ordinal)),
+        Expect("다시 열면 남은 제안을 바로(모델에 묻지 않음) · 번호 · 의견 그대로", host.Asked.Count == asked && LabelsOf(reopened.Shown) == "3.거친 숨/1.땀과 열기"
+            && reopened.Feedback == feedback && Find<TextBlock>(reopened).Any(t => t.Text.StartsWith("앞서 받은 제안 2개", StringComparison.Ordinal)),
             string.Join(" / ", Find<TextBlock>(reopened).Select(t => t.Text).Take(4)));
         var fresh = new ExpressionIdea("젖은 시트", "시트가 땀으로 젖어 몸에 붙게", IdeaPlace.Axis);
         host.Replies.Enqueue(new(new IdeasResult([fresh], 0, WriterFailure.None), null));
         host.ModelOn = false;
         await Do("다시 제안(기억한 것 빼고)", () => Click(Find<Button>(reopened).First(b => Equals(b.Content, IdeasWindow.AgainText))), reopened,
             () => reopened.Pending.IsCompleted && host.Asked.Count == asked + 1);
-        Expect("기억한 이름도 빼라고 알림 · 새 것은 위", host.Asked[^1].Contains("거친 숨") && host.Asked[^1].Contains("땀과 열기")
-            && reopened.Shown.SequenceEqual([fresh, newIdea, axisIdea]), string.Join(" / ", reopened.Shown.Select(i => i.Label)));
+        Expect("기억한 제안도 빼라고 · 의견도 같이 · 새 것은 다음 번호로 위", LabelsOf(host.Asked[^1].Shown) == "3.거친 숨/1.땀과 열기" && host.Asked[^1].Feedback == feedback
+            && LabelsOf(reopened.Shown) == "4.젖은 시트/3.거친 숨/1.땀과 열기", LabelsOf(reopened.Shown));
         Expect("모델이 꺼져 있었으면 켜기 포함이라고", Find<TextBlock>(reopened).Any(t => t.Text.Contains("(모델 켜기 포함)", StringComparison.Ordinal)));
         host.ModelOn = true;
         reopened.Close();
         writer.AfterIdeas(reopened);
-        Expect("닫아도 받은 것은 기억", writer.KeptIdeas.SequenceEqual([fresh, newIdea, axisIdea]));
+        Expect("닫아도 받은 것은 기억", LabelsOf(writer.KeptIdeas) == "4.젖은 시트/3.거친 숨/1.땀과 열기");
+        // 가장 큰 번호를 골라 닫아도 그 번호는 다시 쓰지 않는다(남은 의견의 "4번"이 다른 제안이 되지 않게)
+        var top = OffScreen(writer.NewIdeasWindow(), 620, 520);
+        await Do("제안 창 다시 열기(4번을 고름)", top.Show, top);
+        await Do("[이걸로] — 4번", () => Click(Find<Button>(top).First(b => Equals(b.Content, IdeasWindow.UseText) && b.Tag is ExpressionIdea { No: 4 })), _window);
+        writer.AfterIdeas(top);
+        var after = new ExpressionIdea("흐트러진 시트", "시트가 흐트러지게", IdeaPlace.Axis);
+        host.Replies.Enqueue(new(new IdeasResult([after], 0, WriterFailure.None), null));
+        var next = OffScreen(writer.NewIdeasWindow(), 620, 520);
+        await Do("제안 창 다시 열기(4번 없이)", next.Show, next);
+        await Do("다시 제안(다음 번호)", () => Click(Find<Button>(next).First(b => Equals(b.Content, IdeasWindow.AgainText))), next,
+            () => next.Pending.IsCompleted && host.Replies.Count == 0);
+        Expect("고른 4번은 다시 쓰지 않고 5번부터", LabelsOf(next.Shown) == "5.흐트러진 시트/3.거친 숨/1.땀과 열기", LabelsOf(next.Shown));
+        next.Close();
         writer.Close();
 
         var lone = OffScreen(new SentenceWriterWindow(new IdeasHost(withBundle: false), new WriteToNewAxis()), 800, 680);
