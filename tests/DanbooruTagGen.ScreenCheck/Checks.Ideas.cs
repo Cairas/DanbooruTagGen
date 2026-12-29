@@ -1,6 +1,7 @@
 using DanbooruTagGen.App.ViewModels.Workbench;
 using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 using static DanbooruTagGen.ScreenCheck.Probe;
@@ -195,14 +196,15 @@ internal static partial class Checks
         Expect("맥락은 컨셉 전체", ctx.ShowConcept && ctx.Existing.Contains("she smiles softly at the viewer"), string.Join(" | ", ctx.Existing.TakeLast(3)));
         var (pictures, written) = ConceptBase.CountCards(recipe, workbench.Document.Meta);
         Expect("제안에 컨셉 바탕(그림 카드 · 글 카드 수)", ctx.Base.PictureCards == pictures && ctx.Base.WrittenCards == written, $"{ctx.Base}");
-        var before = workbench.BaseFor(null).Owned;
-        var face = new RandomPoolSlot { Label = "점검 표정 축", Tags = { "smile", "blush", "crying" } };
-        recipe.Slots.Add(face);
-        workbench.Commit("점검 표정 축");
-        Expect("표정 축이 켜지면 제안 · 카드 쪽은 표정을 맡은 칸으로", workbench.IdeaInputs([]).Ctx.Base.Owned.HasFlag(Core.Workbench.Reading.Elsewhere.Expression)
-            && workbench.BaseFor(new WriteToNewCard(new AlternativeSlot())).Owned.HasFlag(Core.Workbench.Reading.Elsewhere.Expression));
-        Expect("그 표정 축 자신에 쓸 때는 그 축을 맡은 칸에서 뺌", workbench.BaseFor(new WriteToAxis(face)).Owned == before, $"{before} → {workbench.BaseFor(new WriteToAxis(face)).Owned}");
-        await Do("점검 표정 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
+        // 축 갈래(표정 등)는 태그 사전의 갈래 별칭으로 정해져 이 점검의 사전(태그 파일 하나)에는 없다 — 단위 시험이 본다.
+        // 여기서는 사전 없이 맡은 칸이 되는 옷 고르기로 작업대가 바탕을 싣는지 본다.
+        var settings = workbench.Document.Meta.Settings;
+        workbench.Document.Meta.Settings = settings with { Parts = new ConceptParts(PartUse.Leave, PartUse.Picture) };
+        var clothing = Core.Workbench.Reading.Elsewhere.Clothing;
+        Expect("옷을 빼기로 고르면 제안 · 새 카드 · 축 모두 옷을 맡은 칸으로", workbench.IdeaInputs([]).Ctx.Base.Owned.HasFlag(clothing)
+            && workbench.BaseFor(new WriteToNewCard(new AlternativeSlot())).Owned.HasFlag(clothing)
+            && workbench.BaseFor(new WriteToAxis(recipe.Slots.OfType<RandomPoolSlot>().Last())).Owned.HasFlag(clothing));
+        workbench.Document.Meta.Settings = settings;
         Expect("툴바 명령", workbench.SuggestIdeasCommand.CanExecute(null));
         await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
     }

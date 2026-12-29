@@ -110,7 +110,9 @@ public sealed class IdeasWindow : Window
         {
             var call = await _fetch(_shown.ToList(), cts.Token);
             if (cts.IsCancellationRequested) return;
-            _status.Text = Show(call) + " " + WriterReport.Took(watch.Elapsed, started, WriterReport.Warm(asked, ModelReadyAt?.Invoke()));
+            // 무엇을 기준으로 제안했는지(설계 2026-12-29 AG)는 걸린 시간 뒤 제 줄에
+            _status.Text = Show(call) + " " + WriterReport.Took(watch.Elapsed, started, WriterReport.Warm(asked, ModelReadyAt?.Invoke()))
+                           + (call.Value is { Basis.Length: > 0 } got ? Environment.NewLine + got.Basis : "");
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -167,8 +169,7 @@ public sealed class IdeasWindow : Window
                 _list.Children.Add(row);
             }
         }
-        return $"제안 {result.Ideas.Count}개 — 하나를 고르세요.{dropped}" + (older.Count > 0 ? " 앞서 받은 제안은 아래에 있습니다." : "")
-               + (result.Basis.Length > 0 ? Environment.NewLine + result.Basis : "");
+        return $"제안 {result.Ideas.Count}개 — 하나를 고르세요.{dropped}" + (older.Count > 0 ? " 앞서 받은 제안은 아래에 있습니다." : "");
     }
 
     private Border RowOf(ExpressionIdea idea)
