@@ -46,6 +46,9 @@ public interface ISentenceWriterHost
 
     /// <summary>[표현 제안…]: 이 컨셉에 더할 표현(<see cref="ExpressionIdeas"/>). <paramref name="shown"/>은 이미 보인 제안 이름(빼라고 알린다).</summary>
     Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct);
+
+    /// <summary>[여러 방향으로]의 방향과 컨셉 바탕 때문에 뺀 방향(설계 2026-12-29 AG). 기본: 빼지 않는다.</summary>
+    WriterDirectionPlan DirectionsFor(WriterTarget target) => new(WriterDirections.For(target), []);
 }
 
 /// <summary>말로 문장 만들기(설계: 후보 여러 개 + 한 줄 다듬기). 요청 한 줄 → 후보(영어 + 한국어 뜻) → 덜 맞는 것은 [다듬기],
@@ -409,13 +412,16 @@ public sealed class SentenceWriterWindow : Window
         ShowCountOrDirections();
     }
 
-    /// <summary>여러 방향으로가 켜져 있으면 방향마다 하나라 개수 칸 대신 "방향 N개"를 보인다.</summary>
+    /// <summary>여러 방향으로가 켜져 있으면 방향마다 하나라 개수 칸 대신 "방향 N개"를 보인다. 컨셉 바탕 때문에 뺀 방향이 있으면
+    /// 그 수를 함께 적고 마우스를 올리면 무엇을 왜 뺐는지 보인다(설계 2026-12-29 AG).</summary>
     private void ShowCountOrDirections()
     {
-        var directions = Spread && SelectedTarget is { } target ? WriterDirections.For(target) : null;
+        var plan = Spread && SelectedTarget is { } target ? _host.DirectionsFor(target) : null;
+        var directions = plan?.Directions;
         _countBox.Visibility = directions is null ? Visibility.Visible : Visibility.Collapsed;
         _spreadCount.Visibility = directions is null ? Visibility.Collapsed : Visibility.Visible;
-        _spreadCount.Text = directions is null ? "" : $"방향 {directions.Count}개";
+        _spreadCount.Text = directions is null ? "" : $"방향 {directions.Count}개" + (plan!.Skipped.Count > 0 ? $"(뺀 것 {plan.Skipped.Count}개)" : "");
+        _spreadCount.ToolTip = plan is { Skipped.Count: > 0 } ? plan.Note : null;
     }
 
     /// <summary>개수 칸을 지금 개수로 다시 채운다(목록 밖 값도 보이게).</summary>
@@ -560,7 +566,8 @@ public sealed class SentenceWriterWindow : Window
             }, ct);
             if (_closed) return;
             var batch = result.Batch;
-            _status.Text = WriterReport.Bulk(result, count) + " " + WriterReport.Took(watch.Elapsed, started, WriterReport.Warm(asked, _host.ModelReadyAt)) + Understood(batch);
+            _status.Text = WriterReport.Bulk(result, count) + " " + WriterReport.Took(watch.Elapsed, started, WriterReport.Warm(asked, _host.ModelReadyAt)) + Understood(batch)
+                           + (spread && _host.DirectionsFor(target).Note is { Length: > 0 } skipped ? Environment.NewLine + skipped : "");
             if (batch.Candidates.Count == 0 && result.Stop == WriterBulkStop.Failed) return;
             ShowRepeats(spread ? Array.Empty<WriterRepeat>() : batch.Repeats, spread ? Array.Empty<string>() : _banned.ToList(),
                 spread ? Array.Empty<string>() : _alsoAvoid.ToList());

@@ -99,15 +99,20 @@ public sealed partial class WorkbenchViewModel
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct)
         {
             var (target, request, most) = RefineTarget(row);
-            return owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: true, most, ct);
+            return owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: true, most, ct, NowOnce);
         }
 
         /// <summary>[고른 줄 고치기]가 함께 보낼 말로 고치기 하나(설계 2026-12-26 H) — 답은 <see cref="RefineAsync"/>와 같다.</summary>
         public PreparedFix PrepareRefine(FixRowViewModel row, string instruction)
         {
             var (target, request, most) = RefineTarget(row);
-            return owner.PrepareRefineLine(target, row, instruction, request, stripLooks: true, most);
+            return owner.PrepareRefineLine(target, row, instruction, request, stripLooks: true, most, NowOnce);
         }
+
+        /// <summary>이 창의 말로 고치기가 함께 쓰는 지금 값(컨셉 바탕 — 줄마다 그림을 다시 훑지 않게). 창이 열린 동안 컨셉의 축 · 옷 고르기는 바뀌지 않는다.</summary>
+        private PartsNow NowOnce => _now ??= owner.Now();
+
+        private PartsNow? _now;
 
         /// <summary>말로 고치기의 맥락(전제 줄이면 전제, 카드에 이어진 그림이면 그 카드) · 묻는 것 · 낱말 한도.</summary>
         private (WriterTarget Target, string Request, int MostWords) RefineTarget(FixRowViewModel row)
@@ -456,18 +461,20 @@ public sealed partial class WorkbenchViewModel
     /// <summary>말로 고치기 공통: 문장 만들기의 다듬기(<paramref name="target"/>의 맥락으로). 그림에서 나온 문장이면(<paramref name="stripLooks"/>)
     /// 분석과 같은 거름(<see cref="LineFinish"/> — 생김새를 뺀다), 아니면 가중치 문법을 깨는 글자와 못 쓰는 낱말만 고친다.
     /// <paramref name="maxWords"/>: 고친 글이 이보다 길면 버린다(장면 문장 · 전제는 카드 문장보다 길다).</summary>
+    /// <param name="now">여러 줄을 준비할 때 한 번 잡아 둔 값(컨셉 바탕의 짐작 — <see cref="BaseFor"/>).</param>
     private async Task<FixReply> RefineLineAsync(FixSession session, WriterTarget target, FixRowViewModel row, string instruction, string request, bool stripLooks,
-        int maxWords, CancellationToken ct)
+        int maxWords, CancellationToken ct, PartsNow? now = null)
     {
-        var prepared = PrepareRefineLine(target, row, instruction, request, stripLooks, maxWords);
+        var prepared = PrepareRefineLine(target, row, instruction, request, stripLooks, maxWords, now);
         var call = await session.TextAsync(prepared.Run, ct);
         return call.Value ?? FixReply.Failed(call.Error ?? "고치지 못했습니다 — 원래 문장을 둡니다.") with { ModelFailed = true };
     }
 
     /// <summary>말로 고치기 하나를 준비한다(화면 스레드): 맥락 · 원문을 지금 모아 두고, 보내기와 답 다듬기는 받은 대화 통로로(다른 스레드에서도).</summary>
-    private PreparedFix PrepareRefineLine(WriterTarget target, FixRowViewModel row, string instruction, string request, bool stripLooks, int maxWords)
+    private PreparedFix PrepareRefineLine(WriterTarget target, FixRowViewModel row, string instruction, string request, bool stripLooks, int maxWords,
+        PartsNow? now = null)
     {
-        var ctx = WriterContexts.For(Document.Recipe, target, showConcept: true);
+        var ctx = WriterContextFor(target, showConcept: true, now);   // 컨셉 바탕(설계 2026-12-29 AG) — 맡은 칸은 시키지 않으면 쓰지 않는다
         var original = new WriterCandidate(row.En.Trim(), row.Current.Ko);
         return new PreparedFix(SentenceWriter.RefineCost(original, instruction, request, ctx), async (chat, token) =>
             RefineReply(await new SentenceWriter(chat, WriterLog.Append, null).RefineAsync(original, instruction, request, ctx, maxWords, token).ConfigureAwait(false), stripLooks));

@@ -18,7 +18,7 @@ public sealed partial class WorkbenchViewModel
     /// 생김새는 그림이 이어진 카드의 문장에서만 뺀다(사람이 쓴 전제 · 축 문장은 일부러 쓴 것일 수 있다).</summary>
     /// 두 모델을 받아 두었으면 창의 "다시 받을 모델" 칸으로 고른다(<see cref="ChipRetryChoice"/>, 2026-12-29 AF) — 고르지 않으면 첫 창의 방식대로.</summary>
     private sealed class ChipFixHost(WorkbenchViewModel owner, FixSession session, WriterTarget target, string request, int maxWords,
-        PageNote? page, bool linked, bool story, string premise, RewriteWay way, string? imageId, bool hasFile) : IBatchFixHost, IRetryModelHost
+        PageNote? page, bool linked, bool story, string premise, RewriteWay way, string? imageId, bool hasFile, PartsNow? now = null) : IBatchFixHost, IRetryModelHost
     {
         /// <summary>글 모델로 받을 때의 방식 — 첫 창이 JoyCaption만이면 그림도 보기 설정대로.</summary>
         private readonly RewriteWay _writerWay = way == RewriteWay.Direct ? owner.QwenWay : way;
@@ -60,10 +60,10 @@ public sealed partial class WorkbenchViewModel
         public Task<FixReply> KoreanOfAsync(string en, CancellationToken ct) => owner.KoreanOf(session, en, ct);
 
         public Task<FixReply> RefineAsync(FixRowViewModel row, string instruction, CancellationToken ct) =>
-            owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: linked, maxWords, ct);
+            owner.RefineLineAsync(session, target, row, instruction, request, stripLooks: linked, maxWords, ct, now);
 
         public PreparedFix PrepareRefine(FixRowViewModel row, string instruction) =>
-            owner.PrepareRefineLine(target, row, instruction, request, stripLooks: linked, maxWords);
+            owner.PrepareRefineLine(target, row, instruction, request, stripLooks: linked, maxWords, now);
 
         public Task<FixReply> KoreanAsync(FixRowViewModel row, CancellationToken ct) => owner.KoreanOf(session, row.En, ct);
     }
@@ -114,8 +114,9 @@ public sealed partial class WorkbenchViewModel
     internal FixRowViewModel? ChipFixRow(ChipViewModel chip, FixSession session) =>
         chip.CanFix && chip.Location is { } at ? FixRowAt(chip.Raw, at, session) : null;
 
-    /// <summary>그 자리 문장 <paramref name="raw"/>의 고치기 줄(세기를 뺀 본문에서 시작). 문장이 아니거나 자리가 없으면 null.</summary>
-    internal FixRowViewModel? FixRowAt(string raw, TagLocation at, FixSession session)
+    /// <summary>그 자리 문장 <paramref name="raw"/>의 고치기 줄(세기를 뺀 본문에서 시작). 문장이 아니거나 자리가 없으면 null.
+    /// <paramref name="now"/>: 여러 줄을 만들 때 한 번 잡아 둔 값([모두에 요청] — 말로 고치기의 컨셉 바탕이 줄마다 그림을 다시 훑지 않게).</summary>
+    internal FixRowViewModel? FixRowAt(string raw, TagLocation at, FixSession session, PartsNow? now = null)
     {
         if (SentenceStrength.TextOf(raw) is not { } text) return null;
         if (at.SlotIndex < 0 || at.SlotIndex >= Document.Recipe.Slots.Count) return null;
@@ -142,7 +143,7 @@ public sealed partial class WorkbenchViewModel
         var image = link is null ? null : Document.Meta.Images.FirstOrDefault(i => i.Id == link.ImageId);
         PageNote? page = image?.Reading is { Scene.Length: > 0 } reading ? new PageNote(image.Id, image.DisplayName, reading) : null;
         bool hasFile = image?.SourcePath is { } path && System.IO.File.Exists(path);
-        var host = new ChipFixHost(this, session, target, request, maxWords, page, link is not null, story, CurrentPremise(), CurrentRewriteWay, image?.Id, hasFile);
+        var host = new ChipFixHost(this, session, target, request, maxWords, page, link is not null, story, CurrentPremise(), CurrentRewriteWay, image?.Id, hasFile, now);
         var ko = Document.Meta.AutoSentences.FirstOrDefault(a => a.Text == raw)?.Ko ?? "";
         return new FixRowViewModel(new FixVersion(text, ko, FixSource.First), host, _main.FixInstructions, raw);
     }

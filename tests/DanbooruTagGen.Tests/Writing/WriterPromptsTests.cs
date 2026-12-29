@@ -1,3 +1,4 @@
+using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.Tests.Writing;
@@ -36,5 +37,81 @@ public class WriterPromptsTests
         var prompt = WriterPrompts.Batch("유부녀와 이웃 남자", Ctx with { Focus = WriterFocus.Premise }, Array.Empty<string>(), 5);
         Assert.Contains("never the woman's looks", prompt);
         Assert.DoesNotContain("(with their usual look)", prompt);
+    }
+
+    // 컨셉 바탕(설계 2026-12-29 AG): 축이 맡은 칸은 요청이 묻지 않으면 쓰지 않고, 그림 바탕의 축은 장면이 비워 둔 것만
+    private const string OwnedNote = "Other parts of the prompt already choose";
+    private const string PictureNote = "come from reference pictures";
+
+    private static WriterContext Card(Elsewhere owned, int pictures = 0, int written = 1) =>
+        Ctx with { Base = new ConceptBase(owned, pictures, written) };
+
+    private static WriterContext Axis(Elsewhere owned, int pictures = 0, int written = 1) =>
+        Ctx with { Base = new ConceptBase(owned, pictures, written), ForAxis = true };
+
+    private static string Batch(WriterContext ctx) => WriterPrompts.Batch("더 격하게", ctx, Array.Empty<string>(), 5);
+
+    [Fact]
+    public void Card_OwnedParts_AreLeftAlone_UnlessAsked()
+    {
+        var prompt = Batch(Card(Elsewhere.Expression | Elsewhere.Position));
+        Assert.Contains(OwnedNote + " her facial expression and the sex position", prompt);
+        Assert.Contains("do not describe them unless the request asks for them", prompt);
+        Assert.DoesNotContain(OwnedNote, Batch(Card(Elsewhere.None)));
+        Assert.DoesNotContain(OwnedNote, Batch(Ctx));
+    }
+
+    [Fact]
+    public void OwnedNote_NamesClothingAndProps()
+    {
+        var prompt = Batch(Card(Elsewhere.Clothing | Elsewhere.Props | Elsewhere.Viewpoint));
+        Assert.Contains(OwnedNote + " the camera angle and framing, her clothing and accessories and props, toys and body decorations;", prompt);
+    }
+
+    [Fact]
+    public void NewScenes_DifferOnlyInWhatNoAxisChooses()
+    {
+        static string Scenes(Elsewhere owned) => Batch(Card(owned) with { Focus = WriterFocus.Scenes });
+        Assert.Contains("leaves open: pose, place, expression or framing.", Scenes(Elsewhere.None));
+        Assert.Contains("leaves open: place, expression or framing.", Scenes(Elsewhere.Pose));
+        Assert.Contains("leaves open: place, expression or framing.", Scenes(Elsewhere.Position));
+        Assert.Contains("leaves open: pose, place or expression.", Scenes(Elsewhere.Viewpoint));
+        Assert.Contains("leaves open: place or what happens.", Scenes(Elsewhere.Expression | Elsewhere.Viewpoint | Elsewhere.Pose));
+    }
+
+    [Fact]
+    public void Premise_KeepsOnlyClothingAndProps()
+    {
+        static string Premise(Elsewhere owned) => Batch(Card(owned) with { Focus = WriterFocus.Premise });
+        Assert.Contains(OwnedNote + " her clothing and accessories;", Premise(Elsewhere.Clothing | Elsewhere.Expression));
+        Assert.DoesNotContain(OwnedNote, Premise(Elsewhere.Expression | Elsewhere.Pose));   // 전제는 원래 표정 · 자세를 쓰지 않는다
+    }
+
+    [Fact]
+    public void Axis_FromPictures_AddsOnlyWhatScenesLeaveOpen()
+    {
+        Assert.Contains(PictureNote, Batch(Axis(Elsewhere.None, pictures: 2, written: 1)));
+        Assert.DoesNotContain(PictureNote, Batch(Axis(Elsewhere.None, pictures: 1, written: 2)));
+        Assert.DoesNotContain(PictureNote, Batch(Card(Elsewhere.None, pictures: 2, written: 0)));   // 카드는 제 장면이다
+        Assert.Contains(OwnedNote + " the sex position", Batch(Axis(Elsewhere.Position)));
+    }
+
+    [Fact]
+    public void SpreadAndRefine_CarryTheSameNotes()
+    {
+        var axis = Axis(Elsewhere.Expression, pictures: 3, written: 0);
+        var spread = WriterPrompts.Spread("", axis, Array.Empty<string>(), Directions);
+        Assert.Contains(OwnedNote + " her facial expression", spread);
+        Assert.Contains(PictureNote, spread);
+        var refine = WriterPrompts.Refine(new WriterCandidate("She trembles", "뜻"), "더 세게", "떨림", Card(Elsewhere.Pose));
+        Assert.Contains(OwnedNote + " her body pose", refine);
+    }
+
+    [Fact]
+    public void ConceptOff_StillCarriesTheNotes()
+    {
+        var prompt = Batch(Axis(Elsewhere.Viewpoint, pictures: 1, written: 0) with { ShowConcept = false });
+        Assert.Contains(OwnedNote + " the camera angle and framing", prompt);
+        Assert.Contains(PictureNote, prompt);
     }
 }

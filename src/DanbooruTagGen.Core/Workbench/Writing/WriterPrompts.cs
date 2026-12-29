@@ -1,4 +1,5 @@
 using System.Text;
+using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.Core.Workbench.Writing;
 
@@ -46,10 +47,52 @@ public static class WriterPrompts
         "Make them differ from each other only inside the request: a different nuance, intensity or detail of the requested thing. " +
         "Do not add poses, locations, clothing, camera angles or other kinds of content that the request does not ask for.";
 
-    /// <summary>새 장면 카드: 요청한 것은 다 지키고, 요청이 열어 둔 부분에서 다르게.</summary>
-    private const string SceneScope =
-        "Every sentence must keep everything the request asks for. " +
-        "Make them differ from each other only in what the request leaves open: pose, place, expression or framing.";
+    /// <summary>새 장면 카드: 요청한 것은 다 지키고, 요청이 열어 둔 부분에서 다르게. 켜진 축이 고르는 칸(자세 · 표정 · 구도)은
+    /// 다르게 할 것에서 뺀다(설계 2026-12-29 AG — 그 칸을 카드마다 다르게 쓰면 축과 한 줄에서 부딪힌다). 장소는 늘 남는다.</summary>
+    private static string SceneScope(Elsewhere owned)
+    {
+        var open = new List<string>(4);
+        if (!owned.HasFlag(Elsewhere.Pose) && !owned.HasFlag(Elsewhere.Position)) open.Add("pose");
+        open.Add("place");
+        if (!owned.HasFlag(Elsewhere.Expression)) open.Add("expression");
+        if (!owned.HasFlag(Elsewhere.Viewpoint)) open.Add("framing");
+        if (open.Count == 1) open.Add("what happens");
+        return "Every sentence must keep everything the request asks for. " +
+               "Make them differ from each other only in what the request leaves open: " + Or(open) + ".";
+    }
+
+    // 컨셉 바탕(설계 2026-12-29 AG): 다른 곳이 고르는 칸 — 분석 쪽(NoExpression 등)과 같은 뜻이지만 요청이 시킨 것은 막지 않는다.
+    private static readonly (Elsewhere Flag, string En)[] OwnedParts =
+    [
+        (Elsewhere.Expression, "her facial expression"),
+        (Elsewhere.Viewpoint, "the camera angle and framing"),
+        (Elsewhere.Pose, "her body pose"),
+        (Elsewhere.Position, "the sex position"),
+        (Elsewhere.Clothing, "her clothing and accessories"),
+        (Elsewhere.Props, "props, toys and body decorations"),
+    ];
+
+    /// <summary>그림 바탕의 축(설계 2026-12-29 AG): 그림에서 온 장면은 자세 · 구도 · 옷 · 장소를 자세히 정한다 — 축은 그것을 말하지 않는다.</summary>
+    private const string PictureScenes =
+        "Most scenes of this concept come from reference pictures and already describe the body pose, the framing, the clothing and the place in detail; " +
+        "a sentence here must not state any of them and adds only what such a scene leaves open.";
+
+    /// <summary>자리 규칙: 맡은 칸(전제는 옷 · 소품만 — 나머지는 전제 지시가 이미 뺀다), 그림 바탕의 축이면 그림 문구.</summary>
+    private static void AppendBase(StringBuilder sb, WriterContext ctx)
+    {
+        var owned = ctx.IsPremise ? ctx.Base.Owned & (Elsewhere.Clothing | Elsewhere.Props) : ctx.Base.Owned;
+        var parts = OwnedParts.Where(p => owned.HasFlag(p.Flag)).Select(p => p.En).ToList();
+        if (parts.Count > 0)
+            sb.AppendLine("Other parts of the prompt already choose " + And(parts) + "; do not describe them unless the request asks for them.");
+        if (ctx.ForAxis && ctx.Base.FromPictures) sb.AppendLine(PictureScenes);
+    }
+
+    private static string Or(IReadOnlyList<string> items) => Join(items, " or ");
+
+    private static string And(IReadOnlyList<string> items) => Join(items, " and ");
+
+    private static string Join(IReadOnlyList<string> items, string last) =>
+        items.Count <= 1 ? string.Concat(items) : string.Join(", ", items.Take(items.Count - 1)) + last + items[^1];
 
     private const string ConceptOnAdds = "Use the concept to stay consistent, but do not add characters, creatures, places or objects that the request does not ask for.";
     private const string ConceptOffAdds = "Do not add characters, creatures, locations, objects or story details that the request does not mention.";
@@ -87,10 +130,11 @@ public static class WriterPrompts
             WriterFocus.Premise => $"Write {count} different candidate premises that fulfil the request. " + PremiseScope + " " +
                                    "Make them differ from each other in how they set up the characters, their relationship or the situation.",
             WriterFocus.Scenes => $"Write {count} different candidate sentences that fulfil the request" + (ctx.ShowConcept ? " and fit the concept. " : ". ") +
-                                  SceneScope + " " + (ctx.ShowConcept ? ConceptOnAdds : ConceptOffAdds),
+                                  SceneScope(ctx.Base.Owned) + " " + (ctx.ShowConcept ? ConceptOnAdds : ConceptOffAdds),
             _ => $"Write {count} different candidate sentences. " + RequestScope + " " +
                  (ctx.ShowConcept ? "Use the concept only to stay consistent." : ConceptOffAdds),
         });
+        AppendBase(sb, ctx);
         sb.AppendLine(Rules);
         sb.AppendLine("First write in \"understood\" what the request asks for, in one line of plain English.");
         sb.AppendLine($"Reply with JSON only: {{\"understood\":\"...\",\"candidates\":[{{\"en\":\"...\",\"ko\":\"...\"}}]}} with exactly {count} items.");
@@ -123,6 +167,7 @@ public static class WriterPrompts
             : "Do not add characters, creatures, objects or story details that the request or the direction does not call for.");
         sb.AppendLine("Directions:");
         foreach (var d in directions) sb.AppendLine($"- \"{d.Key}\": {d.Instruction}");
+        AppendBase(sb, ctx);
         sb.AppendLine(Rules);
         sb.AppendLine("First write in \"understood\" what the request asks for, in one line of plain English.");
         sb.AppendLine("Reply with JSON only: {\"understood\":\"...\"" +
@@ -150,6 +195,7 @@ public static class WriterPrompts
         if (repeated) sb.AppendLine("Your last answer repeated the original sentence unchanged. This time you must apply the change.");
         sb.AppendLine("First write the requested change in plain English in \"change\". Then write the new sentence in \"en\": " +
                       "apply the change fully and keep the other parts of the original. The new sentence must be different from the original.");
+        AppendBase(sb, ctx);
         sb.AppendLine(Rules);
         sb.AppendLine("Reply with JSON only: {\"change\":\"...\",\"en\":\"...\",\"ko\":\"...\"}");
         return sb.ToString();

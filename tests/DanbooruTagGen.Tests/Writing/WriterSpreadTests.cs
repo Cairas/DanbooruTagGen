@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 
 namespace DanbooruTagGen.Tests.Writing;
@@ -34,6 +35,70 @@ public class WriterSpreadTests
         Assert.Equal("She lies still afterwards", items[2].En);
         Assert.Equal("", items[3].En);              // en 없는 칸
     }
+
+    // 맡은 칸을 바꾸는 방향은 뺀다(설계 2026-12-29 AG) — 그 칸은 축이 고르니 한 줄에서 부딪힌다
+    private static IReadOnlyList<string> Keys(WriterTarget target, Elsewhere owned, int pictures = 0, int written = 1) =>
+        WriterDirections.For(target, new ConceptBase(owned, pictures, written))!.Select(d => d.Key).ToList();
+
+    private static readonly SpreadCard Sibling = new(new AlternativeSlot(), new AlternativeGroup());
+
+    [Theory]
+    [InlineData(Elsewhere.Viewpoint, "camera")]
+    [InlineData(Elsewhere.Expression, "face")]
+    [InlineData(Elsewhere.Pose, "pose_detail")]
+    [InlineData(Elsewhere.Position, "pose_detail")]
+    public void Moment_DropsWhatAnAxisChooses(Elsewhere owned, string key)
+    {
+        Assert.DoesNotContain(key, Keys(new WriteToNewAxis(), owned));
+        Assert.DoesNotContain(key, Keys(Sibling, owned));
+        Assert.Contains("body", Keys(new WriteToNewAxis(), owned));
+    }
+
+    [Fact]
+    public void Neighbors_DropPoseAndReaction_WhenAxesChooseThem()
+    {
+        var bundle = new WriteToNewCard(new AlternativeSlot());
+        Assert.Equal(new[] { "same", "before", "after", "place", "reaction" }, Keys(bundle, Elsewhere.Position));
+        Assert.Equal(new[] { "same", "before", "after", "place", "pose" }, Keys(bundle, Elsewhere.Expression));
+        Assert.Equal(WriterDirections.Neighbors.Select(d => d.Key), Keys(bundle, Elsewhere.Viewpoint | Elsewhere.Clothing));
+    }
+
+    [Fact]
+    public void Axis_FromPictures_DropsCameraAndPoseDetail_ButSiblingsKeepThem()
+    {
+        Assert.Equal(new[] { "face", "body", "surroundings" }, Keys(new WriteToNewAxis(), Elsewhere.None, pictures: 2, written: 1));
+        Assert.Equal(WriterDirections.Moment.Select(d => d.Key), Keys(Sibling, Elsewhere.None, pictures: 2, written: 0));
+        Assert.Equal(WriterDirections.Moment.Select(d => d.Key), Keys(new WriteToNewAxis(), Elsewhere.None, pictures: 1, written: 2));
+    }
+
+    [Fact]
+    public void EverythingOwned_StillLeavesTwoDirections() =>
+        Assert.Equal(new[] { "body", "surroundings" },
+            Keys(new WriteToNewAxis(), Elsewhere.Expression | Elsewhere.Viewpoint | Elsewhere.Pose | Elsewhere.Position, pictures: 1, written: 0));
+
+    [Fact]
+    public void Skipped_SaysWhichAndWhy()
+    {
+        var skipped = WriterDirections.Skipped(new WriteToNewAxis(), new ConceptBase(Elsewhere.Viewpoint | Elsewhere.Position, 3, 0));
+        Assert.Equal(new[] { ("자세 디테일", "켜진 체위 축이 정함"), ("구도·카메라", "켜진 시점 축이 정함") }, skipped);   // 방향 목록 순서
+        var byPictures = WriterDirections.Skipped(new WriteToNewAxis(), new ConceptBase(Elsewhere.None, 3, 0));
+        Assert.Equal(new[] { ("자세 디테일", "그림에서 온 장면이 정함"), ("구도·카메라", "그림에서 온 장면이 정함") }, byPictures);
+        Assert.Empty(WriterDirections.Skipped(new WriteToNewAxis(), ConceptBase.None));
+        Assert.Equal("켜진 자세 · 체위 축이 정함",
+            WriterDirections.Skipped(Sibling, new ConceptBase(Elsewhere.Pose | Elsewhere.Position, 0, 1)).Single().Why);
+    }
+
+    [Fact]
+    public void PlanNote_NamesSkippedDirections()
+    {
+        Assert.Equal("", new WriterDirectionPlan(WriterDirections.Moment, []).Note);
+        Assert.Equal("뺀 방향: 자세 디테일(켜진 체위 축이 정함) · 구도·카메라(그림에서 온 장면이 정함).",
+            new WriterDirectionPlan(null, [("자세 디테일", "켜진 체위 축이 정함"), ("구도·카메라", "그림에서 온 장면이 정함")]).Note);
+    }
+
+    [Fact]
+    public void For_WithoutBase_IsUnchanged() =>
+        Assert.Same(WriterDirections.Moment, WriterDirections.For(new WriteToNewAxis()));
 
     [Fact]
     public void Spread_UnreadableIsNull() =>

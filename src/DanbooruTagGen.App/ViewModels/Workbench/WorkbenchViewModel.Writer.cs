@@ -5,6 +5,7 @@ using DanbooruTagGen.App.Views;
 using DanbooruTagGen.App.Views.Workbench;
 using DanbooruTagGen.Core.Meaning;
 using DanbooruTagGen.Core.Models;
+using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 using DanbooruTagGen.Llm;
@@ -188,6 +189,28 @@ public sealed partial class WorkbenchViewModel
         });
     }
 
+    /// <summary>컨셉 바탕(설계 2026-12-29 AG): 맡은 칸(축 자리면 그 축 자신은 뺀다) · 그림 카드 / 글 카드 수. 화면 스레드에서.
+    /// <paramref name="now"/>: 여러 줄을 준비할 때 한 번 잡아 둔 값(짐작은 그림을 다 훑는다 — 줄마다 다시 하지 않게).</summary>
+    internal ConceptBase BaseFor(WriterTarget? target, PartsNow? now = null)
+    {
+        var ctx = now?.Ctx ?? Context;
+        var parts = now?.Parts ?? ConceptParts.For(Document.Recipe, Document.Meta, ctx);
+        var owned = WorkbenchWarnings.SentenceElsewhere(Document.Recipe, parts, ctx, (target as WriteToAxis)?.Axis);
+        var (pictures, written) = ConceptBase.CountCards(Document.Recipe, Document.Meta);
+        return new ConceptBase(owned, pictures, written);
+    }
+
+    /// <summary>그 자리의 맥락에 컨셉 바탕을 실은 것.</summary>
+    internal WriterContext WriterContextFor(WriterTarget target, bool showConcept, PartsNow? now = null) =>
+        WriterContexts.For(Document.Recipe, target, showConcept, BaseFor(target, now));
+
+    /// <summary>창의 [여러 방향으로]에 쓸 방향과 뺀 방향(설계 2026-12-29 AG).</summary>
+    internal WriterDirectionPlan DirectionsFor(WriterTarget target)
+    {
+        var basis = BaseFor(target);
+        return new(WriterDirections.For(target, basis), WriterDirections.Skipped(target, basis));
+    }
+
     /// <summary>상태 줄·기록에 쓰는 자리 이름.</summary>
     private string PlaceOf(WriterTarget target) => target switch
     {
@@ -236,6 +259,8 @@ public sealed partial class WorkbenchViewModel
             return new WriteToPool(pool);
         }
 
+        public WriterDirectionPlan DirectionsFor(WriterTarget target) => owner.DirectionsFor(target);
+
         public Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct)
         {
             var (ctx, axes, labels) = owner.IdeaInputs(shown);
@@ -256,8 +281,9 @@ public sealed partial class WorkbenchViewModel
         public async Task<WriterBulkResult> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread,
             IReadOnlyList<string> shown, int count, IReadOnlyList<string> banned, Action<WriterBatch> onBatch, CancellationToken ct)
         {
-            var ctx = WriterContexts.For(owner.Document.Recipe, target, showConcept);
-            var directions = spread ? WriterDirections.For(target) : null;
+            var basis = owner.BaseFor(target);
+            var ctx = WriterContexts.For(owner.Document.Recipe, target, showConcept, basis);
+            var directions = spread ? WriterDirections.For(target, basis) : null;
             WriterLog.Append($"request {owner.PlaceOf(target)} concept={(ctx.ShowConcept ? "on" : "off")} spread={(directions is null ? "off" : "on")} count={count}{(banned.Count > 0 ? " avoid=" + string.Join("/", banned) : "")}: {request}");
             if (directions is null)
             {
@@ -283,7 +309,7 @@ public sealed partial class WorkbenchViewModel
 
         public Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct)
         {
-            var ctx = WriterContexts.For(owner.Document.Recipe, target, showConcept);
+            var ctx = owner.WriterContextFor(target, showConcept);
             WriterLog.Append($"refine concept={(ctx.ShowConcept ? "on" : "off")}: {instruction} | {original.En}");
             return owner.CallWriterAsync(session, (writer, token) => writer.RefineAsync(original, instruction, request, ctx, token), ct);
         }

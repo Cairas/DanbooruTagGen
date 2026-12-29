@@ -21,6 +21,6 @@ public sealed partial class WorkbenchViewModel
             .Select(s => s.Label.Trim()).Where(l => l.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         var cards = recipe.Slots.OfType<AlternativeSlot>().SelectMany(b => b.Groups).Select(g => SentenceInsert.BaseLabel(g.Label).Trim()).Where(l => l.Length > 0);
         var labels = axes.Concat(cards).Concat(shown).Distinct(StringComparer.Ordinal).ToList();
-        return (WriterContexts.For(recipe, new WriteToNewAxis()), axes, labels);
+        return (WriterContexts.For(recipe, new WriteToNewAxis(), basis: BaseFor(null)), axes, labels);
     }
 }

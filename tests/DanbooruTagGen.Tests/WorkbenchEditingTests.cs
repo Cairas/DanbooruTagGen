@@ -345,6 +345,17 @@ public class WorkbenchEditingTests
         Assert.Equal(Elsewhere.Expression | Elsewhere.Viewpoint | Elsewhere.Pose | Elsewhere.Position, WorkbenchWarnings.VisualElsewhere(all, Ctx()));
     }
 
+    // 축에 문장을 쓸 때는 그 축 자신이 맡은 칸을 빼야 한다(설계 2026-12-29 AG — 표정 축에 "표정을 쓰지 마라"가 붙지 않게)
+    [Fact]
+    public void VisualElsewhere_LeavesOutTheAxisBeingWritten()
+    {
+        var face = new RandomPoolSlot { Label = "얼굴", Tags = { "smile", "blush" } };
+        var view = new RandomPoolSlot { Label = "시점", Tags = { "from_side" } };
+        var recipe = new Recipe { Slots = { face, view } };
+        Assert.Equal(Elsewhere.Expression | Elsewhere.Viewpoint, WorkbenchWarnings.VisualElsewhere(recipe, Ctx()));
+        Assert.Equal(Elsewhere.Viewpoint, WorkbenchWarnings.VisualElsewhere(recipe, Ctx(), except: face));
+    }
+
     [Fact]
     public void GapWarning_PoseSometimes_Warns_ExpressionAlways_DoesNot()
     {

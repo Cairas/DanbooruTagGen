@@ -32,9 +32,10 @@ public sealed partial class WorkbenchViewModel
     /// <summary>컨셉의 문장마다 고치기 줄(<see cref="FixRowAt"/>). 고칠 수 없는 문장은 뺀다. 줄마다 이 컨셉의 캐릭터 몫(<see cref="Owned"/>)을 싣는다.</summary>
     internal IReadOnlyList<ConceptRequestRow> RequestRowsOf(FixSession session)
     {
-        var owned = Owned();
+        var now = Now();   // 캐릭터 몫과 말로 고치기의 컨셉 바탕이 함께 쓴다(줄마다 그림을 다시 훑지 않게)
+        var owned = now.Owned;
         return ConceptSentences.Of(Document.Recipe)
-            .Select(s => FixRowAt(s.Raw, s.At, session) is { } fix ? new ConceptRequestRow(s, fix, owned) : null)
+            .Select(s => FixRowAt(s.Raw, s.At, session, now) is { } fix ? new ConceptRequestRow(s, fix, owned) : null)
             .OfType<ConceptRequestRow>()
             .ToList();
     }

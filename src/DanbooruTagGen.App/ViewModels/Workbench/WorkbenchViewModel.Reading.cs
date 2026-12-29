@@ -744,7 +744,7 @@ public sealed partial class WorkbenchViewModel
         return ReaderOf(SentenceElsewhere(now), CardTags(now), now: now);
     }
 
-    /// <summary>장면 문장이 쓰지 않을 칸: 켜진 시각 축 · 빼기로 고른 옷 · 부가 요소(<see cref="WorkbenchWarnings.SentenceElsewhere(Core.Models.Recipe, ConceptParts, WorkbenchContext)"/>).</summary>
+    /// <summary>장면 문장이 쓰지 않을 칸: 켜진 시각 축 · 빼기로 고른 옷 · 부가 요소(<see cref="WorkbenchWarnings.SentenceElsewhere(Core.Models.Recipe, ConceptParts, WorkbenchContext, Core.Models.RandomPoolSlot?)"/>).</summary>
     internal Elsewhere SentenceElsewhere(PartsNow? now = null)
     {
         var ctx = now?.Ctx ?? Context;

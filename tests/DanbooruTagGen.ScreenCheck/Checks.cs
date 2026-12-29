@@ -142,6 +142,7 @@ internal static partial class Checks
         await CharacterFixAsync();
         await WriterInstructionsAsync();
         await WriterNotesAsync();
+        await WriterDirectionsAsync();
         Section("그 밖의 창");
         var hooks = OffScreen(new HookLibraryWindow { DataContext = _main.HookLibrary }, 900, 700);
         for (int i = 0; i < _main.HookLibrary.Hooks.Count; i++) _main.HookLibrary.Hooks[i].SelectedPool = _main.Pools[1 + i];

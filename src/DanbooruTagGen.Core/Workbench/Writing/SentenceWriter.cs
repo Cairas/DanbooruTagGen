@@ -14,6 +14,12 @@ public sealed record WriterContext(string RecipeName, IReadOnlyList<string> Prem
 {
     /// <summary>전제를 쓴다 — 자세 · 장소는 장면에 맡기는 지시를 쓴다.</summary>
     public bool IsPremise => Focus == WriterFocus.Premise;
+
+    /// <summary>컨셉 바탕(설계 2026-12-29 AG): 맡은 칸은 요청이 묻지 않으면 쓰지 않고, 그림 바탕의 축은 장면이 비워 둔 것만 더한다.</summary>
+    public ConceptBase Base { get; init; } = ConceptBase.None;
+
+    /// <summary>축 자리(변주 축 · 새 축 · 공용 풀) — 어느 장면에나 붙는다. 아니면 카드 자리 또는 전제(<see cref="IsPremise"/>).</summary>
+    public bool ForAxis { get; init; }
 }
 
 /// <summary>후보끼리 다르게 할 범위(설계 2026-12-09). Request: 요청한 것 안에서만(변주 축 · 카드에 더하기),

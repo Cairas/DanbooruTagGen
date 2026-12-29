@@ -36,6 +36,53 @@ internal static partial class Checks
             Task.FromResult(new WriterCall<IdeasResult>(null, "제안 없음"));
     }
 
+    /// <summary>컨셉 바탕 때문에 뺀 방향을 돌려주는 호스트(설계 2026-12-29 AG) — 나머지는 <see cref="NoteWriterHost"/>와 같다.</summary>
+    private sealed class DirectionWriterHost(WriterDirectionPlan plan) : ISentenceWriterHost
+    {
+        private readonly NoteWriterHost _inner = new(new WriterCandidate("Her whole body glistens with sweat", "온몸이 땀으로 번들거린다", "몸의 반응"));
+        public IReadOnlyList<WriterTargetOption> Targets() => _inner.Targets();
+        public bool IsModelOn => true;
+        public WriterDirectionPlan DirectionsFor(WriterTarget target) => plan;
+
+        public Task<WriterBulkResult> CandidatesAsync(string request, WriterTarget target, bool showConcept, bool spread, IReadOnlyList<string> shown, int count,
+            IReadOnlyList<string> banned, Action<WriterBatch> onBatch, CancellationToken ct) =>
+            _inner.CandidatesAsync(request, target, showConcept, spread, shown, count, banned, onBatch, ct);
+
+        public Task<WriterCall<RefineResult>> RefineAsync(WriterCandidate original, string instruction, string request, WriterTarget target, bool showConcept, CancellationToken ct) =>
+            _inner.RefineAsync(original, instruction, request, target, showConcept, ct);
+
+        public Task<WriterCall<IReadOnlyList<string>>> SynonymsAsync(IReadOnlyList<string> words, IReadOnlyList<string> sentences, CancellationToken ct) =>
+            _inner.SynonymsAsync(words, sentences, ct);
+
+        public WriterInserted Insert(WriterTarget target, IReadOnlyList<Written> sentences, double weight) => _inner.Insert(target, sentences, weight);
+        public WriterTarget? ChoosePool() => null;
+        public string PoolNote(WriteToPool pool) => "";
+        public Task<WriterCall<IdeasResult>> IdeasAsync(IReadOnlyCollection<string> shown, CancellationToken ct) => _inner.IdeasAsync(shown, ct);
+    }
+
+    /// <summary>[여러 방향으로]: 축이 맡은 칸 · 그림 장면이 정한 칸을 바꾸는 방향은 빼고, 창이 그 수와 까닭을 보인다(설계 2026-12-29 AG).</summary>
+    private static async Task WriterDirectionsAsync()
+    {
+        Section("문장 만들기: 컨셉 바탕 때문에 뺀 방향");
+        var basis = new ConceptBase(Elsewhere.Position, PictureCards: 3, WrittenCards: 0);
+        var axis = new WriteToNewAxis();
+        var plan = new WriterDirectionPlan(WriterDirections.For(axis, basis), WriterDirections.Skipped(axis, basis));
+        var window = OffScreen(new SentenceWriterWindow(new DirectionWriterHost(plan), axis), 800, 680);
+        await Do("창 열기", window.Show, window);
+        var spread = Find<CheckBox>(window).First(c => Equals(c.Content, "여러 방향으로"));
+        await Do("여러 방향으로 켜기", () => spread.IsChecked = true, window);
+        var count = Find<TextBlock>(window).FirstOrDefault(t => t.IsVisible && t.Text.StartsWith("방향 ", StringComparison.Ordinal));
+        Expect("방향 수에 뺀 수", count?.Text == "방향 3개(뺀 것 2개)", count?.Text ?? "(없음)");
+        Expect("마우스를 올리면 무엇을 왜 뺐는지", count?.ToolTip is string tip && tip.Contains("자세 디테일(켜진 체위 축이 정함)", StringComparison.Ordinal)
+            && tip.Contains("구도·카메라(그림에서 온 장면이 정함)", StringComparison.Ordinal), count?.ToolTip as string ?? "(없음)");
+        Find<TextBox>(window).First(t => t.MaxLength == WriterPrompts.MaxRequest).Text = "몸의 반응";
+        await Do("만들기", () => Click(Find<Button>(window).First(b => Equals(b.Content, "만들기"))), window, () => window.Pending.IsCompleted);
+        Expect("상태 줄에 뺀 방향", Find<TextBlock>(window).Any(t => t.Text.Contains("뺀 방향: 자세 디테일(켜진 체위 축이 정함)", StringComparison.Ordinal)));
+        await Do("여러 방향으로 끄기", () => spread.IsChecked = false, window);
+        Expect("끄면 개수 칸으로", count is null || !count.IsVisible);
+        window.Close();
+    }
+
     /// <summary>자율 정책 C: 첫 창의 [앱이 바로 고칠 것] — 처음에는 모두, 끈 것이 [시작]에 실리고 다음에도 남음, JoyCaption만이면 회색,
     /// 설정의 처음 값(예전 파일에 없어도 모두), 앱이 만드는 문장 분석이 그 값을 싣는다.</summary>
     private static async Task MendKindsAsync(WorkbenchViewModel workbench)

@@ -18,8 +18,12 @@ public static partial class WriterContexts
     public static string TextOf(string raw) => PairText.Of(raw);
 
     /// <summary><paramref name="showConcept"/>가 false면 자리 내용을 비우고 자리 설명에서 컨셉을 뺀다(사용자 시험: 상태 하나만 원해도
-    /// 컨셉 낱말이 섞였다). 전제는 컨셉 그 자체라 늘 보인다.</summary>
-    public static WriterContext For(Recipe recipe, WriterTarget target, bool showConcept = true)
+    /// 컨셉 낱말이 섞였다). 전제는 컨셉 그 자체라 늘 보인다.
+    /// <paramref name="basis"/>: 컨셉 바탕(설계 2026-12-29 AG — 맡은 칸 · 그림 카드 수). 컨셉 섞기와 상관없이 싣는다(컨셉 낱말이 아니라 자리 규칙이다).</summary>
+    public static WriterContext For(Recipe recipe, WriterTarget target, bool showConcept = true, ConceptBase? basis = null) =>
+        Of(recipe, target, showConcept) with { Base = basis ?? ConceptBase.None, ForAxis = target is WriteToAxis or WriteToNewAxis or WriteToPool };
+
+    private static WriterContext Of(Recipe recipe, WriterTarget target, bool showConcept)
     {
         var premises = Premises(recipe);
         var subject = SubjectOf(recipe, premises);
