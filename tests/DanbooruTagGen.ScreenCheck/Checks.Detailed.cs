@@ -182,11 +182,13 @@ internal static partial class Checks
         await Do("짧게 고르기", () => length.SelectedIndex = 0, dialog);
         Expect("고른 길이로 다시 셈", sizes.LastOrDefault() == SceneLength.Short);
         var joy = JoyBox(dialog);
-        Expect("모델 고르기 네 가지 · JoyCaption 칸", models.Items.Count == 4 && Texts().Contains("그림 묘사에 JoyCaption 쓰기", StringComparison.Ordinal));
+        Expect("모델 고르기(글 모델 넷 + JoyCaption만) · JoyCaption 칸", models.Items.Count == LlmModels.Writers.Count + 1 && LlmModels.Writers.Count == 4
+            && Texts().Contains("그림 묘사에 JoyCaption 쓰기", StringComparison.Ordinal));
         var labels = models.Items.OfType<string>().ToList();
-        Expect("모델마다 무엇이 다른지(쓰던 순서로 말하지 않음)", labels.Count == 4 && labels[0] == "Qwen3-VL 8B — 기본: 자세함과 속도의 균형 (약 6.2 GB)"
+        Expect("모델마다 무엇이 다른지(쓰던 순서로 말하지 않음)", labels.Count == 5 && labels[0] == "Qwen3-VL 8B — 기본: 자세함과 속도의 균형 (약 6.2 GB)"
             && labels[1].StartsWith("Qwen3.5 9B — 8B의 다음 세대", StringComparison.Ordinal) && labels[2].StartsWith("Qwen3-VL 4B — 가볍고 빠름", StringComparison.Ordinal)
-            && labels[2].Contains("덜 자세함", StringComparison.Ordinal) && !labels.Any(l => l.Contains("쓰던", StringComparison.Ordinal)), string.Join(" | ", labels));
+            && labels[2].Contains("덜 자세함", StringComparison.Ordinal) && labels[3].StartsWith("Qwen3.5 9B 무검열 — 거절 없앤 개인 판(공식 아님)", StringComparison.Ordinal)
+            && !labels.Any(l => l.Contains("쓰던", StringComparison.Ordinal)), string.Join(" | ", labels));
         await Do("JoyCaption 켜기", () => joy.IsChecked = true, dialog);
         Expect("켜면 다시 셈", asked.LastOrDefault() is { Caption: true } && Texts().Contains("읽은 그림 5장 —", StringComparison.Ordinal), Texts());
         await Do("Qwen3.5 고르기", () => models.SelectedIndex = 1, dialog);
