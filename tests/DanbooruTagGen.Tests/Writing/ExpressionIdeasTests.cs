@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Core.Workbench.Writing;
 using DanbooruTagGen.Tests.Reading;
 
@@ -157,6 +158,64 @@ public class ExpressionIdeasTests
         Assert.Equal(["땀과 열기"], ideas!.Select(i => i.Label));
         Assert.Equal(2, dropped);
         Assert.Equal(2, notKorean);
+    }
+
+    // 바탕에 맞춘 제안(설계 2026-12-29 AG): 맡은 칸은 제안하지 않고, 그림 바탕이면 축은 장면이 비워 둔 것만
+    private static string PromptOf(Elsewhere owned, int pictures, int written) =>
+        ExpressionIdeas.Prompt(Ctx with { Base = new ConceptBase(owned, pictures, written) }, Array.Empty<string>(), 5);
+
+    [Fact]
+    public void Prompt_OwnedParts_AreNotSuggested()
+    {
+        var prompt = PromptOf(Elsewhere.Expression | Elsewhere.Clothing, 0, 2);
+        Assert.Contains("already chosen elsewhere in the concept - do not suggest them: her facial expression and her clothing and accessories.", prompt);
+        Assert.DoesNotContain("the face and eyes", prompt);
+        Assert.DoesNotContain("already chosen elsewhere", PromptOf(Elsewhere.None, 0, 2));
+    }
+
+    [Fact]
+    public void Prompt_FromPictures_KeepsPoseAndFramingOutOfAxes()
+    {
+        var pictures = PromptOf(Elsewhere.None, 3, 1);
+        Assert.Contains("come from reference pictures", pictures);
+        Assert.Contains("Spread the ideas over different kinds: the face and eyes, how the body reacts, the light and surroundings, a new moment or act.", pictures);
+        var written = PromptOf(Elsewhere.None, 1, 3);
+        Assert.Contains("written from words", written);
+        Assert.Contains("the face and eyes, how the body reacts, a detail of the pose, the camera and framing, the light and surroundings, a new moment or act.", written);
+        Assert.DoesNotContain("the camera and framing", PromptOf(Elsewhere.Viewpoint, 0, 1));
+        Assert.DoesNotContain("a detail of the pose", PromptOf(Elsewhere.Position, 0, 1));
+        var none = PromptOf(Elsewhere.None, 0, 0);
+        Assert.DoesNotContain("reference pictures", none);
+        Assert.DoesNotContain("written from words", none);
+    }
+
+    [Fact]
+    public void Schema_AndPrompt_AskForAKoreanWhy()
+    {
+        Assert.Contains("\"why\"", ExpressionIdeas.Schema(5));
+        Assert.Contains("\"why\" is one short line in Korean", ExpressionIdeas.Prompt(Ctx, Array.Empty<string>(), 5));
+    }
+
+    private static string IdeaWhy(string label, string request, string en, string place, string why) =>
+        JsonSerializer.Serialize(new { label, request, en, place, why });
+
+    [Fact]
+    public void Parse_ReadsWhy_AndEmptiesAForeignOne_ButKeepsTheIdea()
+    {
+        var ideas = ExpressionIdeas.Parse(Ideas(
+            IdeaWhy("땀과 열기", "온몸이 땀에 젖어 번들거리게", "her body glistens with sweat", "axis", "그림 장면이 비워 둔 몸의 반응이라 어느 장면에나 붙습니다"),
+            IdeaWhy("떨림", "다리가 떨리게", "her legs tremble", "axis", "因为场景没有身体反应"),
+            IdeaWhy("숨", "거친 숨을 쉬게", "she pants", "axis", "")), Array.Empty<string>())!;
+        Assert.Equal(new[] { "땀과 열기", "떨림", "숨" }, ideas.Select(i => i.Label));
+        Assert.Equal(new[] { "그림 장면이 비워 둔 몸의 반응이라 어느 장면에나 붙습니다", "", "" }, ideas.Select(i => i.Why));
+        Assert.Equal("", ExpressionIdeas.Parse(Ideas(Sweat), Array.Empty<string>())!.Single().Why);   // 예전 답(까닭 없음)
+    }
+
+    [Fact]
+    public void Parse_WhyWithLooksOrAge_IsEmptied()
+    {
+        var ideas = ExpressionIdeas.Parse(Ideas(IdeaWhy("땀", "땀에 젖게", "she sweats", "axis", "금발 머리에 땀이 맺히면 예쁩니다")), Array.Empty<string>())!;
+        Assert.Equal("", ideas.Single().Why);
     }
 
     [Fact]

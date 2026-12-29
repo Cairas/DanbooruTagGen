@@ -167,7 +167,8 @@ public sealed class IdeasWindow : Window
                 _list.Children.Add(row);
             }
         }
-        return $"제안 {result.Ideas.Count}개 — 하나를 고르세요.{dropped}" + (older.Count > 0 ? " 앞서 받은 제안은 아래에 있습니다." : "");
+        return $"제안 {result.Ideas.Count}개 — 하나를 고르세요.{dropped}" + (older.Count > 0 ? " 앞서 받은 제안은 아래에 있습니다." : "")
+               + (result.Basis.Length > 0 ? Environment.NewLine + result.Basis : "");
     }
 
     private Border RowOf(ExpressionIdea idea)
@@ -181,6 +182,9 @@ public sealed class IdeasWindow : Window
         var body = new StackPanel();
         body.Children.Add(head);
         body.Children.Add(new TextBlock { Text = idea.Request, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        // 왜 이 컨셉에 맞는지(설계 2026-12-29 AG) — 없으면 줄을 두지 않는다
+        if (idea.Why.Length > 0)
+            body.Children.Add(new TextBlock { Text = idea.Why, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 2, 0, 0) });
         var dock = new DockPanel();
         DockPanel.SetDock(use, Dock.Right);
         dock.Children.Add(use);

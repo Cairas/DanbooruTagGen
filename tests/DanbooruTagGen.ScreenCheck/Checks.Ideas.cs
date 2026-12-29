@@ -73,10 +73,12 @@ internal static partial class Checks
     private static async Task IdeasAsync(WorkbenchViewModel workbench)
     {
         Section("표현 제안");
-        var axisIdea = new ExpressionIdea("땀과 열기", "온몸이 땀에 젖어 번들거리게", IdeaPlace.Axis);
+        const string why = "그림 장면이 비워 둔 몸의 반응이라 어느 장면에나 붙습니다";
+        var basis = new ConceptBase(Core.Workbench.Reading.Elsewhere.Expression, 3, 1).Describe();
+        var axisIdea = new ExpressionIdea("땀과 열기", "온몸이 땀에 젖어 번들거리게", IdeaPlace.Axis) { Why = why };
         var cardIdea = new ExpressionIdea("보물 더미 위", "보물 더미 위에서 하는 장면", IdeaPlace.Card);
         var host = new IdeasHost(withBundle: true);
-        host.Replies.Enqueue(new(new IdeasResult([axisIdea, cardIdea], 1, WriterFailure.None), null));
+        host.Replies.Enqueue(new(new IdeasResult([axisIdea, cardIdea], 1, WriterFailure.None) { Basis = basis }, null));
         host.Replies.Enqueue(new(new IdeasResult([], 0, WriterFailure.Unreadable), null));
         var newIdea = new ExpressionIdea("거친 숨", "숨이 거칠어지고 입김이 보이게", IdeaPlace.Axis);
         host.Replies.Enqueue(new(new IdeasResult([newIdea], 0, WriterFailure.None), null));
@@ -89,6 +91,9 @@ internal static partial class Checks
             && Find<TextBlock>(ideas).Any(t => t.Text == axisIdea.Request), string.Join(" / ", Find<TextBlock>(ideas).Select(t => t.Text)));
         Expect("뺀 수 · 걸린 시간을 알림", Find<TextBlock>(ideas).Any(t => t.Text.StartsWith("제안 2개", StringComparison.Ordinal) && t.Text.Contains("1개는 이미 있는 이름", StringComparison.Ordinal)
             && t.Text.Contains("걸린 시간", StringComparison.Ordinal)));
+        Expect("까닭은 그 제안 아래 회색 한 줄(없는 제안은 줄 없음)", Find<TextBlock>(ideas).Count(t => t.Text == why && t.Foreground == System.Windows.Media.Brushes.Gray) == 1);
+        Expect("무엇을 기준으로 제안했는지 상태 줄에", basis.StartsWith("그림에서 온 장면 3장", StringComparison.Ordinal)
+            && Find<TextBlock>(ideas).Any(t => t.Text.StartsWith("제안 2개", StringComparison.Ordinal) && t.Text.EndsWith(basis, StringComparison.Ordinal)), basis);
         var again = Find<Button>(ideas).First(b => Equals(b.Content, IdeasWindow.AgainText));
         await Do("다시 제안", () => Click(again), ideas, () => ideas.Pending.IsCompleted && host.Asked.Count == 2);
         Expect("보인 이름을 빼라고 알림", host.Asked.Count == 2 && host.Asked[1].Contains("땀과 열기") && host.Asked[1].Contains("보물 더미 위"));
@@ -188,6 +193,16 @@ internal static partial class Checks
         Expect("축 이름(전제 축 빼고) · 뺄 이름(축 · 카드 · 보인 것)", axes.Contains("점검 축") && !axes.Contains(SentenceAssembler.PremiseLabel)
             && labels.Contains("점검 축") && labels.Contains("보인 제안"), string.Join(", ", axes));
         Expect("맥락은 컨셉 전체", ctx.ShowConcept && ctx.Existing.Contains("she smiles softly at the viewer"), string.Join(" | ", ctx.Existing.TakeLast(3)));
+        var (pictures, written) = ConceptBase.CountCards(recipe, workbench.Document.Meta);
+        Expect("제안에 컨셉 바탕(그림 카드 · 글 카드 수)", ctx.Base.PictureCards == pictures && ctx.Base.WrittenCards == written, $"{ctx.Base}");
+        var before = workbench.BaseFor(null).Owned;
+        var face = new RandomPoolSlot { Label = "점검 표정 축", Tags = { "smile", "blush", "crying" } };
+        recipe.Slots.Add(face);
+        workbench.Commit("점검 표정 축");
+        Expect("표정 축이 켜지면 제안 · 카드 쪽은 표정을 맡은 칸으로", workbench.IdeaInputs([]).Ctx.Base.Owned.HasFlag(Core.Workbench.Reading.Elsewhere.Expression)
+            && workbench.BaseFor(new WriteToNewCard(new AlternativeSlot())).Owned.HasFlag(Core.Workbench.Reading.Elsewhere.Expression));
+        Expect("그 표정 축 자신에 쓸 때는 그 축을 맡은 칸에서 뺌", workbench.BaseFor(new WriteToAxis(face)).Owned == before, $"{before} → {workbench.BaseFor(new WriteToAxis(face)).Owned}");
+        await Do("점검 표정 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
         Expect("툴바 명령", workbench.SuggestIdeasCommand.CanExecute(null));
         await Do("점검 축 지우기", () => workbench.UndoCommand.Execute(null), _window);
     }

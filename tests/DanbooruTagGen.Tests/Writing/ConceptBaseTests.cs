@@ -65,6 +65,15 @@ public class ConceptBaseTests
     public void FromPictures_WhenPictureCardsAreAtLeastHalf(int pictures, int written, bool expected) =>
         Assert.Equal(expected, new ConceptBase(Elsewhere.None, pictures, written).FromPictures);
 
+    [Theory]
+    [InlineData(0, 3, 1, "그림에서 온 장면 3장 기준 — 그림이 정한 자세 · 구도는 건드리지 않는 제안입니다.")]
+    [InlineData(0, 1, 2, "글로 쓴 장면 기준(글 2장 · 그림 1장) 제안입니다.")]
+    [InlineData(0, 0, 0, "")]
+    [InlineData((int)(Elsewhere.Expression | Elsewhere.Clothing), 0, 0, "이미 다른 곳에서 고르는 것(표정 · 옷)은 제안하지 않습니다.")]
+    [InlineData((int)Elsewhere.Expression, 2, 0, "그림에서 온 장면 2장 기준 — 그림이 정한 자세 · 구도는 건드리지 않는 제안입니다. 이미 다른 곳에서 고르는 것(표정)은 제안하지 않습니다.")]
+    public void Describe_SaysWhatTheIdeasAreBasedOn(int owned, int pictures, int written, string expected) =>
+        Assert.Equal(expected, new ConceptBase((Elsewhere)owned, pictures, written).Describe());
+
     [Fact]
     public void OwnedKo_NamesEachPart()
     {

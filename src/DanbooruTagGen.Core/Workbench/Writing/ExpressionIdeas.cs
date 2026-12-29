@@ -9,7 +9,11 @@ namespace DanbooruTagGen.Core.Workbench.Writing;
 public enum IdeaPlace { Axis, Card }
 
 /// <summary>[표현 제안…]의 제안 하나: 한국어 이름(새 축 · 카드의 이름이 된다), 문장 만들기에 줄 한국어 요청, 자리.</summary>
-public sealed record ExpressionIdea(string Label, string Request, IdeaPlace Place);
+public sealed record ExpressionIdea(string Label, string Request, IdeaPlace Place)
+{
+    /// <summary>이 컨셉에 왜 맞는지 한국어 한 줄(설계 2026-12-29 AG — 창이 요청 아래 보인다). 없거나 한국어가 아니면 빈 문자열.</summary>
+    public string Why { get; init; } = "";
+}
 
 /// <summary>제안 한 번의 결과. <see cref="Dropped"/>: 이미 있는 이름 · 겹침 · 생김새 · 나이 낱말로 뺀 수.
 /// <see cref="Failure"/>는 답을 끝내 못 읽었을 때만 None이 아니다.</summary>
@@ -17,6 +21,9 @@ public sealed record IdeasResult(IReadOnlyList<ExpressionIdea> Ideas, int Droppe
 {
     /// <summary>뺀 것 가운데 이름이나 요청이 한국어가 아니었던 수(<see cref="Dropped"/>에 든다 — 설계 2026-12-29 AF).</summary>
     public int NotKorean { get; init; }
+
+    /// <summary>무엇을 기준으로 제안했는지(<see cref="ConceptBase.Describe"/>) — 작업대가 붙이고 창이 상태 줄 끝에 보인다. 없으면 빈 문자열.</summary>
+    public string Basis { get; init; } = "";
 }
 
 /// <summary>[표현 제안…](설계 2026-12-25, 부가 표현 — 앱 쪽): 컨셉을 보이고 아직 없는 표현을 이름 · 요청 · 자리로 받는다.
@@ -30,6 +37,9 @@ public static partial class ExpressionIdeas
     public const int MaxLabel = 16;
 
     private const int MaxExisting = 30;
+
+    /// <summary>까닭 글자 수 상한(창의 한 줄).</summary>
+    public const int MaxWhy = 80;
 
     // 한국어 요청 · 이름의 생김새: 문장 거름(StripKo)은 "금발의 여자" 꼴만 보지만, 제안은 짧은 말이라 낱말만 봐도 된다.
     // 맨 "꼬리 · 뿔 · 날개"는 넣지 않는다 — 용의 날개 · 꼬리처럼 상대 쪽 표현이 많다(누구 것인지는 영어 줄을 LookWords가 가린다).
@@ -57,23 +67,49 @@ public static partial class ExpressionIdeas
         sb.AppendLine();
         sb.AppendLine($"Suggest exactly {count} kinds of expression that this concept does not have yet and that would make its pictures richer and more varied.");
         sb.AppendLine("Each idea is either \"axis\" (a small visible variation that fits any scene of the concept) or \"card\" (a new scene of the concept: a moment, a place or an act).");
-        sb.AppendLine("Spread the ideas over different kinds: the face and eyes, how the body reacts, a detail of the pose, the camera and framing, the light and surroundings, a new moment or act.");
+        AppendBase(sb, ctx.Base);
+        sb.AppendLine("Spread the ideas over different kinds: " + string.Join(", ", Kinds(ctx.Base)) + ".");
         sb.AppendLine("Rules: only things that can be seen in a picture; no dialogue, no written text; everyone is an adult (woman, man), never girl or boy, never mention age; " +
                       "never suggest the woman's looks (hair, eye colour, skin colour, body type, animal ears, a tail, horns or wings) - they are chosen separately, " +
                       "but the body of the man or of a creature in the scene may be described; " +
                       "no x-ray, cross-section or other views of the inside of a body; name body parts and sexual acts plainly, never with euphemisms.");
         sb.AppendLine("\"label\" is a short name of at most 12 characters and \"request\" is one direct, concrete line that asks a sentence writer for this expression, " +
                       "both in " + KoreanOnly + ". " +
-                      "\"en\" is the same request in English. \"place\" is \"axis\" or \"card\".");
-        sb.AppendLine($"Reply with JSON only: {{\"ideas\":[{{\"label\":\"...\",\"request\":\"...\",\"en\":\"...\",\"place\":\"axis\"}}]}} with exactly {count} items.");
+                      "\"en\" is the same request in English. \"place\" is \"axis\" or \"card\". " +
+                      "\"why\" is one short line in Korean (Hangul only) that says why this idea fits this concept and its place.");
+        sb.AppendLine($"Reply with JSON only: {{\"ideas\":[{{\"label\":\"...\",\"request\":\"...\",\"en\":\"...\",\"place\":\"axis\",\"why\":\"...\"}}]}} with exactly {count} items.");
         return sb.ToString();
+    }
+
+    /// <summary>바탕(설계 2026-12-29 AG): 맡은 칸은 제안하지 않고, 그림 바탕이면 축은 장면이 비워 둔 것만, 글 바탕이면 새 장면도 넉넉히.</summary>
+    private static void AppendBase(StringBuilder sb, ConceptBase basis)
+    {
+        if (WriterPrompts.OwnedNames(basis.Owned) is { Count: > 0 } owned)
+            sb.AppendLine("These are already chosen elsewhere in the concept - do not suggest them: " + WriterPrompts.And(owned) + ".");
+        if (basis.FromPictures)
+            sb.AppendLine("Most scenes of this concept come from reference pictures and already describe the body pose, the framing, the clothing and the place in detail: " +
+                          "an axis idea must not change or add any of these and adds only what such scenes leave open; a card idea is a new scene that will be written from words.");
+        else if (basis.PictureCards + basis.WrittenCards > 0)
+            sb.AppendLine("The scenes of this concept are short sentences written from words, so axis ideas may add details they leave open and card ideas may add new moments, places or acts.");
+    }
+
+    /// <summary>고루 퍼뜨릴 종류: 맡은 칸 · 그림이 정한 칸(자세 디테일 · 구도)은 뺀다.</summary>
+    private static IEnumerable<string> Kinds(ConceptBase basis)
+    {
+        var owned = basis.Owned;
+        if (!owned.HasFlag(Elsewhere.Expression)) yield return "the face and eyes";
+        yield return "how the body reacts";
+        if (!basis.FromPictures && !owned.HasFlag(Elsewhere.Pose) && !owned.HasFlag(Elsewhere.Position)) yield return "a detail of the pose";
+        if (!basis.FromPictures && !owned.HasFlag(Elsewhere.Viewpoint)) yield return "the camera and framing";
+        yield return "the light and surroundings";
+        yield return "a new moment or act";
     }
 
     public static string Schema(int count) =>
         "{\"type\":\"object\",\"properties\":{\"ideas\":{\"type\":\"array\",\"minItems\":" + count + ",\"maxItems\":" + count + ",\"items\":" +
         "{\"type\":\"object\",\"properties\":{\"label\":{\"type\":\"string\",\"maxLength\":40},\"request\":{\"type\":\"string\",\"maxLength\":200}," +
-        "\"en\":{\"type\":\"string\",\"maxLength\":300},\"place\":{\"type\":\"string\",\"enum\":[\"axis\",\"card\"]}}," +
-        "\"required\":[\"label\",\"request\",\"en\",\"place\"]}}},\"required\":[\"ideas\"]}";
+        "\"en\":{\"type\":\"string\",\"maxLength\":300},\"place\":{\"type\":\"string\",\"enum\":[\"axis\",\"card\"]},\"why\":{\"type\":\"string\",\"maxLength\":160}}," +
+        "\"required\":[\"label\",\"request\",\"en\",\"place\",\"why\"]}}},\"required\":[\"ideas\"]}";
 
     /// <summary>이름 · 요청을 쓸 말(설계 2026-12-29 AF — Qwen이 "Korean"이라고만 하면 중국어로 답하기도 했다).</summary>
     public const string KoreanOnly = "Korean (Hangul only - never Chinese characters, never Chinese or Japanese)";
@@ -108,9 +144,16 @@ public static partial class ExpressionIdeas
             // 요청은 한국어여야 하고, 이름은 한자 · 가나만 막는다(짧은 이름은 "POV"처럼 영어일 수 있다)
             if (ReadingParser.HasHanOrKana(label) || request.Length > 0 && !ReadingParser.IsKorean(request)) { dropped++; notKorean++; continue; }
             if (request.Length == 0 || !seen.Add(Key(label)) || IsLooksOrAge(label, request, en)) { dropped++; continue; }
-            ideas.Add(new ExpressionIdea(label, request, PlaceOf(Text(item, "place"))));
+            ideas.Add(new ExpressionIdea(label, request, PlaceOf(Text(item, "place"))) { Why = WhyOf(Text(item, "why")) });
         }
         return ideas;
+    }
+
+    /// <summary>까닭: 한국어이고 생김새 · 나이 낱말이 없을 때만(아니면 빈 문자열 — 제안은 남긴다). 길면 자른다.</summary>
+    private static string WhyOf(string why)
+    {
+        if (why.Length == 0 || !ReadingParser.IsKorean(why) || KoLooks().IsMatch(why) || SentenceGuard.FindBanned(why).Count > 0) return "";
+        return why.Length <= MaxWhy ? why : why[..MaxWhy].TrimEnd() + "…";
     }
 
     private static bool IsLooksOrAge(string label, string request, string en) =>

@@ -81,15 +81,18 @@ public static class WriterPrompts
     private static void AppendBase(StringBuilder sb, WriterContext ctx)
     {
         var owned = ctx.IsPremise ? ctx.Base.Owned & (Elsewhere.Clothing | Elsewhere.Props) : ctx.Base.Owned;
-        var parts = OwnedParts.Where(p => owned.HasFlag(p.Flag)).Select(p => p.En).ToList();
+        var parts = OwnedNames(owned);
         if (parts.Count > 0)
             sb.AppendLine("Other parts of the prompt already choose " + And(parts) + "; do not describe them unless the request asks for them.");
         if (ctx.ForAxis && ctx.Base.FromPictures) sb.AppendLine(PictureScenes);
     }
 
+    /// <summary>맡은 칸의 영어 이름(<see cref="ExpressionIdeas"/>도 쓴다).</summary>
+    internal static IReadOnlyList<string> OwnedNames(Elsewhere owned) => OwnedParts.Where(p => owned.HasFlag(p.Flag)).Select(p => p.En).ToList();
+
     private static string Or(IReadOnlyList<string> items) => Join(items, " or ");
 
-    private static string And(IReadOnlyList<string> items) => Join(items, " and ");
+    internal static string And(IReadOnlyList<string> items) => Join(items, " and ");
 
     private static string Join(IReadOnlyList<string> items, string last) =>
         items.Count <= 1 ? string.Concat(items) : string.Join(", ", items.Take(items.Count - 1)) + last + items[^1];

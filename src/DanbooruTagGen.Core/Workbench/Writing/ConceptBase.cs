@@ -29,6 +29,16 @@ public sealed record ConceptBase(Elsewhere Owned, int PictureCards, int WrittenC
         return (pictures, written);
     }
 
+    /// <summary>[표현 제안…]의 상태 줄에 붙일 한 줄: 무엇을 기준으로 제안했는지. 카드도 맡은 칸도 없으면 빈 문자열.</summary>
+    public string Describe()
+    {
+        var parts = new List<string>(2);
+        if (FromPictures) parts.Add($"그림에서 온 장면 {PictureCards}장 기준 — 그림이 정한 자세 · 구도는 건드리지 않는 제안입니다.");
+        else if (PictureCards + WrittenCards > 0) parts.Add($"글로 쓴 장면 기준(글 {WrittenCards}장 · 그림 {PictureCards}장) 제안입니다.");
+        if (OwnedKo(Owned) is { Length: > 0 } owned) parts.Add($"이미 다른 곳에서 고르는 것({owned})은 제안하지 않습니다.");
+        return string.Join(" ", parts);
+    }
+
     /// <summary>맡은 칸의 한국어 이름(" · "로 이음). 없으면 빈 문자열.</summary>
     public static string OwnedKo(Elsewhere owned) => string.Join(" · ", Parts.Where(p => owned.HasFlag(p.Flag)).Select(p => p.Ko));
 
