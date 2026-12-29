@@ -49,7 +49,7 @@ public sealed record RefineResult(WriterCandidate? Candidate, RefineOutcome Outc
 /// 처음 → (못 읽으면 차게 한 번 / 다 거절이면 성인 도구 지시를 붙여 한 번) → 걸러져 모자라면 한 번 채우기.
 /// 모든 질문·답·뺀 까닭은 <paramref name="log"/>로 내보낸다(앱이 파일에 적는다).
 /// <paramref name="meaning"/>이 있으면 남은 후보 중 이미 있는 문장 · 다른 후보와 뜻이 거의 같은 것에 표시를 단다(<see cref="WriterMeaning"/>, 빼지 않음).</summary>
-public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IMeaning? meaning = null)
+public sealed partial class SentenceWriter(ILlmChat chat, Action<string>? log = null, IMeaning? meaning = null)
 {
     /// <summary>호출 하나에 맡기는 후보 개수. 답 한도는 개수에 맞춰 늘린다(<see cref="TokensFor"/>). 더 많이는 <see cref="WriterBulk"/>가 나눠 받는다.</summary>
     public const int DefaultCount = 5;
@@ -191,8 +191,26 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
 
     /// <summary>다듬기 첫 질문이 문맥에서 차지할 어림 토큰(<see cref="ChatParallel.Cost"/>) — 여러 줄을 동시에 보낼 때 개수를 정한다.
     /// 다시 묻는 질문도 길이가 거의 같다(한 줄이 더 붙을 뿐).</summary>
-    public static int RefineCost(WriterCandidate original, string instruction, string request, WriterContext ctx) =>
-        ChatParallel.Cost(new ChatAsk(null, WriterPrompts.Refine(original, instruction, request, ctx), null, RefineTemp, RefineTokens, WriterPrompts.RefineSchema));
+    /// <param name="maxWords">부르는 쪽 낱말 한도 — 카드 한도보다 크면 긴 줄로 묻는다(<see cref="KeepsLength"/>).</param>
+    public static int RefineCost(WriterCandidate original, string instruction, string request, WriterContext ctx, int maxWords = WriterFilter.MaxWords) =>
+        ChatParallel.Cost(new ChatAsk(null, WriterPrompts.Refine(original, instruction, request, ctx, keepLength: KeepsLength(maxWords)), null, RefineTemp,
+            RefineTokensFor(maxWords), WriterPrompts.RefineSchemaFor(maxWords)));
+
+    /// <summary>긴 줄(설계 2026-12-30 AK): 부르는 쪽 한도가 카드 한도보다 크면 문장 분석의 장면 · 전제다 — 지금 길이를 지키게 묻는다.</summary>
+    private static bool KeepsLength(int maxWords) => maxWords > WriterFilter.MaxWords;
+
+    /// <summary>답 토큰: 긴 줄은 한도×8(바꿀 점 · 영어 · 한국어가 다 들어가게 — 600에서 잘렸다).</summary>
+    private static int RefineTokensFor(int maxWords) => KeepsLength(maxWords) ? Math.Max(RefineTokens, maxWords * 8) : RefineTokens;
+
+    /// <summary>많이 짧아짐: 원문이 <see cref="ShrinkFloor"/>낱말 이상인데 답이 그 60% 밑.</summary>
+    private static bool Shrank(int originalWords, string en) => originalWords >= ShrinkFloor && WriterPrompts.WordCount(en) < originalWords * 0.6;
+
+    private const int ShrinkFloor = 30;
+
+    /// <summary>고칠 말이 줄이거나 빼라고 하는가 — 그러면 짧은 답이 맞다.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"짧|줄여|줄이|간단|간결|빼|지워|지우|없애|생략|덜어|short|brief|trim|remov|cut|drop|delet",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex AsksShorter();
 
     /// <summary>한 줄 지시로 후보 하나를 다시 쓴다. 원문 그대로 돌아오면 그 사실을 알리고 조금 더 뜨겁게 한 번 더 묻는다(실측: 8B가 베끼곤 했다).</summary>
     public Task<RefineResult> RefineAsync(WriterCandidate original, string instruction, string request, WriterContext ctx, CancellationToken ct) =>
@@ -204,7 +222,8 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
     {
         string? system = null;
         double temp = RefineTemp;
-        bool formatRetried = false, refusalRetried = false, repeated = false;
+        bool formatRetried = false, refusalRetried = false, repeated = false, shrank = false;
+        bool keepLength = KeepsLength(maxWords);
         RefineResult? unchanged = null;
         var originalEn = SentenceGuard.Clean(original.En);
         bool keepLooks = LookWords.Has(originalEn);   // 원문의 생김새는 사람이 쓴 것 — 모델이 새로 넣은 것만 덜어 낸다
@@ -212,7 +231,8 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
 
         for (int calls = 0; calls < MaxCalls; calls++)
         {
-            var reply = await AskAsync(system, WriterPrompts.Refine(original, instruction, request, ctx, repeated), temp, RefineTokens, WriterPrompts.RefineSchema, ct);
+            var reply = await AskAsync(system, WriterPrompts.Refine(original, instruction, request, ctx, repeated, keepLength, shrank), temp,
+                RefineTokensFor(maxWords), WriterPrompts.RefineSchemaFor(maxWords), ct);
             var candidate = WriterParser.Single(reply.Content);
             if (candidate is null)
             {
@@ -238,7 +258,17 @@ public sealed class SentenceWriter(ILlmChat chat, Action<string>? log = null, IM
                 return new RefineResult(null, RefineOutcome.Dropped, reason);
             }
             if (!string.Equals(ok.En, originalEn, StringComparison.OrdinalIgnoreCase))
+            {
+                // 긴 줄이 많이 짧게 왔고 줄이라고 하지 않았다 — 그 사실을 알리고 한 번 더, 또 짧으면 원문을 둔다(설계 2026-12-30 AK)
+                if (keepLength && Shrank(WriterPrompts.WordCount(originalEn), ok.En) && !AsksShorter().IsMatch(instruction))
+                {
+                    Log($"shrank {WriterPrompts.WordCount(ok.En)}/{WriterPrompts.WordCount(originalEn)}: {ok.En}");
+                    if (shrank) return new RefineResult(null, RefineOutcome.Dropped, DropReason.TooShort);
+                    shrank = true;
+                    continue;
+                }
                 return new RefineResult((await MarkAsync(new List<WriterCandidate> { ok }, against, Array.Empty<string>(), ct))[0], RefineOutcome.Changed);
+            }
 
             unchanged = new RefineResult(ok, RefineOutcome.Unchanged);
             Log("unchanged");

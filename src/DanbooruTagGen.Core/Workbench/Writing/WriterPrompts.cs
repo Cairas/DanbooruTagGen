@@ -23,8 +23,16 @@ public static class WriterPrompts
 
     // 생김새(사용자 우선순위 1, 2026-12-25): 컨셉 제작이지 캐릭터 제작이 아니다 — 분석의 NoLooks와 같은 뜻. 남자 쪽은 막지 않는다.
     // 직설(우선순위 2): 그림 모델은 돌려 말한 것을 그리지 못한다 — 몸과 행위는 바로 이름으로(조사: docs/picture-expression-research.md).
-    private const string Rules =
-        "Rules for every sentence: ONE English sentence of at most 25 words; only things that can be seen in a picture; " +
+    private const string Rules = "Rules for every sentence: ONE English sentence of at most 25 words; " + RulesBody;
+
+    /// <summary>긴 줄 다듬기(설계 2026-12-30 AK): 문장 분석의 장면(4~8문장, 120~170낱말) · 전제를 말로 고치면 "한 문장 25낱말"에 걸려 그림 내용이
+    /// 잘려 나갔다 — 지금 길이를 지키게 한다(고칠 말이 줄이거나 늘리라 하면 따른다). 나머지 규칙은 같다.</summary>
+    private static string KeepLengthRules(string text) =>
+        $"Rules: keep the text about as long as it is now (about {WordCount(text)} words in {SentenceCount(text)} sentences) " +
+        "unless the requested change asks to make it shorter or longer; " + RulesBody;
+
+    private const string RulesBody =
+        "only things that can be seen in a picture; " +
         "no dialogue, no quotation marks, no names; everyone is an adult (woman, man), never girl or boy, never mention age; " +
         "no abstract or moral words. " +
         "Do not describe the woman's looks (hair colour or style, eye colour, skin colour, body type, animal ears, a tail, horns or wings); they are chosen separately. " +
@@ -186,7 +194,10 @@ public static class WriterPrompts
     /// <summary>다듬기. 실측(2026-12-07): 원문을 앞에 두고 "나머지는 그대로"로 끝내면 8B가 원문을 그대로 돌려줬다.
     /// 그래서 바꿀 점을 먼저 영어로 적게 하고(스키마에서 change가 en보다 앞), 원문과 달라야 한다고 못박는다.
     /// <paramref name="repeated"/>: 지난 답이 원문 그대로였다 — 다시 물을 때 그 사실을 알린다.</summary>
-    public static string Refine(WriterCandidate original, string instruction, string request, WriterContext ctx, bool repeated = false)
+    /// <param name="keepLength">긴 줄(문장 분석의 장면 · 전제 — 설계 2026-12-30 AK): 지금 길이를 지키고 고칠 말이 건드리지 않는 것은 그대로 둔다.</param>
+    /// <param name="shrank">지난 답이 원문보다 많이 짧았다 — 다시 물을 때 그 사실을 알린다.</param>
+    public static string Refine(WriterCandidate original, string instruction, string request, WriterContext ctx, bool repeated = false,
+        bool keepLength = false, bool shrank = false)
     {
         var sb = new StringBuilder();
         sb.AppendLine("You rewrite one sentence of an image-generation prompt (adult artwork).");
@@ -201,10 +212,14 @@ public static class WriterPrompts
         if (words.Count > 0)
             sb.AppendLine("Meaning of words: " + string.Join("; ", words.Select(w => $"{w.Word} = {w.Meaning}")));
         if (repeated) sb.AppendLine("Your last answer repeated the original sentence unchanged. This time you must apply the change.");
+        if (shrank) sb.AppendLine("Your last answer was much shorter than the original and lost its details. Keep the original's length and change only what the requested change is about.");
         sb.AppendLine("First write the requested change in plain English in \"change\". Then write the new sentence in \"en\": " +
                       "apply the change fully and keep the other parts of the original. The new sentence must be different from the original.");
+        if (keepLength)
+            sb.AppendLine("Change only what the requested change is about and copy every other sentence and detail of the original as it is - " +
+                          "the original describes a reference picture in detail, and those details must stay.");
         AppendBase(sb, ctx, ChangeAsks);
-        sb.AppendLine(Rules);
+        sb.AppendLine(keepLength ? KeepLengthRules(original.En) : Rules);
         sb.AppendLine("Reply with JSON only: {\"change\":\"...\",\"en\":\"...\",\"ko\":\"...\"}");
         return sb.ToString();
     }
@@ -250,6 +265,18 @@ public static class WriterPrompts
     /// 길이는 장면 문장(2~3문장, 60낱말 남짓)도 담게(2026-12-24 — 영어 300자에서 잘렸다).</summary>
     public const string RefineSchema =
         "{\"type\":\"object\",\"properties\":{\"change\":{\"type\":\"string\",\"maxLength\":200},\"en\":{\"type\":\"string\",\"maxLength\":600},\"ko\":{\"type\":\"string\",\"maxLength\":500}},\"required\":[\"change\",\"en\",\"ko\"]}";
+
+    /// <summary>다듬기 답 형식: 카드 한도(<see cref="WriterFilter.MaxWords"/>)면 <see cref="RefineSchema"/>, 긴 줄이면 한도만큼 넉넉히
+    /// (영어 = 한도×10자, 한국어 = 한도×6자 — 600자에서 끊겨 장면이 잘렸다, 설계 2026-12-30 AK).</summary>
+    public static string RefineSchemaFor(int maxWords) => maxWords <= WriterFilter.MaxWords ? RefineSchema
+        : "{\"type\":\"object\",\"properties\":{\"change\":{\"type\":\"string\",\"maxLength\":200},\"en\":{\"type\":\"string\",\"maxLength\":" + maxWords * 10 +
+          "},\"ko\":{\"type\":\"string\",\"maxLength\":" + maxWords * 6 + "}},\"required\":[\"change\",\"en\",\"ko\"]}";
+
+    internal static int WordCount(string text) => text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+
+    /// <summary>문장 수: 마침표 · 느낌표 · 물음표 뒤 빈칸으로 나눈 조각(끝에 마침표가 없어도 한 문장).</summary>
+    internal static int SentenceCount(string text) =>
+        Math.Max(1, global::System.Text.RegularExpressions.Regex.Split(text.Trim(), @"(?<=[.!?])\s+").Count(s => s.Trim().Length > 0));
 
     private const string ItemSchema =
         "{\"type\":\"object\",\"properties\":{\"en\":{\"type\":\"string\",\"maxLength\":300},\"ko\":{\"type\":\"string\",\"maxLength\":200}},\"required\":[\"en\",\"ko\"]}";

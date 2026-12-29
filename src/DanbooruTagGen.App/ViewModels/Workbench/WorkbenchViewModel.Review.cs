@@ -476,7 +476,7 @@ public sealed partial class WorkbenchViewModel
     {
         var ctx = WriterContextFor(target, showConcept: true, now);   // 컨셉 바탕(설계 2026-12-29 AG) — 맡은 칸은 시키지 않으면 쓰지 않는다
         var original = new WriterCandidate(row.En.Trim(), row.Current.Ko);
-        return new PreparedFix(SentenceWriter.RefineCost(original, instruction, request, ctx), async (chat, token) =>
+        return new PreparedFix(SentenceWriter.RefineCost(original, instruction, request, ctx, maxWords), async (chat, token) =>
             RefineReply(await new SentenceWriter(chat, WriterLog.Append, null).RefineAsync(original, instruction, request, ctx, maxWords, token).ConfigureAwait(false), stripLooks));
     }
 

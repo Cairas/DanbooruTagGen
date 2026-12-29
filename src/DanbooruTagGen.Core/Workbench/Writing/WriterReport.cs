@@ -106,6 +106,7 @@ public static class WriterReport
         DropReason.Banned => "나이 같은 쓸 수 없는 낱말 때문에",
         DropReason.TooLong => "너무 길어서",
         DropReason.Avoided => "피할 낱말을 써서",
+        DropReason.TooShort => "너무 짧아져서",
         _ => "비슷해서",
     };
 
@@ -115,8 +116,9 @@ public static class WriterReport
         DropReason.Refusal => "거절",
         DropReason.NotEnglish => "영어가 아닌 글자",
         DropReason.Banned => "나이 같은 쓸 수 없는 낱말",
-        DropReason.TooLong => $"{WriterFilter.MaxWords}낱말 넘음",
+        DropReason.TooLong => "낱말 한도 넘음",   // 긴 줄은 한도가 30이 아니다(설계 2026-12-30 AK)
         DropReason.Avoided => "피할 낱말을 씀",
+        DropReason.TooShort => "원래보다 많이 짧아져 그림 내용이 빠짐",
         _ => "이미 있는 문장과 거의 같음",
     };
 }

@@ -6,6 +6,34 @@ namespace DanbooruTagGen.Tests.Writing;
 /// <summary>문장 만들기의 묻는 글(설계 2026-12-25): 여자의 생김새는 쓰지 말고, 몸과 행위는 돌려 말하지 말고 바로 이름으로.</summary>
 public class WriterPromptsTests
 {
+    // 문장 분석 줄 말로 고치기(설계 2026-12-30 AK): 긴 줄은 한 문장 25낱말이 아니라 지금 길이를 지킨다
+    [Fact]
+    public void Refine_ShortLine_StaysOneShortSentence() =>
+        Assert.Contains("ONE English sentence of at most 25 words", WriterPrompts.Refine(new WriterCandidate("A woman smiles at the camera", "뜻"), "더 크게 웃게", "웃는 장면", Ctx));
+
+    [Fact]
+    public void Refine_KeepLength_CopiesTheRestAndKeepsTheRules()
+    {
+        var prompt = WriterPrompts.Refine(new WriterCandidate("A woman kneels on a bed. Her hands grip the sheet.", "뜻"), "더 야하게", "scene", Ctx, keepLength: true);
+        Assert.Contains("about 11 words in 2 sentences", prompt);
+        Assert.Contains("unless the requested change asks to make it shorter or longer", prompt);
+        Assert.Contains("copy every other sentence and detail of the original", prompt);
+        Assert.Contains("never girl or boy", prompt);
+        Assert.Contains("Do not describe the woman's looks", prompt);
+        Assert.DoesNotContain("at most 25 words", prompt);
+        Assert.DoesNotContain("much shorter than the original", prompt);
+    }
+
+    [Fact]
+    public void RefineSchemaFor_GrowsWithTheLimit()
+    {
+        Assert.Equal(WriterPrompts.RefineSchema, WriterPrompts.RefineSchemaFor(WriterFilter.MaxWords));
+        var schema = WriterPrompts.RefineSchemaFor(140);
+        Assert.Contains("\"en\":{\"type\":\"string\",\"maxLength\":1400}", schema);
+        Assert.Contains("\"ko\":{\"type\":\"string\",\"maxLength\":840}", schema);
+        using var _ = System.Text.Json.JsonDocument.Parse(schema);
+    }
+
     private static readonly WriterContext Ctx =
         new("용의 신부", new[] { "A woman who married a dragon" }, "a new scene card", Array.Empty<string>(), Array.Empty<string>());
 

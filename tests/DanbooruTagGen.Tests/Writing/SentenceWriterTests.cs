@@ -276,10 +276,78 @@ public class SentenceWriterTests
         Assert.Equal(RefineOutcome.Changed, kept.Outcome);
         Assert.Equal(SceneText, kept.Candidate!.En);
         var ask = Assert.Single(scene.Asks);
-        Assert.Equal(600, ask.MaxTokens);   // 바꿀 점 · 영어 · 한국어가 다 들어가게
-        Assert.Contains("\"en\":{\"type\":\"string\",\"maxLength\":600}", ask.JsonSchema);
-        Assert.Contains("\"ko\":{\"type\":\"string\",\"maxLength\":500}", ask.JsonSchema);
+        Assert.Equal(80 * 8, ask.MaxTokens);   // 바꿀 점 · 영어 · 한국어가 다 들어가게 — 긴 줄은 한도만큼(설계 2026-12-30 AK)
+        Assert.Contains("\"en\":{\"type\":\"string\",\"maxLength\":800}", ask.JsonSchema);
+        Assert.Contains("\"ko\":{\"type\":\"string\",\"maxLength\":480}", ask.JsonSchema);
     }
+
+    // 문장 분석 줄 말로 고치기(설계 2026-12-30 AK): "한 문장 25낱말" · 답 600자에 걸려 4~8문장 장면이 잘렸다 — 긴 줄은 지금 길이를 지키게 묻고,
+    // 많이 짧게 오면 한 번 더 묻는다
+    private static readonly WriterCandidate LongOriginal = new(SceneText, "뜻");
+    private const string LongChanged = "A woman kneels on a wide bed in a dim room with her back deeply arched and her hips raised. " +
+                                       "Her right hand grips the white sheet while her left hand rests on her thigh. " +
+                                       "She wears only black stockings and a red ribbon around her neck";
+    private const string Shrunk = "A woman kneels on a bed with her back arched";
+
+    [Fact]
+    public async Task Refine_LongLine_AsksToKeepItsLengthWithRoomForTheWholeText()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Item(LongChanged)));
+        var result = await new SentenceWriter(chat).RefineAsync(LongOriginal, "허리를 더 젖히게", "scene", Ctx(), maxWords: 140, CancellationToken.None);
+        Assert.Equal(RefineOutcome.Changed, result.Outcome);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Contains("about 42 words in 3 sentences", ask.User);
+        Assert.DoesNotContain("at most 25 words", ask.User);
+        Assert.Equal(140 * 8, ask.MaxTokens);
+        Assert.Contains("\"en\":{\"type\":\"string\",\"maxLength\":1400}", ask.JsonSchema);
+    }
+
+    [Fact]
+    public async Task Refine_LongLine_ShrunkAnswer_AsksOnceMoreAndTakesTheLongOne()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Item(Shrunk)), ScriptedChat.Ok(Item(LongChanged)));
+        var result = await new SentenceWriter(chat).RefineAsync(LongOriginal, "허리를 더 젖히게", "scene", Ctx(), maxWords: 140, CancellationToken.None);
+        Assert.Equal(RefineOutcome.Changed, result.Outcome);
+        Assert.Equal(LongChanged, result.Candidate!.En);
+        Assert.Equal(2, chat.Asks.Count);
+        Assert.DoesNotContain("much shorter than the original", chat.Asks[0].User);
+        Assert.Contains("much shorter than the original", chat.Asks[1].User);
+    }
+
+    [Fact]
+    public async Task Refine_LongLine_ShrunkTwice_KeepsTheOriginal()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Item(Shrunk)), ScriptedChat.Ok(Item("A woman arches her back on a bed")));
+        var result = await new SentenceWriter(chat).RefineAsync(LongOriginal, "허리를 더 젖히게", "scene", Ctx(), maxWords: 140, CancellationToken.None);
+        Assert.Equal(RefineOutcome.Dropped, result.Outcome);
+        Assert.Equal(DropReason.TooShort, result.Reason);
+        Assert.Contains("원래보다 많이 짧아져", WriterReport.Refine(result));
+    }
+
+    [Theory]
+    [InlineData("짧게 줄여 줘")]
+    [InlineData("옷 이야기는 빼")]
+    [InlineData("make it shorter")]
+    public async Task Refine_LongLine_AskedToShorten_TakesTheShortAnswer(string instruction)
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Item(Shrunk)));
+        var result = await new SentenceWriter(chat).RefineAsync(LongOriginal, instruction, "scene", Ctx(), maxWords: 140, CancellationToken.None);
+        Assert.Equal(RefineOutcome.Changed, result.Outcome);
+        Assert.Single(chat.Asks);
+    }
+
+    [Fact]
+    public async Task Refine_ShortLine_HasNoLengthCheck()
+    {
+        var chat = new ScriptedChat(ScriptedChat.Ok(Item("A woman grins")));
+        var result = await new SentenceWriter(chat).RefineAsync(Original, "더 크게 웃게", "웃는 장면", Ctx(), CancellationToken.None);
+        Assert.Equal(RefineOutcome.Changed, result.Outcome);
+        Assert.Contains("ONE English sentence of at most 25 words", Assert.Single(chat.Asks).User);
+    }
+
+    [Fact]
+    public void RefineCost_LongLine_CountsTheLongerAnswer() =>
+        Assert.True(SentenceWriter.RefineCost(LongOriginal, "더", "scene", Ctx(), maxWords: 140) > SentenceWriter.RefineCost(LongOriginal, "더", "scene", Ctx()));
 
     [Fact]
     public async Task Refine_SameTextTwice_RetriesWarmerThenUnchanged()
