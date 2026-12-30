@@ -26,7 +26,8 @@ public sealed class LlmModelsWindow : Window
 
         var panel = new StackPanel { Margin = new Thickness(14) };
         panel.Children.Add(new TextBlock { Text = "받은 언어 모델을 보고, 안 쓰는 것은 지웁니다. 다시 쓰려면 다시 받으면 됩니다.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
-        panel.Children.Add(_rows);
+        // 모델이 늘어도 작은 화면에서 [닫기]가 밀려나지 않게 — 줄들만 넘치면 굴린다
+        panel.Children.Add(new ScrollViewer { Content = _rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 440 });
         panel.Children.Add(Muted("서버 파일(약 0.6 GB)은 모든 모델과 뜻 비교가 같이 써서 지우지 않습니다."));
         _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
         panel.Children.Add(_status);

@@ -12,6 +12,7 @@ public sealed class LlmModelsTests
         Assert.Same(LlmModels.Qwen35_9B, LlmModels.WriterOf("qwen3.5-9b"));
         Assert.Same(LlmModels.Qwen3Vl4B, LlmModels.WriterOf("qwen3-vl-4b"));
         Assert.Same(LlmModels.Qwen35_9BUncensored, LlmModels.WriterOf("qwen3.5-9b-uncensored"));
+        Assert.Same(LlmModels.Qwen3Vl8BUncensored, LlmModels.WriterOf("qwen3-vl-8b-uncensored"));
         Assert.DoesNotContain(LlmModels.JoyCaption, LlmModels.Writers);
     }
 
@@ -20,7 +21,7 @@ public sealed class LlmModelsTests
     public void Qwen3Vl4B_Spec()
     {
         var spec = LlmModels.Qwen3Vl4B;
-        Assert.Equal(["qwen3-vl-8b", "qwen3.5-9b", "qwen3-vl-4b", "qwen3.5-9b-uncensored"], LlmModels.Writers.Select(w => w.Id));
+        Assert.Equal(["qwen3-vl-8b", "qwen3.5-9b", "qwen3-vl-4b", "qwen3.5-9b-uncensored", "qwen3-vl-8b-uncensored"], LlmModels.Writers.Select(w => w.Id));
         Assert.Equal("https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf", spec.FileUrl(spec.ModelFile).ToString());
         Assert.Equal("https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-4B-Instruct-F16.gguf", spec.FileUrl(spec.ProjectorFile).ToString());
         Assert.Equal("약 3.3 GB", spec.ApproxDownloadText);
@@ -42,6 +43,23 @@ public sealed class LlmModelsTests
         Assert.Equal((LlmModels.Qwen35_9B.PageNeedMb, LlmModels.Qwen35_9B.TextNeedMb), (spec.PageNeedMb, spec.TextNeedMb));
         Assert.Equal((5.63, 0.92), (spec.ModelGb, spec.ProjectorGb));
         Assert.NotEqual(LlmModels.Qwen35_9B.Folder, spec.Folder);
+        Assert.Contains("무검열", spec.Name);
+    }
+
+    /// <summary>기본 8B의 무검열판(설계 2026-12-30 AM): HauhauCS 판 Q4_K_M 5.03 GB + 그림 투영 F16 1.16 GB, 바탕(Qwen3-VL 8B)과 같은 옵션 · 필요량. 따로 받는다.</summary>
+    [Fact]
+    public void Qwen3Vl8BUncensored_Spec()
+    {
+        var spec = LlmModels.Qwen3Vl8BUncensored;
+        Assert.Equal("https://huggingface.co/HauhauCS/Qwen3VL-8B-Uncensored-HauhauCS-Aggressive/resolve/main/Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf",
+            spec.FileUrl(spec.ModelFile).ToString());
+        Assert.Equal("https://huggingface.co/HauhauCS/Qwen3VL-8B-Uncensored-HauhauCS-Aggressive/resolve/main/Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-mmproj-f16.gguf",
+            spec.FileUrl(spec.ProjectorFile).ToString());
+        Assert.Equal(LlmModels.Qwen3Vl8B.Extra, spec.Extra);
+        Assert.Equal((LlmModels.Qwen3Vl8B.PageNeedMb, LlmModels.Qwen3Vl8B.TextNeedMb), (spec.PageNeedMb, spec.TextNeedMb));
+        Assert.Equal((5.03, 1.16), (spec.ModelGb, spec.ProjectorGb));
+        Assert.Equal("약 6.2 GB", spec.ApproxDownloadText);
+        Assert.NotEqual(LlmModels.Qwen3Vl8B.Folder, spec.Folder);
         Assert.Contains("무검열", spec.Name);
     }
 

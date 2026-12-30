@@ -81,6 +81,7 @@ public sealed class LlmSetupDialog : Window
         : spec.Id == LlmModels.Qwen35_9B.Id ? "8B의 다음 세대: 조금 더 크고, 이 앱에서는 덜 써 봄"
         : spec.Id == LlmModels.Qwen3Vl4B.Id ? "가볍고 빠름: 게임과 함께 써도 여유, 대신 덜 자세함"
         : spec.Id == LlmModels.Qwen35_9BUncensored.Id ? "거절 없앤 개인 판(공식 아님), 아직 안 써 봄"
+        : spec.Id == LlmModels.Qwen3Vl8BUncensored.Id ? "기본 8B의 거절 없앤 개인 판(공식 아님)"
         : spec.Id == LlmModels.JoyCaption.Id ? "그림 묘사만: 길고 자세히 묘사, 대사는 잘 못 읽음"
         : Purpose(spec);
 
