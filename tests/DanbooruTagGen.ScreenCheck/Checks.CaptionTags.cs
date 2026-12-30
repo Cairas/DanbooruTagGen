@@ -70,8 +70,12 @@ internal static partial class Checks
             llm.CaptionTags = false;
             await Do("태그 끄고 묘사 2장", () => workbench.ReadImagesAsync(images, new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: true), ImagesKind.Separate, again: true,
                 new(), new(), job, new Progress<string>(), default), _window);
+            // 컨셉 핵심(설계 2026-12-30 AN)은 태그와 따로 — 가짜 레시피의 고정 태그에서 고른 것이 그대로 실린다
+            var core = workbench.NewReader(new RecordingChat(_ => "{}")).Concept.Core;
             Expect("끄면 태그 줄이 없음(예전 요청 그대로)", caption.Asks.Count == 2 && caption.Asks.All(a => !a.User.Contains("Booru tags", StringComparison.Ordinal)
-                && a.User == ReadingPrompts.Caption(llm.FaithfulReading, PictureCast.Of(images[caption.Asks.IndexOf(a)]))));
+                && a.User == ReadingPrompts.Caption(llm.FaithfulReading, PictureCast.Of(images[caption.Asks.IndexOf(a)]), size: llm.SceneLength, core: core)));
+            Expect("컨셉 핵심 줄(있으면)", caption.Asks.All(a => core.Length == 0 ? !a.User.Contains("This set of pictures is about", StringComparison.Ordinal)
+                : a.User.Contains($"This set of pictures is about: {core}.", StringComparison.Ordinal)), core);
         }
         finally
         {

@@ -255,6 +255,14 @@ internal static partial class Checks
         Expect("더한 문장 · 뜻 · 처음 문장은 ↶ 몫", pages.All(p => added.Lines[p.ImageId].En == LineFinish.En(GripLine) && added.Lines[p.ImageId].Ko == "가슴에 손을 얹은 여자"
             && added.Before[p.ImageId].En == LineFinish.En(LampLine) && added.LeftOutAdded.Contains(p.ImageId) && added.LeftOut[p.ImageId].SequenceEqual([GripPhrase]))
             && added.UnseenFixed.Count == 0, string.Join(" / ", added.Lines.Values.Select(l => l.En)));
+        // 컨셉 핵심(설계 2026-12-30 AN): 가짜 레시피의 고정 태그에서 고른 것이 장면 문장 · 맞대보기 질문에 실린다(없으면 줄도 없다)
+        var core = workbench.NewReader(new RecordingChat(_ => "{}")).Concept.Core;
+        var lineAsks = chat.Asks.Where(a => !IsCheck(a) && !IsAdd(a) && !IsFix(a) && !a.User.Contains(KoreanMark, StringComparison.Ordinal)).ToList();
+        Expect("컨셉 핵심이 장면 문장 · 맞대보기에(있으면)", lineAsks.Count > 0 && (core.Length == 0
+                ? !chat.Asks.Any(a => a.User.Contains("This set of pictures is about", StringComparison.Ordinal))
+                : lineAsks.All(a => a.User.Contains($"This set of pictures is about: {core}. Make that the clearest part", StringComparison.Ordinal))
+                  && chat.Asks.Where(IsCheck).All(a => a.User.Contains($"({core}) shows", StringComparison.Ordinal))),
+            $"{core} · {lineAsks.Count}");
 
         var lastWas = workbench.Document.Meta.LastAnalysis;
         await using var session = workbench.ChipSession();

@@ -53,14 +53,17 @@ public static partial class PictureCheck
         """);
 
     /// <summary>그림(부르는 쪽이 싣는다)과 함께 물을 글. <paramref name="cast"/>: 그림 속 사람(태거) — 확실할 때만 한 줄 더한다.
-    /// <paramref name="elsewhere"/>: 켜진 축이 고르는 칸 — 글에 빠진 것으로 묻지 않는다(문장에 쓰지 말라고 한 것이다).</summary>
-    public static string Prompt(string line, PictureCast? cast = null, Elsewhere elsewhere = Elsewhere.None) =>
-        Ask.Replace("@KINDS@", Kinds(elsewhere)).Replace("@SKIP@", Skip(elsewhere))
+    /// <paramref name="elsewhere"/>: 켜진 축이 고르는 칸 — 글에 빠진 것으로 묻지 않는다(문장에 쓰지 말라고 한 것이다).
+    /// <paramref name="core"/>: 컨셉 핵심(<see cref="ConceptWords.Core"/>, 설계 2026-12-30 AN) — 비지 않으면 글에 빠진 것의 맨 앞 종류로 묻는다.</summary>
+    public static string Prompt(string line, PictureCast? cast = null, Elsewhere elsewhere = Elsewhere.None, string core = "") =>
+        Ask.Replace("@KINDS@", Kinds(elsewhere, core)).Replace("@SKIP@", Skip(elsewhere))
             .Replace("@CAST@", ReadingPrompts.CastLine(cast) is { Length: > 0 } people ? "\n" + people : "").Replace("@LINE@", line.Trim());
 
-    private static string Kinds(Elsewhere elsewhere)
+    private static string Kinds(Elsewhere elsewhere, string core)
     {
-        var kinds = new List<string> { "what each person is doing" };
+        var kinds = new List<string>();
+        if (!string.IsNullOrWhiteSpace(core)) kinds.Add($"how the theme of this picture set ({core.Trim()}) shows");
+        kinds.Add("what each person is doing");
         if (!elsewhere.HasFlag(Elsewhere.Pose)) kinds.Add("how a body is placed or posed");
         kinds.Add("where a hand is and what it touches");
         kinds.Add("where two bodies touch");

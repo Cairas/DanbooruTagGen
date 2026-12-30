@@ -271,6 +271,25 @@ public class ConceptPartsTests
         Assert.Same(ConceptWords.None, ConceptParts.WordsOf(recipe, ConceptParts.AsPictures, PartsLookup()));
     }
 
+    /// <summary>컨셉 핵심(설계 2026-12-30 AN): 켜진 고정 태그 가운데 장면이 보여 줄 것만, 레시피 순서로. 옷 · 부가 요소 · 벗은 정도 · 사람 수 · 장소 · 생김새 ·
+    /// 몸속 보기 · 등급 · 문장은 빼고, 켜진 축이 고르는 칸도 뺀다.</summary>
+    [Fact]
+    public void CoreOf_KeepsWhatTheSceneShows_AndDropsPartsLooksPlacesAndAxes()
+    {
+        var recipe = new Recipe { Slots =
+        {
+            new FixedSlot { Tags = { "(A woman waits by the window:1.5)", "1girl", "maid", "dildo", "nude", "bedroom", "long_hair", "x-ray", "explicit",
+                "(sweat:1.2)", "smile", "missionary", "after_sex" } },
+            new FixedSlot { Tags = { "trembling" }, IsEnabled = false },
+        } };
+        var ctx = new WorkbenchContext(PartsLookup(), new HashSet<string>(), new Dictionary<string, Pool>());
+        Assert.Equal("sweat, smile, missionary, after sex", ConceptParts.CoreOf(recipe, ctx, Elsewhere.None));
+        Assert.Equal("sweat, after sex", ConceptParts.CoreOf(recipe, ctx, Elsewhere.Expression | Elsewhere.Position));
+        var many = new Recipe { Slots = { new FixedSlot { Tags = { "trembling", "heavy_breathing", "steam", "saliva", "tears", "wet", "drooling", "panting" } } } };
+        Assert.Equal("trembling, heavy breathing, steam, saliva, tears, wet", ConceptParts.CoreOf(many, ctx, Elsewhere.None));
+        Assert.Equal("", ConceptParts.CoreOf(new Recipe { Slots = { new FixedSlot { Tags = { "1girl", "maid", "bedroom" } } } }, ctx, Elsewhere.None));
+    }
+
     [Fact]
     public void Leaves_OnlyTheLeftPart()
     {

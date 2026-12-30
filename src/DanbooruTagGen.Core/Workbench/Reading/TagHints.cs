@@ -56,8 +56,8 @@ public static partial class TagHints
 
     /// <summary>장면 문장 질문에 줄 카드 · 고정 태그를 낱말로(<see cref="From"/>와 같은 변환): 가중치를 벗기고, 세는 태그는 사람 수로,
     /// 어린 쪽 · 메타 태그와 생김새는 빼고, girl/boy는 woman/man으로, 밑줄은 띄어쓰기로. 같은 것은 한 번만, 넣은 순서대로 ", "로 잇는다.
-    /// 문장(카드에 들어간 장면 문장)은 넣지 않는다 — 넣으면 모델이 그대로 베낀다.</summary>
-    public static string Words(IEnumerable<string> raws, Func<string, bool>? isLook)
+    /// 문장(카드에 들어간 장면 문장)은 넣지 않는다 — 넣으면 모델이 그대로 베낀다. <paramref name="most"/>: 많아야 이만큼(앞에서부터).</summary>
+    public static string Words(IEnumerable<string> raws, Func<string, bool>? isLook, int most = int.MaxValue)
     {
         var words = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -69,10 +69,14 @@ public static partial class TagHints
                 if (isLook?.Invoke(key) == true || AnimaTags.IsSafety(key)) continue;   // 등급은 그림에 그릴 것이 아니다
                 string? word = Counts.TryGetValue(key, out var people) ? people : Drop().IsMatch(key) ? null : Plain(key);
                 if (word is { Length: > 0 } && Speakable(word) && seen.Add(word)) words.Add(word);
+                if (words.Count >= most) return string.Join(", ", words);
             }
         }
         return string.Join(", ", words);
     }
+
+    /// <summary>사람 수를 세는 태그인가(1girl · 2boys …).</summary>
+    public static bool IsCount(string key) => Counts.ContainsKey(key);
 
     /// <summary>JoyCaption에 줄 태그(설계 2026-12-26 E): 기준 이상을 점수순으로, 낱말로(girl/boy는 woman/man, 밑줄은 띄어쓰기). 사람 수(사람 줄이 따로 말한다) ·
     /// 메타 · 어린 쪽 · 생김새(주면 그대로 옮겨 적는다) · 몸속 보기(<see cref="TagJudge.InsideViewKeys"/> — 묘사가 몸속을 말하면 몸에 구멍이 그려진다)는 뺀다.

@@ -300,8 +300,9 @@ public static class ReadingPrompts
     private const string CaptionTagsLine = "Booru tags from an automatic tagger for this image (they can be wrong: use only the ones that match what you see): ";
 
     /// <summary>사람 줄과, 태그가 있으면 그 아래 태그 줄 · 헷갈리는 낱말의 풀이(<see cref="TagGlossary.Note"/>). 태그가 비면 사람 줄만 — 요청은 전과 같다.</summary>
-    private static string CaptionPeopleAndTags(PictureCast? cast, string tags) =>
-        CaptionPeople(cast) + (string.IsNullOrWhiteSpace(tags) ? "" : "\n" + CaptionTagsLine + tags.Trim() + "." + TagGlossary.Note(TagGlossary.Split(tags)));
+    private static string CaptionPeopleAndTags(PictureCast? cast, string tags, string? core = null) =>
+        CaptionPeople(cast) + (string.IsNullOrWhiteSpace(tags) ? "" : "\n" + CaptionTagsLine + tags.Trim() + "." + TagGlossary.Note(TagGlossary.Split(tags)))
+        + CoreLine(CaptionCoreNote, core);
 
     private const string AdultWords = "Everyone is an adult: say woman and man, never girl or boy, and never mention age.";
     private const string AdultWomen = "Everyone is an adult: say woman, never girl, and never mention age.";
@@ -329,6 +330,18 @@ public static class ReadingPrompts
     private const string TagsNote =
         "\nAlready in the prompt as tags: @TAGS@. Do not contradict them and do not just list them again; they do not add anyone or anything to this picture. " +
         "Spend the words on what tags cannot say: who does what to whom, where hands and bodies are,@POSEDETAIL@ how people and objects relate.";
+
+    // 컨셉 핵심(설계 2026-12-30 AN — 사용자: "그림에 대한 표현으로 컨셉을 더 잘 표현"): 모든 그림에 늘 있는 컨셉의 것을 가장 또렷하게, 가장 많은 낱말로.
+    // 차례(구도 먼저 등)는 그대로 두고 비중만 정한다. 그림에 없는 것을 지어내지 않게 "그림이 보여 주는 만큼"을 붙인다.
+    private const string CoreNote =
+        "\nThis set of pictures is about: @CORE@. Make that the clearest part of the text: say plainly how it shows in this picture, only as far as the picture shows it, " +
+        "and give it more words than anything else; keep small details short.";
+
+    // JoyCaption 쪽(설명 · 카드 문장): 배운 틀을 흐리지 않게 한 줄만.
+    private const string CaptionCoreNote = "\nThis set of pictures is about: @CORE@. Describe in detail how it shows in this image, if it does.";
+
+    /// <summary>컨셉 핵심 줄(<see cref="ConceptWords.Core"/>) — 없으면 빈 글(질문은 예전 그대로).</summary>
+    private static string CoreLine(string note, string? core) => string.IsNullOrWhiteSpace(core) ? "" : note.Replace("@CORE@", core.Trim());
 
     // 문장 쓸 때 그림도 보기(설계 2026-12-24): 묘사는 다른 모델(JoyCaption 등)이 쓴 것이라 틀릴 수 있다 — 그림과 다르면 그림을 따른다.
     private const string Seen =
@@ -672,9 +685,10 @@ public static class ReadingPrompts
     /// <paramref name="faithful"/>: 그림대로 보강 — 만화 쪽 줄 다음에 "확실히 보이는 것만"을 더한다.
     /// <paramref name="cast"/>: 그림 속 사람(태거) — 사람 줄을 거기에 맞춘다(설계 2026-12-25 D).
     /// <paramref name="tags"/>: 그 그림의 태그 낱말(<see cref="TagHints.ForCaption"/>) — 비지 않으면 사람 줄 다음에 싣는다(설계 2026-12-26 E).
-    /// <paramref name="size"/>: 짧게가 아니면 배운 옵션 글로 샷 종류 · 시점 높이를, 앱 글로 그림 속 자리 · 보는 쪽 · 팔다리를 더 묻는다(설계 2026-12-27 N).</summary>
-    public static string Caption(bool faithful = false, PictureCast? cast = null, string tags = "", SceneLength size = SceneLengths.Default) =>
-        CaptionAsk.Replace("@PEOPLE@", CaptionPeopleAndTags(cast, tags)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "")
+    /// <paramref name="size"/>: 짧게가 아니면 배운 옵션 글로 샷 종류 · 시점 높이를, 앱 글로 그림 속 자리 · 보는 쪽 · 팔다리를 더 묻는다(설계 2026-12-27 N).
+    /// <paramref name="core"/>: 컨셉 핵심(<see cref="ConceptWords.Core"/>, 설계 2026-12-30 AN) — 비지 않으면 그것이 어떻게 보이는지 자세히 묻는다.</summary>
+    public static string Caption(bool faithful = false, PictureCast? cast = null, string tags = "", SceneLength size = SceneLengths.Default, string core = "") =>
+        CaptionAsk.Replace("@PEOPLE@", CaptionPeopleAndTags(cast, tags, core)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside).Replace("@CLEAR@", faithful ? "\n" + FaithfulCaption : "")
             .Replace("@FRAMING@", Framing(size) ? CaptionFraming : "");
 
     /// <summary>짧게(예전 질문 그대로)가 아닌가.</summary>
@@ -689,7 +703,7 @@ public static class ReadingPrompts
         .Replace("@WORDS@", size.Words(story: false).ToString(global::System.Globalization.CultureInfo.InvariantCulture))
         .Replace("@SENTENCES@", size.Sentences())
         .Replace("@ORDER@", CaptionOrder(size, elsewhere, concept))
-        .Replace("@PEOPLE@", CaptionPeopleAndTags(cast, tags)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside);
+        .Replace("@PEOPLE@", CaptionPeopleAndTags(cast, tags, concept?.Core)).Replace("@NOLOOKS@", NoLooks).Replace("@INSIDE@", NoInside);
 
     /// <summary>JoyCaption 카드 문장의 차례와 축이 고르는 칸 빼기. 축이 없으면 짧게는 예전 글 그대로.</summary>
     private static string CaptionOrder(SceneLength size, Elsewhere elsewhere, ConceptWords? concept)
@@ -774,7 +788,7 @@ public static class ReadingPrompts
             .Replace("@GLOSS@", TagGlossary.Note(TagGlossary.Split(tags), scene))
             .Replace("@SEEN@", seen ? Seen : "")
             .Replace("@SHOWN@", seen ? "the picture" : "the picture description")
-            .Replace("@TAGS@", note)
+            .Replace("@TAGS@", note + CoreLine(CoreNote, concept?.Core))
             .Replace("@PLAIN@", Plain)
             .Replace("@NOLOOKS@", NoLooks + " " + NoInside + WhoseFor(cast))
             .Replace("@POSE@", posed ? "" : pose)

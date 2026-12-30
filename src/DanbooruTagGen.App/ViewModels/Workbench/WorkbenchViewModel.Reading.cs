@@ -849,7 +849,11 @@ public sealed partial class WorkbenchViewModel
         bool faithful = _llm.FaithfulReading;
         var kinds = mend ?? _llm.AutoMend;
         var size = _llm.SceneLength;
-        var concept = ConceptParts.WordsOf(Document.Recipe, now.Parts, now.Ctx.Lookup);
+        // 컨셉 핵심(설계 2026-12-30 AN)은 켜진 축이 고르는 칸을 뺀다 — 장면 문장 쪽이 아닌 질문(그림 설명 등)도 같은 핵심을 싣게 그때는 여기서 잡는다
+        var concept = ConceptParts.WordsOf(Document.Recipe, now.Parts, now.Ctx.Lookup) with
+        {
+            Core = ConceptParts.CoreOf(Document.Recipe, now.Ctx, elsewhere != Elsewhere.None ? elsewhere : WorkbenchWarnings.VisualElsewhere(Document.Recipe, now.Ctx)),
+        };
         var owned = now.Owned;
         return chat => new(chat)
         {

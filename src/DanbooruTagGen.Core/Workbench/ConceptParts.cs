@@ -28,6 +28,9 @@ public enum ConceptPart
 public sealed record ConceptWords(string Clothing, string Extras)
 {
     public static ConceptWords None { get; } = new("", "");
+
+    /// <summary>컨셉 핵심(설계 2026-12-30 AN, <see cref="ConceptParts.CoreOf"/>): 장면 문장이 가장 또렷하게 · 가장 많은 낱말로 보여 줄 것. 없으면 빈 글.</summary>
+    public string Core { get; init; } = "";
 }
 
 /// <summary>옷 · 부가 요소를 어떻게 쓸지. <see cref="SplitSettings.Parts"/>에 남고, 비어 있으면(<c>null</c>) 그때마다 짐작한다(<see cref="Guess"/>).</summary>
@@ -173,6 +176,37 @@ public sealed record ConceptParts(PartUse Clothing, PartUse Extras)
         string Words(ConceptPart part) => parts.Of(part) != PartUse.Concept ? ""
             : TagHints.Words(fixedTags.Where(t => PartOf(t, lookup) == part), _ => false);
         return new(Words(ConceptPart.Clothing), Words(ConceptPart.Extras));
+    }
+
+    /// <summary>컨셉 핵심으로 싣는 낱말의 수 — 많으면 "가장 또렷하게"가 흐려진다.</summary>
+    public const int MostCore = 6;
+
+    /// <summary>핵심이 아닌 분류: 사람 수 · 장소(문장 끝에 따로 묻는다) · 형식 · 품질 · 생김새.</summary>
+    private static readonly HashSet<string> NotCoreGroups = new(StringComparer.Ordinal) { "인원", "배경", "형식", "품질", "머리", "눈" };
+
+    /// <summary>컨셉 핵심(설계 2026-12-30 AN — 사용자: "그림에 대한 표현으로 컨셉을 더 잘 표현"): 켜진 고정 태그 가운데 장면이 보여 줄 것을 낱말로
+    /// (<see cref="TagHints.Words"/>), 레시피 순서로 많아야 <see cref="MostCore"/>개. 빼는 것: 옷 · 부가 요소(칸마다 따로 묻는다) · 벗은 정도 · 사람 수 · 장소 ·
+    /// 형식 · 품질 · 생김새 · 몸속 보기(<see cref="TagJudge.Classify"/>가 빼는 것) · 등급, 켜진 축이 고르는 칸(<paramref name="elsewhere"/> — 표정 · 시점 · 포즈 · 체위).
+    /// 남는 것이 없으면 빈 글 — 질문은 예전 그대로다.</summary>
+    public static string CoreOf(Recipe recipe, WorkbenchContext ctx, Elsewhere elsewhere)
+    {
+        bool NotCore(string key)
+        {
+            if (TagHints.IsCount(key) || WorkbenchRules.IsUndressState(key) || WorkbenchRules.IsClothingState(key)) return true;
+            var cls = TagJudge.Classify(key, ctx.Lookup, ctx.AppearanceKeys);
+            if (cls.Kind == TagKind.Excluded || PartOf(key, cls.Group) is not null) return true;
+            return cls.Group switch
+            {
+                null => false,
+                "표정" => elsewhere.HasFlag(Elsewhere.Expression),
+                "시점" => elsewhere.HasFlag(Elsewhere.Viewpoint),
+                "포즈" => elsewhere.HasFlag(Elsewhere.Pose),
+                "체위" => elsewhere.HasFlag(Elsewhere.Position),
+                var group => NotCoreGroups.Contains(group),
+            };
+        }
+        var fixedTags = recipe.Slots.OfType<FixedSlot>().Where(s => s.IsEnabled).SelectMany(s => s.Tags);
+        return TagHints.Words(fixedTags, NotCore, MostCore);
     }
 
     /// <summary>빼기로 고른 칸의 태그인가 — 문장에 줄 태그 힌트에서 뺀다(연 레시피의 고정에 남은 옷 등).</summary>

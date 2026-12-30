@@ -39,6 +39,27 @@ public class ConceptPartsPromptTests
         Assert.Equal(SceneAsks(Elsewhere.None, null).Select(a => a.Ask), SceneAsks(Elsewhere.None, ConceptWords.None).Select(a => a.Ask));
     }
 
+    private const string CoreAsk = "This set of pictures is about: sweat, after sex. Make that the clearest part of the text: say plainly how it shows in this picture, " +
+        "only as far as the picture shows it, and give it more words than anything else; keep small details short.";
+    private const string CaptionCore = "This set of pictures is about: sweat, after sex. Describe in detail how it shows in this image, if it does.";
+
+    /// <summary>컨셉 핵심(설계 2026-12-30 AN): 장면 문장 · JoyCaption 질문 모두에 한 줄. 없으면 예전 그대로.</summary>
+    [Fact]
+    public void Asks_WithTheCore_MakeItTheClearestPart()
+    {
+        var core = ConceptWords.None with { Core = "sweat, after sex" };
+        foreach (var (name, ask) in SceneAsks(Elsewhere.None, core))
+            Assert.True(ask.Contains(CoreAsk) && !ask.Contains(CaptionCore), name);
+        foreach (var size in Sizes)
+        {
+            Assert.Contains(CaptionCore, ReadingPrompts.Caption(size: size, core: core.Core));
+            Assert.Contains(CaptionCore, ReadingPrompts.CaptionLine(size: size, concept: core));
+            Assert.Equal(ReadingPrompts.Caption(size: size), ReadingPrompts.Caption(size: size, core: " "));
+            Assert.Equal(ReadingPrompts.CaptionLine(size: size), ReadingPrompts.CaptionLine(size: size, concept: ConceptWords.None));
+        }
+        Assert.DoesNotContain("This set of pictures", ReadingPrompts.Picture("a woman sits", "sitting"));
+    }
+
     [Fact]
     public void SceneAsks_LeaveClothing_AsksOnlyWhatIsBare()
     {

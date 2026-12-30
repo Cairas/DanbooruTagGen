@@ -1,4 +1,5 @@
 using System.Net.Http;
+using DanbooruTagGen.Core.Workbench;
 using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.Tests.Reading;
@@ -245,6 +246,22 @@ public class PictureCheckTests
         var reader = new SentenceReading(chat) { CastOf = _ => PictureCast.Of(TagJudgeTests.Image("p", ("1girl", .95f), ("solo", .9f))) };
         Assert.Equal(LineFinish.En(Fine), await reader.AddLeftOutTextAsync(Note("a"), Alone, ["gripping the sheet"], false, null, CancellationToken.None));
         Assert.Equal(2, chat.Asks.Count);
+    }
+
+    /// <summary>컨셉 핵심(설계 2026-12-30 AN)은 글에 빠진 것의 맨 앞 종류 — 문장 분석이 고른 핵심을 싣는다.</summary>
+    [Fact]
+    public async Task Check_AsksFirstHowTheConceptCoreShows()
+    {
+        Assert.Contains("that the text does not say: how the theme of this picture set (sweat, after sex) shows, what each person is doing",
+            PictureCheck.Prompt(Line, core: "sweat, after sex"));
+        Assert.Equal(PictureCheck.Prompt(Line), PictureCheck.Prompt(Line, core: ""));
+        var chat = new ScriptedChat(ScriptedChat.Ok("""{"not_in_picture": [], "left_out": []}"""));
+        var reader = new SentenceReading(chat) { Concept = ConceptWords.None with { Core = "sweat" } };
+        await reader.CheckLineAsync(Note("a"), Line, new byte[] { 1 }, CancellationToken.None);
+        Assert.Contains("(sweat) shows", chat.Asks[0].User);
+        var joy = new ScriptedChat(ScriptedChat.Ok("A woman lies on a bed."));
+        await new SentenceReading(joy) { Concept = reader.Concept }.DescribeAsync([1], CancellationToken.None);
+        Assert.Contains("This set of pictures is about: sweat.", joy.Asks[0].User);
     }
 
     private sealed class SyncReport(List<int> into) : IProgress<int>

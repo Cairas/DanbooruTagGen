@@ -144,7 +144,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
         IReadOnlyList<string> blocked = [];
         foreach (var temperature in CaptionTemperatures)
         {
-            var ask = ReadingPrompts.Caption(Faithful, cast, tags, Size) + ReadingPrompts.CaptionAvoid(blocked);
+            var ask = ReadingPrompts.Caption(Faithful, cast, tags, Size, Concept.Core) + ReadingPrompts.CaptionAvoid(blocked);
             var reply = await AskAsync(new ChatAsk(ReadingPrompts.CaptionSystem, ask, jpeg, temperature, CaptionTokens, Plain: true) { TopP = CaptionTopP }, ct).ConfigureAwait(false);
             var text = OneLine(reply.Content);
             if (text.Length == 0) { Unreadable("그림 묘사", reply); continue; }
@@ -494,7 +494,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
     /// 없으면 빈 목록. 두 번 다 못 읽으면 null.</summary>
     public async Task<PictureFinding?> CheckLineAsync(PageNote page, string en, byte[] jpeg, CancellationToken ct)
     {
-        var prompt = PictureCheck.Prompt(en, Cast(page), Elsewhere);
+        var prompt = PictureCheck.Prompt(en, Cast(page), Elsewhere, Concept.Core);
         int tokens = CheckTokens;
         foreach (var temperature in CheckTemperatures)
         {
