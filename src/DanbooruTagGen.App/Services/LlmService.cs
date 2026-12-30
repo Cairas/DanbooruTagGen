@@ -138,14 +138,16 @@ public sealed class LlmService : IDisposable
         }
     }
 
-    /// <summary>자동 다듬기가 고칠 문제 종류(저장된다, <see cref="Settings.AutoMendKinds"/>).</summary>
+    /// <summary>자동 다듬기가 고칠 문제 종류(저장된다, <see cref="Settings.AutoMendKinds"/>). 글에 빠진 것(<see cref="IssueKinds.LeftOut"/>)은
+    /// <see cref="Settings.AddLeftOut"/>에 따로 — 예전 설정 파일에서도 켜진 채 읽힌다.</summary>
     public IssueKinds AutoMend
     {
-        get => _settings.AutoMendKinds;
+        get => _settings.AutoMendKinds & ~IssueKinds.LeftOut | (_settings.AddLeftOut ? IssueKinds.LeftOut : IssueKinds.None);
         set
         {
-            if (_settings.AutoMendKinds == value) return;
-            _settings.AutoMendKinds = value;
+            if (AutoMend == value) return;
+            _settings.AutoMendKinds = value & ~IssueKinds.LeftOut;
+            _settings.AddLeftOut = value.HasFlag(IssueKinds.LeftOut);
             SettingsStore.Save(_settings);
         }
     }

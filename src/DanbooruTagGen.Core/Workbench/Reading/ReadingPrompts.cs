@@ -414,6 +414,44 @@ public static class ReadingPrompts
         .Replace("@SCENE@", string.IsNullOrWhiteSpace(scene) ? "(none)" : scene.Trim())
         .Replace("@LINE@", line.Trim());
 
+    // 글에 빠진 것 더하기(설계 2026-12-30 AL — 사용자: "그림을 60%쯤만 따른다"): 맞대보기가 짚은 것만 더하고 나머지는 글자 그대로 둔다 —
+    // 통째로 다시 쓰게 하면 다른 자세한 것을 잃는다(고치기에서 본 것). 길이 한도를 넘으면 배경 같은 작은 것을 줄여 자리를 내게 한다.
+    private static readonly string AddLeftOutAsk = Lf("""
+        Below is the description of one picture and the English text written from it for an image generator. The text leaves out some important things the picture shows.@SEEN@
+
+        picture: @SCENE@
+        text: @LINE@@CAST@
+
+        Left out of the text:
+        @ITEMS@
+        Add each of these to the text in a few plain words, where it fits best. Keep every other sentence and detail of the text as it is, word for word.@ROOM@
+        Do not add any other person, object or action, and do not describe her looks (hair, eyes, skin, body type).@ELSEWHERE@ Write @LENGTH@ in plain, concrete words.
+        @ADULT@
+        Reply with JSON only:
+        {"line": "the text with these things added"}
+        """);
+
+    /// <summary>[글에 빠진 것 더하기](설계 2026-12-30 AL): <paramref name="line"/>에 <paramref name="items"/>(맞대보기가 짚은 것)를 더하게 한다.
+    /// <paramref name="scene"/>: 그 그림의 묘사(생김새를 덜어 낸 것), <paramref name="seen"/>: 그림을 함께 싣는다(설명과 다르면 그림을 따르게).
+    /// 더하면 길이 한도(고른 길이 — 글이 이미 넘으면 그 길이)를 넘을 것 같으면 작은 것을 줄여 자리를 내라는 말을 더한다(한 가지에 6낱말쯤으로 본다).</summary>
+    public static string AddLeftOut(string scene, string line, IReadOnlyList<string> items, SceneLength size, bool story, PictureCast? cast = null, bool seen = false,
+        Elsewhere elsewhere = Elsewhere.None)
+    {
+        int limit = Math.Max(size.MostWords(), Words(line));
+        string room = Words(line) + items.Count * 6 > limit
+            ? $" If the text would get longer than {limit.ToString(global::System.Globalization.CultureInfo.InvariantCulture)} words, shorten small details such as the background to make room."
+            : "";
+        return Adult(AddLeftOutAsk, cast)
+            .Replace("@ROOM@", room)
+            .Replace("@ELSEWHERE@", ElsewhereNote(elsewhere))
+            .Replace("@SEEN@", seen ? Seen : "")
+            .Replace("@CAST@", CastNote(cast))
+            .Replace("@LENGTH@", Length(size, story))
+            .Replace("@ITEMS@", string.Join("\n", items.Select(i => $"- \"{i.Trim()}\"")))
+            .Replace("@SCENE@", string.IsNullOrWhiteSpace(scene) ? "(none)" : scene.Trim())
+            .Replace("@LINE@", line.Trim());
+    }
+
     private const string FixLooks =
         "- It describes the woman's looks (hair, eyes, skin, body type or non-human features), which are chosen separately: @WORDS@. Take these words out.";
 

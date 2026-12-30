@@ -109,6 +109,9 @@ public static class ReadingParser
     /// <summary>그림과 맞대보기의 답(<see cref="PictureCheck"/>): 그림에 없다고 짚은 곳(문장에서 베낀 말). 그 칸이 없으면 못 읽은 것(null).</summary>
     public static IReadOnlyList<string>? Unseen(string json) => Read<List<string>>(json, o => o.TryGetProperty("not_in_picture", out _) ? List(o, "not_in_picture") : null);
 
+    /// <summary>그림과 맞대보기의 글에 빠진 것(설계 2026-12-30 AL). 그 칸이 없으면 빈 목록(예전 꼴의 답 — 그림에 없는 것만 읽는다), JSON이 아니면 null.</summary>
+    public static IReadOnlyList<string>? LeftOut(string json) => Read<List<string>>(json, o => o.TryGetProperty("left_out", out _) ? List(o, "left_out") : []);
+
     public static string? Korean(string json) => Read(json, o => Str(o, "korean"));
 
     /// <summary>한글이 한 글자라도 있는가.</summary>

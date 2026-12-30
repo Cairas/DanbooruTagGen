@@ -438,6 +438,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
 
     /// <summary>그림과 맞대보기(설계 2026-12-26 E): 줄마다 그 그림을 실어(<paramref name="jpegOf"/>) 문장 가운데 그림에 없는 곳을 받는다 — 그림 단계는 처리 칸이 하나라 하나씩.
     /// 고칠 것으로 골랐으면(<see cref="Mend"/>에 <see cref="IssueKinds.Unseen"/>) 짚은 곳이 있는 줄을 같은 그림과 함께 고친다(<see cref="FixUnseenAsync"/>).
+    /// 글에 빠진 것(<see cref="IssueKinds.LeftOut"/>, 설계 2026-12-30 AL)도 골랐으면 그 위에 더한다(<see cref="AddLeftOutAsync"/>).
     /// 결과는 <paramref name="lines"/> 순서. 넣지 않을 줄 · 빈 줄 · 그림을 못 실은 줄 · 두 번 다 못 읽은 줄 · 오류난 줄은 null(모른다 — 문장은 그대로).
     /// 연달아 <see cref="ErrorStreak"/>번 오류면 나머지는 묻지 않는다(서버가 멎었다). 멈추면(취소) 예외를 올린다. <paramref name="done"/>에는 끝난 수를 알린다.</summary>
     public async Task<LineCheck?[]> CheckLinesAsync(IReadOnlyList<PageNote> pages, IReadOnlyList<SceneLine?> lines, bool story,
@@ -449,11 +450,11 @@ public sealed partial class SentenceReading(ILlmChat chat)
         {
             if (lines[i] is not { NudeOrSex: true, En.Length: > 0 } line) continue;
             byte[]? jpeg = null;
-            IReadOnlyList<string>? unseen = null;
+            PictureFinding? found = null;
             try
             {
                 jpeg = await jpegOf(pages[i], ct).ConfigureAwait(false);
-                if (jpeg is not null) unseen = await CheckLineAsync(pages[i], line.En, jpeg, ct).ConfigureAwait(false);
+                if (jpeg is not null) found = await CheckLineAsync(pages[i], line.En, jpeg, ct).ConfigureAwait(false);
                 streak = 0;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)   // 서버 오류 · 제한 시간 — 그 줄만. 멈춘 것(취소)은 그대로 올린다
@@ -461,36 +462,102 @@ public sealed partial class SentenceReading(ILlmChat chat)
                 Log?.Invoke($"문장 분석 · 그림과 맞대보기: 한 줄을 건너뜀 — {ex.GetType().Name}");
                 streak++;
             }
-            if (unseen is not null)
+            if (found is not null)
             {
-                SceneLine? mended = null;
-                if (unseen.Count > 0 && Mend.HasFlag(IssueKinds.Unseen) && jpeg is not null)
-                    try { mended = await FixUnseenAsync(pages[i], line.En, unseen, story, jpeg, ct).ConfigureAwait(false); }
+                SceneLine? mended = null, added = null;
+                if (found.Unseen.Count > 0 && Mend.HasFlag(IssueKinds.Unseen) && jpeg is not null)
+                    try { mended = await FixUnseenAsync(pages[i], line.En, found.Unseen, story, jpeg, ct).ConfigureAwait(false); }
                     catch (Exception ex) when (!ct.IsCancellationRequested)   // 고치기만 못 했다 — 짚은 곳은 남긴다
                     {
                         Log?.Invoke($"문장 분석 · 그림에 없는 것 고치기: 한 줄을 건너뜀 — {ex.GetType().Name}");
                         streak++;
                     }
-                result[i] = new LineCheck(unseen, mended is null ? null : line with { En = mended.En, Ko = mended.Ko });
+                if (found.LeftOut.Count > 0 && Mend.HasFlag(IssueKinds.LeftOut) && jpeg is not null)
+                    try { added = await AddLeftOutAsync(pages[i], mended?.En ?? line.En, found.LeftOut, story, jpeg, ct).ConfigureAwait(false); }
+                    catch (Exception ex) when (!ct.IsCancellationRequested)   // 더하기만 못 했다 — 빠진 것은 확인 창에 남는다
+                    {
+                        Log?.Invoke($"문장 분석 · 글에 빠진 것 더하기: 한 줄을 건너뜀 — {ex.GetType().Name}");
+                        streak++;
+                    }
+                result[i] = new LineCheck(found.Unseen, mended is null ? null : line with { En = mended.En, Ko = mended.Ko })
+                {
+                    LeftOut = found.LeftOut,
+                    Added = added is null ? null : line with { En = added.En, Ko = added.Ko },
+                };
             }
             done?.Report(++finished);
         }
         return result;
     }
 
-    /// <summary>한 줄을 그림과 맞대본다 — 0.2, 못 읽으면 0.4로 한 번 더. 짚은 곳(문장에 있는 것만, 없으면 빈 목록), 두 번 다 못 읽으면 null.</summary>
-    public async Task<IReadOnlyList<string>?> CheckLineAsync(PageNote page, string en, byte[] jpeg, CancellationToken ct)
+    /// <summary>한 줄을 그림과 맞대본다 — 0.2, 못 읽으면 0.4로 한 번 더. 짚은 곳(문장에 있는 것만)과 글에 빠진 것(켜진 축이 고르는 칸은 묻지 않는다 — <see cref="Elsewhere"/>),
+    /// 없으면 빈 목록. 두 번 다 못 읽으면 null.</summary>
+    public async Task<PictureFinding?> CheckLineAsync(PageNote page, string en, byte[] jpeg, CancellationToken ct)
     {
-        var prompt = PictureCheck.Prompt(en, Cast(page));
+        var prompt = PictureCheck.Prompt(en, Cast(page), Elsewhere);
         int tokens = CheckTokens;
         foreach (var temperature in CheckTemperatures)
         {
             var reply = await AskAsync(new ChatAsk(null, prompt, jpeg, temperature, tokens), ct).ConfigureAwait(false);
             tokens = More(reply, CheckTokens);
-            if (PictureCheck.Read(reply.Content) is { } found) return PictureCheck.Phrases(found, en);
+            if (PictureCheck.Read(reply.Content) is { } found)
+                return new(PictureCheck.Phrases(found, en), PictureCheck.LeftOutPhrases(PictureCheck.ReadLeftOut(reply.Content), en, Owned));
             Unreadable("그림과 맞대보기", reply);
         }
         return null;
+    }
+
+    /// <summary>글에 빠진 것 더하기(설계 2026-12-30 AL): 맞대보기가 짚은 것(<paramref name="leftOut"/>) 가운데 글에 아직 없는 것을 더하게 한다(<see cref="AddLeftOutTextAsync"/>).
+    /// 받으면 뜻도 새로 받는다(못 받으면 빈 뜻). 받을 답이 없으면 null — 처음 문장 그대로.</summary>
+    public async Task<SceneLine?> AddLeftOutAsync(PageNote page, string en, IReadOnlyList<string> leftOut, bool story, byte[]? jpeg, CancellationToken ct)
+    {
+        var text = await AddLeftOutTextAsync(page, en, leftOut, story, jpeg, ct).ConfigureAwait(false);
+        return text is null ? null : new SceneLine(true, text, await MeaningAsync(text, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>더한 글이 지킬 낱말 수 — 처음 글의 이만큼. 빼라는 것이 없으니 거의 줄면 안 된다(줄었으면 다른 자세한 것을 잃었다).</summary>
+    public const double AddShare = 0.9;
+
+    /// <summary>[글에 빠진 것 더하기]의 글만(뜻은 받지 않는다): 그 그림의 설명과, <paramref name="jpeg"/>가 있으면 그림도(설명과 다르면 그림을 따르게) — 0.3 → 0.6.
+    /// 받는 답: 다르고, 빠진 것이 하나라도 줄고(<see cref="PictureCheck.StillLeftOut"/>), 처음의 <see cref="AddShare"/>보다 짧지 않고, 길이 한도(고른 길이 — 처음 글이 이미 넘으면
+    /// 그 길이)를 넘지 않고, 고칠 것(<see cref="Mend"/>)의 문제 낱말이 늘지 않고, 남자가 없는 그림에 남자를 들이지 않았다.
+    /// 못 쓰는 낱말로 버린 답이 있으면 다음 질문에 그 낱말을 짚는다. 빠진 것이 이미 다 있거나 받을 답이 없으면 null.</summary>
+    public async Task<string?> AddLeftOutTextAsync(PageNote page, string en, IReadOnlyList<string> leftOut, bool story, byte[]? jpeg, CancellationToken ct)
+    {
+        var missing = PictureCheck.StillLeftOut(en, leftOut);
+        if (missing.Count == 0 || string.IsNullOrWhiteSpace(en)) return null;
+        int most = Math.Max(Size.MostWords(), Words(en)), least = (int)Math.Ceiling(Words(en) * AddShare);
+        var before = Mended(en);
+        var cast = Cast(page);
+        bool noMan = cast.NoMan && !PictureLineCheck.MentionsMan(en);
+        var prompt = ReadingPrompts.AddLeftOut(SceneOf(page), en, missing, Size, story, cast, jpeg is not null, Elsewhere);
+        IReadOnlyList<string> blocked = [];
+        int tokens = FixTokens;
+        foreach (var temperature in FirstTemperatures)
+        {
+            var reply = await AskAsync(new ChatAsk(null, prompt + ReadingPrompts.Avoid(blocked), jpeg, temperature, tokens), ct).ConfigureAwait(false);
+            tokens = More(reply, FixTokens);
+            if (ReadingParser.Fix(reply.Content) is not { } raw) { Unreadable("글에 빠진 것 더하기", reply); continue; }
+            if (LineFinish.En(raw, Owned) is not { } finished) { blocked = Join(blocked, BlockedIn(raw)); continue; }
+            if (finished.Length == 0 || Same(finished, en)) continue;
+            int words = Words(finished);
+            if (words < least || words > most) continue;
+            if (noMan && PictureLineCheck.MentionsMan(finished)) continue;
+            if (!Mended(finished).NoWorseThan(before)) continue;
+            if (PictureCheck.StillLeftOut(finished, missing).Count >= missing.Count) continue;
+            return finished;
+        }
+        return null;
+    }
+
+    /// <summary>그림 없이 묻는 [글에 빠진 것 더하기] 하나가 문맥에서 차지할 어림 토큰(여러 줄을 함께 보낼 때 — <see cref="FixProblemsCost"/>와 함께 쓴다).
+    /// 못 쓰는 낱말을 짚는 줄 · 답이 잘려 늘려 묻는 때까지 덮는다.</summary>
+    public static int AddLeftOutCost(PageNote page, string en, IReadOnlyList<string> leftOut, bool story, PictureCast cast, SceneLength size = SceneLengths.Default,
+        CharacterOwned owned = default)
+    {
+        const Elsewhere all = Elsewhere.Expression | Elsewhere.Viewpoint | Elsewhere.Pose | Elsewhere.Position | Elsewhere.Clothing | Elsewhere.Props;
+        var prompt = ReadingPrompts.AddLeftOut(SceneText(page.Reading.Scene, owned), en, leftOut, size, story, cast, seen: false, all);
+        return ChatParallel.Cost(new ChatAsk(null, prompt + ReadingPrompts.AvoidReserve, null, 0, FixRoom(size) * 2));
     }
 
     /// <summary>그림에 없는 것 고치기(설계 2026-12-26 E · 문장마다 2026-12-27 P): 짚은 곳(<paramref name="unseen"/>)이 든 문장만, 그곳만 빼거나 그림대로 바꾸게 한다 —
@@ -862,7 +929,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
     private const int PageTokens = 1400;      // 80~250낱말 묘사 + 대사
     // JoyCaption 긴 묘사: 자세히부터는 자세를 부위마다 더 물어 길다(O) — 짧게는 예전 700 그대로
     private int CaptionTokens => SceneLengths.Known(Size) == SceneLength.Short ? 700 : 900;
-    private const int CheckTokens = 300;      // 짚은 곳 몇 개(문장에서 베낀 말)
+    private const int CheckTokens = 400;      // 짚은 곳 몇 개(문장에서 베낀 말)와 글에 빠진 것 셋까지
 
     // 답의 토큰 한도는 고른 길이를 따른다(설계 2026-12-27 N) — 짧게는 예전 값 그대로(60낱말: JoyCaption 400 · 그림 520 · 작품 50낱말 400 · 고치기 300).
     private int CaptionLineTokens => Size.Words(story: false) * 5 + 100;   // 글 그대로 + 여유

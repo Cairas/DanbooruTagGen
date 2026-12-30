@@ -40,6 +40,9 @@ public sealed partial class WorkbenchViewModel
         /// <summary>그림과 맞대보기가 짚은 곳(그림 Id → 말, 설계 2026-12-26 E) — [문제 고치기]가 글에 남은 것을 함께 고친다.</summary>
         public IReadOnlyDictionary<string, IReadOnlyList<string>> Unseen { get; init; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
 
+        /// <summary>그림과 맞대보기가 짚은 글에 빠진 것(그림 Id → 말, 설계 2026-12-30 AL) — [문제 고치기]가 아직 빠진 것을 더한다.</summary>
+        public IReadOnlyDictionary<string, IReadOnlyList<string>> LeftOut { get; init; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+
         public RetryModel Model { get; set; } = direct ? RetryModel.Caption : RetryModel.Writer;
 
         public string NameOf(RetryModel model) => model == RetryModel.Caption ? CaptionName : owner._llm.Writer.Name;
@@ -148,7 +151,7 @@ public sealed partial class WorkbenchViewModel
         {
             if (row.Key is not string id || !pages.TryGetValue(id, out var page))
                 return FixReply.Failed("이 줄은 그림 설명이 없어 고칠 수 없습니다 — 말로 고치거나 손으로 고치세요.");
-            if (!FixesWithCaption(row)) return await owner.FixProblemsAsync(session, page, story, Unseen.GetValueOrDefault(id), row.En, ct);
+            if (!FixesWithCaption(row)) return await owner.FixProblemsAsync(session, page, story, Unseen.GetValueOrDefault(id), LeftOut.GetValueOrDefault(id), row.En, ct);
             var reply = CaptionNoted(await owner.DirectRetryAsync(session, id, row.En, ct));
             if (reply.En is { Length: > 0 } en) _captionSaw.Add(en.Trim());
             return owner.WithLeft(reply, id, Unseen.GetValueOrDefault(id));
@@ -169,7 +172,8 @@ public sealed partial class WorkbenchViewModel
             && WorkbenchViewModel.FixesWithCaption(story, () => _bothReady ??= owner.RetryModelsReady, () => HasFile(id), row.En);
 
         public PreparedFix? PrepareFixProblems(FixRowViewModel row) =>
-            row.Key is string id && pages.TryGetValue(id, out var page) && !FixesWithCaption(row) ? owner.PrepareFixProblems(page, story, Unseen.GetValueOrDefault(id), row.En) : null;
+            row.Key is string id && pages.TryGetValue(id, out var page) && !FixesWithCaption(row)
+                ? owner.PrepareFixProblems(page, story, Unseen.GetValueOrDefault(id), LeftOut.GetValueOrDefault(id), row.En) : null;
 
         public Task<FixReply> DropManAsync(FixRowViewModel row, CancellationToken ct) =>
             row.Key is string id && pages.TryGetValue(id, out var page) ? owner.DropManAsync(session, page, story, seen, row.En, ct)
@@ -198,26 +202,61 @@ public sealed partial class WorkbenchViewModel
     /// <summary>[문제 고치기] 한 줄(설계 2026-12-26 F · G): 화면 스레드에서 그 그림 · 지금 문제 · 묻는 쪽을 모아 둔다. 보내기와 답 다듬기는 다른 스레드에서도 돈다.</summary>
     private sealed record ProblemJob(PageNote Page, string En, LineProblems Problems, AnalyzedImage? Image, bool Story, CharacterOwned Owned, Func<ILlmChat, SentenceReading> Reader)
     {
+        /// <summary>지금 글에 아직 빠진 것(설계 2026-12-30 AL) — 문제를 고친 뒤(고칠 것이 없으면 처음 글에) 더한다.</summary>
+        public IReadOnlyList<string> LeftOut { get; init; } = [];
+
         /// <param name="missed">그림을 싣지 못한 까닭(<paramref name="jpeg"/>가 없을 때 알린다 — 비면 그림 없이 물은 것).</param>
-        public async Task<FixReply> RunAsync(ILlmChat chat, byte[]? jpeg, IReadOnlyList<string> missed, CancellationToken ct) =>
-            ProblemReply(await Reader(chat).FixProblemsAsync(Page, En, Problems, Image, Story, jpeg, ct).ConfigureAwait(false), jpeg is not null, missed);
+        public async Task<FixReply> RunAsync(ILlmChat chat, byte[]? jpeg, IReadOnlyList<string> missed, CancellationToken ct)
+        {
+            var reader = Reader(chat);
+            var done = Problems.Any ? await reader.FixProblemsAsync(Page, En, Problems, Image, Story, jpeg, ct).ConfigureAwait(false) : null;
+            if (LeftOut.Count == 0) return ProblemReply(done, jpeg is not null, missed);
+            var from = done?.Line?.En ?? En;
+            var added = await reader.AddLeftOutAsync(Page, from, LeftOut, Story, jpeg, ct).ConfigureAwait(false);
+            return LeftOutReply(done is null ? null : ProblemReply(done, jpeg is not null, missed), added, LeftOut, jpeg is not null, missed);
+        }
     }
 
-    /// <summary>그 줄의 지금 문제(<see cref="LineProblems"/> — ⚠와 같은 판단). 고칠 것이 없으면 null.
+    /// <summary>[문제 고치기]가 글에 빠진 것을 더한 뒤의 답(설계 2026-12-30 AL): <paramref name="fixedReply"/>는 문제를 고친 답(고칠 문제가 없었으면 null),
+    /// <paramref name="added"/>는 더한 줄(못 더했으면 null). 아직 빠진 것 · 그림 없이 더했음 · 뜻을 못 받았음을 알린다.</summary>
+    private static FixReply LeftOutReply(FixReply? fixedReply, SceneLine? added, IReadOnlyList<string> leftOut, bool picture, IReadOnlyList<string> missed)
+    {
+        bool problemsFixed = fixedReply is { En.Length: > 0 };
+        if (added is null)
+            return fixedReply is null
+                ? FixReply.Failed("글에 빠진 것을 더한 답을 받지 못했습니다(빠진 것이 늘지 않았거나 글이 줄었음) — 원래 문장을 둡니다. 말로 고치기로 더해 보세요.")
+                : fixedReply with { Message = $"{fixedReply.Message} 글에 빠진 것은 더하지 못했습니다." };
+        var notes = new List<string>();
+        if (PictureCheck.StillLeftOut(added.En, leftOut) is { Count: > 0 } still) notes.Add("아직 빠짐: " + string.Join(" · ", still.Select(s => $"'{s}'")));
+        if (!picture) notes.Add(missed.Count > 0 ? $"그림을 싣지 못해 설명만으로 더했습니다({missed[0]})" : "그림 없이 설명만으로 더했습니다");
+        if (added.Ko.Length == 0) notes.Add("뜻은 [뜻 받기]로");
+        const string back = " 앞 문장은 ↶로 돌아갑니다.";
+        // 문제를 고친 답의 알림(남은 것 · 앱이 뺀 곳)은 그대로 두고 더한 것을 잇는다. 못 고쳤으면 그 까닭(첫 마디)만
+        string head = problemsFixed ? $"{fixedReply!.Message?.Replace(back, "").TrimEnd('.')} · 글에 빠진 것도 더했습니다"
+            : fixedReply is null ? "글에 빠진 것을 더했습니다"
+            : $"글에 빠진 것은 더했지만 {fixedReply.Message?.Split(" — ")[0]}";
+        return new FixReply(added.En, added.Ko, $"{head}{(notes.Count > 0 ? " — " + string.Join(", ", notes) : "")}." + back);
+    }
+
+    /// <summary>그 줄의 지금 문제(<see cref="LineProblems"/> — ⚠와 같은 판단)와 아직 빠진 것(<paramref name="leftOut"/> 가운데 글에 없는 것). 둘 다 없으면 null.
     /// 켜진 축이 고르는 칸(<see cref="WorkbenchWarnings.VisualElsewhere"/>)은 고친 문장에도 쓰지 말라고 한다(설계 2026-12-27 P — 처음 문장처럼).</summary>
-    private ProblemJob? ProblemJobOf(PageNote page, bool story, IReadOnlyList<string>? unseen, string en)
+    private ProblemJob? ProblemJobOf(PageNote page, bool story, IReadOnlyList<string>? unseen, IReadOnlyList<string>? leftOut, string en)
     {
         var image = Document.Meta.Images.FirstOrDefault(i => i.Id == page.ImageId);
         var now = Now();
         var problems = LineProblems.Of(en, image, unseen, _llm.SceneLength, now.Owned);
-        return problems.Any ? new ProblemJob(page, en, problems, image, story, now.Owned, ReaderOf(SentenceElsewhere(now), now: now)) : null;
+        var still = leftOut is { Count: > 0 } && en.Trim().Length > 0 ? PictureCheck.StillLeftOut(en, leftOut) : [];
+        return problems.Any || still.Count > 0
+            ? new ProblemJob(page, en, problems, image, story, now.Owned, ReaderOf(SentenceElsewhere(now), now: now)) { LeftOut = still }
+            : null;
     }
 
-    /// <summary>[문제 고치기](설계 2026-12-26 F): 그 줄의 지금 문제를 모두 짚어 그 곳만 고친다.
+    /// <summary>[문제 고치기](설계 2026-12-26 F): 그 줄의 지금 문제를 모두 짚어 그 곳만 고친다. 글에 빠진 것이 있으면 그 뒤에 더한다(설계 2026-12-30 AL).
     /// 원본 그림이 열리면 그림도 싣는다(그림 단계). 못 열면 설명만으로 고치고 알린다. 아직 남은 문제 · 뜻을 못 받았음도 알린다.</summary>
-    private async Task<FixReply> FixProblemsAsync(FixSession session, PageNote page, bool story, IReadOnlyList<string>? unseen, string en, CancellationToken ct)
+    private async Task<FixReply> FixProblemsAsync(FixSession session, PageNote page, bool story, IReadOnlyList<string>? unseen, IReadOnlyList<string>? leftOut, string en,
+        CancellationToken ct)
     {
-        if (ProblemJobOf(page, story, unseen, en) is not { } job) return FixReply.Failed(NothingToFix);
+        if (ProblemJobOf(page, story, unseen, leftOut, en) is not { } job) return FixReply.Failed(NothingToFix);
         var missed = new List<string>();
         var jpeg = await JpegOf(missed, LinePictureSide)(page, ct);
         Task<FixReply> Work(ILlmChat chat, CancellationToken token) => job.RunAsync(chat, jpeg, missed, token);
@@ -226,12 +265,14 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>[문제 있는 줄 모두 고치기](설계 2026-12-26 G)의 그림 없는 줄: 다른 줄과 함께 보낼 준비. 알림은 한 줄씩 고칠 때와 같다(원본 파일이 없어 설명만으로).</summary>
-    private PreparedFix? PrepareFixProblems(PageNote page, bool story, IReadOnlyList<string>? unseen, string en)
+    private PreparedFix? PrepareFixProblems(PageNote page, bool story, IReadOnlyList<string>? unseen, IReadOnlyList<string>? leftOut, string en)
     {
-        if (ProblemJobOf(page, story, unseen, en) is not { } job) return null;
+        if (ProblemJobOf(page, story, unseen, leftOut, en) is not { } job) return null;
         IReadOnlyList<string> missed = [MissingSource(page.Name)];
         var cast = job.Image is { } image ? PictureCast.Of(image) : PictureCast.Unknown;
-        return new PreparedFix(SentenceReading.FixProblemsCost(page, job.En, job.Problems, story, cast, _llm.SceneLength, job.Owned), (chat, token) => job.RunAsync(chat, null, missed, token));
+        int cost = Math.Max(job.Problems.Any ? SentenceReading.FixProblemsCost(page, job.En, job.Problems, story, cast, _llm.SceneLength, job.Owned) : 0,
+            job.LeftOut.Count > 0 ? SentenceReading.AddLeftOutCost(page, job.En, job.LeftOut, story, cast, _llm.SceneLength, job.Owned) : 0);
+        return new PreparedFix(cost, (chat, token) => job.RunAsync(chat, null, missed, token));
     }
 
     /// <summary>[문제 고치기]의 답을 줄에(설계 2026-12-26 F · 2026-12-27): 다 고침 · 일부 고침(남은 것과 더 줄이지 못한 까닭) · 못 받음(물은 수와 까닭) ·

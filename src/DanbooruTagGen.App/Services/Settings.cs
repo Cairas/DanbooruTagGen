@@ -143,6 +143,10 @@ public sealed class Settings
     /// (고르지 않은 종류는 고치지 않고 보이기만 한다).</summary>
     public IssueKinds AutoMendKinds { get; set; } = IssueKinds.All | IssueKinds.Unseen;
 
+    /// <summary>그림과 맞대보기가 짚은 글에 빠진 것을 앱이 더한다(설계 2026-12-30 AL — 자동 다듬기 종류 <see cref="IssueKinds.LeftOut"/>를 따로 저장한다).
+    /// 처음 값은 참 — 예전 설정 파일에 없으면 참으로 읽힌다(<see cref="AutoMendKinds"/>에 넣었으면 예전 파일에서는 꺼진 채였다).</summary>
+    public bool AddLeftOut { get; set; } = true;
+
     /// <summary>장면 문장을 다 쓴 뒤 그림과 맞대보기(설계 2026-12-26 E): 그림을 싣는 차림에서 줄마다 그림에 없는 곳을 짚어 확인 창에 보인다. 처음 값은 참.</summary>
     public bool CheckWithPicture { get; set; } = true;
 

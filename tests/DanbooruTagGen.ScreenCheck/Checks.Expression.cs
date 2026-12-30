@@ -91,14 +91,14 @@ internal static partial class Checks
         var dialog = OffScreen(new ReadKindDialog(ImagesKind.Story, (_, _, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: true), null), 560, 760);
         await Do("창 열기", dialog.Show, dialog);
         var boxes = ReadKindDialog.MendKinds.Select(k => Find<CheckBox>(dialog).Single(c => Equals(c.Content, k.Name))).ToList();
-        Expect("네 칸 모두 켜짐", boxes.All(b => b is { IsChecked: true, IsEnabled: true }));
+        Expect("칸 모두 켜짐", boxes.All(b => b is { IsChecked: true, IsEnabled: true }));
         Expect("안내(끈 것은 확인할 것으로만)", Find<WrapPanel>(dialog).Any(w => w.ToolTip is string tip && tip.Contains("'확인할 것'으로만", StringComparison.Ordinal)));
         await Do("JoyCaption만 고르기", () => ModelBox(dialog).SelectedIndex = LlmModels.Writers.Count, dialog);
         Expect("JoyCaption만이면 회색(고른 것은 남음)", boxes.All(b => b is { IsEnabled: false, IsChecked: true }));
         await Do("글 모델 다시 고르기", () => ModelBox(dialog).SelectedIndex = 0, dialog);
         await Do("몸속 보기 · 없는 것 끄기", () => { boxes[3].IsChecked = false; boxes[1].IsChecked = false; }, dialog);
         await Do("[시작]", () => Find<Button>(dialog).Single(b => b.Content as string == "시작").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), _window);
-        Expect("[시작]에 실림", dialog.Result is { Mend: IssueKinds.Looks | IssueKinds.Vague | IssueKinds.Unseen }, $"{dialog.Result?.Mend}");
+        Expect("[시작]에 실림", dialog.Result is { Mend: IssueKinds.Looks | IssueKinds.Vague | IssueKinds.Unseen | IssueKinds.LeftOut }, $"{dialog.Result?.Mend}");
 
         var none = OffScreen(new ReadKindDialog(ImagesKind.Separate, (_, _, _) => new ReadCounts(3, 0, 0), new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null,
             mend: IssueKinds.None), 560, 760);

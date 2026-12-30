@@ -135,6 +135,118 @@ public class PictureCheckTests
         }
     }
 
+    private const string Grip = "her right hand gripping the sheet";
+
+    [Fact]
+    public void Prompt_AsksForWhatTheTextLeavesOut_AndSkipsWhatTheAxesChoose()
+    {
+        var ask = PictureCheck.Prompt(Line);
+        Assert.Contains("\"left_out\"", ask);
+        Assert.Contains("at most three important things the picture clearly shows that the text does not say", ask);
+        Assert.Contains("how a body is placed or posed", ask);
+        Assert.Contains("how the shot is framed", ask);
+        Assert.DoesNotContain("chosen separately", ask);
+        var axes = PictureCheck.Prompt(Line, null, Elsewhere.Pose | Elsewhere.Viewpoint | Elsewhere.Expression);
+        Assert.DoesNotContain("how a body is placed or posed", axes);
+        Assert.DoesNotContain("how the shot is framed", axes);
+        Assert.Contains("Also do not list her facial expression, the camera angle or framing, her body pose: they are chosen separately.", axes);
+    }
+
+    [Fact]
+    public void ReadLeftOut_EmptyWhenTheReplyHasNone()
+    {
+        Assert.Empty(PictureCheck.ReadLeftOut("""{"not_in_picture": []}"""));
+        Assert.Empty(PictureCheck.ReadLeftOut("no json"));
+        Assert.Equal([Grip], PictureCheck.ReadLeftOut($$"""{"not_in_picture": [], "left_out": ["{{Grip}}"]}"""));
+    }
+
+    [Fact]
+    public void LeftOutPhrases_DropsWhatTheTextHas_ShortWords_BannedWords_AndRepeats()
+    {
+        var found = new[] { $"\"{Grip}.\"", "kneeling on the bed", "ok", "the her", "long blonde hair", "her hand grips the sheets", "legs spread wide", "head tilted back",
+            "looking at the viewer" };
+        Assert.Equal([Grip, "legs spread wide", "head tilted back"], PictureCheck.LeftOutPhrases(found, Line));
+    }
+
+    [Fact]
+    public void Covered_IgnoresWordEndsAndSmallWords()
+    {
+        Assert.True(PictureCheck.Covered("She grips the sheets with her right hand.", Grip));
+        Assert.False(PictureCheck.Covered("She kneels on the bed.", Grip));
+        Assert.True(PictureCheck.Covered("She kneels.", "the her"));   // 내용 낱말이 없다
+        Assert.True(PictureCheck.Covered("Her legs are spread.", "legs spreading"));
+        Assert.Equal(["head tilted back"], PictureCheck.StillLeftOut("She grips the sheet with her right hand.", [Grip, "head tilted back"]));
+    }
+
+    [Fact]
+    public void AddLeftOutPrompt_NamesTheItems_KeepsTheRest_AndMakesRoomWhenLong()
+    {
+        var ask = ReadingPrompts.AddLeftOut("a woman kneels on a bed", Line, [Grip], SceneLength.Short, false);
+        Assert.Contains("text: " + Line, ask);
+        Assert.Contains($"- \"{Grip}\"", ask);
+        Assert.Contains("Keep every other sentence and detail of the text as it is, word for word.", ask);
+        Assert.DoesNotContain("make room", ask);
+        Assert.DoesNotContain("not_in_picture", ask);
+        Assert.DoesNotContain("Problems:", ask);
+        var full = string.Join(" ", Enumerable.Repeat("She kneels on the soft bed.", SceneLength.Short.MostWords() / 6 + 1));
+        Assert.Contains("shorten small details such as the background to make room", ReadingPrompts.AddLeftOut("", full, [Grip, "head tilted back"], SceneLength.Short, false));
+    }
+
+    [Fact]
+    public async Task CheckLines_AddsWhatTheTextLeavesOut_OnlyWhenChosen()
+    {
+        const string Added = "She kneels on the bed, his hand on her breast, her right hand gripping the sheet, a red pillow behind her.";
+        ScriptedChat Chat() => new((ask, _) => ask.User.Contains("not_in_picture", StringComparison.Ordinal)
+            ? ScriptedChat.Ok($$"""{"not_in_picture": [], "left_out": ["{{Grip}}", "kneeling on the bed"]}""")
+            : ask.User.Contains("Translate", StringComparison.Ordinal) ? ScriptedChat.Ok("""{"korean": "시트를 쥔 여자"}""")
+            : ScriptedChat.Ok($$"""{"line": "{{Added}}"}"""));
+        var off = Chat();
+        var shown = await new SentenceReading(off).CheckLinesAsync([Note("a")], [new SceneLine(true, Line, "")], false, Jpeg, null, CancellationToken.None);
+        Assert.Equal([Grip], shown[0]!.LeftOut);   // 글에 있는 것은 버렸다
+        Assert.Null(shown[0]!.Added);
+        Assert.Null(shown[0]!.Final);
+        Assert.Single(off.Asks);
+
+        var on = Chat();
+        var reader = new SentenceReading(on) { Mend = IssueKinds.All | IssueKinds.Unseen | IssueKinds.LeftOut };
+        var result = await reader.CheckLinesAsync([Note("a")], [new SceneLine(true, Line, "")], false, Jpeg, null, CancellationToken.None);
+        Assert.Equal(LineFinish.En(Added), result[0]!.Added?.En);
+        Assert.Equal("시트를 쥔 여자", result[0]!.Added?.Ko);
+        Assert.Null(result[0]!.Fixed);
+        Assert.Same(result[0]!.Added, result[0]!.Final);
+        var add = on.Asks.Single(a => a.User.Contains("Left out of the text", StringComparison.Ordinal));
+        Assert.Equal(new byte[] { 1, 2 }, add.Jpeg);
+        Assert.Contains($"- \"{Grip}\"", add.User);
+        Assert.Contains("The picture itself is attached", add.User);
+    }
+
+    [Fact]
+    public async Task AddLeftOut_RejectsSameShorterOrNothingAdded()
+    {
+        foreach (var reply in new[] { Line, "She kneels on the bed.", "She kneels on the bed, his hand on her breast, a red pillow and a blue blanket behind her." })
+        {
+            var chat = new ScriptedChat(ScriptedChat.Ok($$"""{"line": "{{reply}}"}"""));
+            Assert.Null(await new SentenceReading(chat).AddLeftOutTextAsync(Note("a"), Line, [Grip], false, new byte[] { 1 }, CancellationToken.None));
+            Assert.Equal(2, chat.Asks.Count);   // 0.3 → 0.6
+        }
+        var none = new ScriptedChat(ScriptedChat.Ok("""{"line": "x"}"""));
+        Assert.Null(await new SentenceReading(none).AddLeftOutTextAsync(Note("a"), Line, ["kneeling on the bed"], false, null, CancellationToken.None));
+        Assert.Empty(none.Asks);   // 이미 다 있다 — 묻지 않는다
+    }
+
+    [Fact]
+    public async Task AddLeftOut_KeepsAManOutOfAPictureWithoutOne()
+    {
+        const string Alone = "She kneels on the bed with her hands on her thighs, a red pillow behind her.";
+        const string Fine = "She kneels on the bed with her hands on her thighs, gripping the sheet, a red pillow behind her.";
+        var chat = new ScriptedChat((_, i) => ScriptedChat.Ok(i == 0
+            ? """{"line": "She kneels on the bed with her hands on her thighs, a man gripping the sheet beside her, a red pillow behind her."}"""
+            : $$"""{"line": "{{Fine}}"}"""));
+        var reader = new SentenceReading(chat) { CastOf = _ => PictureCast.Of(TagJudgeTests.Image("p", ("1girl", .95f), ("solo", .9f))) };
+        Assert.Equal(LineFinish.En(Fine), await reader.AddLeftOutTextAsync(Note("a"), Alone, ["gripping the sheet"], false, null, CancellationToken.None));
+        Assert.Equal(2, chat.Asks.Count);
+    }
+
     private sealed class SyncReport(List<int> into) : IProgress<int>
     {
         public void Report(int value) => into.Add(value);

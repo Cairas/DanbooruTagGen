@@ -24,7 +24,7 @@ public sealed record ReadStart(ImagesKind Kind, bool Reread)
     public bool SeePicture { get; init; }
     public bool Faithful { get; init; } = true;
     /// <summary>자동 다듬기가 고칠 문제 종류(자율 정책 C, 설계 2026-12-25).</summary>
-    public IssueKinds Mend { get; init; } = IssueKinds.All | IssueKinds.Unseen;
+    public IssueKinds Mend { get; init; } = IssueKinds.All | IssueKinds.Unseen | IssueKinds.LeftOut;
     public bool CaptionTags { get; init; } = true;
     public bool Check { get; init; } = true;
     public SceneLength Length { get; init; } = SceneLengths.Default;
@@ -76,7 +76,7 @@ public sealed class ReadKindDialog : Window
     /// <param name="check">[다 쓴 뒤 그림과 맞대보기]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
     /// <param name="length">[장면 문장 길이]에 골라 둘 것(지난번에 고른 것, 처음에는 자세히).</param>
     internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, SceneLength, ReadCounts> counts, ReadMode mode, LastRun? last, Func<Window, bool>? clear = null,
-        bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All | IssueKinds.Unseen, bool captionTags = true, bool check = true,
+        bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All | IssueKinds.Unseen | IssueKinds.LeftOut, bool captionTags = true, bool check = true,
         SceneLength length = SceneLengths.Default, PartsChoice? parts = null)
     {
         _count = counts;
@@ -293,7 +293,7 @@ public sealed class ReadKindDialog : Window
     internal static readonly IReadOnlyList<(IssueKinds Kind, string Name)> MendKinds =
     [
         (IssueKinds.Looks, "남은 생김새"), (IssueKinds.Absent, "없는 것(not · without)"), (IssueKinds.Vague, "애매한 말 · 돌려 말하기"), (IssueKinds.Inside, "몸속 보기(x-ray 등)"),
-        (IssueKinds.Unseen, "그림에 없는 것"),
+        (IssueKinds.Unseen, "그림에 없는 것"), (IssueKinds.LeftOut, "글에 빠진 것(더하기)"),
     ];
 
     /// <summary>문장을 다 쓴 뒤 앱이 같은 모델로 고칠 문제 종류. 끈 종류는 고치지 않고 확인 창의 "확인할 것"으로만 보인다.</summary>
@@ -302,7 +302,8 @@ public sealed class ReadKindDialog : Window
         var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 4),
             ToolTip = "문장을 다 쓴 뒤 이 문제가 남은 줄만 같은 모델이 그 낱말을 고칩니다(고친 줄은 확인 창에 '앱이 고친 문장'으로 보이고 ↶로 돌아갑니다).\n" +
                       "끈 것은 고치지 않고 확인 창에 '확인할 것'으로만 보입니다 — 직접 보고 [다시 받기] · 말로 고치기를 쓰세요.\n" +
-                      "'남은 생김새'에는 가슴 컨셉이 아니면 가슴 크기, 옷이 빼기면 옷 이름도 듭니다(캐릭터 쪽에서 정함)." };
+                      "'남은 생김새'에는 가슴 컨셉이 아니면 가슴 크기, 옷이 빼기면 옷 이름도 듭니다(캐릭터 쪽에서 정함).\n" +
+                      "'그림에 없는 것' · '글에 빠진 것'은 그림과 맞대보기를 켰을 때만 — 글에 빠진 것은 그림에 있는데 글이 말하지 않은 하는 일 · 몸 놓임 · 손 · 닿는 곳 · 구도를 더합니다." };
         row.Children.Add(new TextBlock { Text = MendText, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
         foreach (var (kind, name) in MendKinds)
         {
@@ -320,7 +321,7 @@ public sealed class ReadKindDialog : Window
 
     /// <summary>고른 것, 취소면 null. <paramref name="counts"/>: 종류 · 방식으로 읽을 그림 수를 센다(고를 때마다 부른다).</summary>
     public static ReadStart? Ask(Window? owner, ImagesKind? remembered, Func<ImagesKind, ReadMode, SceneLength, ReadCounts> counts, ReadMode mode, LastRun? last = null,
-        Func<Window, bool>? clear = null, bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All | IssueKinds.Unseen, bool captionTags = true,
+        Func<Window, bool>? clear = null, bool seePicture = false, bool faithful = true, IssueKinds mend = IssueKinds.All | IssueKinds.Unseen | IssueKinds.LeftOut, bool captionTags = true,
         bool check = true, SceneLength length = SceneLengths.Default, PartsChoice? parts = null)
     {
         var dialog = new ReadKindDialog(remembered, counts, mode, last, clear, seePicture, faithful, mend, captionTags, check, length, parts) { Owner = owner ?? Application.Current.MainWindow };
@@ -347,7 +348,7 @@ public sealed class ReadKindDialog : Window
         _seePicture.IsEnabled = !mode.Direct;   // JoyCaption만은 그림을 보고 바로 쓴다
         _faithful.IsEnabled = !mode.Direct;     // JoyCaption만은 고른 것을 남길 뿐(뜻 옮기기의 후보 폭만 바뀐다)
         // JoyCaption만은 다듬기 단계가 없다 · 그림에 없는 것은 맞대볼 때만 고친다(고른 것은 남는다)
-        foreach (var (box, kind) in _mend) box.IsEnabled = !mode.Direct && (kind != IssueKinds.Unseen || _check.IsChecked == true);
+        foreach (var (box, kind) in _mend) box.IsEnabled = !mode.Direct && (kind is not (IssueKinds.Unseen or IssueKinds.LeftOut) || _check.IsChecked == true);
         _buttons.Children.Clear();
         _starts.Clear();
         if (_clear is not null) _buttons.Children.Add(ClearButton());

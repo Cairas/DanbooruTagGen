@@ -89,7 +89,8 @@ public sealed partial class ReviewRow : ObservableObject
 
     /// <summary>[문제 고치기]를 보일 줄: ⚠에 고칠 수 있는 문제가 있고, 그 줄을 맡는 쪽이 있다.</summary>
     public bool HasFixable => Fix.Host is IProblemFixHost host && host.CanFixProblems(Fix)
-        && Doubts.Any(d => FixableDoubts.Contains(d) || d.StartsWith(ViewModels.Workbench.WorkbenchViewModel.UnseenDoubt, StringComparison.Ordinal));
+        && Doubts.Any(d => FixableDoubts.Contains(d) || d.StartsWith(ViewModels.Workbench.WorkbenchViewModel.UnseenDoubt, StringComparison.Ordinal)
+            || d.StartsWith(ViewModels.Workbench.WorkbenchViewModel.LeftOutDoubt, StringComparison.Ordinal));
 
     /// <summary>[문제 고치기](설계 2026-12-26 F): 그 줄의 ⚠ 문제를 모두 짚어 그 곳만 고친다(<see cref="IProblemFixHost"/>). 앞 문장은 ↶로.</summary>
     [RelayCommand(CanExecute = nameof(CanFixProblems))]

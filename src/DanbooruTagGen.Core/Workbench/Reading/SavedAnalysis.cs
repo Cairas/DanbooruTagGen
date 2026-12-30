@@ -19,4 +19,8 @@ public sealed record SavedAnalysis(ImagesKind Kind, DateTime At, StoryFacts? Fac
     /// <summary>그림과 맞대보기(설계 2026-12-26 E)가 짚은 곳: 그림 Id → 그 줄에서 그림에 없다고 한 말. 다시 열어도 지금 글에 남은 것만 확인할 것으로 보인다.
     /// 맞대보지 않았거나 예전 파일이면 비어 있다.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> Unseen { get; init; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+
+    /// <summary>그림과 맞대보기가 짚은 글에 빠진 것(설계 2026-12-30 AL): 그림 Id → 그 그림에 있는데 줄이 말하지 않은 것. 다시 열어도 지금 글에 아직 빠진 것만 보인다.
+    /// 맞대보지 않았거나 예전 파일이면 비어 있다.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> LeftOut { get; init; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
 }
