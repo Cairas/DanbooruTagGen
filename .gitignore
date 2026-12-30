@@ -40,3 +40,6 @@ data/anima-phrases.csv
 _scr_*.txt
 .superpowers/
 *.lnk
+
+# WPF 빌드가 잠깐 만드는 임시 프로젝트(빌드가 끊기면 남는다)
+*_wpftmp.csproj
