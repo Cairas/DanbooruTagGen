@@ -1,4 +1,5 @@
 using DanbooruTagGen.App.Services;
+using DanbooruTagGen.Core.Workbench.Reading;
 using DanbooruTagGen.Llm;
 using static DanbooruTagGen.ScreenCheck.Probe;
 
@@ -30,7 +31,7 @@ internal static partial class Checks
             && LlmService.NeedMb(LlmPhase.Pages, LlmModels.Qwen35_9B) == 7300 && LlmService.NeedMb(LlmPhase.Text, LlmModels.Qwen35_9B) == 6700
             && LlmService.NeedMb(LlmPhase.Pages, LlmModels.Qwen3Vl8B) == 7200 && LlmService.NeedMb(LlmPhase.Text, LlmModels.Qwen3Vl8B) == 6600);
 
-        var (id, withCaption) = (settings.LlmModelId, settings.CaptionInReading);
+        var (id, withCaption, describer) = (settings.LlmModelId, settings.CaptionInReading, settings.CaptionModelId);
         try
         {
             settings.LlmModelId = "nope";
@@ -39,11 +40,31 @@ internal static partial class Checks
             Expect("고른 모델이 설정에 남음", settings.LlmModelId == "qwen3.5-9b" && llm.Writer == LlmModels.Qwen35_9B);
             llm.Caption = true;
             Expect("JoyCaption 켜기가 설정에 남음", settings.CaptionInReading && llm.Caption);
+            // 그림 묘사 모델 고르기(설계 2026-12-30 AO): 처음 값 · 예전 설정 파일은 JoyCaption, 모르는 이름도 JoyCaption, 고른 것이 남는다
+            Expect("그림 묘사 모델 처음 값은 JoyCaption", new Settings().CaptionModelId == LlmModels.JoyCaption.Id
+                && LlmSetupDialog.Purpose(LlmModels.ToriiGate) == LlmSetupDialog.Purpose(LlmModels.JoyCaption));
+            var file = Path.Combine(AppPaths.AppDataDir, "describer-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                File.WriteAllText(file, "{}");
+                Expect("예전 설정 파일(값 없음)도 JoyCaption", JsonStore.LoadOrDefault(file, new Settings()).CaptionModelId == LlmModels.JoyCaption.Id);
+            }
+            finally { File.Delete(file); }
+            settings.CaptionModelId = "nope";
+            Expect("모르는 묘사 모델 이름이면 JoyCaption", llm.CaptionModel == LlmModels.JoyCaption);
+            llm.CaptionModel = LlmModels.ToriiGate;
+            Expect("고른 묘사 모델이 설정에 남음", settings.CaptionModelId == "toriigate-0.5" && llm.CaptionModel == LlmModels.ToriiGate
+                && _main.Workbench!.CurrentMode() is { CaptionModel: ReadMode.ToriiId } && _main.Workbench!.NewReader(new RecordingChat(_ => "{}")).Describer == ReadMode.ToriiId);
+            var torii = LlmService.OptionsFor(LlmPhase.Caption, LlmModels.ToriiGate, "s.exe", "m.gguf", "p.gguf", "l.log");
+            Expect("ToriiGate: 그림 투영 · 짧은 문맥 · 덧붙일 옵션 없음", !torii.TextOnly && torii.ProjectorPath == "p.gguf" && torii.Extra is not { Count: > 0 }
+                && torii.ContextSize == LlmModel.PageContextSize && LlmService.NeedMb(LlmPhase.Caption, LlmModels.ToriiGate) == 4800);
         }
         finally
         {
             llm.UseWriter(id);
             llm.Caption = withCaption;
+            settings.CaptionModelId = describer;
+            SettingsStore.Save(settings);
         }
 
         Expect("글 요청은 글 · 그림 세션이 받음", FixSession.Serves(LlmPhase.Text, LlmPhase.Text) && FixSession.Serves(LlmPhase.Pages, LlmPhase.Text));
@@ -61,7 +82,7 @@ internal static partial class Checks
         Section("받은 모델 지우기");
         var settings = _main.Settings;
         var dir = Path.Combine(Path.GetTempPath(), "dtg-models-" + Guid.NewGuid().ToString("N"));
-        var (id, withCaption, direct) = (settings.LlmModelId, settings.CaptionInReading, settings.ReadingDirect);
+        var (id, withCaption, direct, describer) = (settings.LlmModelId, settings.CaptionInReading, settings.ReadingDirect, settings.CaptionModelId);
         void Put(string path)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -85,13 +106,22 @@ internal static partial class Checks
             llm.Direct = true;
             said = llm.Remove(LlmModels.JoyCaption);
             Expect("JoyCaption을 지우면 문장 분석에서 끔", !llm.Caption && !llm.Direct && said.Contains("JoyCaption 쓰기를 껐습니다", StringComparison.Ordinal), said);
+            // 고른 묘사 모델이 ToriiGate면: JoyCaption을 지워도 그림 묘사는 그대로(JoyCaption만만 끈다), ToriiGate를 지우면 그림 묘사를 끈다
+            Put(LlmInstaller.ModelPath(dir, LlmModels.JoyCaption));
+            Put(LlmInstaller.ProjectorPath(dir, LlmModels.JoyCaption));
+            (llm.Caption, llm.Direct, llm.CaptionModel) = (true, true, LlmModels.ToriiGate);
+            said = llm.Remove(LlmModels.JoyCaption);
+            Expect("ToriiGate로 묘사하면 JoyCaption을 지워도 묘사는 켜 둠", llm.Caption && !llm.Direct && said.Contains("JoyCaption 쓰기를 껐습니다", StringComparison.Ordinal), said);
+            said = llm.Remove(LlmModels.ToriiGate);
+            Expect("고른 묘사 모델을 지우면 그림 묘사를 끔", !llm.Caption && said.Contains("ToriiGate 0.5 쓰기를 껐습니다", StringComparison.Ordinal), said);
             Expect("받지 않은 것은 지울 수 없다고", llm.CannotRemove(LlmModels.Qwen35_9B) is { } why && why.Contains("받지 않은", StringComparison.Ordinal));
 
             var window = OffScreen(new LlmModelsWindow(llm), 600, 520);
             await Do("언어 모델 창", window.Show, window);
             string Texts() => string.Join(" | ", Find<TextBlock>(window).Select(t => t.Text));
-            Expect("모델 여섯(무검열판 둘 포함) · 상태 · 버튼", LlmModels.All.Count == 6 && LlmModels.All.All(s => Texts().Contains(s.Name, StringComparison.Ordinal))
-                && Find<Button>(window).Count(b => b.Content as string == "받기…") == 2 && Find<Button>(window).Count(b => b.Content as string == "지우기") == LlmModels.All.Count - 2
+            Expect("모델 일곱(무검열판 둘 · 묘사 모델 둘) · 상태 · 버튼", LlmModels.All.Count == 7 && LlmModels.All.All(s => Texts().Contains(s.Name, StringComparison.Ordinal))
+                && Find<Button>(window).Count(b => b.Content as string == "받기…") == 3 && Find<Button>(window).Count(b => b.Content as string == "지우기") == LlmModels.All.Count - 3
+                && Texts().Contains("애니 · 성인 그림을 거절 없이", StringComparison.Ordinal)
                 && Texts().Contains("거절 없앤 개인 판", StringComparison.Ordinal) && Texts().Contains("기본 8B의 거절 없앤 개인 판", StringComparison.Ordinal)
                 && Texts().Contains("지금 고른 글 모델(문장 분석 · 문장 만들기 · 고치기)", StringComparison.Ordinal) && Texts().Contains("가볍고 빠름", StringComparison.Ordinal)
                 && Texts().Contains("그림 묘사만", StringComparison.Ordinal) && Texts().Contains("서버 파일(약 0.6 GB)", StringComparison.Ordinal), Texts());
@@ -102,6 +132,7 @@ internal static partial class Checks
             settings.LlmModelId = id;
             settings.CaptionInReading = withCaption;
             settings.ReadingDirect = direct;
+            settings.CaptionModelId = describer;
             SettingsStore.Save(settings);
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }

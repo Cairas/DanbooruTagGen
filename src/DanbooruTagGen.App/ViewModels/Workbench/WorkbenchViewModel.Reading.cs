@@ -177,6 +177,7 @@ public sealed partial class WorkbenchViewModel
         }
         _llm.UseWriter(start.Mode.Model);
         _llm.Caption = start.Mode.Caption;
+        _llm.CaptionModel = LlmModels.DescriberOf(start.Mode.CaptionModel);
         if (!LlmSetupDialog.EnsureReadyForReading(OwnerWindow, _llm, start.Mode.Caption)) { StatusText = "언어 모델이 준비되지 않아 문장 분석을 하지 않았습니다."; return; }
         plan = ReadablePages.Plan(Document.Meta, File.Exists, rereadAll: start.Reread, start.Mode, start.Kind, start.RereadDifferent, start.Length);
         bool separate = start.Kind == ImagesKind.Separate;
@@ -254,11 +255,11 @@ public sealed partial class WorkbenchViewModel
         else await InsertAsync(text, textPages, stored, failures, missingNote);
     }
 
-    /// <summary>지금 고른 읽기 방식(앱 설정): 글을 쓰는 모델과 JoyCaption 켜기. 그림 다시 읽기 · 읽은 내용 창이 쓴다(JoyCaption만이어도 읽기는 이것으로).</summary>
-    internal ReadMode CurrentMode() => new(_llm.Writer.Id, _llm.Caption);
+    /// <summary>지금 고른 읽기 방식(앱 설정): 글을 쓰는 모델과 그림 묘사 켜기 · 그 모델. 그림 다시 읽기 · 읽은 내용 창이 쓴다(JoyCaption만이어도 읽기는 이것으로).</summary>
+    internal ReadMode CurrentMode() => new(_llm.Writer.Id, _llm.Caption) { CaptionModel = _llm.CaptionModel.Id };
 
-    /// <summary>첫 창에 골라 둘 방식: JoyCaption만을 골라 두었으면 그것.</summary>
-    internal ReadMode DialogMode() => _llm.Direct ? ReadMode.JoyCaptionOnly : CurrentMode();
+    /// <summary>첫 창에 골라 둘 방식: JoyCaption만을 골라 두었으면 그것(그림 묘사 모델 고르기에는 고른 묘사 모델을 골라 둔다).</summary>
+    internal ReadMode DialogMode() => _llm.Direct ? ReadMode.JoyCaptionOnly with { CaptionModel = _llm.CaptionModel.Id } : CurrentMode();
 
     /// <summary>첫 창의 수: 그 종류 · 방식으로 새로 읽을 그림, 이미 읽은 그림, 그 가운데 다르게(다른 모델 · 예전 방식 · 다른 묘사 길이로) 읽어 다시 읽을 수 있는 그림.
     /// JoyCaption만이면 문장을 쓸 그림(카드에 이어진 것)과 나머지.</summary>
@@ -277,7 +278,7 @@ public sealed partial class WorkbenchViewModel
     internal Func<LlmPhase, Func<ILlmChat, Task>, Task<string?>>? RunOverride { get; set; }
 
     /// <summary>그림 읽기(1단계): 그림마다 <paramref name="mode"/>에 모자란 단계(<see cref="ReadablePages.Needs"/>)만 — 고른 모델로 읽을 것을 먼저 다 읽고,
-    /// 그다음 JoyCaption으로 묘사할 것을 묘사한다(모델은 한 번에 하나). JoyCaption을 켜면 고른 모델은 대사만 읽는다(장면은 묘사가 쓴다).
+    /// 그다음 고른 그림 묘사 모델(<see cref="ReadMode.CaptionModel"/>)로 묘사할 것을 묘사한다(모델은 한 번에 하나). 묘사를 켜면 고른 모델은 대사만 읽는다(장면은 묘사가 쓴다).
     /// 앞 단계가 멈추면 뒤 단계는 하지 않는다. <paramref name="again"/>: 모자란 것과 상관없이 모든 단계를 다시(전에 읽은 그림은 더 뜨겁게).
     /// 멈춘 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 올린다. <paramref name="size"/>: 묘사 길이도 견준다(다른 길이로 묘사한 그림은 묘사만 다시).</summary>
     internal async Task<string?> ReadImagesAsync(IReadOnlyList<AnalyzedImage> images, ReadMode mode, ImagesKind kind, bool again,
@@ -287,19 +288,20 @@ public sealed partial class WorkbenchViewModel
         var read = needs.Where(n => n.Needs.Qwen).Select(n => n.Image).ToList();
         var describe = needs.Where(n => n.Needs.Caption).Select(n => n.Image).ToList();
         var threshold = Document.Meta.Settings.Threshold;
-        Task<string?> Run(LlmPhase phase, Func<ILlmChat, Task> work) => RunPhaseAsync(phase, work, status, ct);
+        Task<string?> Run(LlmPhase phase, Func<ILlmChat, Task> work, LlmModelSpec? spec = null) => RunPhaseAsync(phase, work, status, ct, spec);
 
         string? stopped = null;
         if (read.Count > 0)
             stopped = await Run(LlmPhase.Pages, chat => ReadPagesAsync(chat, read, threshold, readings, failures, job, ct, mode, textOnly: mode.Caption, again));
         if (stopped is null && describe.Count > 0)
-            stopped = await Run(LlmPhase.Caption, chat => DescribePagesAsync(chat, describe, readings, failures, job, ct, again));
+            stopped = await Run(LlmPhase.Caption, chat => DescribePagesAsync(chat, describe, readings, failures, job, ct, again, mode.CaptionModel),
+                LlmModels.DescriberOf(mode.CaptionModel));
         return stopped;
     }
 
-    /// <summary>단계 하나를 돌린다 — 화면 점검이 끼운 것(<see cref="RunOverride"/>)이 있으면 그것으로.</summary>
-    private Task<string?> RunPhaseAsync(LlmPhase phase, Func<ILlmChat, Task> work, IProgress<string> status, CancellationToken ct) =>
-        RunOverride is { } run ? run(phase, work) : RunLlmAsync(phase, work, status, ct);
+    /// <summary>단계 하나를 돌린다 — 화면 점검이 끼운 것(<see cref="RunOverride"/>)이 있으면 그것으로. <paramref name="spec"/>: 켤 모델(없으면 그 단계의 모델).</summary>
+    private Task<string?> RunPhaseAsync(LlmPhase phase, Func<ILlmChat, Task> work, IProgress<string> status, CancellationToken ct, LlmModelSpec? spec = null) =>
+        RunOverride is { } run ? run(phase, work) : RunLlmAsync(phase, work, status, ct, spec);
 
     /// <summary>문장 쓸 때 그림도 보기: 줄 요청에 실을 그림의 긴 변(픽셀). 그림을 싣는 서버는 문맥이 작아(<see cref="LlmModel.PageContextSize"/>)
     /// 그림 읽기(1600)보다 줄인다 — 긴 묘사 · 질문 · 답이 함께 들어가게.</summary>
@@ -538,13 +540,13 @@ public sealed partial class WorkbenchViewModel
 
     /// <summary>서버를 켜고 일을 시킨다. 메모리가 모자라면 [다시 확인]으로 되풀이할 수 있다.
     /// 멈췄으면 그 이유를, 끝까지 했으면 null을 돌려준다. 취소는 예외로 그대로 올린다.</summary>
-    private async Task<string?> RunLlmAsync(LlmPhase phase, Func<ILlmChat, Task> work, IProgress<string> status, CancellationToken ct)
+    private async Task<string?> RunLlmAsync(LlmPhase phase, Func<ILlmChat, Task> work, IProgress<string> status, CancellationToken ct, LlmModelSpec? model = null)
     {
         while (true)
         {
             try
             {
-                await _llm.RunAsync(phase, async chat => { await work(chat); return 0; }, status, ct);
+                await _llm.RunAsync(phase, async chat => { await work(chat); return 0; }, status, ct, model);
                 return null;
             }
             catch (LlmMemoryException ex)
@@ -554,7 +556,7 @@ public sealed partial class WorkbenchViewModel
             catch (LlamaServerException ex)
             {
                 AppLog.Exception("문장 분석 언어 모델 서버를 켜지 못함", ex);
-                var spec = LlmService.SpecFor(phase, _llm.Writer);
+                var spec = model ?? LlmService.SpecFor(phase, _llm.Writer);
                 LlmSetupDialog.Repair(OwnerWindow, _llm, ex.Message, spec);
                 return $"{spec.Name} 서버를 켜지 못했습니다";
             }
@@ -622,12 +624,13 @@ public sealed partial class WorkbenchViewModel
         KeepReadings(recipeId, readings, again);
     }
 
-    /// <summary>1단계의 그림 묘사(JoyCaption): 그림마다 긴 묘사를 받아 지금 읽기(없으면 새 읽기)의 장면 설명으로 넣는다. 대사 · 줄거리는 그대로 둔다.
+    /// <summary>1단계의 그림 묘사(<paramref name="describer"/> — JoyCaption · ToriiGate): 그림마다 긴 묘사를 받아 지금 읽기(없으면 새 읽기)의 장면 설명으로 넣는다. 대사 · 줄거리는 그대로 둔다.
     /// 오류 · 저장 규칙은 <see cref="ReadPagesAsync"/>와 같다(그 한 장만 실패로, 연달아면 멈춘다, <see cref="StoreEvery"/>장마다 기록에).</summary>
     internal async Task DescribePagesAsync(ILlmChat chat, IReadOnlyList<AnalyzedImage> images, Dictionary<string, ImageReading> readings, List<string> failures,
-        WorkJobViewModel job, CancellationToken ct, bool again = false)
+        WorkJobViewModel job, CancellationToken ct, bool again = false, string describer = ReadMode.CaptionId)
     {
-        var reader = NewReader(chat);
+        var reader = NewReader(chat, describer: describer);
+        int side = DescribeSide(describer);
         var recipeId = Document.Recipe.Id;
         int streak = 0;
         job.Phase("그림 묘사", images.Count);
@@ -638,7 +641,7 @@ public sealed partial class WorkbenchViewModel
             if (i > 0 && i % StoreEvery == 0) KeepReadings(recipeId, readings, again);
             AnalysisText = $"그림 묘사 중 {i + 1}/{images.Count} — {image.DisplayName}";
             byte[] jpeg;
-            try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
+            try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!, side), ct); }
             catch (ImageLoadException ex) { failures.Add($"{ex.FileName} — {ex.Reason}"); continue; }
             CaptionResult? caption;
             try { caption = await reader.DescribeAsync(jpeg, ct, PictureCast.Of(image), reader.CaptionTagsFor(image.Id)); }
@@ -655,13 +658,16 @@ public sealed partial class WorkbenchViewModel
             var reading = readings.TryGetValue(image.Id, out var now) ? now : image.Reading?.Copy() ?? new ImageReading();
             reading.Scene = caption.Scene;
             reading.SceneKo = "";
-            reading.DescribedBy = ReadMode.CaptionId;
+            reading.DescribedBy = describer;
             reading.DescribedAs = reader.Size;
             reading.AdultFixed |= caption.AdultFixed;
             readings[image.Id] = reading;
         }
         KeepReadings(recipeId, readings, again);
     }
+
+    /// <summary>그림 묘사에 줄 그림의 긴 변(픽셀): ToriiGate는 만든 이의 예시대로 약 1메가픽셀(긴 묘사와 함께 4,096칸 문맥에 들어가게), JoyCaption은 그림 읽기와 같다.</summary>
+    internal static int DescribeSide(string describer) => describer == ReadMode.ToriiId ? LinePictureSide : 1600;
 
     /// <summary>지금까지 읽은 것을 이미지 기록에 넣고 뒤에서 임시 저장한다. 되돌리기 단계는 만들지 않는다(끝날 때 한 번).</summary>
     private void KeepReadings(string recipeId, IReadOnlyDictionary<string, ImageReading> readings, bool undoable)
@@ -836,14 +842,17 @@ public sealed partial class WorkbenchViewModel
     /// 첫 창의 그림대로 보강(<see cref="LlmService.FaithfulReading"/>) · JoyCaption 태그(<see cref="LlmService.CaptionTags"/>) · 장면 문장 길이(<see cref="LlmService.SceneLength"/>)를 싣는다.
     /// 장면 문장을 묻는 쪽은 <see cref="Reader"/>로 켜진 축 · 카드 태그도 함께.</summary>
     /// <param name="mend">고칠 문제 종류(없으면 첫 창에서 고른 것, <see cref="LlmService.AutoMend"/>).</param>
-    internal SentenceReading NewReader(ILlmChat chat, Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null, IssueKinds? mend = null) =>
-        ReaderOf(elsewhere, tagsOf, mend)(chat);
+    /// <param name="describer">그림 묘사 모델(<see cref="SentenceReading.Describer"/>, 없으면 고른 것 — <see cref="LlmService.CaptionModel"/>).</param>
+    internal SentenceReading NewReader(ILlmChat chat, Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null, IssueKinds? mend = null, string? describer = null) =>
+        ReaderOf(elsewhere, tagsOf, mend, describer: describer)(chat);
 
     /// <summary><see cref="NewReader"/>에 실을 것을 지금(화면 스레드에서) 한 번 모아 두고, 대화 통로마다 문장 분석을 만든다 —
     /// 여러 줄을 함께 보낼 때 다른 스레드에서도 쓴다(모아 둔 것은 읽기만 한다). <paramref name="now"/>: 부르는 쪽이 이미 잡아 둔 지금 값(없으면 여기서).</summary>
-    private Func<ILlmChat, SentenceReading> ReaderOf(Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null, IssueKinds? mend = null, PartsNow? now = null)
+    private Func<ILlmChat, SentenceReading> ReaderOf(Elsewhere elsewhere = Elsewhere.None, Func<string, string>? tagsOf = null, IssueKinds? mend = null, PartsNow? now = null,
+        string? describer = null)
     {
         now ??= Now();
+        describer ??= _llm.CaptionModel.Id;
         var casts = Casts();
         var captionTags = _llm.CaptionTags ? CaptionTags(now) : null;
         bool faithful = _llm.FaithfulReading;
@@ -858,7 +867,7 @@ public sealed partial class WorkbenchViewModel
         return chat => new(chat)
         {
             Elsewhere = elsewhere, TagsOf = tagsOf, CastOf = casts, Log = LogUnreadable, Faithful = faithful, Mend = kinds, CaptionTagsOf = captionTags, Size = size,
-            Concept = concept, StripClothing = owned.Clothing, StripBreastSize = owned.BreastSize, KeepWorn = owned.Keep,
+            Concept = concept, StripClothing = owned.Clothing, StripBreastSize = owned.BreastSize, KeepWorn = owned.Keep, Describer = describer,
         };
     }
 

@@ -22,7 +22,7 @@ internal static partial class Checks
         await Do("창 열기", dialog.Show, dialog);
         CheckBox Box(string text) => Find<CheckBox>(dialog).Single(c => c.Content is TextBlock t && t.Text.StartsWith(text, StringComparison.Ordinal));
         var tags = Box(ReadKindDialog.CaptionTagsText);
-        var joy = Box("그림 묘사에 JoyCaption 쓰기");
+        var joy = Box(ReadKindDialog.CaptionText);
         Expect("JoyCaption을 쓰면 켜져 있고 누를 수 있음", tags is { IsChecked: true, IsEnabled: true });
         await Do("JoyCaption 끄기", () => joy.IsChecked = false, dialog);
         Expect("JoyCaption을 안 쓰면 회색(고른 것은 남음)", tags is { IsChecked: true, IsEnabled: false });
@@ -58,6 +58,17 @@ internal static partial class Checks
         try
         {
             llm.CaptionTags = true;
+            // ToriiGate(설계 2026-12-30 AO): 고른 묘사 모델이 묘사하고, 만든 이의 틀 그대로 묻는다 — 뒤의 JoyCaption 묘사가 기록을 다시 JoyCaption 것으로 돌린다
+            var toriiMode = new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: true) { CaptionModel = ReadMode.ToriiId };
+            var toriiRead = new Dictionary<string, ImageReading>(StringComparer.Ordinal);
+            await Do("ToriiGate로 묘사 2장", () => workbench.ReadImagesAsync(images, toriiMode, ImagesKind.Separate, again: true, toriiRead, new(), job, new Progress<string>(), default),
+                _window);
+            Expect("ToriiGate: 만든 이의 틀 · 시스템 말 · 태그 칸 · 온도 0.5", caption.Asks.Count == 2 && caption.Asks.Select((a, n) => a.System == ReadingPrompts.ToriiSystem
+                && a.User == ReadingPrompts.ToriiCaption(workbench.CaptionTagsOf(images[n].Id), llm.SceneLength) && a.Temperature == 0.5 && a.TopP is null).All(ok => ok),
+                caption.Asks.FirstOrDefault()?.User ?? "");
+            Expect("ToriiGate에는 약 1메가픽셀 그림(긴 변 1280까지)", caption.Asks.All(a => a.Jpeg is { } jpeg && LongSide(jpeg) <= 1280));
+            Expect("ToriiGate가 묘사했다고 남음", images.All(i => toriiRead.TryGetValue(i.Id, out var r) && r is { DescribedBy: ReadMode.ToriiId, Scene: CaptionText }));
+            caption.Asks.Clear();
             await Do("태그 켜고 묘사 2장", () => workbench.ReadImagesAsync(images, new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: true), ImagesKind.Separate, again: true,
                 new(), new(), job, new Progress<string>(), default), _window);
             Expect("요청마다 그 그림의 태그 · 풀이 줄", caption.Asks.Count == 2 && images.Select((i, n) => (workbench.CaptionTagsOf(i.Id), caption.Asks[n].User))
@@ -82,5 +93,13 @@ internal static partial class Checks
             workbench.RunOverride = null;
             llm.CaptionTags = was;
         }
+    }
+
+    /// <summary>JPEG의 긴 변(픽셀).</summary>
+    private static int LongSide(byte[] jpeg)
+    {
+        var frame = System.Windows.Media.Imaging.BitmapFrame.Create(new MemoryStream(jpeg), System.Windows.Media.Imaging.BitmapCreateOptions.None,
+            System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+        return Math.Max(frame.PixelWidth, frame.PixelHeight);
     }
 }

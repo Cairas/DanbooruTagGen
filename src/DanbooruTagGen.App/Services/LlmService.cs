@@ -54,7 +54,19 @@ public sealed class LlmService : IDisposable
         SettingsStore.Save(_settings);
     }
 
-    /// <summary>문장 분석의 그림 묘사를 JoyCaption이 한다(저장된다).</summary>
+    /// <summary>문장 분석의 그림 묘사 모델(저장된다, <see cref="Settings.CaptionModelId"/>, 설계 2026-12-30 AO) — JoyCaption · ToriiGate. 모르는 이름이면 JoyCaption.</summary>
+    public LlmModelSpec CaptionModel
+    {
+        get => LlmModels.DescriberOf(_settings.CaptionModelId);
+        set
+        {
+            if (_settings.CaptionModelId == value.Id) return;
+            _settings.CaptionModelId = value.Id;
+            SettingsStore.Save(_settings);
+        }
+    }
+
+    /// <summary>문장 분석의 그림 묘사를 그림 묘사 모델(<see cref="CaptionModel"/>)이 한다(저장된다).</summary>
     public bool Caption
     {
         get => _settings.CaptionInReading;
@@ -187,7 +199,7 @@ public sealed class LlmService : IDisposable
         : null;
 
     /// <summary>받아 둔 그 모델의 파일을 지운다(서버는 남긴다). 지우는 동안에는 모델을 켜지 않게 GPU 차례를 잡는다.
-    /// 지금 글을 쓰는 모델이면 받아 둔 다른 글 모델로 바꾸고, JoyCaption이면 문장 분석에서 끈다. 사용자에게 알릴 말을 돌려준다.
+    /// 지금 글을 쓰는 모델이면 받아 둔 다른 글 모델로 바꾸고, 고른 그림 묘사 모델이면 문장 분석의 그림 묘사를, JoyCaption이면 JoyCaption만도 끈다. 사용자에게 알릴 말을 돌려준다.
     /// 지울 수 없으면 <see cref="InvalidOperationException"/>(까닭은 <see cref="CannotRemove"/>), 파일 오류는 그대로 올린다.</summary>
     public string Remove(LlmModelSpec spec)
     {
@@ -206,11 +218,13 @@ public sealed class LlmService : IDisposable
             }
             else notes.Add("받아 둔 글 모델이 없어 다음에 쓸 때 받을지 묻습니다.");
         }
-        if (spec.Id == LlmModels.JoyCaption.Id && (Caption || Direct))
+        bool describer = spec.Id == CaptionModel.Id && Caption, direct = spec.Id == LlmModels.JoyCaption.Id && Direct;
+        if (describer || direct)
         {
-            Caption = false;
-            Direct = false;
-            notes.Add("문장 분석의 JoyCaption 쓰기를 껐습니다.");
+            if (describer) Caption = false;
+            if (direct) Direct = false;
+            var name = spec.Id == LlmModels.JoyCaption.Id ? "JoyCaption" : spec.Name;
+            notes.Add($"문장 분석의 {name} 쓰기를 껐습니다.");
         }
         return string.Join(" ", notes);
     }
@@ -243,9 +257,10 @@ public sealed class LlmService : IDisposable
 
     /// <summary>서버를 켜고 <paramref name="work"/>를 시킨 뒤 끈다. 메모리가 모자라면 <see cref="LlmMemoryException"/>,
     /// 서버가 켜지지 않으면 <see cref="LlamaServerException"/>. 취소하면 요청을 끊고 서버를 끈다.</summary>
-    public Task<T> RunAsync<T>(LlmPhase phase, Func<ILlmChat, Task<T>> work, IProgress<string> status, CancellationToken ct)
+    /// <param name="spec">켤 모델(없으면 <see cref="SpecFor"/> — 그림 묘사 단계에 고른 묘사 모델을 줄 때, 설계 2026-12-30 AO).</param>
+    public Task<T> RunAsync<T>(LlmPhase phase, Func<ILlmChat, Task<T>> work, IProgress<string> status, CancellationToken ct, LlmModelSpec? spec = null)
     {
-        var spec = SpecFor(phase, Writer);
+        spec ??= SpecFor(phase, Writer);
         return RunOnGpuAsync(NeedMb(phase, spec), async token =>
         {
             status.Report($"{spec.Name} 올리는 중");
@@ -255,7 +270,7 @@ public sealed class LlmService : IDisposable
         }, status, ct);
     }
 
-    /// <summary>그 단계에 켤 모델: 그림 묘사는 JoyCaption, 그 밖에는 글을 쓰는 모델.</summary>
+    /// <summary>그 단계에 켤 모델: 그림 묘사는 JoyCaption(JoyCaption만 · JoyCaption 다시 받기 — 고른 묘사 모델은 부르는 쪽이 준다), 그 밖에는 글을 쓰는 모델.</summary>
     internal static LlmModelSpec SpecFor(LlmPhase phase, LlmModelSpec writer) => phase == LlmPhase.Caption ? LlmModels.JoyCaption : writer;
 
     /// <summary>켜기 전에 비어 있어야 할 GPU 메모리(MB, 어림값 — 실제로 써 본 피드백으로 고친다).</summary>

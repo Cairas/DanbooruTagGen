@@ -173,7 +173,7 @@ internal static partial class Checks
         Expect("다르게 읽은 그림 수", Texts().Contains("다르게(다른 모델 · 예전 방식 · 다른 묘사 길이로) 읽은 그림 2장", StringComparison.Ordinal), Texts());
         Expect("그것만 다시 읽는 버튼 · 정리만 · 모두 다시", HasButton("다르게 읽은 것도 다시 읽기") && HasButton("읽은 것으로 정리만") && HasButton("모두 다시 읽기") && !HasButton("시작"));
         var models = ModelBox(dialog);
-        var length = Find<ComboBox>(dialog).Single(c => c != models);
+        var length = Find<ComboBox>(dialog).Single(c => c != models && c.Items.Count == ReadKindDialog.Lengths.Count);
         Expect("장면 문장 길이 세 가지 · 처음은 자세히로 셈", length.Items.Count == 3 && length.SelectedIndex == 1 && sizes.All(z => z == SceneLength.Detailed)
             && Texts().Contains(ReadKindDialog.LengthLabel, StringComparison.Ordinal)
             && length.Items.OfType<string>().SequenceEqual(ReadKindDialog.Lengths.Select(ReadKindDialog.LengthText)), string.Join(" | ", length.Items.OfType<string>()));
@@ -182,8 +182,14 @@ internal static partial class Checks
         await Do("짧게 고르기", () => length.SelectedIndex = 0, dialog);
         Expect("고른 길이로 다시 셈", sizes.LastOrDefault() == SceneLength.Short);
         var joy = JoyBox(dialog);
-        Expect("모델 고르기(글 모델 다섯 + JoyCaption만) · JoyCaption 칸", models.Items.Count == LlmModels.Writers.Count + 1 && LlmModels.Writers.Count == 5
-            && Texts().Contains("그림 묘사에 JoyCaption 쓰기", StringComparison.Ordinal));
+        Expect("모델 고르기(글 모델 다섯 + JoyCaption만) · 그림 묘사 칸", models.Items.Count == LlmModels.Writers.Count + 1 && LlmModels.Writers.Count == 5
+            && Texts().Contains(ReadKindDialog.CaptionText, StringComparison.Ordinal));
+        var describer = DescriberBox(dialog);
+        Expect("묘사 모델 고르기: JoyCaption · ToriiGate, 처음은 JoyCaption · 묘사를 끄면 회색", describer.Items.Count == 2 && describer.SelectedIndex == 0 && !describer.IsEnabled
+            && Equals(describer.Items[0], "JoyCaption Beta One — 그림 묘사만: 길고 자세히 묘사, 대사는 잘 못 읽음 (약 5.8 GB)")
+            && Equals(describer.Items[1], "ToriiGate 0.5 — 그림 묘사만: 애니 · 성인 그림을 거절 없이, 가볍고 빠름 (약 3.7 GB)"), string.Join(" | ", describer.Items.OfType<string>()));
+        Expect("묘사 모델 글이 칸 안에 다 보임", describer.Items.OfType<string>().All(item => TextWidth(item, describer) <= describer.ActualWidth - 24)
+            && describer.TranslatePoint(new Point(describer.ActualWidth, 0), dialog).X <= dialog.ActualWidth, $"{describer.ActualWidth:0}");
         var labels = models.Items.OfType<string>().ToList();
         Expect("모델마다 무엇이 다른지(쓰던 순서로 말하지 않음)", labels.Count == 6 && labels[0] == "Qwen3-VL 8B — 기본: 자세함과 속도의 균형 (약 6.2 GB)"
             && labels[4] == "Qwen3-VL 8B 무검열 — 기본 8B의 거절 없앤 개인 판(공식 아님) (약 6.2 GB)"
@@ -192,19 +198,40 @@ internal static partial class Checks
             && !labels.Any(l => l.Contains("쓰던", StringComparison.Ordinal)), string.Join(" | ", labels));
         await Do("JoyCaption 켜기", () => joy.IsChecked = true, dialog);
         Expect("켜면 다시 셈", asked.LastOrDefault() is { Caption: true } && Texts().Contains("읽은 그림 5장 —", StringComparison.Ordinal), Texts());
+        Expect("켜면 묘사 모델을 고를 수 있음", describer.IsEnabled);
+        await Do("ToriiGate 고르기", () => describer.SelectedIndex = 1, dialog);
+        Expect("고른 묘사 모델로 다시 셈", asked.LastOrDefault() is { Caption: true, CaptionModel: ReadMode.ToriiId });
+        await Do("JoyCaption만 고르기", () => models.SelectedIndex = LlmModels.Writers.Count, dialog);
+        Expect("JoyCaption만이면 묘사 모델은 회색(늘 JoyCaption)", !describer.IsEnabled && asked.LastOrDefault() == ReadMode.JoyCaptionOnly);
         await Do("Qwen3.5 고르기", () => models.SelectedIndex = 1, dialog);
         Expect("고른 모델로 다시 셈", asked.LastOrDefault() is { Model: "qwen3.5-9b", Caption: true } && sizes.LastOrDefault() == SceneLength.Short);
         var again = Find<Button>(dialog).First(b => b.Content as string == "다르게 읽은 것도 다시 읽기");
         await Do("[다르게 읽은 것도 다시 읽기]", () => again.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)), dialog);
-        Expect("고른 길이가 결과에", dialog.Result is { RereadDifferent: true, Length: SceneLength.Short }, $"{dialog.Result?.Length}");
+        Expect("고른 길이 · 묘사 모델이 결과에", dialog.Result is { RereadDifferent: true, Length: SceneLength.Short, Mode.CaptionModel: ReadMode.ToriiId },
+            $"{dialog.Result?.Length} {dialog.Result?.Mode.CaptionModel}");
         var remembered = OffScreen(new ReadKindDialog(ImagesKind.Story, Counts, new ReadMode(LlmModels.Qwen3Vl8B.Id, Caption: false), null, length: SceneLength.Full), 560, 640);
         await Do("지난번 길이로 연 창", remembered.Show, remembered);
         Expect("지난번에 고른 길이를 골라 둠", Find<ComboBox>(remembered).Any(c => c.Items.Count == 3 && c.SelectedIndex == 2) && sizes.LastOrDefault() == SceneLength.Full);
         remembered.Close();
+        var toriiNext = OffScreen(new ReadKindDialog(ImagesKind.Story, Counts, ReadMode.JoyCaptionOnly with { CaptionModel = ReadMode.ToriiId }, null), 560, 640);
+        await Do("지난번 묘사 모델로 연 창(JoyCaption만)", toriiNext.Show, toriiNext);
+        Expect("JoyCaption만으로 열어도 고른 묘사 모델을 골라 둠", DescriberBox(toriiNext).SelectedIndex == 1 && asked.LastOrDefault() == ReadMode.JoyCaptionOnly);
+        toriiNext.Close();
         if (dialog.IsVisible) dialog.Close();
     }
 
     /// <summary>첫 창의 언어 모델 칸(장면 문장 길이 칸과 가른다).</summary>
+    private static ComboBox DescriberBox(Window dialog) =>
+        Find<ComboBox>(dialog).Single(c => c.Items.OfType<string>().Any(i => i.StartsWith(LlmModels.ToriiGate.Name, StringComparison.Ordinal)));
+
+    /// <summary>그 칸의 글꼴로 잰 글 너비(잘리는지 보려고).</summary>
+    private static double TextWidth(string text, Control box)
+    {
+        var block = new TextBlock { Text = text, FontFamily = box.FontFamily, FontSize = box.FontSize };
+        block.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return block.DesiredSize.Width;
+    }
+
     private static ComboBox ModelBox(Window dialog) =>
         Find<ComboBox>(dialog).Single(c => c.Items.OfType<string>().Any(i => i.StartsWith(LlmModels.Qwen3Vl8B.Name, StringComparison.Ordinal)));
 

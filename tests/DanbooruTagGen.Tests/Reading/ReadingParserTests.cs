@@ -187,6 +187,19 @@ public class ReadingParserTests
         Assert.Contains("in a formal tone", line60);
     }
 
+    /// <summary>ToriiGate(설계 2026-12-30 AO): 만든 이의 make_user_query(이름 없이) 그대로 — 짧게면 short 틀, 그 밖에는 long 틀, 태그가 있으면 그 칸.</summary>
+    [Fact]
+    public void ToriiCaption_IsTheAuthorsFormat()
+    {
+        Assert.Equal("# Captioning format:\nMake a caption for given image with natural text. Use 2 to 5 paragraphs. Make your description long and vivid, mentioning all the details.\n\n"
+            + "# Booru tags for the image\n[spread legs, sitting]\n\n# Characters on picture:\nAvoid to guess names for characters.\n",
+            ReadingPrompts.ToriiCaption("spread legs, sitting", SceneLength.Full));
+        Assert.Equal("# Captioning format:\nThe caption for image should be quite short without long purple prose and slop. Cover main objects and details.\n\n"
+            + "# Characters on picture:\nAvoid to guess names for characters.\n", ReadingPrompts.ToriiCaption(" ", SceneLength.Short));
+        Assert.Equal(ReadingPrompts.ToriiCaption(size: SceneLength.Detailed), ReadingPrompts.ToriiCaption());
+        Assert.Equal("You are image captioning expert. Describe user's picture according to requested format and instructions.", ReadingPrompts.ToriiSystem);
+    }
+
     private const string CaptionTagLine = "Booru tags from an automatic tagger for this image (they can be wrong: use only the ones that match what you see): spread legs, sitting.";
 
     /// <summary>JoyCaption에 태그 · 풀이(설계 2026-12-26 E): 사람 줄 다음에, 풀이는 그 아래. 태그가 없으면 요청은 전과 같다.</summary>

@@ -1,4 +1,5 @@
 using DanbooruTagGen.Llm;
+using DanbooruTagGen.Core.Workbench.Reading;
 
 namespace DanbooruTagGen.Tests.Llm;
 
@@ -61,6 +62,25 @@ public sealed class LlmModelsTests
         Assert.Equal("약 6.2 GB", spec.ApproxDownloadText);
         Assert.NotEqual(LlmModels.Qwen3Vl8B.Folder, spec.Folder);
         Assert.Contains("무검열", spec.Name);
+    }
+
+    /// <summary>ToriiGate(설계 2026-12-30 AO): 묘사 모델 고르기에만, 글 모델이 아니다. 파일 이름 · 크기는 HF 저장소 그대로(2026-12-30).</summary>
+    [Fact]
+    public void ToriiGate_Spec_IsADescriberNotAWriter()
+    {
+        var spec = LlmModels.ToriiGate;
+        Assert.Equal("https://huggingface.co/DraconicDragon/ToriiGate-0.5-GGUF/resolve/main/ToriiGate-0.5-Q4_K_M.gguf", spec.FileUrl(spec.ModelFile).ToString());
+        Assert.Equal("https://huggingface.co/DraconicDragon/ToriiGate-0.5-GGUF/resolve/main/ToriiGate-0.5-fp16.mmproj.gguf", spec.FileUrl(spec.ProjectorFile).ToString());
+        Assert.Equal("약 3.7 GB", spec.ApproxDownloadText);
+        Assert.Empty(spec.Extra);   // 고친 대화 틀이 생각 칸을 늘 닫는다
+        Assert.Equal(ReadMode.ToriiId, spec.Id);
+        Assert.Equal(ReadMode.CaptionId, LlmModels.JoyCaption.Id);
+        Assert.Equal([LlmModels.JoyCaption, LlmModels.ToriiGate], LlmModels.Describers);
+        Assert.DoesNotContain(spec, LlmModels.Writers);
+        Assert.Same(spec, LlmModels.DescriberOf("toriigate-0.5"));
+        Assert.Same(LlmModels.JoyCaption, LlmModels.DescriberOf("x"));
+        Assert.Same(LlmModels.JoyCaption, LlmModels.DescriberOf(null));
+        Assert.Same(LlmModels.Qwen3Vl8B, LlmModels.WriterOf("toriigate-0.5"));
     }
 
     [Fact]

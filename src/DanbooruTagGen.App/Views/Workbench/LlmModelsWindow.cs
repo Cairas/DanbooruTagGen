@@ -57,7 +57,7 @@ public sealed class LlmModelsWindow : Window
         long bytes = _llm.InstalledBytes(spec);
         string state = own ? "가진 파일을 씀 — 지우지 않습니다" : bytes > 0 ? $"받음 · {bytes / 1e9:0.0} GB" : "받지 않음";
         if (spec.Id == _llm.Writer.Id) state += " · 지금 고른 글 모델(문장 분석 · 문장 만들기 · 고치기)";
-        else if (spec.Id == LlmModels.JoyCaption.Id && (_llm.Caption || _llm.Direct)) state += " · 문장 분석에 켜 둠";
+        else if (spec.Id == _llm.CaptionModel.Id && _llm.Caption || spec.Id == LlmModels.JoyCaption.Id && _llm.Direct) state += " · 문장 분석에 켜 둠";
 
         var dock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
         if (!own)

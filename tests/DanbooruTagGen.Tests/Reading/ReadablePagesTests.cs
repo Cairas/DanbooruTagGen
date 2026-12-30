@@ -68,6 +68,25 @@ public class ReadablePagesTests
         Assert.Equal("joycaption", new ReadMode("qwen3.5-9b", Caption: true).Describer);
     }
 
+    /// <summary>그림 묘사 모델 고르기(설계 2026-12-30 AO): 다른 묘사 모델이 쓴 장면은 다르게 읽은 것(묘사만 다시), ToriiGate가 쓴 장면도 끝난 읽기.</summary>
+    [Fact]
+    public void Needs_OtherDescriber_DescribesAgain_AndToriiScenesAreFinished()
+    {
+        var torii = new ReadMode("qwen3.5-9b", Caption: true) { CaptionModel = ReadMode.ToriiId };
+        Assert.Equal(new ReadNeeds(Qwen: false, Caption: true), ReadablePages.Needs(Read("qwen3.5-9b", "joycaption"), torii, ImagesKind.Story));
+        Assert.False(ReadablePages.Needs(Read("qwen3.5-9b", ReadMode.ToriiId), torii, ImagesKind.Story).Any);
+        Assert.Equal(new ReadNeeds(Qwen: false, Caption: true), ReadablePages.Needs(Read("qwen3.5-9b", ReadMode.ToriiId), new ReadMode("qwen3.5-9b", Caption: true), ImagesKind.Separate));
+        Assert.False(ReadablePages.Unfinished(Read("qwen3.5-9b", ReadMode.ToriiId)));
+        Assert.Equal("qwen3.5-9b+toriigate-0.5", torii.Id);
+        Assert.Equal(ReadMode.ToriiId, torii.Describer);
+        Assert.Equal("qwen3.5-9b", (torii with { Caption = false }).Describer);   // 묘사를 끄면 고른 묘사 모델은 쓰지 않는다
+        Assert.True(ReadMode.IsCaptionModel(ReadMode.ToriiId) && ReadMode.IsCaptionModel(ReadMode.CaptionId) && !ReadMode.IsCaptionModel("qwen3.5-9b"));
+        Assert.Equal(ReadMode.CaptionId, ReadMode.JoyCaptionOnly.CaptionModel);
+
+        var pages = new[] { new PageNote("t", "t", Read("qwen3.5-9b", ReadMode.ToriiId)), new PageNote("q", "q", Read("qwen3.5-9b", "qwen3.5-9b")) };
+        Assert.Single(SentenceReading.UnmeantScenes(pages));   // ToriiGate가 쓴 장면도 뜻을 채운다
+    }
+
     [Fact]
     public void Needs_Direct_NeedsNoReading()
     {

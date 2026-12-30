@@ -26,7 +26,7 @@ public sealed class ImageReading
     /// <summary>그림 속 글 · 쪽 종류 · 줄거리를 읽은 모델(<see cref="ReadMode.Model"/>). 빈 값은 이 표시 전에 읽은 것.</summary>
     public string ReadBy { get; set; } = "";
 
-    /// <summary>장면 묘사(<see cref="Scene"/>)를 쓴 모델 — 글 모델이거나 <see cref="ReadMode.CaptionId"/>. 빈 값은 이 표시 전에 읽은 것.</summary>
+    /// <summary>장면 묘사(<see cref="Scene"/>)를 쓴 모델 — 글 모델이거나 그림 설명 모델(<see cref="ReadMode.CaptionId"/> · <see cref="ReadMode.ToriiId"/>). 빈 값은 이 표시 전에 읽은 것.</summary>
     public string DescribedBy { get; set; } = "";
 
     /// <summary>장면 묘사를 물은 길이(설계 2026-12-27 N — <see cref="SceneLengths"/>). null은 이 표시 전에 읽은 것 — 그때 묻던 길이는 <see cref="SceneLength.Short"/>와 같다.</summary>

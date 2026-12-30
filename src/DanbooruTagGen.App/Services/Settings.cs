@@ -119,8 +119,12 @@ public sealed class Settings
     /// "가진 파일 지정"의 모델 · mmproj는 Qwen3-VL 8B일 때만 쓴다(서버는 모든 모델이 같이 쓴다).</summary>
     public string LlmModelId { get; set; } = "qwen3-vl-8b";
 
-    /// <summary>문장 분석의 그림 묘사를 JoyCaption이 한다(고른 언어 모델은 대사와 글 단계만).</summary>
+    /// <summary>문장 분석의 그림 묘사를 그림 묘사 모델(<see cref="CaptionModelId"/>)이 한다(고른 언어 모델은 대사와 글 단계만).</summary>
     public bool CaptionInReading { get; set; }
+
+    /// <summary>문장 분석의 그림 묘사 모델(<c>LlmModels.DescriberOf</c> — "joycaption" · "toriigate-0.5", 설계 2026-12-30 AO). 모르는 이름이면 JoyCaption.
+    /// JoyCaption만 · 확인 창의 JoyCaption 다시 받기는 이 값과 상관없이 JoyCaption이다.</summary>
+    public string CaptionModelId { get; set; } = "joycaption";
 
     /// <summary>문장 분석을 JoyCaption만으로 한다(그림을 보고 카드 문장을 바로 — 모델 비교용). 글을 쓰는 모델(<see cref="LlmModelId"/>)은 그대로.</summary>
     public bool ReadingDirect { get; set; }

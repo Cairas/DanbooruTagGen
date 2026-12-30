@@ -808,6 +808,56 @@ public class SentenceReadingTests
             await new SentenceReading(mixed).DescribeAsync(jpeg, CancellationToken.None));
     }
 
+    /// <summary>ToriiGate(설계 2026-12-30 AO): 만든 이의 틀 · 시스템 말 · 온도 그대로, 후보 폭은 보내지 않는다. girl/boy만이면 다시 묻지 않고 고친다.</summary>
+    [Fact]
+    public async Task Describe_Torii_UsesItsOwnFormat_AndSwapsGirlWithoutAskingAgain()
+    {
+        var jpeg = new byte[] { 1, 2 };
+        var chat = new ScriptedChat(new ChatReply("A girl sits on a bench.\n\nShe holds a cup.", "stop"));
+        var r = await new SentenceReading(chat) { Describer = ReadMode.ToriiId }.DescribeAsync(jpeg, CancellationToken.None, tags: "bench, cup");
+        Assert.Equal(new CaptionResult("A woman sits on a bench. She holds a cup.", true), r);
+        var ask = Assert.Single(chat.Asks);
+        Assert.Equal(ReadingPrompts.ToriiSystem, ask.System);
+        Assert.Equal(ReadingPrompts.ToriiCaption("bench, cup", SceneLengths.Default), ask.User);
+        Assert.True(ask.Plain);
+        Assert.Same(jpeg, ask.Jpeg);
+        Assert.Equal(0.5, ask.Temperature);
+        Assert.Null(ask.TopP);
+        Assert.Equal(1200, ask.MaxTokens);
+        Assert.DoesNotContain("This set of pictures is about", ask.User);   // 컨셉 핵심은 싣지 않는다(틀을 벗어나지 않게)
+
+        var clean = new ScriptedChat(new ChatReply("The woman sits.", "stop"));
+        Assert.Equal(new CaptionResult("The woman sits.", false),
+            await new SentenceReading(clean) { Describer = ReadMode.ToriiId }.DescribeAsync(jpeg, CancellationToken.None));
+    }
+
+    /// <summary>ToriiGate: 고쳐도 남는 낱말이면 그 낱말을 짚어 조금 더 뜨겁게 한 번 더, 끝까지 남으면 그 문장만 뺀다. 한도에서 잘린 답은 마지막 문장 끝까지.</summary>
+    [Fact]
+    public async Task Describe_Torii_AsksAgainOnBlockedWords_AndCutsAtTheLastSentenceEnd()
+    {
+        var jpeg = new byte[] { 1 };
+        var blocked = new ScriptedChat(new ChatReply("A young woman kneels. A lamp is on.", "stop"));
+        Assert.Equal(new CaptionResult("A lamp is on.", true),
+            await new SentenceReading(blocked) { Describer = ReadMode.ToriiId }.DescribeAsync(jpeg, CancellationToken.None));
+        Assert.Equal(new[] { 0.5, 0.7 }, blocked.Asks.Select(a => a.Temperature));
+        Assert.Contains("Do NOT use these words: \"young\"", blocked.Asks[1].User);
+        Assert.StartsWith(ReadingPrompts.ToriiCaption(), blocked.Asks[1].User);
+
+        var cut = new ScriptedChat(new ChatReply("The woman kneels on a bed. Her hands rest on the sh", "length"));
+        Assert.Equal(new CaptionResult("The woman kneels on a bed.", false),
+            await new SentenceReading(cut) { Describer = ReadMode.ToriiId }.DescribeAsync(jpeg, CancellationToken.None));
+        Assert.Equal("no end", SentenceReading.WholeSentences("no end"));
+
+        var empty = new ScriptedChat(new ChatReply("", "stop"));
+        Assert.Null(await new SentenceReading(empty) { Describer = ReadMode.ToriiId }.DescribeAsync(jpeg, CancellationToken.None));
+        Assert.Equal(2, empty.Asks.Count);
+
+        var shortAsk = new ScriptedChat(new ChatReply("The woman sits.", "stop"));
+        await new SentenceReading(shortAsk) { Describer = ReadMode.ToriiId, Size = SceneLength.Short }.DescribeAsync(jpeg, CancellationToken.None);
+        Assert.Equal(600, shortAsk.Asks.Single().MaxTokens);
+        Assert.Equal(ReadingPrompts.ToriiCaption(size: SceneLength.Short), shortAsk.Asks.Single().User);
+    }
+
     [Fact]
     public async Task CaptionLine_PlainWithPicture_WithinTheLength()
     {

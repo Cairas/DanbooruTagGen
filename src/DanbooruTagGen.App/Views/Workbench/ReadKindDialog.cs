@@ -53,6 +53,8 @@ public sealed class ReadKindDialog : Window
 {
     private readonly RadioButton _story, _separate;
     private readonly ComboBox _model, _length;
+    /// <summary>그림 묘사 모델 고르기(<see cref="LlmModels.Describers"/> 차례, 설계 2026-12-30 AO) — 묘사를 따로 쓸 때만 누를 수 있다.</summary>
+    private readonly ComboBox _describer;
     /// <summary>[옷 · 부가 요소]의 두 칸(<see cref="Uses"/> 차례). 첫 창을 부른 쪽이 고를 것을 주지 않았으면 null.</summary>
     private readonly ComboBox? _clothing, _extras;
     private readonly CheckBox _caption, _captionTags, _seePicture, _faithful, _check;
@@ -72,7 +74,7 @@ public sealed class ReadKindDialog : Window
     /// <param name="seePicture">[문장 쓸 때 그림도 보기]에 골라 둘 것(지난번에 고른 것).</param>
     /// <param name="faithful">[그림대로 보강]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
     /// <param name="mend">[앱이 바로 고칠 것]에 골라 둘 종류(지난번에 고른 것, 처음에는 모두).</param>
-    /// <param name="captionTags">[JoyCaption에 태그도 주기]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
+    /// <param name="captionTags">[묘사 모델에 태그도 주기]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
     /// <param name="check">[다 쓴 뒤 그림과 맞대보기]에 골라 둘 것(지난번에 고른 것, 처음에는 켜짐).</param>
     /// <param name="length">[장면 문장 길이]에 골라 둘 것(지난번에 고른 것, 처음에는 자세히).</param>
     internal ReadKindDialog(ImagesKind? remembered, Func<ImagesKind, ReadMode, SceneLength, ReadCounts> counts, ReadMode mode, LastRun? last, Func<Window, bool>? clear = null,
@@ -108,20 +110,21 @@ public sealed class ReadKindDialog : Window
         {
             IsChecked = mode.Caption,
             Margin = new Thickness(0, 2, 0, 4),
-            Content = new TextBlock
-            {
-                Text = $"그림 묘사에 JoyCaption 쓰기 — 더 자세히, 그림마다 한 번 더 읽어 느림({LlmModels.JoyCaption.ApproxDownloadText} 받음)",
-                TextWrapping = TextWrapping.Wrap,
-            },
+            Content = new TextBlock { Text = CaptionText, TextWrapping = TextWrapping.Wrap },
         };
         panel.Children.Add(_caption);
+        _describer = new ComboBox { Margin = new Thickness(18, 0, 0, 4), ToolTip = DescriberTip };
+        foreach (var describer in LlmModels.Describers) _describer.Items.Add(ModelText(describer));
+        _describer.SelectedIndex = Math.Max(0, LlmModels.Describers.ToList().FindIndex(d => d.Id == mode.CaptionModel));
+        panel.Children.Add(_describer);
         _captionTags = new CheckBox
         {
             IsChecked = captionTags,
             Margin = new Thickness(18, 0, 0, 4),
             Content = new TextBlock { Text = CaptionTagsText, TextWrapping = TextWrapping.Wrap },
-            ToolTip = "JoyCaption 요청에 그 그림의 태거 태그(사람 수 · 생김새 · 몸속 보기 · 메타는 빼고 점수 높은 30개)와 헷갈리는 낱말(gaping 등)의 뜻을 함께 줍니다.\n" +
-                      "태그는 틀릴 수 있어 그림과 맞는 것만 쓰라고 합니다. JoyCaption이 배운 공식 질문 틀은 찾지 못해 앱이 정한 글입니다 — 끄면 예전 방식(견주기용).",
+            ToolTip = "묘사 요청에 그 그림의 태거 태그(사람 수 · 생김새 · 몸속 보기 · 메타는 빼고 점수 높은 30개)를 함께 줍니다.\n" +
+                      "JoyCaption에는 헷갈리는 낱말(gaping 등)의 뜻도 주고 그림과 맞는 것만 쓰라고 합니다 — 배운 공식 질문 틀을 찾지 못해 앱이 정한 글입니다.\n" +
+                      "ToriiGate에는 배운 태그 칸에 그대로 줍니다. 끄면 태그 없이(견주기용).",
         };
         panel.Children.Add(_captionTags);
         panel.Children.Add(LengthRow(_length = new ComboBox { MinWidth = 300 }, length));
@@ -168,6 +171,7 @@ public sealed class ReadKindDialog : Window
         _story.Checked += (_, _) => Recount();
         _separate.Checked += (_, _) => Recount();
         _model.SelectionChanged += (_, _) => Recount();
+        _describer.SelectionChanged += (_, _) => Recount();
         _length.SelectionChanged += (_, _) => Recount();
         _caption.Checked += (_, _) => Recount();
         _caption.Unchecked += (_, _) => Recount();
@@ -243,7 +247,14 @@ public sealed class ReadKindDialog : Window
 
     private const string DirectText = "JoyCaption만 — 그림을 보고 바로 문장(대사 · 줄거리 · 카드 태그는 쓰지 않음)";
 
-    internal const string CaptionTagsText = "JoyCaption에 태그도 주기 — 태거 태그와 헷갈리는 낱말의 뜻을 함께(틀린 태그는 그림대로 고르게)";
+    internal const string CaptionText = "그림 묘사 모델 따로 쓰기 — 더 자세히, 그림마다 한 번 더 읽어 느림";
+
+    internal const string DescriberTip = "장면 묘사를 맡길 모델입니다. 고른 모델이 없으면 [시작]할 때 받을지 묻습니다.\n" +
+        "JoyCaption: 길고 자세한 묘사, 앱이 정한 질문(컨셉 핵심 · 사람 수 · 생김새 빼기까지).\n" +
+        "ToriiGate: 애니 · 성인 그림을 거절 없이, 만든 이가 정한 틀 그대로(생김새 · 옷은 문장을 쓸 때 앱이 덜어 냅니다). 가볍고 빠릅니다.\n" +
+        "바꾸면 전에 묘사한 그림은 '다르게 읽은 그림'으로 셉니다.";
+
+    internal const string CaptionTagsText = "묘사 모델에 태그도 주기 — 태거 태그를 함께(JoyCaption은 헷갈리는 낱말의 뜻도, 틀린 태그는 그림대로 고르게)";
 
     internal const string SeePictureText = "문장 쓸 때 그림도 보기 — 그림대로 쓰기 쉽지만 문장마다 그림을 다시 봐서 느림";
 
@@ -336,7 +347,10 @@ public sealed class ReadKindDialog : Window
 
     private ReadMode Mode => _model.SelectedIndex == LlmModels.Writers.Count
         ? ReadMode.JoyCaptionOnly
-        : new(LlmModels.Writers[Math.Max(0, _model.SelectedIndex)].Id, _caption.IsChecked == true);
+        : new(LlmModels.Writers[Math.Max(0, _model.SelectedIndex)].Id, _caption.IsChecked == true) { CaptionModel = Describer.Id };
+
+    /// <summary>고른 그림 묘사 모델.</summary>
+    private LlmModelSpec Describer => LlmModels.Describers[Math.Clamp(_describer.SelectedIndex, 0, LlmModels.Describers.Count - 1)];
 
     /// <summary>수 문구와 버튼을 지금 고른 것으로 다시 만든다.</summary>
     private void Recount()
@@ -344,7 +358,8 @@ public sealed class ReadKindDialog : Window
         var mode = Mode;
         var c = _count(Kind, mode, Length);
         _caption.IsEnabled = !mode.Direct;
-        _captionTags.IsEnabled = mode.Direct || mode.Caption;   // JoyCaption을 쓸 때만(고른 것은 남는다)
+        _describer.IsEnabled = mode.Caption && !mode.Direct;    // 묘사를 따로 쓸 때만 — JoyCaption만은 늘 JoyCaption(고른 것은 남는다)
+        _captionTags.IsEnabled = mode.Direct || mode.Caption;   // 묘사 모델을 쓸 때만(고른 것은 남는다)
         _seePicture.IsEnabled = !mode.Direct;   // JoyCaption만은 그림을 보고 바로 쓴다
         _faithful.IsEnabled = !mode.Direct;     // JoyCaption만은 고른 것을 남길 뿐(뜻 옮기기의 후보 폭만 바뀐다)
         // JoyCaption만은 다듬기 단계가 없다 · 그림에 없는 것은 맞대볼 때만 고친다(고른 것은 남는다)

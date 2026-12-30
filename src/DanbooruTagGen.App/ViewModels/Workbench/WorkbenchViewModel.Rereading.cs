@@ -65,7 +65,7 @@ public sealed partial class WorkbenchViewModel
     }
 
     /// <summary>읽은 내용 창의 장면 설명 줄이 맡기는 일: [다시 읽기]는 그 그림을 다시(더 뜨겁게), 메모 붙여 다시 읽기는 메모를 태그보다 믿게 해서.
-    /// JoyCaption을 켜 두었으면 [다시 읽기]는 JoyCaption이 장면만 다시 묘사한다(메모는 그 모델이 따르지 못해 고른 모델이 전체를 읽는다).
+    /// 그림 묘사를 켜 두었으면 [다시 읽기]는 고른 묘사 모델(JoyCaption · ToriiGate)이 장면만 다시 묘사한다(메모는 그 모델이 따르지 못해 고른 모델이 전체를 읽는다).
     /// 답의 Payload는 새로 읽은 내용 전체 — 창이 이야기 · 그림 속 글 칸을 채운다. 뜻은 비워 둔다(창의 [뜻 받기]가 옮긴다).</summary>
     private sealed class ReadingFixHost(WorkbenchViewModel owner, FixSession session, AnalyzedImage image) : IFixHost
     {
@@ -82,10 +82,12 @@ public sealed partial class WorkbenchViewModel
         private async Task<FixReply> ReadAsync(string? note, bool again, CancellationToken ct)
         {
             if (owner.CannotRead(image) is { } why) return FixReply.Failed(why);
+            var describer = owner._llm.CaptionModel;
+            bool describe = note is null && owner._llm.Caption;
             byte[] jpeg;
-            try { jpeg = await Task.Run(() => ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
+            try { jpeg = await Task.Run(() => describe ? ImageLoader.EncodeJpeg(image.SourcePath!, DescribeSide(describer.Id)) : ImageLoader.EncodeJpeg(image.SourcePath!), ct); }
             catch (ImageLoadException ex) { return FixReply.Failed($"그림을 열지 못했습니다 — {ex.Reason}"); }
-            if (note is null && owner._llm.Caption) return await DescribeAsync(jpeg, ct);
+            if (describe) return await DescribeAsync(jpeg, describer, ct);
             var hints = owner.HintsOf(image);
             var model = owner._llm.Writer.Id;
             var call = await session.PagesAsync(async (chat, token) => new PageAnswer(await owner.NewReader(chat).ReadPageAsync(jpeg, hints, token, note, again)), ct);
@@ -97,20 +99,20 @@ public sealed partial class WorkbenchViewModel
             return new FixReply(reading.Scene, "", reading.AdultFixed ? "새로 읽었습니다 — 못 쓰는 낱말은 고쳐 넣었습니다. 앞 판은 ↶로." : null, reading);
         }
 
-        /// <summary>JoyCaption이 장면만 다시 묘사한다. 대사 · 이야기 · 쪽 종류는 지금 기록 그대로.</summary>
-        private async Task<FixReply> DescribeAsync(byte[] jpeg, CancellationToken ct)
+        /// <summary>고른 묘사 모델(<paramref name="describer"/>)이 장면만 다시 묘사한다. 대사 · 이야기 · 쪽 종류는 지금 기록 그대로.</summary>
+        private async Task<FixReply> DescribeAsync(byte[] jpeg, LlmModelSpec describer, CancellationToken ct)
         {
             var cast = PictureCast.Of(image);
             var call = await session.CaptionAsync(async (chat, token) => {
-                var reader = owner.NewReader(chat);
+                var reader = owner.NewReader(chat, describer: describer.Id);
                 return new CaptionAnswer(await reader.DescribeAsync(jpeg, token, cast, reader.CaptionTagsFor(image.Id)));
-            }, ct);
+            }, ct, describer);
             if (call.Value is not { } answer) return FixReply.Failed(call.Error ?? "묘사를 받지 못했습니다 — 지금 내용을 둡니다.");
             if (answer.Caption is not { } caption) return FixReply.Failed("그림 묘사 모델의 답을 받지 못했습니다 — 지금 내용을 둡니다.");
             var reading = image.Reading?.Copy() ?? new ImageReading();
             reading.Scene = caption.Scene;
             reading.SceneKo = "";
-            reading.DescribedBy = ReadMode.CaptionId;
+            reading.DescribedBy = describer.Id;
             reading.DescribedAs = owner._llm.SceneLength;
             reading.AdultFixed = caption.AdultFixed;
             return new FixReply(caption.Scene, "", caption.AdultFixed ? "새로 묘사했습니다 — 못 쓰는 낱말이 든 문장은 고치거나 뺐습니다. 앞 판은 ↶로." : null, reading);
@@ -131,7 +133,7 @@ public sealed partial class WorkbenchViewModel
     private string? CannotRead(AnalyzedImage image) =>
         image.SourcePath is not { } path || !File.Exists(path) ? "원본 파일이 없어 다시 읽을 수 없습니다 — 손으로 고칠 수는 있습니다."
         : !_llm.ModelReady ? "언어 모델이 없어 다시 읽을 수 없습니다 — 손으로 고칠 수는 있습니다(모델은 [문장 분석]에서 받습니다)."
-        : _llm.Caption && !_llm.IsReady(LlmModels.JoyCaption) ? "그림 묘사 모델(JoyCaption)이 없어 다시 읽을 수 없습니다 — 손으로 고칠 수는 있습니다(모델은 [문장 분석]에서 받습니다)."
+        : _llm.Caption && !_llm.IsReady(_llm.CaptionModel) ? $"그림 묘사 모델({_llm.CaptionModel.Name})이 없어 다시 읽을 수 없습니다 — 손으로 고칠 수는 있습니다(모델은 [문장 분석]에서 받습니다)."
         : null;
 
     /// <summary>그림 읽기에 줄 태그 힌트(캐릭터 생김새는 뺀다).</summary>

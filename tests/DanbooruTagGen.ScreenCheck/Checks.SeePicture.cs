@@ -15,7 +15,7 @@ internal static partial class Checks
     private const string GuessedLine = "She seems to kneel on the bakery floor beside the counter and holds a tray of bread.";
     private const string SeenKo = "빵집 바닥에 무릎을 꿇고 빵 쟁반을 든다";
 
-    private static CheckBox JoyBox(Window dialog) => BoxStarting(dialog, "그림 묘사에 JoyCaption");
+    private static CheckBox JoyBox(Window dialog) => BoxStarting(dialog, ReadKindDialog.CaptionText);
 
     private static CheckBox BoxStarting(Window dialog, string text) =>
         Find<CheckBox>(dialog).Single(c => c.Content is TextBlock t && t.Text.StartsWith(text, StringComparison.Ordinal));

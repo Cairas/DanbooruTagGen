@@ -93,6 +93,10 @@ public sealed partial class SentenceReading(ILlmChat chat)
     /// <summary>장면 문장 길이(설계 2026-12-27 N) — 묘사 · 문장 · 고치기 질문과 "너무 김"의 기준, 답의 토큰 한도가 따른다.</summary>
     public SceneLength Size { get; init; } = SceneLengths.Default;
 
+    /// <summary>그림 묘사(<see cref="DescribeAsync"/>)를 맡은 모델(<see cref="ReadMode.CaptionModel"/>, 설계 2026-12-30 AO): JoyCaption(처음 값)이면 앱이 정한 묘사 질문,
+    /// ToriiGate면 만든 이가 정한 틀 그대로(<see cref="ReadingPrompts.ToriiCaption"/>).</summary>
+    public string Describer { get; init; } = ReadMode.CaptionId;
+
     /// <summary>그림대로 보강의 후보 폭 — Qwen3-VL 설명서의 그림 작업 권장값(top_p 0.8 · top_k 20). 온도는 질문마다 정한 그대로, 반복 벌점은 넣지 않는다.</summary>
     public const double FaithfulTopP = 0.8;
 
@@ -140,6 +144,7 @@ public sealed partial class SentenceReading(ILlmChat chat)
     /// <param name="tags">그 그림의 태그 낱말(<see cref="CaptionTagsFor"/>) — 비면 싣지 않는다.</param>
     public async Task<CaptionResult?> DescribeAsync(byte[] jpeg, CancellationToken ct, PictureCast? cast = null, string tags = "")
     {
+        if (Describer == ReadMode.ToriiId) return await DescribeToriiAsync(jpeg, tags, ct).ConfigureAwait(false);
         string? banned = null;
         IReadOnlyList<string> blocked = [];
         foreach (var temperature in CaptionTemperatures)
@@ -155,6 +160,36 @@ public sealed partial class SentenceReading(ILlmChat chat)
         if (banned is null) return null;
         var repaired = SentenceGuard.RepairLong(banned);
         return repaired.Length == 0 ? null : new CaptionResult(repaired, true);
+    }
+
+    /// <summary>ToriiGate의 묘사(설계 2026-12-30 AO): 만든 이의 틀 그대로(<see cref="ReadingPrompts.ToriiCaption"/> · <see cref="ReadingPrompts.ToriiSystem"/>,
+    /// 예시의 온도 0.5) — 컨셉 핵심 · 사람 줄 · 생김새 빼기는 싣지 않는다(벗어나면 나빠진다고 한다. 생김새 · 옷은 문장을 쓸 때 앱이 덜어 낸다).
+    /// 애니 그림 묘사라 girl/boy가 흔하다 — 바꿔 쓰면 되는 것만 있으면 다시 묻지 않고 고친다(표시한다). 그 밖의 못 쓰는 낱말이면 그 낱말을 짚어 조금 더 뜨겁게 한 번 더,
+    /// 끝까지 남으면 문장마다 고치고 못 고친 문장만 뺀다. 한도에서 잘렸으면 마지막 문장 끝까지만 둔다. 두 번 다 비었거나 남는 것이 없으면 null.</summary>
+    private async Task<CaptionResult?> DescribeToriiAsync(byte[] jpeg, string tags, CancellationToken ct)
+    {
+        string? banned = null;
+        IReadOnlyList<string> blocked = [];
+        foreach (var temperature in ToriiTemperatures)
+        {
+            var ask = ReadingPrompts.ToriiCaption(tags, Size) + ReadingPrompts.CaptionAvoid(blocked);
+            var reply = await AskAsync(new ChatAsk(ReadingPrompts.ToriiSystem, ask, jpeg, temperature, ToriiTokens, Plain: true), ct).ConfigureAwait(false);
+            var text = OneLine(reply.FinishReason == LengthFinish ? WholeSentences(reply.Content) : reply.Content);
+            if (text.Length == 0) { Unreadable("ToriiGate 묘사", reply); continue; }
+            if (SentenceGuard.Repair(text) is { } swapped) return new CaptionResult(swapped, swapped != text);
+            banned = text;
+            blocked = Join(blocked, BlockedIn(text));
+        }
+        if (banned is null) return null;
+        var repaired = SentenceGuard.RepairLong(banned);
+        return repaired.Length == 0 ? null : new CaptionResult(repaired, true);
+    }
+
+    /// <summary>잘린 답의 마지막 문장 끝(. ! ?)까지. 문장 끝이 없으면 그대로.</summary>
+    internal static string WholeSentences(string text)
+    {
+        int end = text.TrimEnd().LastIndexOfAny(['.', '!', '?']);
+        return end < 0 ? text : text[..(end + 1)];
     }
 
     /// <summary>JoyCaption만: 그림 한 장을 보고 카드 문장(고른 길이 — <see cref="Size"/>)을 받는다. 글 그대로 받는다(JSON 아님).
@@ -407,6 +442,9 @@ public sealed partial class SentenceReading(ILlmChat chat)
     private static readonly double[] FirstTemperatures = [0.3, 0.6];
     private static readonly double[] AgainTemperatures = [0.7, 0.9];
     private static readonly double[] CaptionTemperatures = [0.6, 0.8];
+
+    /// <summary>ToriiGate 만든 이의 예시 온도(0.5) → 다시 물을 때 조금 더 뜨겁게.</summary>
+    private static readonly double[] ToriiTemperatures = [0.5, 0.7];
 
     /// <summary>JoyCaption 권장 샘플링(모델 카드: temperature 0.6, top_p 0.9) — 묘사 질문에만(설계 2026-12-25).</summary>
     public const double CaptionTopP = 0.9;
@@ -824,10 +862,10 @@ public sealed partial class SentenceReading(ILlmChat chat)
         return result;
     }
 
-    /// <summary>뜻을 채울 장면 설명: JoyCaption이 쓰고(<see cref="ImageReading.DescribedBy"/>) 설명이 있고 뜻이 빈 읽기. 같은 읽기는 한 번.</summary>
+    /// <summary>뜻을 채울 장면 설명: 그림 설명 모델(JoyCaption · ToriiGate)이 쓰고(<see cref="ImageReading.DescribedBy"/>) 설명이 있고 뜻이 빈 읽기. 같은 읽기는 한 번.</summary>
     public static List<ImageReading> UnmeantScenes(IEnumerable<PageNote> pages) =>
         pages.Select(p => p.Reading)
-            .Where(r => r.DescribedBy == ReadMode.CaptionId && !string.IsNullOrWhiteSpace(r.Scene) && r.SceneKo.Length == 0)
+            .Where(r => ReadMode.IsCaptionModel(r.DescribedBy) && !string.IsNullOrWhiteSpace(r.Scene) && r.SceneKo.Length == 0)
             .Distinct(ReferenceEqualityComparer.Instance).Cast<ImageReading>().ToList();
 
     /// <summary>장면 설명의 뜻(<see cref="MeaningsAsync"/>)을 그 읽기에 제자리로 채운다 — 보기용이라 영어 · 문장에는 손대지 않는다
@@ -929,6 +967,8 @@ public sealed partial class SentenceReading(ILlmChat chat)
     private const int PageTokens = 1400;      // 80~250낱말 묘사 + 대사
     // JoyCaption 긴 묘사: 자세히부터는 자세를 부위마다 더 물어 길다(O) — 짧게는 예전 700 그대로
     private int CaptionTokens => SceneLengths.Known(Size) == SceneLength.Short ? 700 : 900;
+    // ToriiGate: 짧게는 짧은 틀, 그 밖에는 2~5단락의 긴 틀 — 그림(약 2,000토큰)과 함께 4,096칸 문맥에 들어가게 1,200에서 멈추고 문장 끝까지 자른다
+    private int ToriiTokens => SceneLengths.Known(Size) == SceneLength.Short ? 600 : 1200;
     private const int CheckTokens = 400;      // 짚은 곳 몇 개(문장에서 베낀 말)와 글에 빠진 것 셋까지
 
     // 답의 토큰 한도는 고른 길이를 따른다(설계 2026-12-27 N) — 짧게는 예전 값 그대로(60낱말: JoyCaption 400 · 그림 520 · 작품 50낱말 400 · 고치기 300).

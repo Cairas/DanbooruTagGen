@@ -694,6 +694,20 @@ public static class ReadingPrompts
     /// <summary>짧게(예전 질문 그대로)가 아닌가.</summary>
     private static bool Framing(SceneLength size) => SceneLengths.Known(size) != SceneLength.Short;
 
+    /// <summary>ToriiGate의 시스템 말 — 만든 이의 예시 그대로(설계 2026-12-30 AO).</summary>
+    public const string ToriiSystem = "You are image captioning expert. Describe user's picture according to requested format and instructions.";
+
+    private const string ToriiLong = "Make a caption for given image with natural text. Use 2 to 5 paragraphs. Make your description long and vivid, mentioning all the details.\n";
+
+    private const string ToriiShort = "The caption for image should be quite short without long purple prose and slop. Cover main objects and details.\n";
+
+    /// <summary>ToriiGate에게: 만든 이가 배운 질문 틀 그대로(그 모델은 틀을 벗어나면 나빠진다고 한다, 설계 2026-12-30 AO) — 짧게면 "short", 그 밖에는 "long" 틀,
+    /// 태그(<see cref="TagHints.ForCaption"/>)가 있으면 그 칸, 이름은 짐작하지 말라는 줄. 생김새 빼기 · 나이 지시 · 컨셉 핵심은 싣지 않는다(문장을 쓸 때 앱이 맡는다).</summary>
+    public static string ToriiCaption(string tags = "", SceneLength size = SceneLengths.Default) =>
+        "# Captioning format:\n" + (Framing(size) ? ToriiLong : ToriiShort) + "\n"
+        + (string.IsNullOrWhiteSpace(tags) ? "" : "# Booru tags for the image\n[" + tags.Trim() + "]\n\n")
+        + "# Characters on picture:\nAvoid to guess names for characters.\n";
+
     /// <summary>JoyCaption만: 그림 하나의 카드 문장. 길이는 Qwen의 서로 다른 그림 문장과 같다(같은 조건으로 비교 — 설계 2026-12-22 · 12-24).
     /// 짧게가 아니면 배운 샷 종류 옵션과 구도 · 자리부터의 차례로, 자세는 부위마다 묻는다(설계 2026-12-27 N · O).
     /// <paramref name="elsewhere"/>: 켜진 축이 고르는 칸은 Qwen 문장처럼 쓰지 않게 한다(O — 전에는 축을 몰라 시점 축이 있어도 카메라 각도를 물었다).

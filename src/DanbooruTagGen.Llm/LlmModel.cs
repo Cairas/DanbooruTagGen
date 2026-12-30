@@ -66,11 +66,23 @@ public static class LlmModels
         "qwen3-vl-8b-uncensored", "Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf", "Qwen3VL-8B-Uncensored-HauhauCS-Aggressive-mmproj-f16.gguf",
         5.03, 1.16, Qwen3Vl8B.PageNeedMb, Qwen3Vl8B.TextNeedMb, Qwen3Vl8B.Extra);
 
+    /// <summary>애니 · 성인 그림 묘사용으로 다듬은 모델(설계 2026-12-30 AO, MIT): 바탕 Qwen3.5-4B-Base, 거절 없이 자세히 쓴다. 그림 묘사만 맡긴다 —
+    /// 만든 이가 정한 질문 틀만 쓰라고 한다(질문 글은 Core의 ReadingPrompts.ToriiCaption). 답은 그냥 글이다.
+    /// GGUF는 바른 대화 틀로 고친 판이라 생각 칸이 늘 비어 닫힌다(옵션 없이). 필요량은 측정하지 않은 어림값이다 — 4B 측정값에 파일 크기 차이를 더했다.</summary>
+    public static readonly LlmModelSpec ToriiGate = new("toriigate-0.5", "ToriiGate 0.5", "DraconicDragon/ToriiGate-0.5-GGUF", "toriigate-0.5",
+        "ToriiGate-0.5-Q4_K_M.gguf", "ToriiGate-0.5-fp16.mmproj.gguf", 3.07, 0.67, 4800, 4400, []);
+
+    /// <summary>그림 묘사 모델들(문장 분석 창의 고르기 순서). 처음 값은 JoyCaption.</summary>
+    public static IReadOnlyList<LlmModelSpec> Describers { get; } = [JoyCaption, ToriiGate];
+
+    /// <summary>설정의 이름 → 그림 묘사 모델. 모르는 이름이면 JoyCaption.</summary>
+    public static LlmModelSpec DescriberOf(string? id) => Describers.FirstOrDefault(d => d.Id == id) ?? JoyCaption;
+
     /// <summary>글 모델들(문장 분석 창 · 언어 모델 창의 순서). 새 것은 끝에 붙인다 — 앞 것의 차례가 바뀌지 않게.</summary>
     public static IReadOnlyList<LlmModelSpec> Writers { get; } = [Qwen3Vl8B, Qwen35_9B, Qwen3Vl4B, Qwen35_9BUncensored, Qwen3Vl8BUncensored];
 
     /// <summary>받을 수 있는 모델 모두(언어 모델 창의 순서).</summary>
-    public static IReadOnlyList<LlmModelSpec> All { get; } = [Qwen3Vl8B, Qwen35_9B, Qwen3Vl4B, Qwen35_9BUncensored, Qwen3Vl8BUncensored, JoyCaption];
+    public static IReadOnlyList<LlmModelSpec> All { get; } = [Qwen3Vl8B, Qwen35_9B, Qwen3Vl4B, Qwen35_9BUncensored, Qwen3Vl8BUncensored, JoyCaption, ToriiGate];
 
     /// <summary>설정의 이름 → 글 모델. 모르는 이름(옛 판 · 손으로 고친 설정)이면 처음부터 쓰던 Qwen3-VL 8B.</summary>
     public static LlmModelSpec WriterOf(string? id) => Writers.FirstOrDefault(w => w.Id == id) ?? Qwen3Vl8B;

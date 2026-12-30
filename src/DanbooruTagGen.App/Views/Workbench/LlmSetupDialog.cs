@@ -73,7 +73,7 @@ public sealed class LlmSetupDialog : Window
     private static bool IsOriginal(LlmModelSpec spec) => spec.Id == LlmModels.Qwen3Vl8B.Id;
 
     internal static string Purpose(LlmModelSpec spec) =>
-        spec.Id == LlmModels.JoyCaption.Id ? "그림을 자세히 묘사하는 모델" : "그림을 읽어 전제·장면 문장을 만드는 언어 모델";
+        LlmModels.Describers.Contains(spec) ? "그림을 자세히 묘사하는 모델" : "그림을 읽어 전제·장면 문장을 만드는 언어 모델";
 
     /// <summary>모델마다 무엇이 다른지 한 줄(문장 분석 창의 모델 고르기 · 언어 모델 창). 쓰던 순서가 아니라 성격으로 말한다.</summary>
     internal static string About(LlmModelSpec spec) =>
@@ -83,6 +83,7 @@ public sealed class LlmSetupDialog : Window
         : spec.Id == LlmModels.Qwen35_9BUncensored.Id ? "거절 없앤 개인 판(공식 아님), 아직 안 써 봄"
         : spec.Id == LlmModels.Qwen3Vl8BUncensored.Id ? "기본 8B의 거절 없앤 개인 판(공식 아님)"
         : spec.Id == LlmModels.JoyCaption.Id ? "그림 묘사만: 길고 자세히 묘사, 대사는 잘 못 읽음"
+        : spec.Id == LlmModels.ToriiGate.Id ? "그림 묘사만: 애니 · 성인 그림을 거절 없이, 가볍고 빠름"
         : Purpose(spec);
 
     /// <summary>모델이 준비됐으면(이미 있었거나 받았거나 지정했으면) true. <paramref name="spec"/>이 없으면 글을 쓰는 모델(<see cref="LlmService.Writer"/>).</summary>
@@ -95,9 +96,9 @@ public sealed class LlmSetupDialog : Window
         return dialog._ready;
     }
 
-    /// <summary>문장 분석에 쓸 모델이 모두 준비됐으면 true: 글을 쓰는 모델, 그림 묘사를 켰으면(<paramref name="caption"/>) JoyCaption도.</summary>
+    /// <summary>문장 분석에 쓸 모델이 모두 준비됐으면 true: 글을 쓰는 모델, 그림 묘사를 켰으면(<paramref name="caption"/>) 고른 묘사 모델(<see cref="LlmService.CaptionModel"/>)도.</summary>
     public static bool EnsureReadyForReading(Window? owner, LlmService llm, bool caption) =>
-        EnsureReady(owner, llm) && (!caption || EnsureReady(owner, llm, LlmModels.JoyCaption));
+        EnsureReady(owner, llm) && (!caption || EnsureReady(owner, llm, llm.CaptionModel));
 
     /// <summary>서버가 켜지지 않았을 때(파일 손상 · 맞지 않는 빌드 · CUDA 오류): 이유(서버 로그 끝)를 보이고 다시 받거나 다른 파일을 지정하게 한다. 고쳤으면 true.
     /// 처음 모델(Qwen3-VL 8B)이 아니면 받기 창 대신 알림만 — 다시 받아도 낫지 않을 때가 많다(서버 판이 그 모델을 모를 수 있다).</summary>
